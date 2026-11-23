@@ -44,7 +44,7 @@ impl Tokens {
             radius_control: 9.0,
             blur_radius: s.blur,
             // Tint is dark-leaning to keep white text above 4.5:1 contrast on bright wallpaper.
-            glass_tint: if hc { [6, 8, 16, 238] } else { [18, 24, 40, 120] },
+            glass_tint: if hc { [6, 8, 16, 238] } else { [18, 24, 40, (40.0 + 190.0 * s.glass_opacity.clamp(0.0, 1.0)) as u8] },
             glass_border_hi: if hc { [255, 255, 255, 255] } else { [255, 255, 255, 110] },
             glass_border_lo: if hc { [255, 255, 255, 200] } else { [255, 255, 255, 28] },
             opaque_surface: [30, 34, 46, 255],

@@ -255,6 +255,7 @@ pub fn run(w: u32, h: u32, shots: Option<&Path>) -> Harness {
 
     // --- 8a/8b: notifications + settings pages ---
     section_8ab(&mut s, shots);
+    section_12(&mut s, shots);
 
     // --- 11: fluid motion ---
     section_11(&mut s, w, h, shots);
@@ -564,6 +565,64 @@ fn section_8cd(s: &mut Harness, shots: Option<&Path>) {
     let _ = fs::remove_dir_all(&data);
 }
 
+fn section_12(s: &mut Harness, shots: Option<&Path>) {
+    let pcr = |s: &Harness| page_rect(content_rect(win_rect(s, AppKind::Settings)));
+    let content = |s: &Harness| content_rect(win_rect(s, AppKind::Settings));
+    // Glass page: presets apply a whole style at once and persist
+    let b = center(sidebar_item(content(s), 3));
+    s.click(b.0, b.1);
+    s.settle();
+    for (k, (name, v)) in PRESETS.iter().enumerate().take(2) {
+        let c = center(preset_btn(pcr(s), k));
+        s.click(c.0, c.1);
+        s.settle();
+        let l = Settings::load();
+        s.check(
+            &format!("preset '{name}' applies and persists"),
+            preset_matches(&s.d.settings, v) && preset_matches(&l, v),
+            format!("refraction={:.2} chromatic={:.2} blur={:.0} bezel={:.0} opacity={:.2}", l.refraction, l.chromatic, l.blur, l.bezel, l.glass_opacity),
+        );
+        let alpha = s.d.tokens.glass_tint[3];
+        s.check(&format!("'{name}' tint strength reaches the material"), if k == 0 { alpha < 80 } else { alpha > 130 }, format!("glass tint alpha={alpha}"));
+        s.shot(shots, if k == 0 { "17-preset-clear.png" } else { "18-preset-frosted.png" });
+    }
+    let c = center(preset_btn(pcr(s), 2));
+    s.click(c.0, c.1);
+    s.settle();
+    s.check("preset 'Dark' restores the defaults", preset_matches(&s.d.settings, &PRESETS[2].1) && preset_matches(&Settings::default(), &PRESETS[2].1), "Dark preset == shipped defaults".into());
+    let sl = glass_slider(pcr(s), 3);
+    s.drag((sl.x + sl.w * 0.42, sl.y + 13.0), (sl.x, sl.y + 13.0));
+    s.settle();
+    s.check("opacity slider to 0 gives the clearest tint", s.d.settings.glass_opacity < 0.02 && s.d.tokens.glass_tint[3] <= 42, format!("opacity={:.2} alpha={}", s.d.settings.glass_opacity, s.d.tokens.glass_tint[3]));
+    s.d.settings.glass_opacity = 0.42;
+    s.settle();
+
+    // dock position
+    let b = center(sidebar_item(content(s), 0));
+    s.click(b.0, b.1);
+    s.settle();
+    let left = center(dockpos_btn(pcr(s), 1));
+    s.click(left.0, left.1);
+    s.settle();
+    let d = s.d.dock_rect();
+    let (i0, i1) = (s.d.dock_item(0), s.d.dock_item(1));
+    s.check("dock moves to the left edge, vertical", s.d.settings.dock_pos == 1 && Settings::load().dock_pos == 1 && d.x < 20.0 && d.h > d.w && i1.y > i0.y && (i1.x - i0.x).abs() < 1.0, format!("dock={:?} first={:.0},{:.0} second={:.0},{:.0}", (d.x as i32, d.y as i32, d.w as i32, d.h as i32), i0.x, i0.y, i1.x, i1.y));
+    s.shot(shots, "19-dock-left.png");
+    // dock still works on the left: open Notes from it, then re-focus Settings
+    let c = center(s.d.dock_item(2));
+    s.click(c.0, c.1);
+    s.settle();
+    s.check("left dock opens apps", s.d.windows.last().map(|w| w.app) == Some(AppKind::Notes), format!("top={:?}", s.d.windows.last().map(|w| w.app)));
+    let c = center(s.d.dock_item(1));
+    s.click(c.0, c.1);
+    s.settle();
+    let bottom = center(dockpos_btn(pcr(s), 0));
+    s.click(bottom.0, bottom.1);
+    s.settle();
+    let d = s.d.dock_rect();
+    s.check("dock returns to the bottom", s.d.settings.dock_pos == 0 && d.w > d.h && d.bottom() > 700.0, format!("dock={:?}", (d.x as i32, d.y as i32, d.w as i32, d.h as i32)));
+}
+
 fn section_8ab(s: &mut Harness, shots: Option<&Path>) {
     let c = center(s.d.dock_item(1));
     s.click(c.0, c.1);
@@ -627,11 +686,11 @@ fn section_8ab(s: &mut Harness, shots: Option<&Path>) {
     let b = center(sidebar_item(content, 3));
     s.click(b.0, b.1);
     s.settle();
-    let sl = glass_slider(pc, 0);
+    let sl = glass_slider(pc, 1);
     s.drag((sl.x + sl.w * 0.6, sl.y + 13.0), (sl.x + sl.w, sl.y + 13.0));
     s.settle();
     s.check("refraction slider persists", s.d.settings.refraction > 0.95 && (Settings::load().refraction - s.d.settings.refraction).abs() < 0.01, format!("refraction={:.2}", s.d.settings.refraction));
-    let sl = glass_slider(pc, 1);
+    let sl = glass_slider(pc, 2);
     s.drag((sl.x + sl.w * 0.35, sl.y + 13.0), (sl.x + sl.w * 0.9, sl.y + 13.0));
     s.settle();
     s.check("chromatic slider changes tokens", (s.d.tokens.chromatic - s.d.settings.chromatic).abs() < 1e-3 && s.d.settings.chromatic > 0.8, format!("chromatic={:.2}", s.d.settings.chromatic));

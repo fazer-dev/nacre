@@ -21,7 +21,7 @@ pub struct AppDef {
     pub size: (f32, f32),
 }
 pub const APPS: [AppDef; 3] = [
-    AppDef { kind: AppKind::Settings, name: "Settings", icon: Icon::Settings, size: (660.0, 440.0) },
+    AppDef { kind: AppKind::Settings, name: "Settings", icon: Icon::Settings, size: (660.0, 540.0) },
     AppDef { kind: AppKind::Notes, name: "Notes", icon: Icon::Notes, size: (480.0, 360.0) },
     AppDef { kind: AppKind::Files, name: "Files", icon: Icon::Files, size: (560.0, 420.0) },
 ];
@@ -229,12 +229,30 @@ pub fn notif_test_rect(pc: Rect) -> Rect {
     let l = settings_layout(pc);
     Rect::new(l.motion.right() - 120.0, l.motion.y - 2.0, 120.0, 30.0)
 }
+/// Glass page rows: 0 style presets, 1 refraction, 2 chromatic aberration, 3 opacity, 4 bezel width.
 pub fn glass_slider(pc: Rect, k: usize) -> Rect {
     let l = settings_layout(pc);
     Rect::new(l.blur.x, l.opaque.y + k as f32 * 54.0, 200.0, 26.0)
 }
+pub fn preset_btn(pc: Rect, k: usize) -> Rect {
+    let r = glass_slider(pc, 0);
+    Rect::new(r.x + k as f32 * 68.0, r.y - 2.0, 64.0, 30.0)
+}
+pub fn dockpos_btn(pc: Rect, k: usize) -> Rect {
+    let r = settings_layout(pc).dockpos;
+    Rect::new(r.x + k as f32 * 104.0, r.y - 2.0, 96.0, 30.0)
+}
 pub fn glass_preview(pc: Rect) -> Rect {
-    Rect::new(pc.x + 24.0, pc.y + 58.0 + 3.0 * 54.0 + 4.0, pc.w - 48.0, 120.0)
+    Rect::new(pc.x + 24.0, pc.y + 58.0 + 5.0 * 54.0 + 4.0, pc.w - 48.0, 96.0)
+}
+/// Style presets: refraction, chromatic aberration, blur, bezel width, glass opacity.
+pub const PRESETS: [(&str, [f32; 5]); 3] = [
+    ("Clear", [0.9, 0.5, 8.0, 22.0, 0.12]),
+    ("Frosted", [0.35, 0.15, 34.0, 14.0, 0.55]),
+    ("Dark", [0.6, 0.35, 24.0, 16.0, 0.42]),
+];
+pub fn preset_matches(s: &Settings, v: &[f32; 5]) -> bool {
+    (s.refraction - v[0]).abs() < 0.005 && (s.chromatic - v[1]).abs() < 0.005 && (s.blur - v[2]).abs() < 0.05 && (s.bezel - v[3]).abs() < 0.05 && (s.glass_opacity - v[4]).abs() < 0.005
 }
 pub fn scale_btn(pc: Rect, k: usize) -> Rect {
     let l = settings_layout(pc);
@@ -248,6 +266,7 @@ pub struct SettingsLayout {
     pub blur: Rect,
     pub accents: [Rect; 4],
     pub dock: Rect,
+    pub dockpos: Rect,
 }
 pub fn settings_layout(c: Rect) -> SettingsLayout {
     let x = c.x + 24.0;
@@ -259,6 +278,7 @@ pub fn settings_layout(c: Rect) -> SettingsLayout {
         blur: Rect::new(right - 200.0, row(2.0), 200.0, 26.0),
         accents: std::array::from_fn(|i| Rect::new(right - 4.0 * 40.0 + i as f32 * 40.0, row(3.0), 32.0, 26.0)),
         dock: Rect::new(right - 200.0, row(4.0), 200.0, 26.0).inset(0.0).into_x(x),
+        dockpos: Rect::new(right - 200.0, row(5.0), 200.0, 26.0),
     }
 }
 trait IntoX {
@@ -535,16 +555,27 @@ impl Desktop {
     }
 
     // ---- layout ----
+    pub fn dock_left(&self) -> bool {
+        self.settings.dock_pos == 1
+    }
     pub fn dock_rect(&self) -> Rect {
         let s = self.settings.dock_icon;
         let n = DOCK_N as f32;
-        let w = n * s + (n - 1.0) * 14.0 + 28.0;
-        Rect::new((self.w - w) / 2.0, self.h - s - 28.0 - 10.0, w, s + 28.0)
+        let len = n * s + (n - 1.0) * 14.0 + 28.0;
+        if self.dock_left() {
+            Rect::new(10.0, (self.h - len) / 2.0 + TOPBAR_H / 2.0, s + 28.0, len)
+        } else {
+            Rect::new((self.w - len) / 2.0, self.h - s - 28.0 - 10.0, len, s + 28.0)
+        }
     }
     pub fn dock_item(&self, i: usize) -> Rect {
         let d = self.dock_rect();
         let s = self.settings.dock_icon;
-        Rect::new(d.x + 14.0 + i as f32 * (s + 14.0), d.y + 14.0, s, s)
+        if self.dock_left() {
+            Rect::new(d.x + 14.0, d.y + 14.0 + i as f32 * (s + 14.0), s, s)
+        } else {
+            Rect::new(d.x + 14.0 + i as f32 * (s + 14.0), d.y + 14.0, s, s)
+        }
     }
     pub fn launcher_rect(&self) -> Rect {
         Rect::new((self.w - 640.0) / 2.0, (self.h * 0.10).max(TOPBAR_H + 8.0), 640.0, 440.0)
@@ -873,12 +904,21 @@ impl Desktop {
             self.dock_hover[i].target = tgt;
             self.dock_hover[i].step(dt, instant);
             let s = 1.0 + 0.14 * self.dock_hover[i].x;
-            let cx = base.x + base.w / 2.0;
-            let r = Rect::new(cx - base.w * s / 2.0, base.y + base.h - base.h * s, base.w * s, base.h * s);
+            let (cx, cy) = (base.x + base.w / 2.0, base.y + base.h / 2.0);
+            // magnify toward the screen edge the dock sits on
+            let r = if self.dock_left() {
+                Rect::new(base.x, cy - base.h * s / 2.0, base.w * s, base.h * s)
+            } else {
+                Rect::new(cx - base.w * s / 2.0, base.y + base.h - base.h * s, base.w * s, base.h * s)
+            };
             let icon = if i == 0 { Icon::Launcher } else { APPS[i - 1].icon };
             app_icon(c, r, icon);
             if i > 0 && self.windows.iter().any(|w| w.app == APPS[i - 1].kind && !w.closing) {
-                c.fill_circle(cx, d.bottom() - 7.0, 2.5, t.text);
+                if self.dock_left() {
+                    c.fill_circle(d.x + 7.0, cy, 2.5, t.text);
+                } else {
+                    c.fill_circle(cx, d.bottom() - 7.0, 2.5, t.text);
+                }
             }
         }
     }
@@ -1064,32 +1104,46 @@ impl Desktop {
         let t = self.tokens.clone();
         let x = content.x + 24.0;
         c.text(x, content.y + 34.0, "Glass", 20.0, true, t.text);
+        let active = PRESETS.iter().find(|(_, v)| preset_matches(&self.settings, v)).map(|(n, _)| *n).unwrap_or("Custom");
         let rows = [
+            ("Style", active.to_string()),
             ("Refraction", format!("{:.0}%", self.settings.refraction * 100.0)),
             ("Chromatic aberration", format!("{:.0}%", self.settings.chromatic * 100.0)),
+            ("Glass opacity", format!("{:.0}%", self.settings.glass_opacity * 100.0)),
             ("Bezel width", format!("{:.0} px", self.settings.bezel)),
         ];
         for (k, (name, sub)) in rows.iter().enumerate() {
             setting_row(c, &t, x, glass_slider(content, k), name, sub);
         }
+        for (k, (name, v)) in PRESETS.iter().enumerate() {
+            let on = preset_matches(&self.settings, v);
+            if self.ui.button(c, &t, base + 30 + k as u32, preset_btn(content, k), name, on) {
+                self.settings.refraction = v[0];
+                self.settings.chromatic = v[1];
+                self.settings.blur = v[2];
+                self.settings.bezel = v[3];
+                self.settings.glass_opacity = v[4];
+            }
+        }
         let ui = &mut self.ui;
-        self.settings.refraction = ui.slider(c, &t, base + 17, glass_slider(content, 0), self.settings.refraction, 0.0, 1.0);
-        self.settings.chromatic = ui.slider(c, &t, base + 18, glass_slider(content, 1), self.settings.chromatic, 0.0, 1.0);
-        self.settings.bezel = ui.slider(c, &t, base + 19, glass_slider(content, 2), self.settings.bezel, 6.0, 28.0);
+        self.settings.refraction = ui.slider(c, &t, base + 17, glass_slider(content, 1), self.settings.refraction, 0.0, 1.0);
+        self.settings.chromatic = ui.slider(c, &t, base + 18, glass_slider(content, 2), self.settings.chromatic, 0.0, 1.0);
+        self.settings.glass_opacity = ui.slider(c, &t, base + 33, glass_slider(content, 3), self.settings.glass_opacity, 0.0, 1.0);
+        self.settings.bezel = ui.slider(c, &t, base + 19, glass_slider(content, 4), self.settings.bezel, 6.0, 28.0);
         // live preview: a pane of glass over bright, high-detail content so the optics are easy to judge
         let pr = glass_preview(content);
         c.push_clip(pr);
         c.fill_rrect(pr, 14.0, [24, 28, 70, 255]);
         for k in 0..14 {
             let cx = pr.x + 34.0 + k as f32 * ((pr.w - 68.0) / 13.0);
-            c.fill_circle(cx, pr.y + 28.0 + (k % 3) as f32 * 30.0, 16.0, ACCENTS[k % 4].1);
-            c.line(cx - 14.0, pr.bottom() - 14.0, cx + 14.0, pr.y + 14.0, 3.0, [255, 255, 255, 220]);
+            c.fill_circle(cx, pr.y + 24.0 + (k % 3) as f32 * 24.0, 14.0, ACCENTS[k % 4].1);
+            c.line(cx - 14.0, pr.bottom() - 12.0, cx + 14.0, pr.y + 12.0, 3.0, [255, 255, 255, 220]);
         }
         c.pop_clip();
-        let lens = Rect::new(pr.x + pr.w * 0.22, pr.y + 18.0, pr.w * 0.56, pr.h - 36.0);
+        let lens = Rect::new(pr.x + pr.w * 0.22, pr.y + 14.0, pr.w * 0.56, pr.h - 28.0);
         self.tokens = Tokens::from_settings(&self.settings);
         let tk = self.tokens.clone();
-        c.glass(lens, 28.0, &tk);
+        c.glass(lens, 26.0, &tk);
         c.text(lens.x + 20.0, lens.y + lens.h / 2.0 + 5.0, "Liquid glass preview", 15.0, true, tk.text);
     }
 
@@ -1143,6 +1197,12 @@ impl Desktop {
             }
         }
         self.settings.dock_icon = ui.slider(c, &t, base + 8, l.dock, self.settings.dock_icon, 36.0, 72.0);
+        setting_row(c, &t, x, l.dockpos, "Dock position", if self.settings.dock_pos == 1 { "Left edge" } else { "Bottom edge" });
+        for (k, name) in ["Bottom", "Left"].iter().enumerate() {
+            if self.ui.button(c, &t, base + 9 + k as u32, dockpos_btn(content, k), name, self.settings.dock_pos == k) {
+                self.settings.dock_pos = k;
+            }
+        }
     }
 
     fn draw_notes(&mut self, c: &mut Canvas, i: usize, content: Rect, base: u32, is_top: bool) {

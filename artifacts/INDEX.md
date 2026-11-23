@@ -7,3 +7,4 @@
 - 2026-11-23T00:46Z – 8cd-files-notes – `artifacts/releases/20261123T004518Z-8cd-files-notes/` – read-only Files app, Notes caret/save/open, safety checks, unicode round trip; 57/57 checks; 3 new screenshots inspected.
 - 2026-11-23T01:00Z – 13a-compositor – `artifacts/releases/20261123T005937Z-13a-compositor/` – real Wayland compositor hosting external clients (in-repo client, wev, kitty); 3/3 e2e tests; 6 screenshots inspected. Standalone DRM session (13c) NOT done/untested.
 - 2026-11-23T01:12Z – 13d-launcher-apps – `artifacts/releases/20261123T010328Z-13d-launcher-apps/` – launcher lists/launches installed apps (98 found on this machine), 18 workspace tests + 57 scenario checks pass; screenshots inspected.
+- 2026-11-23T01:20Z – 12-customization – `artifacts/releases/20261123T011038Z-12-customization/` – glass presets, opacity, dock left/bottom, docs/UX.md; all scenario checks pass; screenshots inspected.

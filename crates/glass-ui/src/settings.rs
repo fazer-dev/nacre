@@ -18,10 +18,14 @@ pub struct Settings {
     pub refraction: f32,
     pub chromatic: f32,
     pub bezel: f32,
+    /// Glass tint strength 0..1 (low = clearer glass).
+    pub glass_opacity: f32,
+    /// Dock edge: 0 bottom, 1 left.
+    pub dock_pos: usize,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { opaque: false, reduced_motion: false, accent: 0, blur: 24.0, dock_icon: 52.0, dnd: false, text_scale: 1, high_contrast: false, refraction: 0.6, chromatic: 0.35, bezel: 16.0 }
+        Self { opaque: false, reduced_motion: false, accent: 0, blur: 24.0, dock_icon: 52.0, dnd: false, text_scale: 1, high_contrast: false, refraction: 0.6, chromatic: 0.35, bezel: 16.0, glass_opacity: 0.42, dock_pos: 0 }
     }
 }
 
