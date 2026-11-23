@@ -1,0 +1,58 @@
+//! Design tokens. Every visual constant used by shell and apps lives here.
+use crate::settings::Settings;
+
+pub type Rgba = [u8; 4];
+
+#[derive(Clone, Debug)]
+pub struct Tokens {
+    pub radius_window: f32,
+    pub radius_control: f32,
+    pub blur_radius: f32,
+    pub glass_tint: Rgba,
+    pub glass_border_hi: Rgba,
+    pub glass_border_lo: Rgba,
+    pub opaque_surface: Rgba,
+    pub text: Rgba,
+    pub text_dim: Rgba,
+    pub accent: Rgba,
+    pub accent_text: Rgba,
+    pub control_fill: Rgba,
+    pub control_hover: Rgba,
+    pub danger: Rgba,
+    pub opaque: bool,
+    pub reduced_motion: bool,
+    pub anim_ms: f32,
+}
+
+pub const ACCENTS: [(&str, Rgba); 4] = [
+    ("Azure", [64, 156, 255, 255]),
+    ("Violet", [150, 110, 255, 255]),
+    ("Mint", [52, 199, 160, 255]),
+    ("Amber", [255, 176, 64, 255]),
+];
+
+impl Tokens {
+    pub fn from_settings(s: &Settings) -> Tokens {
+        let accent = ACCENTS[s.accent.min(ACCENTS.len() - 1)].1;
+        Tokens {
+            radius_window: 18.0,
+            radius_control: 9.0,
+            blur_radius: s.blur,
+            // Tint is dark-leaning to keep white text above 4.5:1 contrast on bright wallpaper.
+            glass_tint: [18, 24, 40, 120],
+            glass_border_hi: [255, 255, 255, 110],
+            glass_border_lo: [255, 255, 255, 28],
+            opaque_surface: [30, 34, 46, 255],
+            text: [244, 247, 252, 255],
+            text_dim: [190, 198, 214, 255],
+            accent,
+            accent_text: [8, 14, 28, 255],
+            control_fill: [255, 255, 255, 34],
+            control_hover: [255, 255, 255, 62],
+            danger: [255, 95, 96, 255],
+            opaque: s.opaque,
+            reduced_motion: s.reduced_motion,
+            anim_ms: 180.0,
+        }
+    }
+}

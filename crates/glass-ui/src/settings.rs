@@ -1,0 +1,68 @@
+//! Persistent settings. Unknown/missing fields fall back to defaults so upgrades keep user values.
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub opaque: bool,
+    pub reduced_motion: bool,
+    pub accent: usize,
+    pub blur: f32,
+    pub dock_icon: f32,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self { opaque: false, reduced_motion: false, accent: 0, blur: 24.0, dock_icon: 52.0 }
+    }
+}
+
+pub fn config_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("GLASS_CONFIG_DIR") {
+        return PathBuf::from(d);
+    }
+    let base = std::env::var("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|_| {
+        PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".config")
+    });
+    base.join("glass-desktop")
+}
+
+impl Settings {
+    pub fn path() -> PathBuf {
+        config_dir().join("settings.json")
+    }
+    pub fn load() -> Settings {
+        std::fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+    pub fn save(&self) -> std::io::Result<()> {
+        let p = Self::path();
+        std::fs::create_dir_all(p.parent().unwrap())?;
+        let tmp = p.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(self).unwrap())?;
+        std::fs::rename(tmp, p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn roundtrip_and_partial() {
+        let d = std::env::temp_dir().join(format!("glass-test-{}", std::process::id()));
+        unsafe { std::env::set_var("GLASS_CONFIG_DIR", &d) };
+        let s = Settings { opaque: true, accent: 2, blur: 10.0, ..Default::default() };
+        s.save().unwrap();
+        assert_eq!(Settings::load(), s);
+        // older file missing new fields keeps the stored ones
+        std::fs::write(Settings::path(), r#"{"opaque":true}"#).unwrap();
+        let l = Settings::load();
+        assert!(l.opaque && l.accent == 0);
+        // corrupt file falls back to defaults rather than panicking
+        std::fs::write(Settings::path(), "garbage").unwrap();
+        assert_eq!(Settings::load(), Settings::default());
+        let _ = std::fs::remove_dir_all(d);
+    }
+}

@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = ["crates/glass-ui", "crates/glass-shell"]
+
+[profile.release]
+opt-level = 3
+debug = false

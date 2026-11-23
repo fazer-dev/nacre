@@ -1,0 +1,159 @@
+//! glass-shell entry point.
+//!   glass-shell                      windowed nested session (a window on the host desktop)
+//!   glass-shell --selftest N OUT.png windowed; after N frames save framebuffer PNG and exit
+//!   glass-shell headless OUT_DIR     run the scripted scenario, write screenshots + checks
+use glass_shell::desktop::{AppKind, Desktop};
+use glass_ui::{Canvas, Settings};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Instant;
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{Key, NamedKey};
+use winit::window::{Window, WindowId};
+
+struct App {
+    desktop: Desktop,
+    canvas: Canvas,
+    window: Option<Rc<Window>>,
+    ctx: Option<softbuffer::Context<Rc<Window>>>,
+    surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
+    last: Instant,
+    frames: u32,
+    selftest: Option<(u32, PathBuf)>,
+    shot_n: u32,
+    frame_ms: Vec<f32>,
+}
+
+impl App {
+    fn redraw(&mut self, el: &ActiveEventLoop) {
+        let (Some(win), Some(surface)) = (self.window.clone(), self.surface.as_mut()) else { return };
+        let size = win.inner_size();
+        let (Some(w), Some(h)) = (std::num::NonZeroU32::new(size.width), std::num::NonZeroU32::new(size.height)) else { return };
+        let now = Instant::now();
+        let dt = (now - self.last).as_secs_f32() * 1000.0;
+        self.last = now;
+        self.canvas.resize(size.width, size.height);
+        self.desktop.resize(size.width, size.height);
+        let t = Instant::now();
+        let animating = self.desktop.frame(dt.min(50.0), &mut self.canvas);
+        self.frame_ms.push(t.elapsed().as_secs_f32() * 1000.0);
+        surface.resize(w, h).ok();
+        if let Ok(mut buf) = surface.buffer_mut() {
+            for (dst, px) in buf.iter_mut().zip(self.canvas.pm.data().chunks_exact(4)) {
+                *dst = (px[0] as u32) << 16 | (px[1] as u32) << 8 | px[2] as u32;
+            }
+            buf.present().ok();
+        }
+        self.frames += 1;
+        if let Some((n, path)) = &self.selftest {
+            // scripted: open Settings + Notes early so the capture shows real windows
+            if self.frames == 3 {
+                self.desktop.open_app(AppKind::Notes);
+                self.desktop.open_app(AppKind::Settings);
+            }
+            if self.frames >= *n {
+                let ok = self.canvas.save_png(path).is_ok();
+                let avg = self.frame_ms.iter().sum::<f32>() / self.frame_ms.len() as f32;
+                println!("selftest: {} frames, avg frame {:.2} ms, saved={} {}", self.frames, avg, ok, path.display());
+                el.exit();
+                return;
+            }
+            win.request_redraw();
+        } else if animating {
+            win.request_redraw();
+        }
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let attrs = Window::default_attributes().with_title("Glass Desktop (nested session)").with_inner_size(LogicalSize::new(1280.0, 800.0));
+        let win = Rc::new(el.create_window(attrs).expect("create window"));
+        let ctx = softbuffer::Context::new(win.clone()).expect("softbuffer context");
+        self.surface = Some(softbuffer::Surface::new(&ctx, win.clone()).expect("softbuffer surface"));
+        self.ctx = Some(ctx);
+        win.request_redraw();
+        self.window = Some(win);
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
+        match ev {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::RedrawRequested => self.redraw(el),
+            WindowEvent::Resized(_) => {}
+            WindowEvent::CursorMoved { position, .. } => self.desktop.pointer_move(position.x as f32, position.y as f32),
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => self.desktop.pointer_button(state == ElementState::Pressed),
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => match &event.logical_key {
+                Key::Named(NamedKey::Backspace) => self.desktop.key_backspace(),
+                Key::Named(NamedKey::Tab) => self.desktop.key_tab(),
+                Key::Named(NamedKey::Enter) => self.desktop.key_enter(),
+                Key::Named(NamedKey::Escape) => self.desktop.key_escape(),
+                Key::Named(NamedKey::F1) => self.desktop.toggle_launcher(),
+                Key::Named(NamedKey::F12) => {
+                    self.shot_n += 1;
+                    let p = PathBuf::from(format!("glass-screenshot-{}.png", self.shot_n));
+                    println!("screenshot: {} ({:?})", p.display(), self.canvas.save_png(&p));
+                }
+                Key::Named(NamedKey::Space) => self.desktop.key_text(" "),
+                _ => {
+                    if let Some(t) = &event.text {
+                        if !t.chars().any(|c| c.is_control()) {
+                            self.desktop.key_text(t);
+                        }
+                    }
+                }
+            },
+            _ => {}
+        }
+        if let Some(w) = &self.window {
+            w.request_redraw();
+        }
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("headless") {
+        let out = PathBuf::from(args.get(1).expect("usage: glass-shell headless OUT_DIR"));
+        std::fs::create_dir_all(&out).expect("create output dir");
+        // keep the user's real settings untouched: use a throwaway config dir
+        let cfg = out.join(".config-test");
+        let _ = std::fs::remove_dir_all(&cfg);
+        unsafe { std::env::set_var("GLASS_CONFIG_DIR", &cfg) };
+        let s = glass_shell::scenario::run(1280, 800, Some(&out));
+        let _ = std::fs::remove_dir_all(&cfg);
+        std::fs::write(out.join("scenario.log"), s.log.join("\n") + "\n").ok();
+        println!("{} checks logged, {} failed", s.log.iter().filter(|l| l.starts_with("[PASS]") || l.starts_with("[FAIL]")).count(), s.failures);
+        std::process::exit(if s.failures == 0 { 0 } else { 1 });
+    }
+    let selftest = if args.first().map(String::as_str) == Some("--selftest") {
+        // isolated config so a self-test never touches the user's settings
+        let cfg = std::env::temp_dir().join(format!("glass-selftest-{}", std::process::id()));
+        unsafe { std::env::set_var("GLASS_CONFIG_DIR", cfg) };
+        Some((args[1].parse().expect("frame count"), PathBuf::from(&args[2])))
+    } else {
+        None
+    };
+    let settings = Settings::load();
+    let el = EventLoop::new().expect("event loop (needs a Wayland/X11 display)");
+    el.set_control_flow(ControlFlow::Wait);
+    let mut app = App {
+        desktop: Desktop::new(1280, 800, settings),
+        canvas: Canvas::new(1280, 800),
+        window: None,
+        ctx: None,
+        surface: None,
+        last: Instant::now(),
+        frames: 0,
+        selftest,
+        shot_n: 0,
+        frame_ms: vec![],
+    };
+    el.run_app(&mut app).expect("run");
+}
