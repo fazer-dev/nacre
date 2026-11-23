@@ -54,6 +54,10 @@ pub struct Settings {
     pub win_radius: f32,
     pub win_border: f32,
     pub win_pad: f32,
+    /// Window buttons on the left (macOS-style traffic lights) instead of the right (Windows-style).
+    pub win_buttons_left: bool,
+    /// Hide the taskbar until the pointer touches its screen edge.
+    pub dock_autohide: bool,
     /// Default web browser as a desktop-file id ("" = first installed browser). Used for every link opened in the session.
     pub default_browser: String,
     /// Fields this version does not know (from a newer version or hand edits): preserved on save.
@@ -93,6 +97,8 @@ impl Default for Settings {
             win_border: 0.5,
             win_pad: 6.0,
             default_browser: String::new(),
+            win_buttons_left: false,
+            dock_autohide: false,
             extra: BTreeMap::new(),
         }
     }

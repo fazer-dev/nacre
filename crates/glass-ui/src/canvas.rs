@@ -91,7 +91,7 @@ pub struct Canvas {
     mask: Option<Mask>,
     pub fonts: Fonts,
     glyphs: HashMap<(char, u32, bool), (fontdue::Metrics, Vec<u8>)>,
-    clip: Vec<(i32, i32, i32, i32)>,
+    clip: Vec<(i32, i32, i32, i32, f32)>,
     /// Global text-size multiplier (accessibility setting).
     pub text_scale: f32,
 }
@@ -209,7 +209,7 @@ impl Canvas {
         let Some(mut m) = Mask::new(w, h) else { return };
         let r = Rect::new((x - ox) as f32, (y - oy) as f32, img.width() as f32, img.height() as f32);
         m.fill_path(&rrect_path(r, rad), FillRule::Winding, true, Transform::identity());
-        if let Some(&(a, b, cc, d)) = self.clip.last() {
+        if let Some(&(a, b, cc, d, _)) = self.clip.last() {
             if let Some(cr) = tiny_skia::Rect::from_ltrb((a - ox) as f32, (b - oy) as f32, (cc - ox) as f32, (d - oy) as f32) {
                 m.intersect_path(&PathBuilder::from_rect(cr), FillRule::Winding, false, Transform::identity());
             }
@@ -555,9 +555,16 @@ impl Canvas {
 
     // ---- text ----
     pub fn push_clip(&mut self, r: Rect) {
-        let mut c = (r.x.floor() as i32, r.y.floor() as i32, r.right().ceil() as i32, r.bottom().ceil() as i32);
-        if let Some(&(a, b, cc, d)) = self.clip.last() {
-            c = (c.0.max(a), c.1.max(b), c.2.min(cc), c.3.min(d));
+        self.push_clip_rounded(r, 0.0);
+    }
+    /// Clip to a rounded rectangle (anti-aliased corners); nested clips intersect.
+    pub fn push_clip_rounded(&mut self, r: Rect, rad: f32) {
+        let mut c = (r.x.floor() as i32, r.y.floor() as i32, r.right().ceil() as i32, r.bottom().ceil() as i32, rad);
+        if rad <= 0.0 {
+            if let Some(&(a, b, cc, d, _)) = self.clip.last() {
+                // a plain rect only needs to be bounded by the previous rect; the previous rounding is kept by the stack
+                c = (c.0.max(a), c.1.max(b), c.2.min(cc), c.3.min(d), 0.0);
+            }
         }
         self.clip.push(c);
         self.rebuild_mask();
@@ -568,14 +575,25 @@ impl Canvas {
     }
     fn rebuild_mask(&mut self) {
         self.mask = None;
-        let Some(&(x0, y0, x1, y1)) = self.clip.last() else { return };
+        if self.clip.is_empty() {
+            return;
+        }
         let (ox, oy) = (self.origin.0 as i32, self.origin.1 as i32);
         let (w, h) = (self.pm.width(), self.pm.height());
-        let (x0, y0, x1, y1) = ((x0 - ox).max(0), (y0 - oy).max(0), (x1 - ox).min(w as i32), (y1 - oy).min(h as i32));
-        let mut m = Mask::new(w, h).unwrap();
-        if x1 > x0 && y1 > y0 {
-            if let Some(r) = tiny_skia::Rect::from_ltrb(x0 as f32, y0 as f32, x1 as f32, y1 as f32) {
-                m.fill_path(&PathBuilder::from_rect(r), FillRule::Winding, false, Transform::identity());
+        let Some(mut m) = Mask::new(w, h) else { return };
+        let mut first = true;
+        for &(x0, y0, x1, y1, rad) in &self.clip {
+            let (x0, y0, x1, y1) = (x0 - ox, y0 - oy, x1 - ox, y1 - oy);
+            let path = if x1 > x0 && y1 > y0 { Some(rrect_path(Rect::new(x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32), rad)) } else { None };
+            let Some(path) = path else {
+                // empty clip: nothing may be drawn
+                return self.mask = Some(Mask::new(w, h).unwrap());
+            };
+            if first {
+                m.fill_path(&path, FillRule::Winding, rad > 0.0, Transform::identity());
+                first = false;
+            } else {
+                m.intersect_path(&path, FillRule::Winding, rad > 0.0, Transform::identity());
             }
         }
         self.mask = Some(m);
@@ -586,6 +604,21 @@ impl Canvas {
         } else {
             &self.fonts.regular
         }
+    }
+    /// `s` shortened with an ellipsis so that it fits `max_w` pixels.
+    pub fn ellipsize(&mut self, s: &str, size: f32, medium: bool, max_w: f32) -> String {
+        if self.text_width(s, size, medium) <= max_w {
+            return s.to_string();
+        }
+        let mut chars: Vec<char> = s.chars().collect();
+        while !chars.is_empty() {
+            chars.pop();
+            let cand: String = chars.iter().collect::<String>().trim_end().to_string() + "…";
+            if self.text_width(&cand, size, medium) <= max_w {
+                return cand;
+            }
+        }
+        String::new()
     }
     pub fn text_width(&mut self, s: &str, size: f32, medium: bool) -> f32 {
         let size = size * self.text_scale;
@@ -599,7 +632,7 @@ impl Canvas {
         let (ocx, ocy) = (self.origin.0 as i32, self.origin.1 as i32);
         let mut pen = x;
         let (w, h) = (self.pm.width() as i32, self.pm.height() as i32);
-        let (cx0, cy0, cx1, cy1) = self.clip.last().map(|&(a, b, c2, d)| (a - ocx, b - ocy, c2 - ocx, d - ocy)).unwrap_or((0, 0, w, h));
+        let (cx0, cy0, cx1, cy1) = self.clip.last().map(|&(a, b, c2, d, _)| (a - ocx, b - ocy, c2 - ocx, d - ocy)).unwrap_or((0, 0, w, h));
         let key_size = size.to_bits();
         for ch in s.chars() {
             let key = (ch, key_size, medium);
@@ -852,3 +885,60 @@ mod legibility_tests {
     }
 }
 
+
+#[cfg(test)]
+mod clip_tests {
+    use super::*;
+
+    #[test]
+    fn rounded_clip_cuts_the_corners_but_keeps_the_middle() {
+        let mut c = Canvas::new(120, 120);
+        let r = Rect::new(10.0, 10.0, 100.0, 100.0);
+        c.push_clip_rounded(r, 30.0);
+        c.fill_rrect(Rect::new(0.0, 0.0, 120.0, 120.0), 0.0, [255, 0, 0, 255]);
+        c.pop_clip();
+        let px = |x: usize, y: usize| c.pm.data()[(y * 120 + x) * 4 + 3];
+        assert_eq!(px(11, 11), 0, "the sharp corner of the rect must be clipped away");
+        assert_eq!(px(60, 60), 255, "the middle is painted");
+        assert_eq!(px(60, 12), 255, "straight edges are painted right up to the edge");
+        assert_eq!(px(3, 60), 0, "outside the clip is untouched");
+    }
+
+    #[test]
+    fn nested_clips_intersect() {
+        let mut c = Canvas::new(100, 100);
+        c.push_clip_rounded(Rect::new(0.0, 0.0, 100.0, 100.0), 40.0);
+        c.push_clip(Rect::new(0.0, 50.0, 100.0, 50.0));
+        c.fill_rrect(Rect::new(0.0, 0.0, 100.0, 100.0), 0.0, [0, 255, 0, 255]);
+        c.pop_clip();
+        c.pop_clip();
+        let px = |x: usize, y: usize| c.pm.data()[(y * 100 + x) * 4 + 3];
+        assert_eq!(px(50, 20), 0, "above the inner rect");
+        assert_eq!(px(50, 70), 255, "inside both");
+        assert_eq!(px(2, 97), 0, "bottom-left corner is rounded by the outer clip");
+    }
+
+    #[test]
+    fn ellipsize_always_fits_and_keeps_short_text() {
+        let mut c = Canvas::new(10, 10);
+        assert_eq!(c.ellipsize("Files", 15.0, true, 400.0), "Files");
+        for max in [30.0, 80.0, 150.0, 260.0] {
+            let long = "A very long window title that would run underneath the window buttons";
+            let e = c.ellipsize(long, 15.0, true, max);
+            assert!(c.text_width(&e, 15.0, true) <= max, "{e} wider than {max}");
+            assert!(e.ends_with('…') || e.is_empty());
+        }
+        assert_eq!(c.ellipsize("x", 15.0, true, 1.0), "");
+    }
+
+    #[test]
+    fn image_drawn_rounded_has_transparent_corners() {
+        let mut c = Canvas::new(80, 80);
+        let mut img = Pixmap::new(60, 60).unwrap();
+        img.fill(tiny_skia::Color::from_rgba8(0, 0, 255, 255));
+        c.draw_image_rounded(10, 10, &img, 20.0);
+        let px = |x: usize, y: usize| c.pm.data()[(y * 80 + x) * 4 + 3];
+        assert_eq!(px(11, 11), 0);
+        assert_eq!(px(40, 40), 255);
+    }
+}

@@ -489,6 +489,10 @@ impl Compositor {
             ptr.frame(&mut self.state);
         }
     }
+    /// Force the next frame to be drawn (used when the shell state changed outside a normal input path).
+    pub fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
     /// Right button: shell pop-ups (taskbar / launcher menus) first; otherwise the client under the pointer gets BTN_RIGHT.
     pub fn pointer_button_right(&mut self, down: bool) {
         self.dirty = true;

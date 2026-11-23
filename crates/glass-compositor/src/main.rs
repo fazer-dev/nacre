@@ -128,7 +128,7 @@ fn main() {
     let el = EventLoop::new().expect("event loop (needs a Wayland/X11 display; use --headless otherwise)");
     el.set_control_flow(ControlFlow::Poll);
     let child = spawn_client(&comp, &o.spawn);
-    let mut app = App { comp, window: None, gfx: None, last: Instant::now(), ctrl: false, alt: false, shift: false, started: Instant::now(), opts: o, shot_n: 0, child };
+    let mut app = App { comp, window: None, gfx: None, last: Instant::now(), ctrl: false, alt: false, logo: false, logo_used: false, shift: false, started: Instant::now(), opts: o, shot_n: 0, child };
     el.run_app(&mut app).expect("run");
 }
 
@@ -191,6 +191,9 @@ struct App {
     last: Instant,
     ctrl: bool,
     alt: bool,
+    logo: bool,
+    /// Another key was pressed while Super was held (so releasing Super alone does not open the launcher).
+    logo_used: bool,
     shift: bool,
     started: Instant,
     opts: Opts,
@@ -318,7 +321,21 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => self.redraw(el),
             WindowEvent::ModifiersChanged(m) => {
                 self.ctrl = m.state().control_key();
+                let was_alt = self.alt;
                 self.alt = m.state().alt_key();
+                if was_alt && !self.alt {
+                    self.comp.desktop.switcher_commit(); // Alt released: switch to the chosen window
+                    self.comp.mark_dirty();
+                }
+                let was_logo = self.logo;
+                self.logo = m.state().super_key();
+                if was_logo && !self.logo && !self.logo_used {
+                    self.comp.desktop.toggle_launcher(); // tap Super: launcher
+                    self.comp.mark_dirty();
+                }
+                if self.logo && !was_logo {
+                    self.logo_used = false;
+                }
                 self.shift = m.state().shift_key();
             }
             WindowEvent::CursorMoved { position, .. } => self.comp.pointer_move(position.x as f32, position.y as f32),
@@ -335,14 +352,35 @@ impl ApplicationHandler for App {
                 let pressed = event.state == ElementState::Pressed;
                 // shell-level keys are never forwarded
                 if pressed {
+                    if self.logo {
+                        self.logo_used = true;
+                        let d = &mut self.comp.desktop;
+                        match &event.logical_key {
+                            Key::Named(NamedKey::ArrowLeft) => return d.key_snap_arrow('l'),
+                            Key::Named(NamedKey::ArrowRight) => return d.key_snap_arrow('r'),
+                            Key::Named(NamedKey::ArrowUp) => return d.key_snap_arrow('u'),
+                            Key::Named(NamedKey::ArrowDown) => return d.key_snap_arrow('d'),
+                            Key::Named(NamedKey::Space) => return d.toggle_launcher(),
+                            Key::Character(c) if d.super_shortcut(c.as_str()) => return,
+                            _ => {}
+                        }
+                    }
                     match &event.logical_key {
+                        Key::Named(NamedKey::AudioVolumeUp) => return self.comp.desktop.key_volume(5),
+                        Key::Named(NamedKey::AudioVolumeDown) => return self.comp.desktop.key_volume(-5),
+                        Key::Named(NamedKey::AudioVolumeMute) => return self.comp.desktop.key_mute(),
+                        Key::Named(NamedKey::BrightnessUp) => return self.comp.desktop.key_brightness(1),
+                        Key::Named(NamedKey::BrightnessDown) => return self.comp.desktop.key_brightness(-1),
+                        Key::Named(NamedKey::F4) if self.alt => {
+                            return self.comp.desktop.key_close_window();
+                        }
                         Key::Named(NamedKey::F1) => return self.comp.desktop.toggle_launcher(),
                         Key::Named(NamedKey::F10) if self.alt => return self.comp.desktop.key_toggle_maximize(),
                         Key::Named(NamedKey::F9) if self.alt => return self.comp.desktop.key_minimize_window(),
                         Key::Named(NamedKey::F2) => return self.comp.desktop.key_dock_focus(),
                         Key::Named(NamedKey::F4) => return self.comp.desktop.key_quick_settings(),
                         Key::Named(NamedKey::F3) => return self.comp.desktop.key_cycle_window(),
-                        Key::Named(NamedKey::Tab) if self.alt => return self.comp.desktop.key_cycle_window(),
+                        Key::Named(NamedKey::Tab) if self.alt => return self.comp.desktop.key_switcher(!self.shift),
                         Key::Character(c) if self.ctrl && c.as_str().eq_ignore_ascii_case("w") => return self.comp.desktop.key_close_window(),
                         Key::Named(k @ (NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::ArrowUp | NamedKey::ArrowDown)) if self.alt => {
                             let (dx, dy) = match k {

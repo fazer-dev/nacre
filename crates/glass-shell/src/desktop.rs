@@ -12,6 +12,9 @@ pub use taskbar::{clock_strings, clock_text, BAR_MARGIN};
 #[path = "settings_ui.rs"]
 mod settings_ui;
 pub use settings_ui::{preset_matches, sidebar_pos, GROUPS, N_PAGES, PAGE_TITLES, PRESETS, P_ACCESSIBILITY, P_APPEARANCE, P_BLUETOOTH, P_GENERAL, P_GLASS, P_NETWORK, P_NOTIFICATIONS, P_POWER, P_SOFTWARE, P_SOUND, P_TASKBAR, ROW_H as SETTINGS_ROW_H, SET_SIDEBAR_W};
+#[path = "extras.rs"]
+mod extras;
+pub use extras::{month_at, month_grid, HistItem, Osd, OsdKind};
 #[path = "menus.rs"]
 mod menus;
 pub use menus::{CtxAct, CtxMenu, SNAP_DELAY_MS, SNAP_LAYOUTS};
@@ -89,6 +92,10 @@ pub enum ShellEvent {
 pub enum LaunchTarget {
     Builtin(AppKind),
     Installed(Vec<String>),
+    /// Typed web address: opens in the default browser.
+    Url(String),
+    /// Typed arithmetic: shows the answer.
+    Calc(String),
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct LauncherEntry {
@@ -118,11 +125,13 @@ pub struct Window {
 }
 
 #[derive(Clone, Copy)]
-enum DragKind {
+pub(crate) enum DragKind {
     Move { off_x: f32, off_y: f32 },
+    /// A maximized/snapped window was pressed: it restores and starts moving once the pointer travels a few pixels.
+    UnmaxMove { sx: f32, sy: f32 },
     Resize { start_w: f32, start_h: f32, mx: f32, my: f32 },
 }
-struct Drag {
+pub(crate) struct Drag {
     id: u32,
     kind: DragKind,
 }
@@ -148,6 +157,17 @@ pub struct Desktop {
     pub dock_focus: Option<usize>,
     desktop_shown: Vec<u32>,
     drag_stretch: Spring,
+    pub dock_reveal: Spring,
+    dock_hide_ms: f32,
+    pub calendar_open: bool,
+    pub cal_month: i32,
+    pub switcher: Option<usize>,
+    pub osd: Option<Osd>,
+    pub history: Vec<HistItem>,
+    pub tip: (Option<usize>, f32),
+    low_batt_warned: bool,
+    pub snap_preview: Option<(usize, usize)>,
+    pub snap_preview_max: bool,
     pub ctx: Option<CtxMenu>,
     helpers_key: (String, usize),
     ctx_anim: Spring,
@@ -228,14 +248,23 @@ pub fn ext_size(r: Rect) -> (u32, u32) {
 pub fn content_rect(win: Rect) -> Rect {
     Rect::new(win.x, win.y + TITLE_H, win.w, win.h - TITLE_H)
 }
+static BUTTONS_LEFT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Window buttons on the left (macOS-style) instead of the right (Windows-style); a setting, refreshed every frame.
+pub fn buttons_left() -> bool {
+    BUTTONS_LEFT.load(std::sync::atomic::Ordering::Relaxed)
+}
 pub fn close_rect(win: Rect) -> Rect {
-    Rect::new(win.right() - 34.0, win.y + 9.0, 24.0, 24.0)
+    if buttons_left() { Rect::new(win.x + 12.0, win.y + 9.0, 24.0, 24.0) } else { Rect::new(win.right() - 34.0, win.y + 9.0, 24.0, 24.0) }
 }
 pub fn maximize_rect(win: Rect) -> Rect {
-    Rect::new(win.right() - 64.0, win.y + 9.0, 24.0, 24.0)
+    if buttons_left() { Rect::new(win.x + 68.0, win.y + 9.0, 24.0, 24.0) } else { Rect::new(win.right() - 64.0, win.y + 9.0, 24.0, 24.0) }
 }
 pub fn minimize_rect(win: Rect) -> Rect {
-    Rect::new(win.right() - 94.0, win.y + 9.0, 24.0, 24.0)
+    if buttons_left() { Rect::new(win.x + 40.0, win.y + 9.0, 24.0, 24.0) } else { Rect::new(win.right() - 94.0, win.y + 9.0, 24.0, 24.0) }
+}
+/// x where the title area starts and ends (between the app icon and the buttons).
+pub fn title_span(win: Rect) -> (f32, f32) {
+    if buttons_left() { (win.x + 132.0, win.right() - 14.0) } else { (win.x + 46.0, minimize_rect(win).x - 12.0) }
 }
 pub fn grip_rect(win: Rect) -> Rect {
     Rect::new(win.right() - 22.0, win.bottom() - 22.0, 22.0, 22.0)
@@ -259,6 +288,17 @@ impl Desktop {
             dock_focus: None,
             desktop_shown: vec![],
             drag_stretch: Spring::new(1.0, SPRING_HOVER),
+            dock_reveal: Spring::new(1.0, SPRING_SMOOTH),
+            dock_hide_ms: 0.0,
+            calendar_open: false,
+            cal_month: 0,
+            switcher: None,
+            osd: None,
+            history: vec![],
+            tip: (None, 0.0),
+            low_batt_warned: false,
+            snap_preview: None,
+            snap_preview_max: false,
             ctx: None,
             helpers_key: (String::new(), usize::MAX),
             ctx_anim: Spring::new(0.0, SPRING_POP),
@@ -380,8 +420,12 @@ impl Desktop {
         self.ui.focus = None;
     }
     pub fn key_escape(&mut self) {
-        if self.ctx.is_some() {
+        if self.switcher.is_some() {
+            self.switcher = None;
+        } else if self.ctx.is_some() {
             self.ctx = None;
+        } else if self.calendar_open {
+            self.calendar_open = false;
         } else if self.qs_open {
             self.qs_open = false;
             self.power_menu = false;
@@ -395,6 +439,11 @@ impl Desktop {
     }
     /// Show a toast unless Do-not-disturb is on. Returns whether it was shown.
     pub fn notify(&mut self, title: &str, body: &str) -> bool {
+        // the notification centre keeps everything, even while Do not disturb hides the pop-ups
+        self.history.push(HistItem { title: title.into(), body: body.into(), at: chrono::Local::now() });
+        if self.history.len() > extras::HISTORY_MAX {
+            self.history.remove(0);
+        }
         if self.settings.dnd {
             return false;
         }
@@ -825,11 +874,17 @@ impl Desktop {
     /// Built-in apps first, then installed applications, filtered by the search query (case-insensitive substring).
     pub fn launcher_entries(&self) -> Vec<LauncherEntry> {
         let q = self.query.to_lowercase();
-        let mut v: Vec<LauncherEntry> = APPS
+        let mut v: Vec<LauncherEntry> = vec![];
+        // like Spotlight / the Start menu: typed maths and web addresses get their own result first
+        if let Some(r) = extras::eval_expr(&self.query) {
+            v.push(LauncherEntry { name: format!("{} = {}", self.query.trim(), extras::format_number(r)), icon: Icon::Generic, target: LaunchTarget::Calc(extras::format_number(r)) });
+        } else if let Some(url) = extras::as_web_address(&self.query) {
+            v.push(LauncherEntry { name: format!("Open {}", self.query.trim()), icon: Icon::Generic, target: LaunchTarget::Url(url) });
+        }
+        v.extend(APPS
             .iter()
             .filter(|a| a.name.to_lowercase().contains(&q))
-            .map(|a| LauncherEntry { name: a.name.to_string(), icon: a.icon, target: LaunchTarget::Builtin(a.kind) })
-            .collect();
+            .map(|a| LauncherEntry { name: a.name.to_string(), icon: a.icon, target: LaunchTarget::Builtin(a.kind) }));
         if self.external_launch {
             v.extend(
                 self.installed
@@ -865,6 +920,12 @@ impl Desktop {
         match e.target {
             LaunchTarget::Builtin(k) => self.open_app(k),
             LaunchTarget::Installed(argv) => self.events.push(ShellEvent::Launch { argv }),
+            LaunchTarget::Url(u) => {
+                self.open_url(&u);
+            }
+            LaunchTarget::Calc(r) => {
+                self.notify(&format!("= {r}"), &format!("{}", self.query.trim()));
+            }
         }
     }
 
@@ -894,12 +955,38 @@ impl Desktop {
         let min_y = self.top_inset();
         if let Some(d) = &self.drag {
             if !self.ui.down {
-                self.drag = None;
+                let released = self.drag.take();
+                if let (Some(dr), Some((l, z))) = (released, self.snap_preview.take()) {
+                    if let Some(i) = self.windows.iter().position(|w| w.id == dr.id) {
+                        if self.snap_preview_max {
+                            if self.windows[i].restore.is_none() {
+                                self.toggle_maximize_at(i);
+                            }
+                        } else {
+                            self.snap_window(i, l, z);
+                        }
+                    }
+                }
+                self.snap_preview = None;
+                self.snap_preview_max = false;
             } else if let Some(win) = self.windows.iter_mut().find(|w| w.id == d.id) {
                 match d.kind {
                     DragKind::Move { off_x, off_y } => {
                         win.rect.x = mx - off_x;
                         win.rect.y = (my - off_y).max(min_y);
+                    }
+                    DragKind::UnmaxMove { sx, sy } => {
+                        if (mx - sx).hypot(my - sy) > 6.0 {
+                            if let Some(prev) = win.restore.take() {
+                                // keep the pointer at the same fraction of the title bar
+                                let frac = ((sx - win.rect.x) / win.rect.w.max(1.0)).clamp(0.05, 0.95);
+                                win.rect = Rect::new(mx - prev.w * frac, my - 20.0, prev.w, prev.h);
+                                let (off_x, off_y) = (mx - win.rect.x, my - win.rect.y);
+                                let id = win.id;
+                                self.notify_resized(self.windows.iter().position(|w| w.id == id).unwrap());
+                                self.drag = Some(Drag { id, kind: DragKind::Move { off_x, off_y } });
+                            }
+                        }
                     }
                     DragKind::Resize { start_w, start_h, mx: sx, my: sy } => {
                         win.rect.w = (start_w + mx - sx).max(MIN_W);
@@ -920,7 +1007,7 @@ impl Desktop {
         if !self.ui.clicked {
             return;
         }
-        if self.ctx_click() || self.snap_click() {
+        if self.switcher_click() || self.ctx_click() || self.snap_click() {
             return;
         }
         if let Some(k) = (0..self.toasts.len()).find(|&k| self.toast_rect(k).contains(mx, my)) {
@@ -932,6 +1019,18 @@ impl Desktop {
             self.toggle_show_desktop();
             self.ui.clicked = false;
             return;
+        }
+        if self.clock_rect().contains(mx, my) && !self.calendar_rect().contains(mx, my) {
+            self.toggle_calendar();
+            self.ui.clicked = false;
+            return;
+        }
+        if self.calendar_open {
+            if !self.calendar_rect().contains(mx, my) {
+                self.calendar_open = false;
+                self.ui.clicked = false;
+            }
+            return; // clicks inside belong to the panel's own widgets
         }
         if self.qs_button.contains(mx, my) {
             self.toggle_quick_settings();
@@ -1002,6 +1101,8 @@ impl Desktop {
                     self.last_title_click = (id, now);
                     if self.windows[top].restore.is_none() {
                         self.drag = Some(Drag { id, kind: DragKind::Move { off_x: mx - r.x, off_y: my - r.y } });
+                    } else {
+                        self.drag = Some(Drag { id, kind: DragKind::UnmaxMove { sx: mx, sy: my } });
                     }
                 }
                 self.ui.clicked = false;
@@ -1024,6 +1125,7 @@ impl Desktop {
                 let _ = crate::links::install_helpers(&self.settings, &self.installed);
             }
         }
+        BUTTONS_LEFT.store(self.settings.win_buttons_left, std::sync::atomic::Ordering::Relaxed);
         let want_pad = self.tokens.win_pad.round();
         if (ext_pad() - want_pad).abs() > 0.01 {
             EXT_PAD_BITS.store(want_pad.to_bits(), std::sync::atomic::Ordering::Relaxed);
@@ -1048,6 +1150,7 @@ impl Desktop {
             self.refit_windows();
         }
         self.poll_services();
+        let mut hide_anim = self.update_autohide(dt_ms, instant);
         c.text_scale = [0.9, 1.0, 1.15][self.settings.text_scale.min(2)];
         for t in self.toasts.iter_mut() {
             t.age += dt_ms;
@@ -1120,7 +1223,9 @@ impl Desktop {
             self.ui.nav_down = false;
         }
         self.handle_pointer();
-        let mut animating = false;
+        let mut animating = hide_anim;
+        hide_anim = false;
+        let _ = hide_anim;
         // liquid stretch while dragging: the scale follows window speed through a spring
         let speed = match &self.drag {
             Some(d) if matches!(d.kind, DragKind::Move { .. }) => self.windows.iter().find(|w| w.id == d.id).map(|w| {
@@ -1236,11 +1341,30 @@ impl Desktop {
             self.ui.clicked = sclk;
             c.end_layer();
         }
+        self.update_edge_snap();
+        if self.snap_preview.is_some() {
+            self.draw_snap_preview(c);
+            animating = true;
+        }
         animating |= self.update_snap(dt_ms, instant);
         if self.snap_win.is_some() || (c.recording && self.snap_anim.x > 0.01) {
             self.draw_snap_flyout(c);
         }
         animating |= self.draw_ctx_menu(c, dt_ms, instant);
+        // notification centre (calendar)
+        if self.calendar_open {
+            self.ui.ids.clear();
+            self.draw_calendar(c);
+            animating = true;
+        }
+        let tip_active = self.update_tooltip(dt_ms);
+        if tip_active {
+            self.draw_tooltip(c);
+            animating = true;
+        }
+        self.draw_switcher(c);
+        animating |= self.draw_osd(c, dt_ms);
+        self.check_battery();
         self.draw_toasts(c, instant);
         animating |= !self.toasts.is_empty();
         for h in self.dock_hover.iter() {
@@ -1335,6 +1459,19 @@ impl Desktop {
             let ir = Rect::new(tile.x + 22.0, tile.y + 8.0, 64.0, 64.0);
             match &en.target {
                 LaunchTarget::Builtin(_) => app_icon(c, ir, en.icon),
+                LaunchTarget::Calc(_) | LaunchTarget::Url(_) => {
+                    let (top, bot) = if matches!(en.target, LaunchTarget::Calc(_)) { ([255, 170, 90, 255], [235, 110, 60, 255]) } else { ([90, 190, 255, 255], [50, 110, 230, 255]) };
+                    c.vgradient_rrect(ir, 16.0, top, bot);
+                    c.stroke_rrect(ir.inset(0.5), 16.0, 1.0, t.wash(70));
+                    if matches!(en.target, LaunchTarget::Calc(_)) {
+                        c.fill_rrect(Rect::new(ir.x + 18.0, ir.y + 24.0, 28.0, 5.0), 2.5, [255, 255, 255, 240]);
+                        c.fill_rrect(Rect::new(ir.x + 18.0, ir.y + 36.0, 28.0, 5.0), 2.5, [255, 255, 255, 240]);
+                    } else {
+                        c.stroke_rrect(Rect::new(ir.x + 16.0, ir.y + 16.0, 32.0, 32.0), 16.0, 2.5, [255, 255, 255, 240]);
+                        c.line(ir.x + 16.0, ir.y + 32.0, ir.x + 48.0, ir.y + 32.0, 2.0, [255, 255, 255, 240]);
+                        c.line(ir.x + 32.0, ir.y + 16.0, ir.x + 32.0, ir.y + 48.0, 2.0, [255, 255, 255, 240]);
+                    }
+                }
                 LaunchTarget::Installed(_) => {
                     // no icon-theme loading yet: a gradient tile with the app's initial
                     let hue = en.name.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 6;
@@ -1395,33 +1532,62 @@ impl Desktop {
         c.glass(r, t.radius_window, &t);
         // titlebar
         let tc = if is_top { t.text } else { t.text_dim };
-        let icon_r = Rect::new(r.x + 14.0, r.y + 10.0, 22.0, 22.0);
+        let (tx0, tx1) = title_span(r);
+        let icon_r = Rect::new(tx0 - 32.0, r.y + 10.0, 22.0, 22.0);
         app_icon(c, icon_r, app_icon_of(app));
         let title = self.window_title(i);
-        c.text(r.x + 46.0, r.y + 27.0, &title, 15.0, true, tc);
-        let cr = close_rect(r);
-        let hov = cr.contains(self.ui.mx, self.ui.my);
-        c.fill_circle(cr.x + 12.0, cr.y + 12.0, 10.0, if hov { t.danger } else { t.wash(40) });
-        c.line(cr.x + 8.0, cr.y + 8.0, cr.x + 16.0, cr.y + 16.0, 1.8, if hov { [30, 10, 10, 255] } else { t.text });
-        c.line(cr.x + 16.0, cr.y + 8.0, cr.x + 8.0, cr.y + 16.0, 1.8, if hov { [30, 10, 10, 255] } else { t.text });
+        let title = c.ellipsize(&title, 15.0, true, tx1 - tx0);
+        c.text(tx0, r.y + 27.0, &title, 15.0, true, tc);
         let maxed = self.windows[i].restore.is_some();
-        for (btn, kind) in [(maximize_rect(r), 1), (minimize_rect(r), 0)] {
+        let group_hover = [close_rect(r), minimize_rect(r), maximize_rect(r)].iter().any(|b| b.contains(self.ui.mx, self.ui.my));
+        for (btn, kind) in [(close_rect(r), 2), (maximize_rect(r), 1), (minimize_rect(r), 0)] {
             let bh = btn.contains(self.ui.mx, self.ui.my);
-            c.fill_circle(btn.x + 12.0, btn.y + 12.0, 10.0, if bh { t.control_hover } else { t.wash(40) });
-            let g = t.text;
-            if kind == 0 {
-                c.line(btn.x + 7.0, btn.y + 15.0, btn.x + 17.0, btn.y + 15.0, 1.8, g);
-            } else if maxed {
-                c.stroke_rrect(Rect::new(btn.x + 6.5, btn.y + 9.5, 8.0, 8.0), 1.5, 1.5, g);
-                c.line(btn.x + 9.5, btn.y + 7.5, btn.x + 17.0, btn.y + 7.5, 1.5, g);
-                c.line(btn.x + 17.0, btn.y + 7.5, btn.x + 17.0, btn.y + 14.5, 1.5, g);
+            let (cx, cy) = (btn.x + 12.0, btn.y + 12.0);
+            let ink = if buttons_left() { [60, 30, 20, 220] } else { t.text };
+            if buttons_left() {
+                // traffic lights: red / yellow / green dots, glyphs appear while the pointer is over the group
+                let col = [[255, 95, 87, 255], [254, 188, 46, 255], [40, 200, 64, 255]][[1usize, 2, 0][kind]];
+                let col = if is_top || group_hover { col } else { t.wash(70) };
+                c.fill_circle(cx, cy, 6.8, col);
+                c.stroke_rrect(Rect::new(cx - 6.8, cy - 6.8, 13.6, 13.6), 6.8, 0.8, [0, 0, 0, 40]);
+                if !group_hover {
+                    continue;
+                }
+            } else if kind == 2 {
+                c.fill_circle(cx, cy, 10.0, if bh { t.danger } else { t.wash(40) });
             } else {
-                c.stroke_rrect(Rect::new(btn.x + 7.0, btn.y + 7.0, 10.0, 10.0), 1.5, 1.6, g);
+                c.fill_circle(cx, cy, 10.0, if bh { t.control_hover } else { t.wash(40) });
+            }
+            let k = if buttons_left() { 0.62 } else { 1.0 };
+            let gl = if kind == 2 && bh && !buttons_left() { [30, 10, 10, 255] } else { ink };
+            match kind {
+                2 => {
+                    let d = 4.0 * k + if buttons_left() { 0.0 } else { 0.0 };
+                    c.line(cx - d, cy - d, cx + d, cy + d, if buttons_left() { 1.3 } else { 1.8 }, gl);
+                    c.line(cx + d, cy - d, cx - d, cy + d, if buttons_left() { 1.3 } else { 1.8 }, gl);
+                }
+                0 => {
+                    let d = 5.0 * k;
+                    c.line(cx - d, cy + if buttons_left() { 0.0 } else { 3.0 }, cx + d, cy + if buttons_left() { 0.0 } else { 3.0 }, if buttons_left() { 1.4 } else { 1.8 }, gl);
+                }
+                _ if buttons_left() => {
+                    // zoom: two small triangles pointing outwards (or inwards when maximized)
+                    let (a, b2) = if maxed { (1.0, 3.2) } else { (3.2, 1.0) };
+                    c.fill_poly(&[(cx - a, cy + a), (cx - b2 - 1.5, cy + b2 + 1.5), (cx - b2 - 1.5, cy + a), (cx - a, cy + a)], gl);
+                    c.fill_poly(&[(cx + a, cy - a), (cx + b2 + 1.5, cy - b2 - 1.5), (cx + b2 + 1.5, cy - a), (cx + a, cy - a)], gl);
+                }
+                _ if maxed => {
+                    c.stroke_rrect(Rect::new(btn.x + 6.5, btn.y + 9.5, 8.0, 8.0), 1.5, 1.5, gl);
+                    c.line(btn.x + 9.5, btn.y + 7.5, btn.x + 17.0, btn.y + 7.5, 1.5, gl);
+                    c.line(btn.x + 17.0, btn.y + 7.5, btn.x + 17.0, btn.y + 14.5, 1.5, gl);
+                }
+                _ => c.stroke_rrect(Rect::new(btn.x + 7.0, btn.y + 7.0, 10.0, 10.0), 1.5, 1.6, gl),
             }
         }
         c.fill_rrect(Rect::new(r.x + 14.0, r.y + TITLE_H - 1.0, r.w - 28.0, 1.0), 0.0, t.wash(28));
         // content
         let content = content_rect(r);
+        c.push_clip_rounded(r, t.radius_window.min(r.h / 2.0));
         c.push_clip(Rect::new(content.x, content.y, content.w, content.h - 4.0));
         let ownid = self.windows[i].id * 100;
         match app {
@@ -1429,6 +1595,7 @@ impl Desktop {
             AppKind::Notes => self.draw_notes(c, i, content, ownid, is_top),
             AppKind::External(id) => self.draw_external(c, content, id),
         }
+        c.pop_clip();
         c.pop_clip();
         // resize grip (not while maximized)
         let g = grip_rect(r);
@@ -1452,10 +1619,12 @@ impl Desktop {
                 c.fill_rrect(r, 16.0, t.wash(22));
             }
             c.fill_rrect(Rect::new(r.x + 12.0, r.y + 14.0, 4.0, r.h - 28.0), 2.0, t.accent);
-            c.push_clip(r.inset(2.0));
-            c.text(r.x + 28.0, r.y + 28.0, &self.toasts[k].title, 14.0, true, t.text);
-            c.text(r.x + 28.0, r.y + 50.0, &self.toasts[k].body, 13.0, false, t.text_dim);
-            c.pop_clip();
+            let (title, body) = (self.toasts[k].title.clone(), self.toasts[k].body.clone());
+            let maxw = r.w - 28.0 - 16.0;
+            let title = c.ellipsize(&title, 14.0, true, maxw);
+            let body = c.ellipsize(&body, 13.0, false, maxw);
+            c.text(r.x + 28.0, r.y + 28.0, &title, 14.0, true, t.text);
+            c.text(r.x + 28.0, r.y + 50.0, &body, 13.0, false, t.text_dim);
             c.end_layer();
         }
     }

@@ -19,7 +19,7 @@ fn signal_bars(c: &mut Canvas, x: f32, y: f32, signal: u8, col: [u8; 4], dim: [u
         c.fill_rrect(Rect::new(x + k as f32 * 5.0, y + 13.0 - h, 3.5, h), 1.0, if k < lit { col } else { dim });
     }
 }
-fn speaker(c: &mut Canvas, x: f32, y: f32, muted: bool, level: u8, col: [u8; 4]) {
+pub(super) fn speaker(c: &mut Canvas, x: f32, y: f32, muted: bool, level: u8, col: [u8; 4]) {
     c.fill_rrect(Rect::new(x, y + 4.0, 4.0, 6.0), 1.0, col);
     c.line(x + 4.0, y + 4.0, x + 9.0, y, 2.2, col);
     c.line(x + 4.0, y + 10.0, x + 9.0, y + 14.0, 2.2, col);
@@ -75,6 +75,9 @@ impl Desktop {
     }
     /// Space the bar reserves on each screen edge: (left, top, right, bottom).
     pub fn insets(&self) -> (f32, f32, f32, f32) {
+        if self.settings.dock_autohide {
+            return (0.0, 0.0, 0.0, 0.0);
+        }
         let t = self.bar_thickness() + 2.0 * BAR_MARGIN;
         match self.bar_pos() {
             1 => (t, 0.0, 0.0, 0.0),
@@ -95,12 +98,55 @@ impl Desktop {
     pub fn dock_rect(&self) -> Rect {
         let t = self.bar_thickness();
         let m = BAR_MARGIN;
-        match self.bar_pos() {
+        let mut r = match self.bar_pos() {
             1 => Rect::new(m, m, t, self.h - 2.0 * m),
             2 => Rect::new(m, m, self.w - 2.0 * m, t),
             3 => Rect::new(self.w - m - t, m, t, self.h - 2.0 * m),
             _ => Rect::new(m, self.h - m - t, self.w - 2.0 * m, t),
+        };
+        if self.settings.dock_autohide {
+            // slide off the screen edge as the reveal spring goes 1 -> 0
+            let hide = (1.0 - self.dock_reveal.x.clamp(0.0, 1.0)) * (t + m + 6.0);
+            match self.bar_pos() {
+                1 => r.x -= hide,
+                2 => r.y -= hide,
+                3 => r.x += hide,
+                _ => r.y += hide,
+            }
         }
+        r
+    }
+    /// True when the taskbar is fully tucked away (auto-hide).
+    pub fn dock_hidden(&self) -> bool {
+        self.settings.dock_autohide && self.dock_reveal.x < 0.02 && self.dock_reveal.target < 0.5
+    }
+    /// Auto-hide: reveal when the pointer touches the bar's screen edge or is over the bar; hide shortly after it leaves.
+    pub(super) fn update_autohide(&mut self, dt: f32, instant: bool) -> bool {
+        if !self.settings.dock_autohide {
+            self.dock_reveal = Spring::new(1.0, SPRING_SMOOTH);
+            return false;
+        }
+        let (mx, my) = (self.ui.mx, self.ui.my);
+        let edge = 3.0;
+        let at_edge = match self.bar_pos() {
+            1 => mx <= edge,
+            2 => my <= edge,
+            3 => mx >= self.w - edge - 1.0,
+            _ => my >= self.h - edge - 1.0,
+        };
+        let busy = self.qs_open || self.launcher_open || self.ctx.is_some() || self.calendar_open;
+        let over = self.dock_reveal.x > 0.05 && self.dock_rect().inset(-8.0).contains(mx, my);
+        if at_edge || over || busy {
+            self.dock_hide_ms = 0.0;
+            self.dock_reveal.target = 1.0;
+        } else {
+            self.dock_hide_ms += dt;
+            if self.dock_hide_ms > 450.0 {
+                self.dock_reveal.target = 0.0;
+            }
+        }
+        self.dock_reveal.step(dt, instant);
+        self.dock_reveal.animating()
     }
     pub fn dock_slots(&self) -> Vec<DockSlot> {
         let mut v = vec![DockSlot::Launcher];
@@ -164,13 +210,15 @@ impl Desktop {
     pub fn show_desktop_rect(&self) -> Rect {
         let d = self.dock_rect();
         if self.bar_vertical() {
-            Rect::new(d.x + 8.0, d.bottom() - 14.0, d.w - 16.0, 10.0)
+            Rect::new(d.x + 10.0, d.bottom() - 20.0, d.w - 20.0, 14.0)
         } else {
-            Rect::new(d.right() - 14.0, d.y + 8.0, 10.0, d.h - 16.0)
+            Rect::new(d.right() - 20.0, d.y + 10.0, 14.0, d.h - 20.0)
         }
     }
+    /// The Wi-Fi / sound / battery cluster: clicking it opens Quick Settings (the clock beside it opens the calendar).
     pub fn qs_button_rect(&self) -> Rect {
-        self.tray_rect()
+        let (tr, ck) = (self.tray_rect(), self.clock_rect());
+        if self.bar_vertical() { Rect::new(tr.x, tr.y, tr.w, (ck.y - tr.y).max(0.0)) } else { Rect::new(tr.x, tr.y, (ck.x - tr.x).max(0.0), tr.h) }
     }
     /// Where Quick Settings opens: next to the tray, on the side facing the screen's inside.
     pub fn qs_anchor(&self, w: f32, h: f32) -> Rect {
@@ -278,10 +326,15 @@ impl Desktop {
     fn draw_tray(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
         let tr = self.tray_rect();
-        self.qs_button = tr;
-        if self.qs_open || tr.contains(self.ui.mx, self.ui.my) {
-            c.fill_rrect(tr, 14.0, [255, 255, 255, if self.qs_open { 46 } else { 26 }]);
+        let (qb, ck) = (self.qs_button_rect(), self.clock_rect());
+        self.qs_button = qb;
+        if self.qs_open || qb.contains(self.ui.mx, self.ui.my) {
+            c.fill_rrect(qb, 14.0, t.wash(if self.qs_open { 46 } else { 26 }));
         }
+        if self.calendar_open || ck.contains(self.ui.mx, self.ui.my) {
+            c.fill_rrect(ck, 14.0, t.wash(if self.calendar_open { 46 } else { 26 }));
+        }
+        let _ = tr;
         let (time, date) = clock_strings(self.settings.clock_24h, self.settings.clock_show_date);
         let col = t.text;
         if self.bar_vertical() {
@@ -341,6 +394,8 @@ impl Desktop {
         // show desktop
         let sd = self.show_desktop_rect();
         let hov = sd.contains(self.ui.mx, self.ui.my);
-        c.fill_rrect(sd, 4.0, [255, 255, 255, if hov { 90 } else if self.desktop_shown.is_empty() { 36 } else { 70 }]);
+        // a thin inset hairline (the whole rect is the click target)
+        let line = if self.bar_vertical() { Rect::new(sd.x + 6.0, sd.y + sd.h / 2.0 - 1.0, sd.w - 12.0, 2.0) } else { Rect::new(sd.x + sd.w / 2.0 - 1.0, sd.y + 6.0, 2.0, sd.h - 12.0) };
+        c.fill_rrect(line, 1.0, t.wash(if hov { 150 } else if self.desktop_shown.is_empty() { 60 } else { 120 }));
     }
 }

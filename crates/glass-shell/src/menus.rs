@@ -10,6 +10,12 @@ pub enum CtxAct {
     Close(u32),
     /// Bring the window with this id back and focus it.
     Show(u32),
+    Page(usize),
+    OpenApp(AppKind),
+    ToggleTheme,
+    ToggleMax(u32),
+    Minimize(u32),
+    Snap(u32, usize, usize),
 }
 #[derive(Clone, Debug)]
 pub struct CtxMenu {
@@ -100,7 +106,20 @@ impl Desktop {
             }
             return;
         }
+        if self.qs_open || self.calendar_open {
+            self.qs_open = false;
+            self.calendar_open = false;
+            return;
+        }
         if !self.dock_rect().contains(mx, my) {
+            match self.topmost_at(mx, my) {
+                Some(i) if my < self.windows[i].rect.y + TITLE_H => {
+                    let wid = self.windows[i].id;
+                    self.title_menu(wid, mx, my);
+                }
+                Some(_) => {}
+                None => self.desktop_menu(mx, my),
+            }
             return;
         }
         let slots = self.dock_slots();
@@ -156,6 +175,27 @@ impl Desktop {
                         AppKind::External(eid) => self.events.push(ShellEvent::Close { id: eid }),
                         _ => self.windows[i].closing = true,
                     }
+                }
+            }
+            CtxAct::Page(p) => self.open_settings_page(p),
+            CtxAct::OpenApp(k) => self.open_app(k),
+            CtxAct::ToggleTheme => {
+                self.settings.theme = if self.tokens.dark { 0 } else { 1 };
+                self.settings_dirty = true;
+            }
+            CtxAct::ToggleMax(wid) => {
+                if let Some(i) = self.windows.iter().position(|w| w.id == wid) {
+                    self.toggle_maximize_at(i);
+                }
+            }
+            CtxAct::Minimize(wid) => {
+                if let Some(i) = self.windows.iter().position(|w| w.id == wid) {
+                    self.minimize_at(i);
+                }
+            }
+            CtxAct::Snap(wid, l, z) => {
+                if let Some(i) = self.windows.iter().position(|w| w.id == wid) {
+                    self.snap_window(i, l, z);
                 }
             }
             CtxAct::Show(wid) => {
@@ -318,5 +358,63 @@ impl Desktop {
             }
         }
         c.end_layer();
+    }
+}
+
+// ---------------------------------------------------------------------- edge snapping (drag a window to a screen edge)
+impl Desktop {
+    /// Which snap zone the pointer selects while dragging a window: screen edges and corners, as on Windows/macOS.
+    /// Returns (layout, zone) or None; the top edge means "maximize".
+    pub(super) fn edge_snap_zone(&self, mx: f32, my: f32) -> Option<(usize, usize, bool)> {
+        let (w, h) = (self.w, self.h);
+        let (e, corner) = (5.0, 70.0);
+        let (l, r, t, b) = (mx <= e, mx >= w - e - 1.0, my <= e, my >= h - e - 1.0);
+        let near_top = my <= corner;
+        let near_bot = my >= h - corner;
+        let near_l = mx <= corner;
+        let near_r = mx >= w - corner;
+        match (l, r, t, b) {
+            (_, _, true, _) if near_l => Some((5, 0, false)),
+            (_, _, true, _) if near_r => Some((5, 1, false)),
+            (_, _, true, _) => Some((0, 0, true)),
+            (true, _, _, _) if near_top => Some((5, 0, false)),
+            (true, _, _, _) if near_bot => Some((5, 2, false)),
+            (true, _, _, _) => Some((0, 0, false)),
+            (_, true, _, _) if near_top => Some((5, 1, false)),
+            (_, true, _, _) if near_bot => Some((5, 3, false)),
+            (_, true, _, _) => Some((0, 1, false)),
+            _ => None,
+        }
+    }
+    /// Called every frame while a window is being moved.
+    pub(super) fn update_edge_snap(&mut self) {
+        let moving = matches!(&self.drag, Some(d) if matches!(d.kind, DragKind::Move { .. }));
+        if !moving {
+            if self.drag.is_none() {
+                self.snap_preview = None;
+            }
+            return;
+        }
+        match self.edge_snap_zone(self.ui.mx, self.ui.my) {
+            Some((l, z, max)) => {
+                self.snap_preview = Some((l, z));
+                self.snap_preview_max = max;
+            }
+            None => {
+                self.snap_preview = None;
+                self.snap_preview_max = false;
+            }
+        }
+    }
+    /// The rectangle the previewed snap would fill.
+    pub fn snap_preview_rect(&self) -> Option<Rect> {
+        let (l, z) = self.snap_preview?;
+        Some(if self.snap_preview_max { self.work_area() } else { self.snap_target(l, z) })
+    }
+    pub(super) fn draw_snap_preview(&mut self, c: &mut Canvas) {
+        let Some(r) = self.snap_preview_rect() else { return };
+        let t = self.tokens.clone();
+        c.fill_rrect(r, t.radius_window, [t.accent[0], t.accent[1], t.accent[2], 46]);
+        c.stroke_rrect(r.inset(1.0), t.radius_window, 2.0, [t.accent[0], t.accent[1], t.accent[2], 200]);
     }
 }

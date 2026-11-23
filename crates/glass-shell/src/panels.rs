@@ -45,6 +45,7 @@ impl Desktop {
     }
     pub fn toggle_quick_settings(&mut self) {
         self.qs_open = !self.qs_open;
+        self.calendar_open = false;
         self.launcher_open = false;
         self.power_pending = None;
     }
@@ -52,7 +53,7 @@ impl Desktop {
         let rows = [self.sys.wifi_present, self.sys.bt_present].iter().filter(|b| **b).count() as f32 * 54.0
             + [self.sys.volume.is_some(), self.sys.brightness.is_some()].iter().filter(|b| **b).count() as f32 * 58.0
             + if self.sys.battery.is_some() { 24.0 } else { 0.0 };
-        18.0 + rows + 40.0 + 24.0 + 70.0
+        18.0 + rows + 80.0 + 24.0 + 70.0
     }
     pub fn qs_rect(&self) -> Rect {
         // the power menu overlays the info area above the buttons; the panel never changes size
@@ -85,6 +86,9 @@ impl Desktop {
             l.bright_y = y;
             y += 58.0;
         }
+        l.dark = Rect::new(right - 44.0, y, 44.0, 26.0);
+        l.dark_y = y;
+        y += 40.0;
         l.dnd = Rect::new(right - 44.0, y, 44.0, 26.0);
         l.dnd_y = y;
         y += 40.0;
@@ -115,8 +119,8 @@ impl Desktop {
                 self.open_settings_page(P_NETWORK);
                 return;
             }
-            c.text(x, tg.y + 12.0, "Wi-Fi", 15.0, true, t.text);
-            c.text(x, tg.y + 32.0, &s.busy.clone().unwrap_or_else(|| s.wifi_status()), 12.0, false, t.text_dim);
+            c.text(x, tg.y + 11.0, "Wi-Fi", 15.0, true, t.text);
+            c.text(x, tg.y + 30.0, &s.busy.clone().unwrap_or_else(|| s.wifi_status()), 12.0, false, t.text_dim);
             let v = self.ui.toggle(c, &t, 9001, tg, s.wifi_on);
             if v != s.wifi_on {
                 self.svc(Cmd::WifiPower(v));
@@ -153,7 +157,13 @@ impl Desktop {
                 self.svc(Cmd::SetBrightness(nv.round() as u32));
             }
         }
-        c.text(x, l.dnd_y + 14.0, "Do not disturb", 15.0, true, t.text);
+        c.text(x, l.dark_y + 18.0, "Dark mode", 15.0, true, t.text);
+        let dk = self.ui.toggle(c, &t, 9007, l.dark, self.tokens.dark);
+        if dk != self.tokens.dark {
+            self.settings.theme = if dk { 1 } else { 0 };
+            self.settings_dirty = true;
+        }
+        c.text(x, l.dnd_y + 18.0, "Do not disturb", 15.0, true, t.text);
         let dnd = self.ui.toggle(c, &t, 9006, l.dnd, self.settings.dnd);
         if dnd != self.settings.dnd {
             self.settings.dnd = dnd;
@@ -252,6 +262,7 @@ pub struct QsLayout {
     pub vol_slider: Option<Rect>,
     pub bright: Option<Rect>,
     pub dnd: Rect,
+    pub dark: Rect,
     pub settings: Rect,
     pub lock: Rect,
     pub power: Rect,
@@ -259,5 +270,6 @@ pub struct QsLayout {
     vol_y: f32,
     bright_y: f32,
     dnd_y: f32,
+    dark_y: f32,
     info_y: f32,
 }

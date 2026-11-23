@@ -680,12 +680,16 @@ impl Desktop {
             }
         }
         self.caption(c, "Windows");
-        self.card(c, ROW_H * 4.0);
+        self.card(c, ROW_H * 5.0);
         let v = self.row_toggle(c, "Opaque windows", "Replace glass with solid surfaces", self.settings.opaque);
         self.settings.opaque = v;
         let st = self.settings.clone();
         self.settings.win_radius = self.row_slider(c, "Corner radius", &format!("{:.0} px", st.win_radius), st.win_radius, 6.0, 32.0);
         self.settings.win_border = self.row_slider(c, "Border", &format!("{:.0}%", st.win_border * 100.0), st.win_border, 0.0, 1.0);
+        let left = self.settings.win_buttons_left;
+        if let Some(k) = self.row_segmented(c, "Window buttons", if left { "Left, like macOS" } else { "Right, like Windows" }, &["Right", "Left"], left as usize) {
+            self.settings.win_buttons_left = k == 1;
+        }
         self.settings.win_pad = self.row_slider(c, "Content padding", "Space between the frame and the app", st.win_pad, 0.0, 14.0);
     }
 
@@ -749,6 +753,9 @@ impl Desktop {
         }
         let v = self.settings.dock_icon;
         self.settings.dock_icon = self.row_slider(c, "Icon size", &format!("{v:.0} px"), v, 28.0, 64.0);
+        self.card(c, ROW_H);
+        let v = self.row_toggle(c, "Automatically hide", "Slides away until the pointer touches the screen edge", self.settings.dock_autohide);
+        self.settings.dock_autohide = v;
         self.caption(c, "Pinned apps");
         let pins = self.settings.dock_pins.len();
         self.card(c, ROW_H);

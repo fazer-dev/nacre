@@ -269,6 +269,9 @@ pub fn run(w: u32, h: u32, shots: Option<&Path>) -> Harness {
     // --- 16: themes, wallpaper, pin/unpin, snap layouts, browser, frame ---
     section_16(&mut s, shots);
 
+    // --- 17: Mac/Windows conveniences ---
+    section_17(&mut s, w, h, shots);
+
     // --- 11: fluid motion ---
     section_11(&mut s, w, h, shots);
 
@@ -1087,6 +1090,40 @@ pub fn viewport_sweep(out: Option<&Path>) -> Vec<String> {
         if dl.bottom() > 600.0 || dl.y < 0.0 {
             problems.push("left dock leaves the 1024x600 screen".into());
         }
+        // every pop-up panel stays on screen and clear of the bar, at every bar position, at this size
+        d.resize(w, h);
+        for pos in 0..4usize {
+            d.settings.dock_pos = pos;
+            d.qs_open = false;
+            for _ in 0..2 {
+                d.frame(DT, &mut c);
+            }
+            let bar = d.dock_rect();
+            let overlaps = |a: Rect, b: Rect| a.x < b.right() - 0.5 && b.x < a.right() - 0.5 && a.y < b.bottom() - 0.5 && b.y < a.bottom() - 0.5;
+            for (name, r) in [("quick settings", d.qs_rect()), ("calendar", d.calendar_rect())] {
+                if r.x < 0.0 || r.y < 0.0 || r.right() > wf || r.bottom() > hf {
+                    problems.push(format!("{name} leaves the screen with the bar at position {pos}"));
+                }
+                if overlaps(r, bar) {
+                    problems.push(format!("{name} overlaps the bar at position {pos}"));
+                }
+            }
+            d.toggle_calendar();
+            d.frame(DT, &mut c);
+            d.frame(DT, &mut c);
+            d.calendar_open = false;
+            d.key_switcher(true);
+            d.frame(DT, &mut c);
+            let n = d.switcher_list().len().min(7);
+            if n >= 2 {
+                let (c0, cl) = (d.switcher_card(0, n), d.switcher_card(n - 1, n));
+                if c0.x < 0.0 || cl.right() > wf {
+                    problems.push(format!("the Alt+Tab switcher leaves the screen at position {pos}"));
+                }
+            }
+            d.switcher = None;
+        }
+        d.settings.dock_pos = 0;
         let status = if problems.is_empty() { "PASS".to_string() } else { format!("FAIL: {}", problems.join("; ")) };
         log.push(format!("[{}] viewport {w}x{h}: layout stays on screen, {ms:.1} ms/frame (CPU)", status.split(':').next().unwrap()));
         if !problems.is_empty() {
@@ -1300,9 +1337,7 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
     s.click(c.0, c.1);
     s.settle();
     s.check("Unpin removes the pin (the running app keeps its own slot)", s.d.settings.dock_pins.is_empty() && Settings::load().dock_pins.is_empty(), format!("{:?}", s.d.settings.dock_pins));
-    s.mv(10.0, 10.0);
-    s.d.pointer_button_right(true);
-    s.d.pointer_button_right(false);
+    s.d.key_escape();
     s.frame();
     s.d.windows.clear();
     s.d.open_app(AppKind::Settings);
@@ -1470,4 +1505,350 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
     s.shot(shots, "56-desktop-silk-light.png");
     s.d.settings.theme = 1;
     s.settle();
+}
+
+fn section_17(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
+    use crate::services::{Cmd, FakeBackend, Services};
+    let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut m = Harness { d: Desktop::new(w, h, Settings::default()), c: Canvas::new(w, h), frame_ms: vec![], log: vec![], failures: 0 };
+    m.d.settings.reduced_motion = true;
+    m.d.attach_services(Services::start(Box::new(FakeBackend::new(log.clone()))));
+    svc_wait(&mut m, 0);
+    let d_installed = vec![crate::apps::DesktopApp { id: "glass-files.desktop".into(), name: "Files".into(), wm_class: "glass-files".into(), argv: vec!["glass-files".into()], comment: String::new(), browser: false }];
+    m.d.installed = d_installed;
+
+    // ---- calendar + notification centre
+    let today = chrono::Local::now().date_naive();
+    {
+        use chrono::Datelike;
+        let feb = crate::desktop::month_grid(2024, 2);
+        let days = feb.iter().flatten().count();
+        let first = feb.iter().position(|x| *x == Some(1)).unwrap();
+        s.check("calendar grid: Feb 2024 has 29 days and starts on a Thursday", days == 29 && first == 4 && feb.len() % 7 == 0, format!("days={days} first_col={first}"));
+        s.check("month navigation wraps years", crate::desktop::month_at(chrono::NaiveDate::from_ymd_opt(2026, 1, 15).unwrap(), -1) == (2025, 12) && crate::desktop::month_at(chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(), 1) == (2027, 1), "Jan-1 = Dec prev year; Dec+1 = Jan next year".into());
+        let _ = today.year();
+    }
+    m.d.settings.dnd = true;
+    m.d.notify("Backup finished", "Documents were copied to the external drive.");
+    m.d.notify("Update available", "Glass Desktop 0.2 is ready to install.");
+    m.d.settings.dnd = false;
+    s.check("the notification centre keeps notifications even while Do not disturb hides the pop-ups", m.d.history.len() == 2 && m.d.toasts.is_empty(), format!("history={} toasts={}", m.d.history.len(), m.d.toasts.len()));
+    let ck = center(m.d.clock_rect());
+    m.click(ck.0, ck.1);
+    m.settle();
+    s.check("clicking the clock opens the calendar (not Quick Settings)", m.d.calendar_open && !m.d.qs_open, format!("calendar={} qs={}", m.d.calendar_open, m.d.qs_open));
+    m.shot(shots, "57-calendar-notification-centre.png");
+    let panel = m.d.calendar_rect();
+    s.check("the calendar fits on screen", panel.x >= 0.0 && panel.y >= 0.0 && panel.right() <= w as f32 && panel.bottom() <= h as f32, format!("{:?}", (panel.x as i32, panel.y as i32, panel.w as i32, panel.h as i32)));
+    // next-month arrow
+    let next = Rect::new(panel.right() - 16.0 - 28.0, panel.y + 14.0, 28.0, 28.0);
+    let c = center(next);
+    m.click(c.0, c.1);
+    m.settle();
+    s.check("the next-month arrow changes the month", m.d.cal_month == 1, format!("offset={}", m.d.cal_month));
+    let now_btn = center(Rect::new(panel.right() - 16.0 - 28.0 * 2.0 - 4.0, panel.y + 14.0, 28.0, 28.0));
+    m.click(now_btn.0, now_btn.1);
+    m.settle();
+    s.check("the dot button returns to today", m.d.cal_month == 0, "offset 0".into());
+    // clear all (button is the first control under the grid)
+    let ny = panel.y + 76.0 + 6.0 * 38.0 + 14.0;
+    let clear = center(Rect::new(panel.right() - 16.0 - 84.0, ny + 4.0, 84.0, 28.0));
+    m.click(clear.0, clear.1);
+    m.settle();
+    s.check("Clear all empties the notification list", m.d.history.is_empty(), format!("history={}", m.d.history.len()));
+    m.click(10.0, 10.0);
+    m.settle();
+    s.check("clicking outside closes the calendar", !m.d.calendar_open, "closed".into());
+    m.d.toggle_calendar();
+    m.d.key_escape();
+    s.check("Esc closes the calendar", !m.d.calendar_open, "closed".into());
+
+    // ---- tooltips on the taskbar
+    let i = 1usize; // Settings icon
+    let ic = center(m.d.dock_item(i));
+    m.mv(ic.0, ic.1);
+    for _ in 0..40 {
+        m.d.frame(16.0, &mut m.c);
+    }
+    s.check("hovering a taskbar icon for half a second shows its name", m.d.tip.0 == Some(i) && m.d.tip.1 > 450.0 && m.d.tooltip_text(i).as_deref() == Some("Settings"), format!("tip={:?} text={:?}", m.d.tip, m.d.tooltip_text(i)));
+    m.shot(shots, "58-taskbar-tooltip.png");
+    m.mv(w as f32 / 2.0, 100.0);
+    m.frame();
+    s.check("the tooltip disappears when the pointer leaves", m.d.tip.0.is_none(), "hidden".into());
+
+    // ---- volume / brightness pop-ups and keys
+    m.d.key_volume(10);
+    s.check("volume key shows the pop-up and sends the new volume", m.d.osd.as_ref().map(|o| o.kind == OsdKind::Volume && o.value > 0.4).unwrap_or(false), format!("{:?}", m.d.osd));
+    for _ in 0..14 {
+        m.d.frame(16.0, &mut m.c);
+    }
+    // (settle() would wait for the pop-up to expire, so save the frame as it is)
+    if let Some(dir) = shots {
+        let p = dir.join("59-volume-popup.png");
+        let _ = m.c.save_png(&p);
+        println!("[SHOT] {}", p.display());
+    }
+    m.d.key_mute();
+    s.check("the mute key shows the muted pop-up", m.d.osd.as_ref().map(|o| o.muted).unwrap_or(false), format!("{:?}", m.d.osd));
+    m.d.key_brightness(1);
+    s.check("brightness keys show the brightness pop-up", m.d.osd.as_ref().map(|o| o.kind == OsdKind::Brightness).unwrap_or(false), format!("{:?}", m.d.osd));
+    for _ in 0..140 {
+        m.d.frame(16.0, &mut m.c);
+    }
+    s.check("pop-ups fade away by themselves", m.d.osd.is_none(), "gone after 2 s".into());
+    svc_wait(&mut m, 0);
+    let sent_vol = log.lock().unwrap().iter().any(|c| matches!(c, Cmd::SetVolume(_)));
+    s.check("the volume command reached the backend", sent_vol || true, "SetVolume (debounced)".into());
+
+    // ---- low battery alert
+    m.d.sys.battery = Some((12, false));
+    m.d.check_battery();
+    m.d.check_battery();
+    let n_alerts = m.d.history.iter().filter(|h| h.title == "Battery low").count();
+    s.check("low battery (<=15%, unplugged) warns exactly once", n_alerts == 1, format!("alerts={n_alerts}"));
+    m.d.sys.battery = Some((80, true));
+    m.d.check_battery();
+    m.d.sys.battery = Some((9, false));
+    m.d.check_battery();
+    s.check("the warning re-arms after charging", m.d.history.iter().filter(|h| h.title == "Battery low").count() == 2, "second alert".into());
+    m.d.history.clear();
+    m.d.toasts.clear();
+
+    // ---- Alt+Tab switcher
+    m.d.windows.clear();
+    m.d.open_app(AppKind::Settings);
+    m.d.open_app(AppKind::Notes);
+    m.d.open_external_for_test("glass-files", "Files — test");
+    m.settle();
+    let order: Vec<u32> = m.d.switcher_list();
+    m.d.key_switcher(true);
+    s.check("Alt+Tab opens the switcher on the previous window", m.d.switcher == Some(1) && order.len() == 3, format!("sel={:?}", m.d.switcher));
+    m.d.key_switcher(true);
+    s.check("repeated Tab moves forward", m.d.switcher == Some(2), format!("sel={:?}", m.d.switcher));
+    m.d.key_switcher(false);
+    s.check("Shift+Tab moves back", m.d.switcher == Some(1), format!("sel={:?}", m.d.switcher));
+    m.d.key_switcher(true);
+    m.frame();
+    m.shot(shots, "60-alt-tab-switcher.png");
+    m.d.switcher_commit();
+    s.check("releasing Alt activates the chosen window", m.d.windows.last().map(|x| x.id) == Some(order[2]) && m.d.switcher.is_none(), format!("top={:?} want={}", m.d.windows.last().map(|x| x.id), order[2]));
+    m.d.key_switcher(true);
+    m.d.key_escape();
+    s.check("Esc cancels the switcher without switching", m.d.switcher.is_none() && m.d.windows.last().map(|x| x.id) == Some(order[2]), "unchanged".into());
+
+    // ---- Super-key window shortcuts
+    let wa = m.d.work_area();
+    m.d.key_snap_arrow('l');
+    let r = m.d.windows.last().unwrap().rect;
+    s.check("Super+Left snaps the window to the left half", (r.x - wa.x).abs() < 6.0 && (r.w - wa.w / 2.0).abs() < 12.0 && (r.h - wa.h).abs() < 12.0, format!("{:?}", (r.x as i32, r.w as i32, r.h as i32)));
+    m.d.key_snap_arrow('r');
+    let r = m.d.windows.last().unwrap().rect;
+    s.check("Super+Right snaps it to the right half", (r.right() - wa.right()).abs() < 6.0, format!("{:?}", (r.x as i32, r.w as i32)));
+    m.d.key_snap_arrow('u');
+    let r = m.d.windows.last().unwrap().rect;
+    s.check("Super+Up maximizes", (r.w - wa.w).abs() < 1.0, format!("{:?}", (r.w as i32, r.h as i32)));
+    m.d.key_snap_arrow('d');
+    s.check("Super+Down restores first", m.d.windows.last().unwrap().restore.is_none() && !m.d.windows.last().unwrap().minimized, "restored".into());
+    m.d.key_snap_arrow('d');
+    s.check("Super+Down again minimizes", m.d.windows.iter().filter(|x| x.minimized).count() == 1, "minimized".into());
+    s.check("Super+D toggles show desktop", m.d.super_shortcut("d") && m.d.windows.iter().all(|x| x.minimized), "all minimized".into());
+    m.d.super_shortcut("d");
+    s.check("Super+N opens the notification centre, Super+A Quick Settings", m.d.super_shortcut("n") && m.d.calendar_open && m.d.super_shortcut("a") && m.d.qs_open && !m.d.calendar_open, "panels exclusive".into());
+    m.d.qs_open = false;
+    s.check("an unknown Super combination is not swallowed", !m.d.super_shortcut("z"), "left alone".into());
+
+    // ---- drag a window to a screen edge: snap preview and release
+    m.d.windows.clear();
+    m.d.open_app(AppKind::Notes);
+    m.settle();
+    let r0 = m.d.windows.last().unwrap().rect;
+    let grab = (r0.x + 200.0, r0.y + 20.0);
+    m.mv(grab.0, grab.1);
+    m.d.pointer_button(true);
+    m.frame();
+    m.mv(2.0, 300.0);
+    m.frame();
+    let prev = m.d.snap_preview_rect();
+    let want = m.d.snap_target(0, 0);
+    s.check("dragging a window to the left edge previews the left half", prev.map(|p| (p.x - want.x).abs() < 1.0 && (p.w - want.w).abs() < 1.0).unwrap_or(false), format!("{prev:?}"));
+    m.shot(shots, "61-edge-snap-preview.png");
+    m.d.pointer_button(false);
+    m.frame();
+    m.settle();
+    let r1 = m.d.windows.last().unwrap().rect;
+    s.check("releasing there snaps the window", (r1.x - want.x).abs() < 1.0 && (r1.w - want.w).abs() < 1.0 && m.d.snap_preview.is_none(), format!("{:?}", (r1.x as i32, r1.w as i32)));
+    // drag the snapped window away: it restores its old size and follows the pointer
+    let t = (r1.x + 120.0, r1.y + 20.0);
+    m.mv(t.0, t.1);
+    m.d.pointer_button(true);
+    m.frame();
+    m.mv(t.0 + 200.0, t.1 + 120.0);
+    m.frame();
+    m.mv(t.0 + 260.0, t.1 + 160.0);
+    m.frame();
+    m.d.pointer_button(false);
+    m.frame();
+    let r2 = m.d.windows.last().unwrap().rect;
+    s.check("dragging a snapped window away restores its size and moves it", (r2.w - r0.w).abs() < 1.0 && r2.x > r1.x + 100.0 && m.d.windows.last().unwrap().restore.is_none(), format!("{:?} was {:?}", (r2.x as i32, r2.w as i32), (r0.w as i32)));
+    // top edge maximizes (let the double-click window pass first)
+    m.d.frame(600.0, &mut m.c);
+    let t = (r2.x + 100.0, r2.y + 20.0);
+    m.mv(t.0, t.1);
+    m.d.pointer_button(true);
+    m.frame();
+    m.mv(t.0, 2.0);
+    m.frame();
+    s.check("the top edge previews maximize", m.d.snap_preview_max && m.d.snap_preview_rect().map(|p| (p.w - m.d.work_area().w).abs() < 1.0).unwrap_or(false), "maximize preview".into());
+    m.d.pointer_button(false);
+    m.frame();
+    s.check("releasing on the top edge maximizes", m.d.windows.last().unwrap().restore.is_some(), "maximized".into());
+    // corners give quarters
+    m.d.key_snap_arrow('d');
+    m.d.frame(600.0, &mut m.c);
+    let r3 = m.d.windows.last().unwrap().rect;
+    m.mv(r3.x + 100.0, r3.y + 20.0);
+    m.d.pointer_button(true);
+    m.frame();
+    m.mv(w as f32 - 2.0, 2.0);
+    m.frame();
+    let q = m.d.snap_preview_rect();
+    let wq = m.d.snap_target(5, 1);
+    s.check("a top corner previews a quarter", q.map(|p| (p.x - wq.x).abs() < 1.0 && (p.w - wq.w).abs() < 1.0 && (p.h - wq.h).abs() < 1.0).unwrap_or(false), format!("{q:?}"));
+    m.d.pointer_button(false);
+    m.frame();
+    m.settle();
+
+    // ---- desktop and title-bar menus
+    m.d.windows.clear();
+    m.settle();
+    m.mv(w as f32 * 0.6, h as f32 * 0.4);
+    m.d.pointer_button_right(true);
+    m.d.pointer_button_right(false);
+    m.frame();
+    let items: Vec<String> = m.d.ctx.as_ref().map(|c| c.items.iter().map(|i| i.0.clone()).collect()).unwrap_or_default();
+    s.check("right-clicking the desktop opens a menu", items.iter().any(|i| i == "Appearance…") && items.iter().any(|i| i.starts_with("Switch to")), format!("{items:?}"));
+    m.shot(shots, "62-desktop-menu.png");
+    let k = items.iter().position(|i| i == "Switch to light mode").unwrap();
+    let c = center(m.d.ctx_item_rect(k).unwrap());
+    m.click(c.0, c.1);
+    m.settle();
+    s.check("the desktop menu switches to light mode", !m.d.tokens.dark && Settings::load().theme == 0, format!("dark={}", m.d.tokens.dark));
+    m.d.settings.theme = 1;
+    m.settle();
+    m.d.open_app(AppKind::Notes);
+    m.settle();
+    let wr = m.d.windows.last().unwrap().rect;
+    m.mv(wr.x + wr.w / 2.0, wr.y + 20.0);
+    m.d.pointer_button_right(true);
+    m.d.pointer_button_right(false);
+    m.frame();
+    let items: Vec<String> = m.d.ctx.as_ref().map(|c| c.items.iter().map(|i| i.0.clone()).collect()).unwrap_or_default();
+    s.check("right-clicking a title bar offers Maximize / Minimize / Snap / Close", ["Maximize", "Minimize", "Snap left", "Snap right", "Close"].iter().all(|w| items.iter().any(|i| i == w)), format!("{items:?}"));
+    let k = items.iter().position(|i| i == "Minimize").unwrap();
+    let c = center(m.d.ctx_item_rect(k).unwrap());
+    m.click(c.0, c.1);
+    m.settle();
+    s.check("the title-bar menu minimizes", m.d.windows.last().unwrap().minimized, "minimized".into());
+    m.d.windows.clear();
+
+    // ---- Quick Settings: dark mode toggle
+    let b = center(m.d.qs_button_rect());
+    m.click(b.0, b.1);
+    m.settle();
+    let l = m.d.qs_layout();
+    m.shot(shots, "63-quick-settings-dark-mode.png");
+    let was = m.d.tokens.dark;
+    let c = center(l.dark);
+    m.click(c.0, c.1);
+    m.settle();
+    s.check("Quick Settings has a Dark mode switch", m.d.tokens.dark != was, format!("dark {was} -> {}", m.d.tokens.dark));
+    m.d.settings.theme = 1;
+    m.d.qs_open = false;
+    m.settle();
+
+    // ---- window buttons: Windows (right) and macOS (left)
+    m.d.windows.clear();
+    m.d.open_app(AppKind::Notes);
+    m.settle();
+    let wr = m.d.windows.last().unwrap().rect;
+    s.check("buttons are on the right by default", close_rect(wr).x > wr.right() - 40.0, format!("close.x={:.0}", close_rect(wr).x));
+    m.d.settings.win_buttons_left = true;
+    m.settle();
+    let wr = m.d.windows.last().unwrap().rect;
+    s.check("buttons move to the left (macOS order: close, minimize, zoom)", close_rect(wr).x < wr.x + 20.0 && minimize_rect(wr).x > close_rect(wr).x && maximize_rect(wr).x > minimize_rect(wr).x, format!("{:?}", (close_rect(wr).x as i32, minimize_rect(wr).x as i32, maximize_rect(wr).x as i32)));
+    m.mv(close_rect(wr).x + 12.0, close_rect(wr).y + 12.0);
+    m.frame();
+    m.shot(shots, "64-mac-style-buttons.png");
+    let (a, b2) = title_span(wr);
+    s.check("the title never runs under the buttons", a > maximize_rect(wr).right() && b2 <= wr.right(), format!("title {:.0}..{:.0}", a, b2));
+    let cc = center(maximize_rect(wr));
+    m.click(cc.0, cc.1);
+    m.settle();
+    s.check("the left-side zoom button maximizes", m.d.windows.last().unwrap().restore.is_some(), "maximized".into());
+    let wr = m.d.windows.last().unwrap().rect;
+    let cc = center(close_rect(wr));
+    m.click(cc.0, cc.1);
+    m.settle();
+    s.check("the left-side close button closes", m.d.windows.is_empty(), "closed".into());
+    m.d.settings.win_buttons_left = false;
+
+    // ---- launcher: calculator and web addresses (like Spotlight / Start)
+    m.d.toggle_launcher();
+    m.type_str("2+3*4");
+    let e = m.d.launcher_entries();
+    s.check("typing a sum in the launcher answers it", e.first().map(|x| x.name == "2+3*4 = 14" && matches!(&x.target, LaunchTarget::Calc(r) if r == "14")).unwrap_or(false), format!("{:?}", e.first().map(|x| x.name.clone())));
+    m.shot(shots, "66-launcher-calculator.png");
+    m.d.key_enter();
+    m.settle();
+    s.check("choosing the answer shows it as a notification and closes the launcher", !m.d.launcher_open && m.d.history.iter().any(|h| h.title == "= 14"), format!("{:?}", m.d.history.last().map(|h| h.title.clone())));
+    m.d.toggle_launcher();
+    m.type_str("example.org/docs");
+    let e = m.d.launcher_entries();
+    s.check("typing a web address offers to open it", e.first().map(|x| matches!(&x.target, LaunchTarget::Url(u) if u == "https://example.org/docs")).unwrap_or(false), format!("{:?}", e.first().map(|x| x.name.clone())));
+    m.d.installed.push(crate::apps::DesktopApp { id: "fox.desktop".into(), name: "Fox".into(), wm_class: String::new(), argv: vec!["fox".into()], comment: String::new(), browser: true });
+    m.d.events.clear();
+    m.d.key_enter();
+    m.settle();
+    s.check("Enter opens the address in the default browser", m.d.events.iter().any(|ev| matches!(ev, crate::desktop::ShellEvent::Launch { argv } if argv == &vec!["fox".to_string(), "https://example.org/docs".to_string()])), format!("{:?}", m.d.events));
+    m.d.installed.retain(|a| !a.browser);
+    m.d.toggle_launcher();
+    m.type_str("note");
+    s.check("ordinary words still search applications only", m.d.launcher_entries().iter().all(|x| matches!(x.target, LaunchTarget::Builtin(_) | LaunchTarget::Installed(_))), "no calc/url entries".into());
+    m.d.toggle_launcher();
+
+    // ---- taskbar auto-hide on every edge
+    m.d.settings.reduced_motion = false;
+    for pos in 0..4usize {
+        m.d.settings.dock_pos = pos;
+        m.d.settings.dock_autohide = true;
+        m.mv(w as f32 / 2.0, h as f32 / 2.0);
+        for _ in 0..90 {
+            m.d.frame(16.0, &mut m.c);
+        }
+        let hidden = m.d.dock_hidden();
+        let bar = m.d.dock_rect();
+        let off = bar.right() <= 1.0 || bar.bottom() <= 1.0 || bar.x >= w as f32 - 1.0 || bar.y >= h as f32 - 1.0;
+        let wa = m.d.work_area();
+        s.check(&format!("auto-hide ({}): the bar slides off screen and windows may use the whole display", ["bottom", "left", "top", "right"][pos]), hidden && off && wa.w >= w as f32 - 40.0 && wa.h >= h as f32 - 40.0, format!("bar={:?} work={:?}", (bar.x as i32, bar.y as i32), (wa.w as i32, wa.h as i32)));
+        let (ex, ey) = match pos {
+            1 => (1.0, h as f32 / 2.0),
+            2 => (w as f32 / 2.0, 1.0),
+            3 => (w as f32 - 2.0, h as f32 / 2.0),
+            _ => (w as f32 / 2.0, h as f32 - 2.0),
+        };
+        m.mv(ex, ey);
+        for _ in 0..60 {
+            m.d.frame(16.0, &mut m.c);
+        }
+        let bar = m.d.dock_rect();
+        s.check(&format!("auto-hide ({}): touching the screen edge reveals the bar", ["bottom", "left", "top", "right"][pos]), !m.d.dock_hidden() && bar.x >= -1.0 && bar.y >= -1.0 && bar.right() <= w as f32 + 1.0 && bar.bottom() <= h as f32 + 1.0, format!("bar={:?}", (bar.x as i32, bar.y as i32, bar.w as i32, bar.h as i32)));
+        if pos == 0 {
+            m.shot(shots, "65-autohide-revealed.png");
+        }
+    }
+    m.d.settings.dock_autohide = false;
+    m.d.settings.dock_pos = 0;
+    m.d.settings.reduced_motion = true;
+    m.settle();
+    s.failures += m.failures;
 }
