@@ -1,19 +1,15 @@
-# Status (2026-11-23)
-Roadmap 1-13 worked through in dependency order; every item below has evidence under artifacts/releases/ (index: artifacts/INDEX.md).
+# Status (2026-11-23, after the "window manager / services / GPU / Files" round)
+Everything below has tests and inspected evidence in artifacts/releases/ (latest: *-14-wm-services; index: artifacts/INDEX.md).
 
-VERIFIED (tests + inspected screenshots/logs): milestone 1; 8a notifications; 8b settings pages; 8c Files; 8d Notes save/open;
-9a install/uninstall + settings recovery; 9b accessibility (adaptive WCAG-AA legibility, keyboard reach, reduced motion);
-9c viewports 1024x600-4K + window fitting; 10 liquid-glass optics (CPU); 10b GPU shader (software GPU only); 11 spring motion;
-12 customization (presets, opacity, dock position) + docs/UX.md; 13a/b compositor hosting real Wayland clients (own client, wev, kitty); 13d launcher for installed apps;
-7 supervisor (tested against a fake claude ONLY).
+DONE: window minimize/maximize/restore + dock parking; core services (Wi-Fi, sound, Bluetooth, battery/brightness, power) with Quick Settings and Settings pages; installed apps in the launcher and pinned apps in the dock; Files as a separate package (glass-files); GPU compositor + new glass shader and options (verified on a software GPU); `glass-shell` starts the real session.
 
-NOT DONE / BLOCKED (each needs the owner or other hardware):
-- 13c standalone login session (DRM/KMS+libseat): untestable here without taking a VT from the live GNOME session; no session entry shipped. Decision needed: test on a spare VT/machine?
-- Real GPU execution: NVIDIA driver/library mismatch on the host (reboot/driver fix = host change, not made). Shell still renders on the CPU (~90-150 ms/frame while animating; idle is free).
-- Other hardware/hosts (9c): unavailable. HiDPI scaling, screen reader (AT-SPI), icon themes, popups/clipboard for clients, project licence choice: not implemented.
-- Supervisor against the real service: unverified; do not rely on automatic resumption.
+BLOCKED / needs you:
+1. REBOOT. Running kernel 7.2.11 with nvidia module 615.78 but linux 7.3.5 / nvidia 620.73 are installed, so no program can use the RTX 3060 yet. After rebooting run `./target/release/glass-session`: it should print `renderer: GPU NVIDIA ...`. Real GPU speed is unmeasured.
+2. 13c standalone login session (DRM/KMS): still not built/tested (cannot be tried safely inside your running GNOME session).
+3. Real-world service behaviour: services are tested against a fake machine; the real backends were only probed read-only. Lock/Power buttons act on your real session when you use them (Power needs two clicks).
 
-Resume: `cd ~/Projects/glass-desktop && cat STATUS.md docs/ACCEPTANCE.md && cargo test --release`
-Next suggested objective (if continuing): GPU compositing path in glass-compositor (needs a working adapter) or HiDPI scale factor.
-Host notes: sudo needs a password (no system packages installed); grim cannot capture Mutter (evidence is framebuffer captures of our own surface). Screenshots of the real home directory must never be kept (a viewport capture leaked folder names once; deleted and fixed).
-Model/budget: session began on Opus 5.5 (could not self-switch), continued on Sonnet 5.5; no teammates were used; no usage/quota information was ever reported to this session; 60 s cooldowns were observed between objectives.
+KNOWN GAPS: no HiDPI scaling; no screen reader; popups/clipboard for hosted apps; GPU path re-uploads layers every animating frame (no cache yet); Files is read-only (no create/rename/delete); supervisor untested against the real service; project licence not chosen.
+
+Resume: `cd ~/Projects/glass-desktop && cat STATUS.md docs/GPU.md && cargo build --release && cargo test --release`
+Next suggested: after the reboot, measure the GPU path and cache unchanged layers; then HiDPI scale factor; then DRM session with a spare VT.
+Model/budget: this session started on Opus 5.5 (could not self-switch), later Sonnet 5.5; no teammates; no usage/quota info was ever reported.

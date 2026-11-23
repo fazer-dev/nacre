@@ -1,0 +1,36 @@
+[PASS] client connected, window mapped with title 'External Test Client'
+[PASS] client pixels composited on screen exactly (red / blue / green sampled from the framebuffer)
+[PASS] the client chose its own size (300x200) and the window followed its first frame
+[PASS] pointer enter/motion/button delivered with exact surface-local coordinates (100,60) (120,70), BTN_LEFT=272
+[PASS] keyboard focus entered the client and key 30 (KEY_A) press/release arrived
+[PASS] dragging the resize grip configured the client to 360x240 and it redrew at that size
+[PASS] opening a native app moved keyboard focus off the client (KB_LEAVE)
+[PASS] close button sent xdg close, client exited, window removed
+[compositor log] new toplevel id=1 title=''
+[compositor log] configure id=1 310x206
+[compositor log] configure id=1 320x213
+[compositor log] configure id=1 330x220
+[compositor log] configure id=1 340x226
+[compositor log] configure id=1 350x233
+[compositor log] configure id=1 360x240
+[compositor log] close requested id=1
+[compositor log] toplevel destroyed id=1
+[PASS] the installed Files package appears pinned in the dock (from its desktop entry)
+[PASS] clicking the pinned icon started Files as its own process; window title 'Files — glass-e2e-home-3906760', app id 'glass-files'
+[PASS] clicking the pinned icon of a running app raises it (no second window)
+[PASS] typing 'doc' + Enter inside Files (real key events through the compositor) opened Documents; the window title followed
+[PASS] minimize parks it; the pinned icon restores it and keyboard focus returns
+[PASS] Ctrl+W closed Files cleanly
+[PASS] 200 idle frames drew nothing (CPU stays free when the desktop is at rest)
+[PASS] pointer motion and shell changes wake the renderer; repeated identical positions do not; it returns to idle
+[PASS] launcher lists built-in apps plus installed ones, excluding NoDisplay/OnlyShowIn/Terminal/missing-TryExec entries: ["Settings", "Notes", "Glass Test Client"]
+[PASS] typing 'glass t' narrows the launcher to the installed app
+[PASS] Enter in the launcher started the application, which connected to the compositor and mapped a window
+[INFO] real system scan found 97 launcher entries (3 built-in)
+[PASS] arrow keys move the selection and scroll the grid (sel=20, first visible row=2)
+[PASS] real application 'kitty' (GPU terminal, software-rendered) mapped a window via wl_shm
+[PASS] typing 'echo hi' + Enter reached kitty and its rendered output changed (1869 bytes differ)
+[INFO] kitty window title as reported over xdg_toplevel: 'sh'
+[PASS] third-party client 'wev' connected and created a toplevel window
+[PASS] wev printed key events from our injected KEY_A: ["[        16:     wl_keyboard] key: serial: 78; time: 169; key: 38; state: 1 (pressed)", "[        16:     wl_keyboard] key: serial: 79; time: 169; key: 38; state: 0 (released)"]
+[PASS] wev reported pointer events from our injected motion

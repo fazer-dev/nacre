@@ -1,0 +1,30 @@
+# GPU rendering
+
+## How it works
+CPU code draws the interface (text, widgets) into transparent **layers** (`glass-ui` Canvas in recording mode). The GPU
+(`glass-gpu`, wgpu: Vulkan on Linux) composites them: for every glass surface it snapshots what is underneath, builds a
+half-res and quarter-res blur chain, then runs the **liquid-glass shader** (frost, refraction with per-channel dispersion,
+a smooth bezel, per-pixel adaptive legibility tint that keeps text at WCAG AA, top-lit edge + specular with a configurable
+light direction, analytic soft shadows, dither against banding). Wallpaper and layers are uploaded as textures; windows
+fade with a layer opacity instead of CPU snapshots. Idle frames are skipped entirely.
+
+## Choosing the renderer
+`glass-session` (and `glass-shell`, which starts it) prints which renderer it picked:
+- `renderer: GPU <name>` - a real GPU (discrete preferred, then integrated) opened and can present to the window.
+- `renderer: CPU fallback (...)` - no usable hardware GPU; the reason is printed. Software Vulkan (llvmpipe) is skipped
+  on purpose: it is slower than the CPU renderer. `--gpu` (or `GLASS_GPU=force`) forces any GPU incl. software, for tests; `--cpu` forces the CPU renderer.
+Presentation is uncapped (`AutoNoVsync`); the desktop only renders when something changed, so an idle desktop costs nothing.
+
+## If you see "CPU fallback" on a machine with an NVIDIA GPU
+`nvidia-smi` failing with "Driver/library version mismatch" means the running kernel module is older than the installed
+driver libraries (typical after a system update without a reboot). Reboot. Then `./target/release/glass-session` should say
+`renderer: GPU NVIDIA ...`. If it still falls back, run `vulkaninfo --summary` and send the printed adapter list.
+
+## Measuring
+`cargo run --release -p glass-gpu --example gallery -- out.png` renders 15 glass tiles (every option at three values) and prints
+the render time; add `--software` to run on llvmpipe. `cargo test --release -p glass-gpu -- --nocapture` prints per-frame GPU times of the
+full desktop scene. The numbers measured so far are from llvmpipe (a CPU pretending to be a GPU) and say nothing about real GPU speed.
+
+## Verified so far (software GPU only)
+GPU frame vs CPU frame of the same desktop: mean difference 2.8/255; GPU text contrast over white 5.33:1 (target >= 4.5);
+the nested window presents through a real wgpu/Wayland surface. NOT verified: any hardware GPU (none was usable).

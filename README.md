@@ -13,3 +13,10 @@ Keys: F1 launcher, F2 dock, F3/Alt+Tab switch window, Ctrl+W close, Alt+arrows m
 Install into your user prefix: `tools/install.sh` (undo: `tools/install.sh --uninstall`). Settings problems: `glass-session --reset-settings`.
 **Not available yet:** choosing Glass at your login screen (the standalone DRM session is not implemented; see docs/ACCEPTANCE.md 13c).
 Docs: docs/UX.md, docs/ARCHITECTURE.md, docs/SUPERVISOR.md, docs/DEPENDENCIES.md.
+
+## What changed in the latest round
+- `glass-shell` now starts the real session (same as `glass-session`): your installed apps appear in the launcher (F1) and run inside Glass windows.
+- Window buttons: minimize (parks the window in the dock), maximize/restore, close. Double-click a title bar to maximize. Alt+F9 / Alt+F10 do the same from the keyboard.
+- F4 (or click the status icons top-right): Quick Settings - Wi-Fi, Bluetooth, volume, brightness, do-not-disturb, Lock, Power. Settings has Network, Sound, Bluetooth and Power pages.
+- Files is a separate application (`glass-files`, with its own desktop entry). It is pinned in the dock when installed (`tools/install.sh`, or automatically when run from this source tree).
+- GPU: see docs/GPU.md. If `glass-session` prints `renderer: CPU fallback`, read the hint it prints (an NVIDIA driver/library mismatch is fixed by rebooting).

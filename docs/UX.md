@@ -18,10 +18,11 @@ it has its own layout, material (liquid glass with real refraction) and interact
 | Appearance | Opaque mode, reduce motion, glass blur, accent colour (4), dock icon size, dock position (bottom / left) |
 | Notifications | Do not disturb, test notification |
 | Accessibility | Text size (small / normal / large), high contrast |
-| Glass | Style presets (Clear / Frosted / Dark), refraction, chromatic aberration, glass opacity, bezel width, live preview |
+| Glass | Style presets (Clear / Frosted / Dark), refraction, chromatic aberration, glass opacity, bezel width, specular highlight, light direction, live preview |
+| Network / Sound / Bluetooth / Power | Wi-Fi networks and passwords, volume + output device, Bluetooth devices, battery/brightness, Lock / Sleep / Restart / Shut down (two clicks) |
 
 ## Shortcuts
-`F1` launcher · `Esc` close launcher / clear focus · `Tab` move focus · `Space`/`Enter` activate · `Ctrl+S` save note · `F12` screenshot (window modes).
+`F1` launcher · `F2` dock · `F3`/`Alt+Tab` switch window · `F4` Quick Settings · `Alt+F9` minimize · `Alt+F10` maximize/restore · `Ctrl+W` close · `Alt+arrows` move · `Alt+Shift+arrows` resize · `Esc` close panel / clear focus · `Tab` move focus · `Space`/`Enter` activate · `Ctrl+S` save note · `F12` screenshot (window modes).
 Launcher: type to search, arrow keys to move, `Enter` to open. Files: arrows, `Enter` opens, `Backspace` goes up.
 
 ## Not built yet (honest list)

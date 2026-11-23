@@ -45,3 +45,11 @@ Recorded in docs/DEPENDENCIES.md after first lock file.
 | glass-compositor | smithay Wayland compositor hosting external clients (wl_shm), `glass-session` (nested window / headless), in-repo test client |
 | tools/ | install.sh (+tests), supervisor (+tests), recovery tests |
 Decision 3 ("stage 2: real Wayland compositor") is realised for nested and headless use. Remaining architecture gaps: DRM/KMS + libseat backend for a login session (13c), GPU compositing in the shell, dmabuf clients, popups/clipboard, HiDPI.
+
+## Update (2026-11-23, later)
+| Crate | Role now |
+|---|---|
+| glass-gpu | wgpu compositor: wallpaper + layers, blur chain, liquid-glass shader (see docs/GPU.md); used by `glass-session` when a hardware GPU is available |
+| glass-files | the Files application (separate binary + desktop entry; shares glass-ui) |
+| glass-shell/services | Wi-Fi / sound / Bluetooth / power backends on a worker thread, with a fake backend for tests |
+The shell draws into layers (recording `Canvas`); the CPU renderer remains the reference/fallback and renders the same scene.
