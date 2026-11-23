@@ -3,3 +3,4 @@
 - 2026-11-23T00:22Z – 8ab-notifications-settings – `artifacts/releases/20261123T002220Z-8ab-notifications-settings/` – toasts, settings pages, text size, high contrast; 30/30 checks pass, 10 screenshots inspected.
 - 2026-11-23T00:38Z – 10-liquid-glass-optics – `artifacts/releases/20261123T002820Z-10-liquid-glass-optics/` – CPU refraction/chromatic aberration/rim light, Glass settings page; 32/32 checks, before/after crops inspected; 43 ms/frame CPU.
 - 2026-11-23T00:55Z – 10b-gpu-shader – `artifacts/releases/20261123T003429Z-10b-gpu-shader/` – WGSL liquid-glass shader validated + executed on llvmpipe (Vulkan, GL), parity with CPU; real NVIDIA GPU BLOCKED (driver mismatch).
+- 2026-11-23T00:41Z – 11-fluid-motion – `artifacts/releases/20261123T003725Z-11-fluid-motion/` – spring animations, 38/38 checks, mp4 clip (virtual 60 Hz) + contact sheet; real-time smoothness limited by CPU renderer.
