@@ -14,7 +14,7 @@ use smithay::{reexports::calloop::EventLoop, wayland::xwayland_shell::XWaylandSh
 use smithay::delegate_xwayland_shell;
 use glass_shell::desktop::{Desktop, PopupImg, ShellEvent};
 pub use surfaces::Pix;
-use surfaces::{blit_over, read_shm, root_of, tree_bottom_up};
+use surfaces::{blit_over, read_dmabuf, read_shm, root_of, tree_bottom_up};
 use std::collections::HashMap;
 use glass_ui::{Canvas, Settings};
 use smithay::utils::IsAlive;
@@ -44,6 +44,7 @@ use smithay::{
         buffer::BufferHandler,
         compositor::{with_states, BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, SurfaceAttributes},
         cursor_shape::CursorShapeManagerState,
+        dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         idle_inhibit::{IdleInhibitHandler, IdleInhibitManagerState},
         output::{OutputHandler, OutputManagerState},
         pointer_constraints::{with_pointer_constraint, PointerConstraintsHandler, PointerConstraintsState},
@@ -127,6 +128,8 @@ pub struct State {
     idle_inhibit_state: IdleInhibitManagerState,
     activation_state: XdgActivationState,
     cursor_shape_state: CursorShapeManagerState,
+    dmabuf_state: DmabufState,
+    _dmabuf_global: DmabufGlobal,
     seat_state: SeatState<State>,
     seat: Seat<State>,
     _output: Output,
@@ -182,7 +185,10 @@ impl State {
         self.frame_callbacks.extend(callbacks);
         match assign {
             Some(BufferAssignment::NewBuffer(buf)) => {
-                let pix = read_shm(&buf);
+                let pix = match smithay::wayland::dmabuf::get_dmabuf(&buf) {
+                    Ok(d) => read_dmabuf(d),
+                    Err(_) => read_shm(&buf),
+                };
                 buf.release();
                 match pix {
                     Some(p) => {
@@ -331,6 +337,23 @@ impl ShmHandler for State {
         &self.shm_state
     }
 }
+impl DmabufHandler for State {
+    fn dmabuf_state(&mut self) -> &mut DmabufState {
+        &mut self.dmabuf_state
+    }
+    fn dmabuf_imported(&mut self, _global: &DmabufGlobal, dmabuf: smithay::backend::allocator::dmabuf::Dmabuf, notifier: ImportNotifier) {
+        use smithay::backend::allocator::{Buffer, Fourcc, Modifier};
+        let f = dmabuf.format();
+        let ok = dmabuf.num_planes() == 1 && f.modifier == Modifier::Linear && matches!(f.code, Fourcc::Argb8888 | Fourcc::Xrgb8888 | Fourcc::Abgr8888 | Fourcc::Xbgr8888);
+        if ok {
+            let _ = notifier.successful::<State>();
+        } else {
+            self.log.push(format!("dmabuf rejected: {:?} planes={}", f, dmabuf.num_planes()));
+            notifier.failed();
+        }
+    }
+}
+smithay::delegate_dmabuf!(State);
 impl OutputHandler for State {}
 impl SeatHandler for State {
     type KeyboardFocus = WlSurface;
@@ -590,6 +613,14 @@ impl Compositor {
         let mode = Mode { size: (w as i32, h as i32).into(), refresh: 60_000 };
         output.change_current_state(Some(mode), Some(Transform::Normal), Some(Scale::Integer(1)), Some((0, 0).into()));
         output.set_preferred(mode);
+        // GPU-rendered clients (Vulkan, EGL) hand over dmabufs. We only advertise LINEAR single-plane RGB formats, which
+        // the compositor can read directly; tiled layouts would need GPU import (not done).
+        let mut dmabuf_state = DmabufState::new();
+        let dmabuf_global = {
+            use smithay::backend::allocator::{Format, Fourcc, Modifier};
+            let formats = [Fourcc::Argb8888, Fourcc::Xrgb8888, Fourcc::Abgr8888, Fourcc::Xbgr8888].map(|code| Format { code, modifier: Modifier::Linear });
+            dmabuf_state.create_global::<State>(&dh, formats)
+        };
         let state = State {
             compositor_state: CompositorState::new::<State>(&dh),
             xdg_shell_state: XdgShellState::new::<State>(&dh),
@@ -605,6 +636,8 @@ impl Compositor {
             idle_inhibit_state: IdleInhibitManagerState::new::<State>(&dh),
             activation_state: XdgActivationState::new::<State>(&dh),
             cursor_shape_state: CursorShapeManagerState::new::<State>(&dh),
+            dmabuf_state,
+            _dmabuf_global: dmabuf_global,
             seat_state,
             seat,
             _output: output,
@@ -942,6 +975,13 @@ impl Compositor {
                     None => CursorView::Default(None),
                 }
             }
+        }
+    }
+    /// Save what is on screen: the fullscreen client's own pixels on the direct path, else the composed canvas.
+    pub fn save_screen_png(&self, path: &std::path::Path) -> Result<(), String> {
+        match self.desktop.fullscreen_direct() {
+            Some(pm) => pm.save_png(path).map_err(|e| e.to_string()),
+            None => self.canvas.save_png(path),
         }
     }
     /// Log out was chosen (desktop menu): the frontend should end the session.

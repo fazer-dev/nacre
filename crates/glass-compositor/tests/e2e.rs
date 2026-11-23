@@ -865,3 +865,34 @@ fn fullscreen_fast_path_is_much_cheaper_than_composing_the_desktop() {
     log_line(&format!("[PERF] 1280x800 CPU frame: fullscreen direct path {direct:.3} ms vs composed desktop {composed:.2} ms ({:.0}x cheaper)", composed / direct.max(0.001)));
     assert!(direct * 5.0 < composed, "direct {direct:.3} ms vs composed {composed:.2} ms");
 }
+
+#[test]
+fn vulkan_client_renders_through_linear_dmabuf() {
+    let Ok(vk) = which("vkcube") else {
+        eprintln!("skipping: vkcube not installed");
+        return;
+    };
+    let mut c = setup("vk");
+    let mut cmd = Command::new(vk);
+    cmd.args(["--wsi", "wayland"]).env("WAYLAND_DISPLAY", &c.socket_name).env_remove("DISPLAY").stdout(Stdio::null()).stderr(Stdio::null());
+    let mut child = cmd.spawn().expect("vkcube");
+    let ok = run_until(&mut c, 30, |c| c.desktop.externals.values().any(|e| e.pm.is_some()));
+    if !ok {
+        let _ = child.kill();
+        panic!("vkcube never produced a frame; log={:?}", c.state.log);
+    }
+    frames(&mut c, 30);
+    let e = c.desktop.externals.values().next().unwrap();
+    let pm = e.pm.as_ref().unwrap();
+    // a rotating textured cube on a dark grey background: the frame has real variety and is fully opaque
+    let d = pm.data();
+    let mut distinct = std::collections::HashSet::new();
+    for px in d.chunks_exact(4).step_by(97) {
+        distinct.insert((px[0] / 16, px[1] / 16, px[2] / 16));
+        assert_eq!(px[3], 255);
+    }
+    assert!(distinct.len() > 6, "frame looks empty: {} colours", distinct.len());
+    log_line(&format!("[PASS] a Vulkan Wayland client (vkcube, GPU-rendered) shows its frames through linux-dmabuf ({}x{}, {} colours)", pm.width(), pm.height(), distinct.len()));
+    let _ = child.kill();
+    let _ = child.wait();
+}

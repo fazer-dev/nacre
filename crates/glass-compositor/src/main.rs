@@ -178,7 +178,7 @@ fn main() {
         if let Some(p) = &o.screenshot {
             match gpu.as_ref() {
                 Some(r) => println!("screenshot {} -> {:?}", p.display(), save_rgba(p, r.read_fb(), r.size())),
-                None => println!("screenshot {} -> {:?}", p.display(), comp.canvas.save_png(p)),
+                None => println!("screenshot {} -> {:?}", p.display(), comp.save_screen_png(p)),
             }
         }
         if std::env::var("GLASS_LOG").is_ok() {
@@ -187,6 +187,9 @@ fn main() {
             }
             for w in &comp.desktop.windows {
                 println!("window {:?} rect {:?} fullscreen={}", w.app, w.rect, w.fs_restore.is_some());
+                if let glass_shell::desktop::AppKind::External(id) = w.app {
+                    println!("  buffer: {:?}", comp.desktop.externals.get(&id).and_then(|e| e.pm.as_ref()).map(|p| (p.width(), p.height(), p.data().iter().step_by(4099).map(|v| *v as u32).sum::<u32>())));
+                }
             }
         }
         if let Some(c) = child.as_mut() {
@@ -389,7 +392,7 @@ impl App {
                 if let Some(p) = &self.opts.screenshot {
                     match &self.gfx {
                         Some(Gfx::Gpu { renderer, .. }) => println!("screenshot {} -> {:?}", p.display(), save_rgba(p, renderer.read_fb(), renderer.size())),
-                        _ => println!("screenshot {} -> {:?}", p.display(), self.comp.canvas.save_png(p)),
+                        _ => println!("screenshot {} -> {:?}", p.display(), self.comp.save_screen_png(p)),
                     }
                 }
                 if let Some(c) = self.child.as_mut() {
@@ -548,7 +551,7 @@ impl ApplicationHandler for App {
                             let p = PathBuf::from(format!("glass-session-{}.png", self.shot_n));
                             match &self.gfx {
                                 Some(Gfx::Gpu { renderer, .. }) => println!("screenshot: {} ({:?})", p.display(), save_rgba(&p, renderer.read_fb(), renderer.size())),
-                                _ => println!("screenshot: {} ({:?})", p.display(), self.comp.canvas.save_png(&p)),
+                                _ => println!("screenshot: {} ({:?})", p.display(), self.comp.save_screen_png(&p)),
                             }
                             return;
                         }

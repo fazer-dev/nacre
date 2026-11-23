@@ -106,9 +106,9 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 ## 8. Compatibility and performance
 | # | Feature | Src | Status | Note |
 |---|---|---|---|---|
-| 8.1 | Open any installed Wayland app | K | 🟡 | wl_shm Wayland apps (kitty, dolphin, foot-class, Qt/GTK with shm) and X11 apps work; GL/Vulkan Wayland clients need dmabuf (8.3) |
+| 8.1 | Open any installed Wayland app | K | ✅ | wl_shm, linear-dmabuf (Vulkan/EGL) and X11 apps work: kitty, Dolphin, glxgears, vkcube on the RTX, Blender 5.3 (fullscreen, GL viewport) |
 | 8.2 | X11 apps through Xwayland | K W | ✅ | Xwayland with a glass X window manager: windows, pixels, click translation, override-redirect menus, re-placement on move (Tk end-to-end test; glxgears runs) |
-| 8.3 | linux-dmabuf zero-copy + direct scanout | K W | ⬜ | needs the KMS backend + GBM import |
+| 8.3 | linux-dmabuf zero-copy + direct scanout | K W | 🟡 | linux-dmabuf with LINEAR single-plane RGB formats, read back by the compositor (GPU-rendered Wayland clients now work). Not yet: tiled modifiers, zero-copy import, direct scanout |
 | 8.4 | Pointer lock + relative motion (games, Blender viewport) | K W | ✅ | zwp_pointer_constraints (lock) + zwp_relative_pointer, raw device motion in the nested window and KMS backends |
 | 8.5 | Unredirected fullscreen fast path | K W | ✅ | fullscreen window presented straight from its pixels: no wallpaper/glass/taskbar passes (CPU and GPU) |
 | 8.6 | Idle inhibit (video, games) | K W | ✅ | zwp_idle_inhibit tracked (video/games); nothing blanks the screen yet |

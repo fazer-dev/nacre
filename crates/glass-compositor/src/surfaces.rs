@@ -51,6 +51,52 @@ pub fn read_shm(buf: &WlBuffer) -> Option<Pix> {
     .flatten()
 }
 
+/// Copy a linear single-plane dmabuf (GPU-rendered client buffers: Vulkan/EGL on Wayland) into premultiplied RGBA.
+/// The buffer is mapped, synchronised with the GPU for reading, copied and unmapped; tiled/compressed layouts are not
+/// offered to clients (only LINEAR is advertised), so this is the only layout we see.
+pub fn read_dmabuf(d: &smithay::backend::allocator::dmabuf::Dmabuf) -> Option<Pix> {
+    use smithay::backend::allocator::{
+        dmabuf::{DmabufMappingMode, DmabufSyncFlags},
+        Buffer, Fourcc,
+    };
+    if d.num_planes() != 1 {
+        return None;
+    }
+    let (w, h) = (d.width().max(0) as usize, d.height().max(0) as usize);
+    let stride = d.strides().next()? as usize;
+    let (r, g, b, a, opaque) = match d.format().code {
+        Fourcc::Argb8888 => (2, 1, 0, 3, false),
+        Fourcc::Xrgb8888 => (2, 1, 0, 3, true),
+        Fourcc::Abgr8888 => (0, 1, 2, 3, false),
+        Fourcc::Xbgr8888 => (0, 1, 2, 3, true),
+        _ => return None,
+    };
+    if w == 0 || h == 0 || stride < w * 4 {
+        return None;
+    }
+    let map = d.map_plane(0, DmabufMappingMode::READ).ok()?;
+    let _ = d.sync_plane(0, DmabufSyncFlags::START | DmabufSyncFlags::READ);
+    let src: &[u8] = unsafe { std::slice::from_raw_parts(map.ptr() as *const u8, map.length()) };
+    if src.len() < stride * (h - 1) + w * 4 {
+        let _ = d.sync_plane(0, DmabufSyncFlags::END | DmabufSyncFlags::READ);
+        return None;
+    }
+    let mut out = vec![0u8; w * h * 4];
+    for y in 0..h {
+        let row = &src[y * stride..y * stride + w * 4];
+        let dst = &mut out[y * w * 4..(y + 1) * w * 4];
+        for x in 0..w {
+            let o = x * 4;
+            dst[o] = row[o + r];
+            dst[o + 1] = row[o + g];
+            dst[o + 2] = row[o + b];
+            dst[o + 3] = if opaque { 255 } else { row[o + a] };
+        }
+    }
+    let _ = d.sync_plane(0, DmabufSyncFlags::END | DmabufSyncFlags::READ);
+    Some(Pix { w: w as u32, h: h as u32, rgba: out })
+}
+
 /// The root of the subsurface tree containing `s`.
 pub fn root_of(s: &WlSurface) -> WlSurface {
     let mut cur = s.clone();
