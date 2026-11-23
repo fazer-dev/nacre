@@ -383,6 +383,17 @@ impl Compositor {
 
     /// Draw one frame, keep keyboard focus on the top external window, and release frame callbacks.
     pub fn render_frame(&mut self, dt_ms: f32) -> bool {
+        self.render_inner(dt_ms, false).unwrap_or(false)
+    }
+    /// GPU path: like `render_frame`, but records layers (take them with `take_layers`) instead of rasterizing glass.
+    /// Returns None when nothing changed (idle), otherwise Some(still animating).
+    pub fn render_scene(&mut self, dt_ms: f32) -> Option<bool> {
+        self.render_inner(dt_ms, true)
+    }
+    pub fn take_layers(&mut self) -> Vec<glass_ui::canvas::Layer> {
+        std::mem::take(&mut self.canvas.layers)
+    }
+    fn render_inner(&mut self, dt_ms: f32, record: bool) -> Option<bool> {
         if !self.dirty && !self.was_animating {
             // idle: nothing to draw, but clients waiting for a frame callback must not stall
             let t = self.state.time_ms();
@@ -390,11 +401,19 @@ impl Compositor {
                 cb.done(t);
             }
             let _ = self.display.flush_clients();
-            return false;
+            return None;
         }
         self.dirty = false;
         self.frames_drawn += 1;
+        if record {
+            self.canvas.begin_recording();
+        } else {
+            self.canvas.recording = false;
+        }
         let animating = self.desktop.frame(dt_ms, &mut self.canvas);
+        if record {
+            self.canvas.end_layer();
+        }
         self.was_animating = animating;
         let want = if self.desktop.launcher_open { None } else { self.desktop.top_external() };
         if want != self.state.kbd_focus {
@@ -409,7 +428,7 @@ impl Compositor {
             cb.done(t);
         }
         let _ = self.display.flush_clients();
-        animating || !self.state.frame_callbacks.is_empty()
+        Some(animating || !self.state.frame_callbacks.is_empty())
     }
 
     // ---- input from the frontend ----

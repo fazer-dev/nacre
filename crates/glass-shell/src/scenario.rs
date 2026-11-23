@@ -922,7 +922,7 @@ fn section_9b(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
     s.check("Ctrl+W closes the top window", s.d.windows.len() == 1 && s.d.windows[0].app == AppKind::Settings, format!("windows={}", s.d.windows.len()));
 
     // Tab reaches every control on every Settings page
-    let expect = [18usize, 10, 13, 15];
+    let expect = [18usize, 10, 13, 17];
     for (page, want) in expect.iter().enumerate() {
         s.d.windows.last_mut().unwrap().page = page;
         s.d.ui.focus = None;

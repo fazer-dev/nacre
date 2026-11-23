@@ -26,6 +26,10 @@ pub struct Settings {
     pub dock_pos: usize,
     /// Automatically strengthen the glass tint where the backdrop would make text hard to read (WCAG AA).
     pub legibility: bool,
+    /// Specular rim strength 0..1.
+    pub specular: f32,
+    /// Light direction in degrees (0 = light from the right, 90 = from below, 225 = from the top-left).
+    pub light_angle: f32,
     /// Fields this version does not know (from a newer version or hand edits): preserved on save.
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
@@ -47,6 +51,8 @@ impl Default for Settings {
             glass_opacity: 0.42,
             dock_pos: 0,
             legibility: true,
+            specular: 0.5,
+            light_angle: 225.0,
             extra: BTreeMap::new(),
         }
     }
@@ -66,6 +72,8 @@ impl Settings {
         self.accent = self.accent.min(3);
         self.text_scale = self.text_scale.min(2);
         self.dock_pos = self.dock_pos.min(1);
+        self.specular = fix(self.specular, 0.0, 1.0, d.specular);
+        self.light_angle = fix(self.light_angle, 0.0, 360.0, d.light_angle);
     }
 }
 

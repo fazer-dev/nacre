@@ -35,8 +35,52 @@ impl Fonts {
     }
 }
 
+/// Parameters of one glass surface, recorded for the GPU renderer (same fields the CPU `glass()` reads).
+#[derive(Clone, Debug, PartialEq)]
+pub struct GlassParams {
+    pub rect: Rect,
+    pub radius: f32,
+    pub tint: Rgba,
+    pub blur: f32,
+    pub refraction: f32,
+    pub chromatic: f32,
+    pub bezel: f32,
+    pub border_hi: u8,
+    pub border_lo: u8,
+    pub legibility: bool,
+    pub text_dim: [u8; 3],
+    pub opaque: Option<Rgba>,
+    pub specular: f32,
+    pub light_angle: f32,
+}
+
+/// A GPU operation drawn beneath a layer's own pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Op {
+    Shadow { rect: Rect, radius: f32, spread: f32, strength: f32 },
+    Glass(GlassParams),
+    /// Full-screen darkening (launcher scrim).
+    Dim(u8),
+}
+
+/// One drawable surface: GPU ops first, then the CPU-drawn pixels (`pm`, premultiplied RGBA) placed at `origin`.
+pub struct Layer {
+    pub origin: (i32, i32),
+    pub pm: Pixmap,
+    pub ops: Vec<Op>,
+    pub alpha: f32,
+    /// True once anything was drawn into `pm` (empty layers skip the upload and blit).
+    pub drawn: bool,
+    bounds: Rect,
+}
+
 pub struct Canvas {
     pub pm: Pixmap,
+    /// Recording mode: drawing goes to layers for the GPU renderer instead of one finished image.
+    pub recording: bool,
+    pub layers: Vec<Layer>,
+    cur: Option<Layer>,
+    origin: (f32, f32),
     pub fonts: Fonts,
     glyphs: HashMap<(char, u32, bool), (fontdue::Metrics, Vec<u8>)>,
     clip: Vec<(i32, i32, i32, i32)>,
@@ -73,7 +117,7 @@ fn paint_color(c: Rgba) -> Paint<'static> {
 
 impl Canvas {
     pub fn new(w: u32, h: u32) -> Canvas {
-        Canvas { pm: Pixmap::new(w, h).unwrap(), fonts: Fonts::load(), glyphs: HashMap::new(), clip: vec![], text_scale: 1.0 }
+        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], cur: None, origin: (0.0, 0.0), fonts: Fonts::load(), glyphs: HashMap::new(), clip: vec![], text_scale: 1.0 }
     }
     pub fn width(&self) -> f32 {
         self.pm.width() as f32
@@ -87,16 +131,70 @@ impl Canvas {
         }
     }
 
+    fn xf(&self) -> Transform {
+        Transform::from_translate(-self.origin.0, -self.origin.1)
+    }
+
+    // ---- recording mode (GPU path) ----
+    /// Start recording a frame: previous layers are dropped.
+    pub fn begin_recording(&mut self) {
+        self.recording = true;
+        self.layers.clear();
+        self.cur = None;
+        self.origin = (0.0, 0.0);
+    }
+    /// Begin a layer covering `bounds` (screen coordinates) with opacity `alpha`; drawing goes to it until `end_layer`.
+    pub fn begin_layer(&mut self, bounds: Rect, alpha: f32) {
+        if !self.recording {
+            return;
+        }
+        self.end_layer();
+        let (x0, y0) = (bounds.x.floor() as i32, bounds.y.floor() as i32);
+        let (w, h) = ((bounds.right().ceil() as i32 - x0).max(1) as u32, (bounds.bottom().ceil() as i32 - y0).max(1) as u32);
+        let pm = Pixmap::new(w, h).unwrap();
+        let mut layer = Layer { origin: (x0, y0), pm, ops: vec![], alpha, drawn: false, bounds };
+        std::mem::swap(&mut self.pm, &mut layer.pm);
+        self.origin = (x0 as f32, y0 as f32);
+        self.cur = Some(layer);
+    }
+    pub fn end_layer(&mut self) {
+        if let Some(mut l) = self.cur.take() {
+            std::mem::swap(&mut self.pm, &mut l.pm);
+            l.drawn = l.pm.data().iter().any(|&b| b != 0);
+            self.layers.push(l);
+            self.origin = (0.0, 0.0);
+        }
+    }
+    fn push_op(&mut self, op: Op) {
+        if let Some(l) = self.cur.as_mut() {
+            l.ops.push(op);
+        }
+    }
+    /// Darken the whole screen (launcher scrim).
+    pub fn dim(&mut self, alpha: u8) {
+        if self.recording {
+            self.push_op(Op::Dim(alpha));
+        } else {
+            let (w, h) = (self.pm.width() as f32, self.pm.height() as f32);
+            self.fill_rrect(Rect::new(0.0, 0.0, w, h), 0.0, [0, 0, 0, alpha]);
+        }
+    }
+    /// Put an RGBA image at screen position (x, y) (works in both modes).
+    pub fn draw_image(&mut self, x: i32, y: i32, img: &Pixmap) {
+        let (ox, oy) = (self.origin.0 as i32, self.origin.1 as i32);
+        self.pm.draw_pixmap(x - ox, y - oy, img.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+    }
+
     pub fn fill_rrect(&mut self, r: Rect, rad: f32, c: Rgba) {
-        self.pm.fill_path(&rrect_path(r, rad), &paint_color(c), FillRule::Winding, Transform::identity(), None);
+        self.pm.fill_path(&rrect_path(r, rad), &paint_color(c), FillRule::Winding, self.xf(), None);
     }
     pub fn stroke_rrect(&mut self, r: Rect, rad: f32, w: f32, c: Rgba) {
         let s = Stroke { width: w, ..Default::default() };
-        self.pm.stroke_path(&rrect_path(r, rad), &paint_color(c), &s, Transform::identity(), None);
+        self.pm.stroke_path(&rrect_path(r, rad), &paint_color(c), &s, self.xf(), None);
     }
     pub fn fill_circle(&mut self, cx: f32, cy: f32, r: f32, c: Rgba) {
         if let Some(p) = PathBuilder::from_circle(cx, cy, r) {
-            self.pm.fill_path(&p, &paint_color(c), FillRule::Winding, Transform::identity(), None);
+            self.pm.fill_path(&p, &paint_color(c), FillRule::Winding, self.xf(), None);
         }
     }
     pub fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, w: f32, c: Rgba) {
@@ -105,7 +203,7 @@ impl Canvas {
         pb.line_to(x1, y1);
         if let Some(p) = pb.finish() {
             let s = Stroke { width: w, line_cap: LineCap::Round, ..Default::default() };
-            self.pm.stroke_path(&p, &paint_color(c), &s, Transform::identity(), None);
+            self.pm.stroke_path(&p, &paint_color(c), &s, self.xf(), None);
         }
     }
     pub fn vgradient_rrect(&mut self, r: Rect, rad: f32, top: Rgba, bottom: Rgba) {
@@ -114,16 +212,20 @@ impl Canvas {
             Point::from_xy(r.x, r.bottom()),
             vec![GradientStop::new(0.0, col(top)), GradientStop::new(1.0, col(bottom))],
             SpreadMode::Pad,
-            Transform::identity(),
+            self.xf(),
         );
         if let Some(sh) = sh {
             let mut p = Paint::default();
             p.shader = sh;
             p.anti_alias = true;
-            self.pm.fill_path(&rrect_path(r, rad), &p, FillRule::Winding, Transform::identity(), None);
+            self.pm.fill_path(&rrect_path(r, rad), &p, FillRule::Winding, self.xf(), None);
         }
     }
     pub fn soft_shadow(&mut self, r: Rect, rad: f32, spread: f32, strength: f32) {
+        if self.recording {
+            self.push_op(Op::Shadow { rect: r, radius: rad, spread, strength });
+            return;
+        }
         let layers = 8;
         for i in 0..layers {
             let t = i as f32 / layers as f32;
@@ -159,6 +261,43 @@ impl Canvas {
 
     /// The liquid-glass material: blurred backdrop + tint + top-lit edge + specular sheen.
     pub fn glass(&mut self, r: Rect, rad: f32, t: &Tokens) {
+        self.glass_with(r, rad, t, None);
+    }
+    /// Glass with an optional tint override (the top bar uses a lighter tint).
+    pub fn glass_with(&mut self, r: Rect, rad: f32, t: &Tokens, tint: Option<Rgba>) {
+        if self.recording {
+            // a glass surface starts a fresh layer: everything drawn after it sits on top of it
+            let (bounds, alpha) = match &self.cur {
+                Some(l) => (l.bounds, l.alpha),
+                None => return,
+            };
+            self.end_layer();
+            self.begin_layer(bounds, alpha);
+            self.push_op(Op::Glass(GlassParams {
+                rect: r,
+                radius: rad,
+                tint: tint.unwrap_or(t.glass_tint),
+                blur: t.blur_radius,
+                refraction: t.refraction,
+                chromatic: t.chromatic,
+                bezel: t.bezel,
+                // a tint override means a flat bar (top bar): no edge line, no lens bezel
+                border_hi: if tint.is_some() { 0 } else { t.glass_border_hi[3] },
+                border_lo: if tint.is_some() { 0 } else { t.glass_border_lo[3] },
+                legibility: t.legibility && !t.high_contrast && tint.is_none(),
+                text_dim: [t.text_dim[0], t.text_dim[1], t.text_dim[2]],
+                opaque: if t.opaque { Some(t.opaque_surface) } else { None },
+                specular: t.specular,
+                light_angle: t.light_angle,
+            }));
+            return;
+        }
+        let mut t = t.clone();
+        if let Some(tint) = tint {
+            t.glass_tint = tint;
+            t.legibility = false;
+        }
+        let t = &t;
         if t.opaque {
             self.fill_rrect(r, rad, t.opaque_surface);
             self.stroke_rrect(r.inset(0.5), rad, 1.0, [255, 255, 255, 40]);
@@ -293,7 +432,8 @@ impl Canvas {
                 }
                 let w = 1.0 - d / b; // 1 at the rim, 0 at the inner edge of the bezel
                 let disp = t.refraction * b * 0.9 * w * w;
-                let mix = (w.sqrt() * (0.55 + 0.4 * t.refraction)).min(0.95);
+                let sm = w * w * (3.0 - 2.0 * w); // smoothstep: no visible contour where the bezel meets the interior
+                let mix = (sm * (0.8 + 0.2 * t.refraction)).min(0.95);
                 let i = ((oy as usize + y) * pw + ox as usize + x) * 4;
                 let dst = self.pm.data_mut();
                 for ch in 0..3 {
@@ -313,8 +453,9 @@ impl Canvas {
         let (x0, y0) = (r.x.floor().max(0.0) as i32, r.y.floor().max(0.0) as i32);
         let (x1, y1) = ((r.right().ceil() as i32).min(self.pm.width() as i32), (r.bottom().ceil() as i32).min(self.pm.height() as i32));
         let pw = self.pm.width() as usize;
-        let l = (-0.5f32, -0.85f32);
-        let ln = (l.0 * l.0 + l.1 * l.1).sqrt();
+        let ang = t.light_angle.to_radians();
+        let l = (ang.cos(), ang.sin());
+        let ln = 1.0f32;
         for y in y0..y1 {
             for x in x0..x1 {
                 let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
@@ -327,7 +468,7 @@ impl Canvas {
                 }
                 let f = 1.0 - d / b;
                 let facing = ((nx * l.0 + ny * l.1) / ln).max(0.0);
-                let a = (f * f * f * (0.10 + 0.55 * facing * facing * t.refraction)).min(0.8);
+                let a = (f * f * f * (0.10 + 1.1 * t.specular * facing * facing * t.refraction)).min(0.8);
                 let i = (y as usize * pw + x as usize) * 4;
                 let dst = self.pm.data_mut();
                 for ch in 0..3 {
@@ -363,9 +504,11 @@ impl Canvas {
     /// Draw text with its baseline at `y`. Returns advance width.
     pub fn text(&mut self, x: f32, y: f32, s: &str, size: f32, medium: bool, c: Rgba) -> f32 {
         let size = size * self.text_scale;
+        let (x, y) = (x - self.origin.0, y - self.origin.1);
+        let (ocx, ocy) = (self.origin.0 as i32, self.origin.1 as i32);
         let mut pen = x;
         let (w, h) = (self.pm.width() as i32, self.pm.height() as i32);
-        let (cx0, cy0, cx1, cy1) = self.clip.last().copied().unwrap_or((0, 0, w, h));
+        let (cx0, cy0, cx1, cy1) = self.clip.last().map(|&(a, b, c2, d)| (a - ocx, b - ocy, c2 - ocx, d - ocy)).unwrap_or((0, 0, w, h));
         let key_size = size.to_bits();
         for ch in s.chars() {
             let key = (ch, key_size, medium);

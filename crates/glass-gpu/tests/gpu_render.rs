@@ -1,0 +1,140 @@
+//! Runs the real GPU renderer (on whatever adapter exists; software Vulkan counts for correctness, not for speed).
+use glass_gpu::{open_gpu, Renderer, SHADER};
+use glass_shell::desktop::{AppKind, Desktop};
+use glass_ui::{a11y::contrast, tokens::Tokens, Canvas, Rect, Settings};
+
+fn renderer(size: (u32, u32)) -> Renderer {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let (attempts, chosen) = open_gpu(&instance, None, true);
+    for a in &attempts {
+        println!("adapter {} [{} / {}]: {}", a.name, a.device_type, a.backend, a.result.as_ref().err().cloned().unwrap_or_default());
+    }
+    let (gpu, _) = chosen.unwrap_or_else(|| panic!("no usable adapter: {:?}", attempts.iter().map(|a| (&a.name, a.result.as_ref().err())).collect::<Vec<_>>()));
+    println!("using {}", gpu.describe());
+    Renderer::new(gpu, size)
+}
+
+fn save(name: &str, data: &[u8], w: u32, h: u32) {
+    if let Ok(dir) = std::env::var("GLASS_GPU_OUT") {
+        std::fs::create_dir_all(&dir).ok();
+        let mut pm = tiny_skia::Pixmap::new(w, h).unwrap();
+        pm.data_mut().copy_from_slice(data);
+        pm.save_png(std::path::Path::new(&dir).join(name)).unwrap();
+    }
+}
+
+#[test]
+fn shader_validates_without_a_gpu() {
+    let module = naga::front::wgsl::parse_str(SHADER).expect("WGSL parses");
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).expect("WGSL validates");
+}
+
+fn scene() -> Desktop {
+    let mut d = Desktop::new(1280, 800, Settings { reduced_motion: true, ..Default::default() });
+    d.open_app(AppKind::Notes);
+    d.type_notes_for_screenshot();
+    d.open_app(AppKind::Settings);
+    d.windows.last_mut().unwrap().page = glass_shell::desktop::P_GLASS;
+    d.notify("Notes saved", "Your note was written to disk.");
+    d
+}
+
+#[test]
+fn gpu_frame_matches_the_cpu_frame() {
+    let (w, h) = (1280u32, 800u32);
+    let mut d = scene();
+    let mut cpu = Canvas::new(w, h);
+    for _ in 0..4 {
+        d.frame(16.0, &mut cpu);
+    }
+    let mut rec = Canvas::new(w, h);
+    rec.begin_recording();
+    d.frame(16.0, &mut rec);
+    rec.end_layer();
+    let layers = std::mem::take(&mut rec.layers);
+    println!("{} layers, {} glass ops", layers.len(), layers.iter().flat_map(|l| &l.ops).filter(|o| matches!(o, glass_ui::canvas::Op::Glass(_))).count());
+    let mut r = renderer((w, h));
+    r.render(d.wallpaper_image(), &layers, None);
+    let gpu = r.read_fb();
+    save("gpu-frame.png", &gpu, w, h);
+    save("cpu-frame.png", cpu.pm.data(), w, h);
+    let mad: f64 = gpu.iter().zip(cpu.pm.data()).map(|(a, b)| (*a as i32 - *b as i32).abs() as f64).sum::<f64>() / gpu.len() as f64;
+    println!("mean |GPU-CPU| over the full 1280x800 frame = {mad:.2}/255 ({} passes, {} glass ops)", r.stats.passes, r.stats.glass_ops);
+    assert!(mad < 7.0, "GPU frame differs too much from the CPU frame: {mad}");
+    // the wallpaper far from any window is identical (same source pixels)
+    let px = |v: &[u8], x: usize, y: usize| -> [u8; 3] { let i = (y * w as usize + x) * 4; [v[i], v[i + 1], v[i + 2]] };
+    for (x, y) in [(40usize, 700usize), (1200, 600), (1100, 400)] {
+        let (g, c) = (px(&gpu, x, y), px(cpu.pm.data(), x, y));
+        assert!((0..3).all(|k| (g[k] as i32 - c[k] as i32).abs() <= 2), "wallpaper at ({x},{y}): gpu {g:?} cpu {c:?}");
+    }
+}
+
+#[test]
+fn gpu_glass_keeps_text_readable_over_white_per_pixel() {
+    let (w, h) = (640u32, 400u32);
+    let mut white = tiny_skia::Pixmap::new(w, h).unwrap();
+    white.fill(tiny_skia::Color::WHITE);
+    for (name, opacity) in [("default", 0.42f32), ("clear", 0.12)] {
+        let s = Settings { glass_opacity: opacity, ..Default::default() };
+        let t = Tokens::from_settings(&s);
+        let mut c = Canvas::new(w, h);
+        c.begin_recording();
+        c.begin_layer(Rect::new(40.0, 40.0, 400.0, 260.0), 1.0);
+        c.glass(Rect::new(60.0, 60.0, 360.0, 220.0), 18.0, &t);
+        c.end_layer();
+        let mut r = renderer((w, h));
+        r.render(&white, &c.layers, None);
+        let img = r.read_fb();
+        save(&format!("gpu-white-{name}.png"), &img, w, h);
+        let text = [t.text_dim[0], t.text_dim[1], t.text_dim[2]];
+        let mut worst = f32::MAX;
+        for y in (72..268).step_by(4) {
+            for x in (72..408).step_by(6) {
+                let i = (y * w as usize + x) * 4;
+                worst = worst.min(contrast(text, [img[i], img[i + 1], img[i + 2]]));
+            }
+        }
+        println!("{name}: worst text contrast over a white backdrop on the GPU = {worst:.2}:1");
+        assert!(worst >= 4.5, "{name}: {worst}");
+        // and it is NOT darkened needlessly over a dark backdrop
+    }
+    let mut dark = tiny_skia::Pixmap::new(w, h).unwrap();
+    dark.fill(tiny_skia::Color::from_rgba8(30, 30, 50, 255));
+    let t = Tokens::from_settings(&Settings { glass_opacity: 0.12, ..Default::default() });
+    let mut c = Canvas::new(w, h);
+    c.begin_recording();
+    c.begin_layer(Rect::new(40.0, 40.0, 400.0, 260.0), 1.0);
+    c.glass(Rect::new(60.0, 60.0, 360.0, 220.0), 18.0, &t);
+    c.end_layer();
+    let mut r = renderer((w, h));
+    r.render(&dark, &c.layers, None);
+    let img = r.read_fb();
+    let i = (170 * w as usize + 240) * 4;
+    // expected: backdrop*(1-a) + tint*a, then the top-lit sheen (13.3% white fading toward the bottom; y=170 is half way down)
+    let a = t.glass_tint[3] as f32 / 255.0;
+    let tinted = 30.0 * (1.0 - a) + 18.0 * a;
+    let exp = tinted + (255.0 - tinted) * 0.1333 * 0.5;
+    assert!((img[i] as f32 - exp).abs() < 8.0, "dark backdrop keeps the user's clear tint: got {} expected ~{exp}", img[i]);
+}
+
+#[test]
+fn gpu_timing_harness() {
+    // Not a pass/fail speed claim: llvmpipe is a CPU. Prints the numbers the same harness gives on a real GPU.
+    let (w, h) = (1280u32, 800u32);
+    let mut d = scene();
+    let mut rec = Canvas::new(w, h);
+    let mut r = renderer((w, h));
+    let mut times = vec![];
+    for _ in 0..6 {
+        rec.begin_recording();
+        d.frame(16.0, &mut rec);
+        rec.end_layer();
+        let layers = std::mem::take(&mut rec.layers);
+        let t = std::time::Instant::now();
+        r.render(d.wallpaper_image(), &layers, None);
+        r.wait_idle();
+        times.push(t.elapsed().as_secs_f32() * 1000.0);
+    }
+    println!("GPU frame times on {}: {:?} ms (first frame includes uploads)", r.gpu.describe(), times.iter().map(|t| (t * 10.0).round() / 10.0).collect::<Vec<_>>());
+    assert!(times.iter().all(|t| t.is_finite()));
+}

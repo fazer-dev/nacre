@@ -279,9 +279,10 @@ pub fn notif_test_rect(pc: Rect) -> Rect {
     Rect::new(l.motion.right() - 120.0, l.motion.y - 2.0, 120.0, 30.0)
 }
 /// Glass page rows: 0 style presets, 1 refraction, 2 chromatic aberration, 3 opacity, 4 bezel width.
+pub const GLASS_ROW: f32 = 44.0;
 pub fn glass_slider(pc: Rect, k: usize) -> Rect {
     let l = settings_layout(pc);
-    Rect::new(l.blur.x, l.opaque.y + k as f32 * 54.0, 200.0, 26.0)
+    Rect::new(l.blur.x, l.opaque.y + k as f32 * GLASS_ROW, 200.0, 26.0)
 }
 pub fn preset_btn(pc: Rect, k: usize) -> Rect {
     let r = glass_slider(pc, 0);
@@ -292,7 +293,7 @@ pub fn dockpos_btn(pc: Rect, k: usize) -> Rect {
     Rect::new(r.x + k as f32 * 104.0, r.y - 2.0, 96.0, 30.0)
 }
 pub fn glass_preview(pc: Rect) -> Rect {
-    Rect::new(pc.x + 24.0, pc.y + 58.0 + 5.0 * 54.0 + 4.0, pc.w - 48.0, 96.0)
+    Rect::new(pc.x + 24.0, pc.y + 58.0 + 7.0 * GLASS_ROW + 2.0, pc.w - 48.0, 92.0)
 }
 /// Style presets: refraction, chromatic aberration, blur, bezel width, glass opacity.
 pub const PRESETS: [(&str, [f32; 5]); 3] = [
@@ -760,10 +761,10 @@ impl Desktop {
         let (cw, ch) = ext_size(Rect::new(content.x, content.y - TITLE_H, content.w, content.h + TITLE_H));
         let (x, y) = (content.x as i32 + EXT_PAD_X as i32, content.y as i32);
         if pm.width() <= cw && pm.height() <= ch {
-            c.pm.draw_pixmap(x, y, pm.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+            c.draw_image(x, y, pm);
         } else if let Some(r) = tiny_skia::IntRect::from_xywh(0, 0, pm.width().min(cw), pm.height().min(ch)) {
             if let Some(crop) = pm.clone_rect(r) {
-                c.pm.draw_pixmap(x, y, crop.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+                c.draw_image(x, y, &crop);
             }
         }
     }
@@ -1115,8 +1116,14 @@ impl Desktop {
                 self.ui.clicked = false;
             }
             self.ui.ids.clear();
-            let snapshot = if eu < 1.0 { Some(c.pm.clone()) } else { None };
+            let rec = c.recording;
+            let snapshot = if eu < 1.0 && !rec { Some(c.pm.clone()) } else { None };
+            if rec {
+                let r = self.windows[i].rect;
+                c.begin_layer(Rect::new(r.x - 3.0, r.y - 3.0 + (1.0 - e) * 14.0, r.w + 6.0, r.h + 6.0), eu);
+            }
             self.draw_window(c, i, is_top, e);
+            c.end_layer();
             if let Some(snap) = snapshot {
                 blend_back(c, &snap, self.windows[i].rect, eu);
             }
@@ -1146,7 +1153,10 @@ impl Desktop {
             self.draw_launcher(c, la.unit());
         }
         if self.qs_open {
+            let q = self.qs_rect();
+            c.begin_layer(Rect::new(q.x - 4.0, q.y - 4.0, q.w + 8.0, q.h + 8.0), 1.0);
             self.draw_quick_settings(c);
+            c.end_layer();
         }
         self.draw_toasts(c, instant);
         animating |= !self.toasts.is_empty();
@@ -1170,14 +1180,29 @@ impl Desktop {
         if self.wallpaper.as_ref().map(|p| (p.width(), p.height())) != Some((w, h)) {
             self.wallpaper = Some(make_wallpaper(w, h));
         }
-        c.pm.draw_pixmap(0, 0, self.wallpaper.as_ref().unwrap().as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+        if !c.recording {
+            c.pm.draw_pixmap(0, 0, self.wallpaper.as_ref().unwrap().as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+        }
+    }
+    /// The wallpaper image (the GPU renderer uploads it once).
+    pub fn wallpaper_image(&mut self) -> &Pixmap {
+        let (w, h) = (self.w as u32, self.h as u32);
+        if self.wallpaper.as_ref().map(|p| (p.width(), p.height())) != Some((w, h)) {
+            self.wallpaper = Some(make_wallpaper(w, h));
+        }
+        self.wallpaper.as_ref().unwrap()
     }
 
     fn draw_topbar(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
         let r = Rect::new(0.0, 0.0, self.w, TOPBAR_H);
-        c.blur_backdrop(r, 0.0, t.blur_radius);
-        c.fill_rrect(r, 0.0, if t.opaque { t.opaque_surface } else { [10, 14, 28, 110] });
+        if c.recording {
+            c.begin_layer(r, 1.0);
+            c.glass_with(r, 0.0, &t, Some([10, 14, 28, 110]));
+        } else {
+            c.blur_backdrop(r, 0.0, t.blur_radius);
+            c.fill_rrect(r, 0.0, if t.opaque { t.opaque_surface } else { [10, 14, 28, 110] });
+        }
         c.fill_rrect(Rect::new(0.0, TOPBAR_H - 1.0, self.w, 1.0), 0.0, [255, 255, 255, 30]);
         c.text(14.0, 22.0, "Glass", 14.0, true, t.text);
         let title = match self.windows.last().map(|w| w.app) {
@@ -1188,11 +1213,13 @@ impl Desktop {
         let title = title.as_str();
         c.text(70.0, 22.0, title, 14.0, false, t.text_dim);
         self.draw_status_cluster(c);
+        c.end_layer();
     }
 
     fn draw_dock(&mut self, c: &mut Canvas, dt: f32, instant: bool) {
         let t = self.tokens.clone();
         let d = self.dock_rect();
+        c.begin_layer(Rect::new(d.x - 24.0, d.y - 36.0, d.w + 48.0, d.h + 60.0), 1.0);
         c.soft_shadow(d, 22.0, 18.0, 0.6);
         c.glass(d, 22.0, &t);
         let slots = self.dock_slots();
@@ -1232,14 +1259,20 @@ impl Desktop {
                 }
             }
         }
+        c.end_layer();
     }
 
     fn draw_launcher(&mut self, c: &mut Canvas, e: f32) {
         let t = self.tokens.clone();
-        let snap = if e < 1.0 { Some(c.pm.clone()) } else { None };
+        let snap = if e < 1.0 && !c.recording { Some(c.pm.clone()) } else { None };
         let mut r = self.launcher_rect();
         r.y += (1.0 - e) * 16.0;
-        c.fill_rrect(Rect::new(0.0, 0.0, self.w, self.h), 0.0, [0, 0, 0, (70.0 * e) as u8]);
+        if c.recording {
+            c.begin_layer(Rect::new(0.0, 0.0, self.w, self.h), e);
+            c.dim(70);
+        } else {
+            c.fill_rrect(Rect::new(0.0, 0.0, self.w, self.h), 0.0, [0, 0, 0, (70.0 * e) as u8]);
+        }
         c.soft_shadow(r, 24.0, 28.0, 0.8);
         c.glass(r, 24.0, &t);
         // search field
@@ -1313,6 +1346,7 @@ impl Desktop {
         }
         let hint = format!("{} application{}  ·  arrows to browse  ·  Enter to open  ·  Esc to close", entries.len(), if entries.len() == 1 { "" } else { "s" });
         c.text(r.x + 24.0, r.bottom() - 16.0, &hint, 12.0, false, t.text_dim);
+        c.end_layer();
         if let Some(s) = snap {
             blend_back(c, &s, Rect::new(0.0, 0.0, self.w, self.h), e);
         }
@@ -1378,6 +1412,7 @@ impl Desktop {
             let mut r = self.toast_rect(k);
             r.x += (1.0 - e) * 40.0;
             let hov = r.contains(self.ui.mx, self.ui.my);
+            c.begin_layer(Rect::new(r.x - 4.0, r.y - 4.0, r.w + 8.0, r.h + 8.0), 1.0);
             c.soft_shadow(r, 16.0, 14.0, 0.6);
             c.glass(r, 16.0, &t);
             if hov {
@@ -1388,6 +1423,7 @@ impl Desktop {
             c.text(r.x + 28.0, r.y + 28.0, &self.toasts[k].title, 14.0, true, t.text);
             c.text(r.x + 28.0, r.y + 50.0, &self.toasts[k].body, 13.0, false, t.text_dim);
             c.pop_clip();
+            c.end_layer();
         }
     }
 
@@ -1441,6 +1477,8 @@ impl Desktop {
             ("Chromatic aberration", format!("{:.0}%", self.settings.chromatic * 100.0)),
             ("Glass opacity", format!("{:.0}%", self.settings.glass_opacity * 100.0)),
             ("Bezel width", format!("{:.0} px", self.settings.bezel)),
+            ("Specular highlight", format!("{:.0}%", self.settings.specular * 100.0)),
+            ("Light direction", format!("{:.0}°", self.settings.light_angle)),
         ];
         for (k, (name, sub)) in rows.iter().enumerate() {
             setting_row(c, &t, x, glass_slider(content, k), name, sub);
@@ -1460,6 +1498,8 @@ impl Desktop {
         self.settings.chromatic = ui.slider(c, &t, base + 18, glass_slider(content, 2), self.settings.chromatic, 0.0, 1.0);
         self.settings.glass_opacity = ui.slider(c, &t, base + 33, glass_slider(content, 3), self.settings.glass_opacity, 0.0, 1.0);
         self.settings.bezel = ui.slider(c, &t, base + 19, glass_slider(content, 4), self.settings.bezel, 6.0, 28.0);
+        self.settings.specular = ui.slider(c, &t, base + 35, glass_slider(content, 5), self.settings.specular, 0.0, 1.0);
+        self.settings.light_angle = ui.slider(c, &t, base + 36, glass_slider(content, 6), self.settings.light_angle, 0.0, 360.0);
         // live preview: a pane of glass over bright, high-detail content so the optics are easy to judge
         let pr = glass_preview(content);
         c.push_clip(pr);
