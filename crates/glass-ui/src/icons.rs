@@ -7,6 +7,8 @@ pub enum Icon {
     Settings,
     Notes,
     Files,
+    /// Fallback for windows owned by external clients.
+    Generic,
 }
 
 /// Draw an app tile icon filling `r`: gradient squircle with a white glyph.
@@ -16,6 +18,7 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
         Icon::Settings => ([160, 168, 190, 255], [84, 92, 118, 255]),
         Icon::Notes => ([255, 214, 102, 255], [240, 150, 60, 255]),
         Icon::Files => ([96, 190, 255, 255], [48, 110, 230, 255]),
+        Icon::Generic => ([110, 214, 190, 255], [40, 140, 150, 255]),
     };
     c.vgradient_rrect(r, r.w * 0.26, top, bot);
     c.stroke_rrect(r.inset(0.5), r.w * 0.26, 1.0, [255, 255, 255, 70]);
@@ -42,6 +45,10 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
             for i in 0..3 {
                 c.line(cx - u * 0.12, cy - u * 0.12 + i as f32 * u * 0.12, cx + u * 0.12, cy - u * 0.12 + i as f32 * u * 0.12, u * 0.035, [220, 130, 40, 255]);
             }
+        }
+        Icon::Generic => {
+            c.fill_rrect(Rect::new(cx - u * 0.27, cy - u * 0.22, u * 0.54, u * 0.44), u * 0.06, white);
+            c.fill_rrect(Rect::new(cx - u * 0.27, cy - u * 0.22, u * 0.54, u * 0.1), u * 0.04, [40, 140, 150, 255]);
         }
         Icon::Files => {
             c.fill_rrect(Rect::new(cx - u * 0.27, cy - u * 0.2, u * 0.2, u * 0.12), u * 0.04, white);

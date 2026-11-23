@@ -1,0 +1,218 @@
+//! glass-session: the Glass desktop as a Wayland compositor.
+//!
+//!   glass-session                         nested: a window on the host desktop; Wayland clients connect to the
+//!                                         printed WAYLAND_DISPLAY socket and appear as glass windows
+//!   glass-session --headless              no window (CI / testing); runs until --seconds elapse
+//! Options: --socket NAME   --seconds N   --screenshot OUT.png (written on exit)   --spawn PROGRAM [ARGS...]
+//!          (--spawn must be last; the program is started with WAYLAND_DISPLAY pointing at this compositor)
+//! Keys (nested): F1 launcher, F12 screenshot, everything else goes to the focused window.
+use glass_compositor::Compositor;
+use glass_ui::Settings;
+use std::path::PathBuf;
+use std::process::{Child, Command};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{Key, NamedKey, PhysicalKey};
+use winit::platform::scancode::PhysicalKeyExtScancode;
+use winit::window::{Window, WindowId};
+
+struct Opts {
+    headless: bool,
+    socket: Option<String>,
+    seconds: Option<f64>,
+    screenshot: Option<PathBuf>,
+    spawn: Vec<String>,
+}
+
+fn parse() -> Opts {
+    let mut o = Opts { headless: false, socket: None, seconds: None, screenshot: None, spawn: vec![] };
+    let mut a = std::env::args().skip(1);
+    while let Some(x) = a.next() {
+        match x.as_str() {
+            "--headless" => o.headless = true,
+            "--socket" => o.socket = a.next(),
+            "--seconds" => o.seconds = a.next().and_then(|s| s.parse().ok()),
+            "--screenshot" => o.screenshot = a.next().map(PathBuf::from),
+            "--spawn" => {
+                o.spawn = a.by_ref().collect();
+            }
+            "-h" | "--help" => {
+                println!("see the header of crates/glass-compositor/src/main.rs");
+                std::process::exit(0);
+            }
+            other => {
+                eprintln!("unknown option {other}");
+                std::process::exit(2);
+            }
+        }
+    }
+    o
+}
+
+fn spawn_client(comp: &Compositor, argv: &[String]) -> Option<Child> {
+    let (prog, args) = argv.split_first()?;
+    Command::new(prog).args(args).env("WAYLAND_DISPLAY", &comp.socket_name).env_remove("DISPLAY").spawn().map_err(|e| eprintln!("spawn {prog}: {e}")).ok()
+}
+
+fn main() {
+    let o = parse();
+    let settings = Settings::load();
+    let mut comp = Compositor::new(1280, 800, settings, o.socket.as_deref()).unwrap_or_else(|e| {
+        eprintln!("glass-session: {e}");
+        std::process::exit(1);
+    });
+    println!("WAYLAND_DISPLAY={}", comp.socket_name);
+    if o.headless {
+        let mut child = spawn_client(&comp, &o.spawn);
+        let end = Instant::now() + Duration::from_secs_f64(o.seconds.unwrap_or(10.0));
+        while Instant::now() < end {
+            comp.pump();
+            comp.render_frame(1000.0 / 60.0);
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        if let Some(p) = &o.screenshot {
+            println!("screenshot {} -> {:?}", p.display(), comp.canvas.save_png(p));
+        }
+        if let Some(c) = child.as_mut() {
+            let _ = c.kill();
+        }
+        return;
+    }
+    let el = EventLoop::new().expect("event loop (needs a Wayland/X11 display; use --headless otherwise)");
+    el.set_control_flow(ControlFlow::Poll);
+    let child = spawn_client(&comp, &o.spawn);
+    let mut app = App { comp, window: None, ctx: None, surface: None, last: Instant::now(), ctrl: false, started: Instant::now(), opts: o, shot_n: 0, child };
+    el.run_app(&mut app).expect("run");
+}
+
+struct App {
+    comp: Compositor,
+    window: Option<Rc<Window>>,
+    ctx: Option<softbuffer::Context<Rc<Window>>>,
+    surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
+    last: Instant,
+    ctrl: bool,
+    started: Instant,
+    opts: Opts,
+    shot_n: u32,
+    child: Option<Child>,
+}
+
+impl App {
+    fn redraw(&mut self, el: &ActiveEventLoop) {
+        let (Some(win), Some(surface)) = (self.window.clone(), self.surface.as_mut()) else { return };
+        let size = win.inner_size();
+        let (Some(w), Some(h)) = (std::num::NonZeroU32::new(size.width), std::num::NonZeroU32::new(size.height)) else { return };
+        let now = Instant::now();
+        let dt = (now - self.last).as_secs_f32() * 1000.0;
+        self.last = now;
+        self.comp.resize(size.width, size.height);
+        self.comp.pump();
+        self.comp.render_frame(dt.min(50.0));
+        surface.resize(w, h).ok();
+        if let Ok(mut buf) = surface.buffer_mut() {
+            for (dst, px) in buf.iter_mut().zip(self.comp.canvas.pm.data().chunks_exact(4)) {
+                *dst = (px[0] as u32) << 16 | (px[1] as u32) << 8 | px[2] as u32;
+            }
+            buf.present().ok();
+        }
+        if let Some(s) = self.opts.seconds {
+            if self.started.elapsed().as_secs_f64() >= s {
+                if let Some(p) = &self.opts.screenshot {
+                    println!("screenshot {} -> {:?}", p.display(), self.comp.canvas.save_png(p));
+                }
+                if let Some(c) = self.child.as_mut() {
+                    let _ = c.kill();
+                }
+                el.exit();
+            }
+        }
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let attrs = Window::default_attributes().with_title("Glass Session (nested compositor)").with_inner_size(LogicalSize::new(1280.0, 800.0));
+        let win = Rc::new(el.create_window(attrs).expect("create window"));
+        let ctx = softbuffer::Context::new(win.clone()).expect("softbuffer context");
+        self.surface = Some(softbuffer::Surface::new(&ctx, win.clone()).expect("softbuffer surface"));
+        self.ctx = Some(ctx);
+        win.request_redraw();
+        self.window = Some(win);
+    }
+
+    fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
+        // clients are polled every loop turn; redraw continuously (the CPU renderer is the pacing limit)
+        if let Some(w) = &self.window {
+            w.request_redraw();
+        }
+        std::thread::sleep(Duration::from_millis(4));
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
+        match ev {
+            WindowEvent::CloseRequested => {
+                if let Some(c) = self.child.as_mut() {
+                    let _ = c.kill();
+                }
+                el.exit()
+            }
+            WindowEvent::RedrawRequested => self.redraw(el),
+            WindowEvent::ModifiersChanged(m) => self.ctrl = m.state().control_key(),
+            WindowEvent::CursorMoved { position, .. } => self.comp.pointer_move(position.x as f32, position.y as f32),
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => self.comp.pointer_button(state == ElementState::Pressed),
+            WindowEvent::KeyboardInput { event, .. } => {
+                let pressed = event.state == ElementState::Pressed;
+                // shell-level keys are never forwarded
+                if pressed {
+                    match &event.logical_key {
+                        Key::Named(NamedKey::F1) => return self.comp.desktop.toggle_launcher(),
+                        Key::Named(NamedKey::F12) => {
+                            self.shot_n += 1;
+                            let p = PathBuf::from(format!("glass-session-{}.png", self.shot_n));
+                            println!("screenshot: {} ({:?})", p.display(), self.comp.canvas.save_png(&p));
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+                if self.comp.keyboard_goes_to_client() {
+                    if let (PhysicalKey::Code(_), Some(sc)) = (event.physical_key, event.physical_key.to_scancode()) {
+                        self.comp.key(sc, pressed);
+                    }
+                } else if pressed {
+                    let d = &mut self.comp.desktop;
+                    match &event.logical_key {
+                        Key::Named(NamedKey::Backspace) => d.key_backspace(),
+                        Key::Named(NamedKey::Tab) => d.key_tab(),
+                        Key::Named(NamedKey::Enter) => d.key_enter(),
+                        Key::Named(NamedKey::Escape) => d.key_escape(),
+                        Key::Named(NamedKey::ArrowUp) => d.key_up(),
+                        Key::Named(NamedKey::ArrowDown) => d.key_down(),
+                        Key::Named(NamedKey::ArrowLeft) => d.key_left(),
+                        Key::Named(NamedKey::ArrowRight) => d.key_right(),
+                        Key::Named(NamedKey::Home) => d.key_home(),
+                        Key::Named(NamedKey::End) => d.key_end(),
+                        Key::Character(c) if self.ctrl && c.as_str().eq_ignore_ascii_case("s") => d.key_save(),
+                        Key::Named(NamedKey::Space) => d.key_text(" "),
+                        _ => {
+                            if let Some(t) = &event.text {
+                                if !t.chars().any(|c| c.is_control()) {
+                                    d.key_text(t);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}

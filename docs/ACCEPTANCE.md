@@ -38,3 +38,9 @@ Each item needs: passing automated checks, a log, and (if visible) inspected rea
 ## 13 Real desktop session  [partly host-gated]
 - Wayland compositor binary (smithay if buildable from crates + present system libs; otherwise record exact blocker) that runs nested inside the host session and hosts at least one real external Wayland client (verified with a screenshot + log).
 - Standalone-session (DRM/libseat) mode and display-manager entry file `glass-desktop.desktop` + start script provided in repo and validated by file checks. Installing into /usr/share/wayland-sessions needs root: NOT done without user approval; instructions documented. Standalone DRM run cannot be tested nested-safely on this host without switching VT => record as untested unless the user runs it.
+
+## 13 split (decided 2026-11-23)  — order is now 13 before 12
+- 13a Compositor core (smithay, wayland_frontend only; software blits into the glass shell): globals wl_compositor, wl_shm, xdg_shell, wl_seat (pointer+keyboard), wl_output. External xdg toplevels appear as glass windows (titlebar, move, resize, close) with their content composited. Input forwarding (pointer, keyboard), configure on resize, close request.
+  Verification: an in-repo test client (separate process) AND the third-party clients `wev` (and `kitty` if it works in shm mode): window appears, pixels match, injected pointer/keyboard events arrive with correct surface-local coordinates, resize configure received, close handled; screenshot of the composed desktop.
+- 13b Nested frontend `glass-session` (winit window on the host) + headless frontend (tests).
+- 13c Standalone login session (DRM/KMS + libseat + libinput): NOT implemented/tested here. Running it would take over a VT/GPU from the live GNOME session and the NVIDIA driver is mismatched, so it needs the user to test on a spare VT/machine. A session entry will NOT be shipped until that backend exists and has run. Record as BLOCKED pending user approval.

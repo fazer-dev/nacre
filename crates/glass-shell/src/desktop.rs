@@ -11,6 +11,8 @@ pub enum AppKind {
     Settings,
     Notes,
     Files,
+    /// A window owned by an external Wayland client (id assigned by the compositor).
+    External(u32),
 }
 pub struct AppDef {
     pub kind: AppKind,
@@ -100,7 +102,24 @@ fn byte_at(s: &str, char_idx: usize) -> usize {
     s.char_indices().nth(char_idx).map(|(b, _)| b).unwrap_or(s.len())
 }
 fn def(k: AppKind) -> &'static AppDef {
-    APPS.iter().find(|a| a.kind == k).unwrap()
+    APPS.iter().find(|a| a.kind == k).expect("not a built-in app")
+}
+fn app_icon_of(k: AppKind) -> Icon {
+    APPS.iter().find(|a| a.kind == k).map(|a| a.icon).unwrap_or(Icon::Generic)
+}
+
+/// Pixels and metadata of an external client's surface (pushed by the compositor).
+pub struct ExtSurface {
+    pub title: String,
+    pub pm: Option<Pixmap>,
+    /// Content size last sent to the client as a configure.
+    pub configured: (u32, u32),
+}
+/// Things the shell wants the compositor to tell clients.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ShellEvent {
+    Configure { id: u32, w: u32, h: u32 },
+    Close { id: u32 },
 }
 
 pub struct Window {
@@ -146,6 +165,8 @@ pub struct Desktop {
     pub query: String,
     pub dock_hover: [Spring; DOCK_N],
     pub files_root: std::path::PathBuf,
+    pub externals: std::collections::HashMap<u32, ExtSurface>,
+    pub events: Vec<ShellEvent>,
     pub clock_ms: f32,
     last_top: Option<u32>,
     next_id: u32,
@@ -167,6 +188,13 @@ pub const TOAST_W: f32 = 320.0;
 pub const TOAST_H: f32 = 72.0;
 pub const MAX_TOASTS: usize = 4;
 pub const SIDEBAR_W: f32 = 140.0;
+/// External content is inset from the glass frame (rounded corners).
+pub const EXT_PAD_X: f32 = 6.0;
+pub const EXT_PAD_B: f32 = 6.0;
+/// Content size for a client, given the window rect.
+pub fn ext_size(r: Rect) -> (u32, u32) {
+    ((r.w - 2.0 * EXT_PAD_X).max(1.0) as u32, (r.h - TITLE_H - EXT_PAD_B).max(1.0) as u32)
+}
 pub const PAGES: [&str; 4] = ["Appearance", "Notifications", "Accessibility", "Glass"];
 pub const SCALE_NAMES: [&str; 3] = ["Small", "Normal", "Large"];
 
@@ -246,6 +274,8 @@ impl Desktop {
             dock_hover: [Spring::new(0.0, SPRING_HOVER); DOCK_N],
             files_root: std::env::var("GLASS_FILES_ROOT").or_else(|_| std::env::var("HOME")).map(std::path::PathBuf::from).unwrap_or_else(|_| "/".into()),
             clock_ms: 0.0,
+            externals: Default::default(),
+            events: vec![],
             last_top: None,
             next_id: 1,
             drag: None,
@@ -347,6 +377,7 @@ impl Desktop {
                 let name = w.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Untitled".into());
                 format!("Notes — {}{}", name, if w.dirty { " •" } else { "" })
             }
+            AppKind::External(id) => self.externals.get(&id).map(|e| e.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Window".into()),
             _ => def(w.app).name.to_string(),
         }
     }
@@ -404,6 +435,68 @@ impl Desktop {
         w.path = Some(path.to_path_buf());
         w.dirty = false;
         Ok(())
+    }
+
+    // ---- external (Wayland client) windows ----
+    /// Create a window for a new client toplevel.
+    pub fn add_external(&mut self, id: u32, title: &str) {
+        let n = self.windows.len() as f32;
+        let rect = Rect::new(150.0 + n * 56.0, TOPBAR_H + 40.0 + n * 40.0, 480.0 + 2.0 * EXT_PAD_X, 320.0 + TITLE_H + EXT_PAD_B);
+        self.externals.insert(id, ExtSurface { title: title.into(), pm: None, configured: (480, 320) });
+        self.windows.push(Window { id: self.next_id, app: AppKind::External(id), rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, files: None });
+        self.next_id += 1;
+    }
+    /// The content size to configure a new client with.
+    pub fn external_content_size(&self, id: u32) -> Option<(u32, u32)> {
+        let w = self.windows.iter().find(|w| w.app == AppKind::External(id))?;
+        Some(ext_size(w.rect))
+    }
+    /// A client committed a new buffer (premultiplied RGBA, tightly packed).
+    pub fn update_external(&mut self, id: u32, w: u32, h: u32, rgba: Vec<u8>) {
+        let Some(ext) = self.externals.get_mut(&id) else { return };
+        ext.pm = tiny_skia::IntSize::from_wh(w, h).and_then(|sz| Pixmap::from_vec(rgba, sz));
+    }
+    pub fn set_external_title(&mut self, id: u32, title: &str) {
+        if let Some(e) = self.externals.get_mut(&id) {
+            e.title = title.into();
+        }
+    }
+    pub fn remove_external(&mut self, id: u32) {
+        self.externals.remove(&id);
+        for w in self.windows.iter_mut().filter(|w| w.app == AppKind::External(id)) {
+            w.closing = true;
+        }
+    }
+    /// If the pointer is over an external window's content: (client id, surface-local x, y).
+    pub fn external_under(&self, x: f32, y: f32) -> Option<(u32, f32, f32)> {
+        if self.launcher_open || self.dock_rect().contains(x, y) {
+            return None;
+        }
+        let w = &self.windows[self.topmost_at(x, y)?];
+        match w.app {
+            AppKind::External(id) if y >= w.rect.y + TITLE_H => Some((id, x - (w.rect.x + EXT_PAD_X), y - (w.rect.y + TITLE_H))),
+            _ => None,
+        }
+    }
+    /// The external client that should receive keyboard input (top window), if any.
+    pub fn top_external(&self) -> Option<u32> {
+        match self.windows.iter().rev().find(|w| !w.closing)?.app {
+            AppKind::External(id) => Some(id),
+            _ => None,
+        }
+    }
+    fn draw_external(&mut self, c: &mut Canvas, content: Rect, id: u32) {
+        c.fill_rrect(Rect::new(content.x + EXT_PAD_X, content.y, content.w - 2.0 * EXT_PAD_X, content.h - EXT_PAD_B), 6.0, [18, 20, 30, 255]);
+        let Some(pm) = self.externals.get(&id).and_then(|e| e.pm.as_ref()) else { return };
+        let (cw, ch) = ext_size(Rect::new(content.x, content.y - TITLE_H, content.w, content.h + TITLE_H));
+        let (x, y) = (content.x as i32 + EXT_PAD_X as i32, content.y as i32);
+        if pm.width() <= cw && pm.height() <= ch {
+            c.pm.draw_pixmap(x, y, pm.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+        } else if let Some(r) = tiny_skia::IntRect::from_xywh(0, 0, pm.width().min(cw), pm.height().min(ch)) {
+            if let Some(crop) = pm.clone_rect(r) {
+                c.pm.draw_pixmap(x, y, crop.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+            }
+        }
     }
 
     pub fn toggle_launcher(&mut self) {
@@ -468,6 +561,15 @@ impl Desktop {
                     DragKind::Resize { start_w, start_h, mx: sx, my: sy } => {
                         win.rect.w = (start_w + mx - sx).max(MIN_W);
                         win.rect.h = (start_h + my - sy).max(MIN_H);
+                        if let AppKind::External(eid) = win.app {
+                            let size = ext_size(win.rect);
+                            if let Some(ext) = self.externals.get_mut(&eid) {
+                                if ext.configured != size {
+                                    ext.configured = size;
+                                    self.events.push(ShellEvent::Configure { id: eid, w: size.0, h: size.1 });
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -515,7 +617,11 @@ impl Desktop {
             let id = win.id;
             self.windows.push(win);
             if close_rect(r).contains(mx, my) {
-                self.windows.last_mut().unwrap().closing = true;
+                match self.windows.last().unwrap().app {
+                    // external clients are asked to close; the window goes away when they do
+                    AppKind::External(eid) => self.events.push(ShellEvent::Close { id: eid }),
+                    _ => self.windows.last_mut().unwrap().closing = true,
+                }
                 self.ui.clicked = false;
             } else if grip_rect(r).contains(mx, my) {
                 self.drag = Some(Drag { id, kind: DragKind::Resize { start_w: r.w, start_h: r.h, mx, my } });
@@ -657,7 +763,12 @@ impl Desktop {
         c.fill_rrect(r, 0.0, if t.opaque { t.opaque_surface } else { [10, 14, 28, 110] });
         c.fill_rrect(Rect::new(0.0, TOPBAR_H - 1.0, self.w, 1.0), 0.0, [255, 255, 255, 30]);
         c.text(14.0, 22.0, "Glass", 14.0, true, t.text);
-        let title = self.windows.last().map(|w| def(w.app).name).unwrap_or("Desktop");
+        let title = match self.windows.last().map(|w| w.app) {
+            Some(AppKind::External(id)) => self.externals.get(&id).map(|e| e.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Window".into()),
+            Some(k) => def(k).name.to_string(),
+            None => "Desktop".to_string(),
+        };
+        let title = title.as_str();
         c.text(70.0, 22.0, title, 14.0, false, t.text_dim);
         let tag = if t.opaque { "Opaque" } else { "Glass" };
         let wd = c.text_width(tag, 12.0, false);
@@ -735,7 +846,7 @@ impl Desktop {
         // titlebar
         let tc = if is_top { t.text } else { t.text_dim };
         let icon_r = Rect::new(r.x + 14.0, r.y + 10.0, 22.0, 22.0);
-        app_icon(c, icon_r, def(app).icon);
+        app_icon(c, icon_r, app_icon_of(app));
         let title = self.window_title(i);
         c.text(r.x + 46.0, r.y + 27.0, &title, 15.0, true, tc);
         let cr = close_rect(r);
@@ -752,6 +863,7 @@ impl Desktop {
             AppKind::Settings => self.draw_settings(c, i, content, ownid),
             AppKind::Notes => self.draw_notes(c, i, content, ownid, is_top),
             AppKind::Files => self.draw_files(c, i, content, ownid, is_top),
+            AppKind::External(id) => self.draw_external(c, content, id),
         }
         c.pop_clip();
         // resize grip
