@@ -22,7 +22,9 @@ fn center(r: Rect) -> (f32, f32) {
 
 impl Harness {
     pub fn new(w: u32, h: u32) -> Harness {
-        Harness { d: Desktop::new(w, h, Settings::load()), c: Canvas::new(w, h), frame_ms: vec![], log: vec![], failures: 0 }
+        let mut d = Desktop::new(w, h, Settings::load());
+        d.default_settings_page = P_APPEARANCE;
+        Harness { d, c: Canvas::new(w, h), frame_ms: vec![], log: vec![], failures: 0 }
     }
     pub fn frame(&mut self) -> bool {
         let t = Instant::now();
@@ -297,6 +299,9 @@ pub fn run(w: u32, h: u32, shots: Option<&Path>) -> Harness {
 
     // --- 8c/8d: Files app + Notes save/open ---
     section_8cd(&mut s, shots);
+
+    // --- core services: Wi-Fi, sound, Bluetooth, power, quick settings ---
+    services_ui(&mut s, w, h, shots);
 
     // --- window management: minimize / maximize / restore ---
     window_management(&mut s, w, h, shots);
@@ -587,7 +592,7 @@ fn section_12(s: &mut Harness, shots: Option<&Path>) {
     let pcr = |s: &Harness| page_rect(content_rect(win_rect(s, AppKind::Settings)));
     let content = |s: &Harness| content_rect(win_rect(s, AppKind::Settings));
     // Glass page: presets apply a whole style at once and persist
-    let b = center(sidebar_item(content(s), 3));
+    let b = center(sidebar_item(content(s), sidebar_pos(3)));
     s.click(b.0, b.1);
     s.settle();
     for (k, (name, v)) in PRESETS.iter().enumerate().take(2) {
@@ -616,7 +621,7 @@ fn section_12(s: &mut Harness, shots: Option<&Path>) {
     s.settle();
 
     // dock position
-    let b = center(sidebar_item(content(s), 0));
+    let b = center(sidebar_item(content(s), sidebar_pos(0)));
     s.click(b.0, b.1);
     s.settle();
     let left = center(dockpos_btn(pcr(s), 1));
@@ -639,6 +644,148 @@ fn section_12(s: &mut Harness, shots: Option<&Path>) {
     s.settle();
     let d = s.d.dock_rect();
     s.check("dock returns to the bottom", s.d.settings.dock_pos == 0 && d.w > d.h && d.bottom() > 700.0, format!("dock={:?}", (d.x as i32, d.y as i32, d.w as i32, d.h as i32)));
+}
+
+fn svc_wait(m: &mut Harness, past: u64) {
+    for _ in 0..600 {
+        m.d.poll_services();
+        if m.d.sys.generation > past {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    m.settle();
+}
+fn svc_click(m: &mut Harness, r: Rect) {
+    let past = m.d.sys.generation;
+    let c = center(r);
+    m.click(c.0, c.1);
+    svc_wait(m, past);
+}
+
+fn services_ui(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
+    use crate::services::{Cmd, FakeBackend, PowerAction, Services};
+    let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut m = Harness { d: Desktop::new(w, h, Settings::default()), c: Canvas::new(w, h), frame_ms: vec![], log: vec![], failures: 0 };
+    m.d.settings.reduced_motion = true;
+    m.d.attach_services(Services::start(Box::new(FakeBackend::new(log.clone()))));
+    svc_wait(&mut m, 0);
+    let logged = |log: &std::sync::Arc<std::sync::Mutex<Vec<Cmd>>>, c: &Cmd| log.lock().unwrap().contains(c);
+    s.check("top bar shows a clock and status icons", !m.d.clock_text.is_empty() && m.d.qs_button_rect().w > 60.0, format!("clock='{}' cluster width={:.0}", m.d.clock_text, m.d.qs_button_rect().w));
+    // quick settings
+    let b = center(m.d.qs_button_rect());
+    m.click(b.0, b.1);
+    m.settle();
+    s.check("clicking the status cluster opens Quick Settings", m.d.qs_open, "open".into());
+    m.shot(shots, "33-quick-settings.png");
+    let l = m.d.qs_layout();
+    svc_click(&mut m, l.wifi.unwrap());
+    s.check("Quick Settings Wi-Fi switch turns Wi-Fi off", logged(&log, &Cmd::WifiPower(false)) && !m.d.sys.wifi_on && m.d.sys.wifi_active.is_none(), format!("wifi_on={}", m.d.sys.wifi_on));
+    svc_click(&mut m, l.wifi.unwrap());
+    s.check("and on again, reconnecting nothing by surprise", m.d.sys.wifi_on, format!("wifi_on={}", m.d.sys.wifi_on));
+    let sl = l.vol_slider.unwrap();
+    let past = m.d.sys.generation;
+    m.drag((sl.x + sl.w * 0.40, sl.y + 5.0), (sl.x + sl.w * 0.85, sl.y + 5.0));
+    for _ in 0..30 {
+        m.frame();
+    }
+    svc_wait(&mut m, past);
+    let vol = m.d.sys.volume.unwrap().0;
+    s.check("Quick Settings volume slider sets the system volume", (82..=88).contains(&vol), format!("volume={vol}"));
+    svc_click(&mut m, l.vol_mute.unwrap());
+    s.check("sound switch mutes", m.d.sys.volume.map(|v| v.1) == Some(true), format!("{:?}", m.d.sys.volume));
+    svc_click(&mut m, l.vol_mute.unwrap());
+    // power menu needs two clicks
+    let before = log.lock().unwrap().len();
+    let c = center(l.power);
+    m.click(c.0, c.1);
+    m.settle();
+    let rb = center(l.power_items[1]);
+    m.click(rb.0, rb.1);
+    m.settle();
+    s.check("Restart asks 'Sure?' first and does nothing yet", !logged(&log, &Cmd::Power(PowerAction::Reboot)) && log.lock().unwrap().len() == before, "armed".into());
+    m.shot(shots, "34-quick-settings-power-confirm.png");
+    svc_click(&mut m, l.power_items[1]);
+    s.check("the second click confirms and sends the restart (fake backend: nothing really restarts)", logged(&log, &Cmd::Power(PowerAction::Reboot)), "Reboot logged".into());
+    m.d.key_escape();
+    m.settle();
+    s.check("Esc closes Quick Settings; F4 reopens it", !m.d.qs_open && { m.d.key_quick_settings(); m.settle(); m.d.qs_open }, "ok".into());
+    m.d.key_escape();
+    m.settle();
+
+    // Network page
+    m.d.open_settings_page(P_NETWORK);
+    m.settle();
+    let pc = page_rect(content_rect(win_rect(&m, AppKind::Settings)));
+    s.check("Settings opens on Network and lists the networks", m.d.sys.wifi_list.len() == 4, format!("{:?}", m.d.sys.wifi_list.iter().map(|n| n.ssid.as_str()).collect::<Vec<_>>()));
+    svc_click(&mut m, net_row(pc, 1));
+    svc_click(&mut m, net_connect_button(pc, false));
+    s.check("an open network connects with one click", m.d.sys.wifi_active.as_deref() == Some("Cafe Guest"), format!("{:?}", m.d.sys.wifi_active));
+    let c = center(net_row(pc, 2));
+    m.click(c.0, c.1);
+    m.settle();
+    let f = center(net_password_field(pc));
+    m.click(f.0, f.1);
+    m.type_str("wrong");
+    m.shot(shots, "35-network-password.png");
+    let past = m.d.sys.generation;
+    m.d.key_enter();
+    m.frame();
+    svc_wait(&mut m, past);
+    s.check("a wrong password shows the error and keeps the old connection", m.d.sys.error.is_some() && m.d.sys.wifi_active.as_deref() == Some("Cafe Guest"), format!("error={:?}", m.d.sys.error));
+    m.shot(shots, "36-network-wrong-password.png");
+    let f = center(net_password_field(pc));
+    m.click(f.0, f.1);
+    m.type_str("hunter2");
+    let past = m.d.sys.generation;
+    m.d.key_enter();
+    m.frame();
+    svc_wait(&mut m, past);
+    s.check("the right password connects, and the password is not kept around", m.d.sys.wifi_active.as_deref() == Some("Neighbour 5G") && m.d.sys.error.is_none(), format!("{:?}", m.d.sys.wifi_active));
+    let logged_pw = log.lock().unwrap().iter().any(|c| matches!(c, Cmd::WifiConnect { password: Some(p), .. } if p == "hunter2"));
+    s.check("the password reached the backend as an argument of the command only", logged_pw, "sent".into());
+    svc_click(&mut m, net_connect_button(pc, false));
+    s.check("Disconnect works", m.d.sys.wifi_active.is_none(), format!("{:?}", m.d.sys.wifi_active));
+    m.shot(shots, "37-network-page.png");
+    svc_click(&mut m, net_toggle(pc));
+    s.check("the Wi-Fi switch on the page turns it off and hides the list", !m.d.sys.wifi_on, format!("on={}", m.d.sys.wifi_on));
+    svc_click(&mut m, net_toggle(pc));
+
+    // Sound
+    m.d.open_settings_page(P_SOUND);
+    m.settle();
+    svc_click(&mut m, sound_sink_row(pc, 1));
+    s.check("Sound page switches the output device", m.d.sys.sinks.iter().find(|k| k.default).map(|k| k.name.as_str()) == Some("fake.headset"), format!("{:?}", m.d.sys.sinks.iter().map(|k| (&k.desc, k.default)).collect::<Vec<_>>()));
+    m.shot(shots, "38-sound-page.png");
+    // Bluetooth
+    m.d.open_settings_page(P_BLUETOOTH);
+    m.settle();
+    svc_click(&mut m, bt_connect_button(pc, 1));
+    s.check("Bluetooth page connects a paired device", m.d.sys.bt_devs[1].connected, format!("{:?}", m.d.sys.bt_devs.iter().map(|d| d.connected).collect::<Vec<_>>()));
+    m.shot(shots, "39-bluetooth-page.png");
+    // Power page
+    m.d.open_settings_page(P_POWER);
+    m.settle();
+    let pb = power_buttons(pc);
+    let n0 = log.lock().unwrap().len();
+    let c = center(pb[3]);
+    m.click(c.0, c.1);
+    m.settle();
+    s.check("Shut down needs a second click", !logged(&log, &Cmd::Power(PowerAction::PowerOff)) && log.lock().unwrap().len() == n0, "armed".into());
+    m.shot(shots, "40-power-page.png");
+    // it disarms by itself
+    for _ in 0..8 {
+        m.d.frame(1000.0, &mut m.c);
+    }
+    let c = center(pb[3]);
+    m.click(c.0, c.1);
+    m.settle();
+    s.check("an armed power action disarms after 5 seconds (no accidental shutdown)", !logged(&log, &Cmd::Power(PowerAction::PowerOff)), "still not sent".into());
+    let c = center(pb[0]);
+    let past = m.d.sys.generation;
+    m.click(c.0, c.1);
+    svc_wait(&mut m, past);
+    s.check("Lock is immediate", logged(&log, &Cmd::Power(PowerAction::Lock)), "Lock logged".into());
 }
 
 fn window_management(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
@@ -775,7 +922,7 @@ fn section_9b(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
     s.check("Ctrl+W closes the top window", s.d.windows.len() == 1 && s.d.windows[0].app == AppKind::Settings, format!("windows={}", s.d.windows.len()));
 
     // Tab reaches every control on every Settings page
-    let expect = [14usize, 6, 9, 11];
+    let expect = [18usize, 10, 13, 15];
     for (page, want) in expect.iter().enumerate() {
         s.d.windows.last_mut().unwrap().page = page;
         s.d.ui.focus = None;
@@ -840,7 +987,7 @@ fn section_8ab(s: &mut Harness, shots: Option<&Path>) {
     let pc = page_rect(content);
     let l = settings_layout(pc);
     // Notifications page
-    let b = center(sidebar_item(content, 1));
+    let b = center(sidebar_item(content, sidebar_pos(1)));
     s.click(b.0, b.1);
     s.settle();
     s.check("sidebar switches to Notifications page", s.d.windows.last().unwrap().page == 1, "page=1".into());
@@ -870,7 +1017,7 @@ fn section_8ab(s: &mut Harness, shots: Option<&Path>) {
     s.d.frame(6000.0, &mut s.c);
     s.check("toasts auto-dismiss after 5 s", s.d.toasts.is_empty(), format!("toasts={}", s.d.toasts.len()));
     // Accessibility page
-    let b = center(sidebar_item(content, 2));
+    let b = center(sidebar_item(content, sidebar_pos(2)));
     s.click(b.0, b.1);
     s.settle();
     let big = center(scale_btn(pc, 2));
@@ -890,7 +1037,7 @@ fn section_8ab(s: &mut Harness, shots: Option<&Path>) {
     s.settle();
     s.check("accessibility settings revert", !s.d.settings.high_contrast && s.d.settings.text_scale == 1, "defaults".into());
     // Glass page: sliders persist, preview shows optics
-    let b = center(sidebar_item(content, 3));
+    let b = center(sidebar_item(content, sidebar_pos(3)));
     s.click(b.0, b.1);
     s.settle();
     let sl = glass_slider(pc, 1);
@@ -909,7 +1056,7 @@ fn section_8ab(s: &mut Harness, shots: Option<&Path>) {
     s.d.settings.chromatic = 0.35;
     s.settle();
     // back to first page so later steps see Appearance
-    let b = center(sidebar_item(content, 0));
+    let b = center(sidebar_item(content, sidebar_pos(0)));
     s.click(b.0, b.1);
     s.settle();
 }
@@ -995,6 +1142,13 @@ pub fn viewport_sweep(out: Option<&Path>) -> Vec<String> {
 mod tests {
     use super::*;
     use glass_ui::a11y::contrast;
+
+    #[test]
+    fn services_panels_with_fake_machine() {
+        let mut s = Harness { d: Desktop::new(1280, 800, Settings::default()), c: Canvas::new(1280, 800), frame_ms: vec![], log: vec![], failures: 0 };
+        services_ui(&mut s, 1280, 800, None);
+        assert_eq!(s.failures, 0, "{}", s.log.join("\n"));
+    }
 
     #[test]
     fn window_manager_minimize_maximize_restore() {

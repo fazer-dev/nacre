@@ -6,6 +6,11 @@ use glass_ui::tokens::{Tokens, ACCENTS};
 use glass_ui::{Rect, Settings, Ui};
 use tiny_skia::*;
 
+#[path = "panels.rs"]
+mod panels;
+pub use panels::{bt_connect_button, bt_toggle, clock_text, net_connect_button, net_password_field, net_row, net_scan_button, net_toggle, power_buttons, sound_sink_row, sound_slider, QsLayout};
+use crate::services::{PowerAction, Services, SysState};
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AppKind {
     Settings,
@@ -196,6 +201,22 @@ pub struct Desktop {
     pub launcher_sel: usize,
     /// Keyboard focus inside the dock (F2): index of the focused slot.
     pub dock_focus: Option<usize>,
+    pub services: Option<Services>,
+    pub sys: SysState,
+    pub qs_open: bool,
+    qs_button: Rect,
+    net_sel: Option<String>,
+    net_password: String,
+    net_input: bool,
+    net_scroll: usize,
+    power_pending: Option<(PowerAction, f32)>,
+    power_armed: Option<PowerAction>,
+    power_menu: bool,
+    pending_volume: Option<(u8, f32)>,
+    last_vol_sent: f32,
+    pub clock_text: String,
+    /// Page a newly opened Settings window starts on.
+    pub default_settings_page: usize,
     pub launcher_row0: usize,
     pub query: String,
     pub dock_hover: Vec<Spring>,
@@ -231,7 +252,20 @@ pub const EXT_PAD_B: f32 = 6.0;
 pub fn ext_size(r: Rect) -> (u32, u32) {
     ((r.w - 2.0 * EXT_PAD_X).max(1.0) as u32, (r.h - TITLE_H - EXT_PAD_B).max(1.0) as u32)
 }
-pub const PAGES: [&str; 4] = ["Appearance", "Notifications", "Accessibility", "Glass"];
+pub const PAGES: [&str; 8] = ["Appearance", "Notifications", "Accessibility", "Glass", "Network", "Sound", "Bluetooth", "Power"];
+pub const P_APPEARANCE: usize = 0;
+pub const P_NOTIFICATIONS: usize = 1;
+pub const P_ACCESSIBILITY: usize = 2;
+pub const P_GLASS: usize = 3;
+pub const P_NETWORK: usize = 4;
+pub const P_SOUND: usize = 5;
+pub const P_BLUETOOTH: usize = 6;
+pub const P_POWER: usize = 7;
+/// Sidebar display order (page indices): essentials first.
+pub const SIDEBAR_ORDER: [usize; 8] = [P_NETWORK, P_SOUND, P_BLUETOOTH, P_POWER, P_APPEARANCE, P_GLASS, P_NOTIFICATIONS, P_ACCESSIBILITY];
+pub fn sidebar_pos(page: usize) -> usize {
+    SIDEBAR_ORDER.iter().position(|&p| p == page).unwrap_or(0)
+}
 pub const SCALE_NAMES: [&str; 3] = ["Small", "Normal", "Large"];
 
 pub fn page_rect(content: Rect) -> Rect {
@@ -336,6 +370,21 @@ impl Desktop {
             external_launch: false,
             launcher_sel: 0,
             dock_focus: None,
+            services: None,
+            sys: SysState::default(),
+            qs_open: false,
+            qs_button: Rect::new(0.0, 0.0, 0.0, 0.0),
+            net_sel: None,
+            net_password: String::new(),
+            net_input: false,
+            net_scroll: 0,
+            power_pending: None,
+            power_armed: None,
+            power_menu: false,
+            pending_volume: None,
+            last_vol_sent: -1e9,
+            clock_text: clock_text(),
+            default_settings_page: P_NETWORK,
             launcher_row0: 0,
             query: String::new(),
             dock_hover: vec![Spring::new(0.0, SPRING_HOVER); DOCK_N],
@@ -419,8 +468,16 @@ impl Desktop {
         self.ui.activate = true;
         self.ui.typed.push('\n');
     }
+    /// F4: Quick Settings (Wi-Fi, sound, Bluetooth, power).
+    pub fn key_quick_settings(&mut self) {
+        self.toggle_quick_settings();
+        self.ui.focus = None;
+    }
     pub fn key_escape(&mut self) {
-        if self.dock_focus.is_some() {
+        if self.qs_open {
+            self.qs_open = false;
+            self.power_menu = false;
+        } else if self.dock_focus.is_some() {
             self.dock_focus = None;
         } else if self.launcher_open {
             self.launcher_open = false;
@@ -711,6 +768,9 @@ impl Desktop {
         }
     }
 
+    pub fn qs_button_rect(&self) -> Rect {
+        self.qs_button
+    }
     pub fn toggle_launcher(&mut self) {
         self.launcher_open = !self.launcher_open;
         self.query.clear();
@@ -810,7 +870,7 @@ impl Desktop {
         let d = def(kind);
         let n = self.windows.len() as f32;
         let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, TOPBAR_H + 40.0 + n * 40.0, d.size.0, d.size.1));
-        self.windows.push(Window { id: self.next_id, app: kind, rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, files: None, minimized: false, restore: None });
+        self.windows.push(Window { id: self.next_id, app: kind, rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: self.default_settings_page, path: None, dirty: false, caret: 0, files: None, minimized: false, restore: None });
         self.next_id += 1;
     }
 
@@ -853,6 +913,19 @@ impl Desktop {
             self.toasts.remove(k);
             self.ui.clicked = false;
             return;
+        }
+        if self.qs_button.contains(mx, my) {
+            self.toggle_quick_settings();
+            self.ui.clicked = false;
+            return;
+        }
+        if self.qs_open {
+            if !self.qs_rect().contains(mx, my) {
+                self.qs_open = false;
+                self.power_menu = false;
+                self.ui.clicked = false;
+            }
+            return; // clicks inside belong to the panel's own widgets
         }
         if self.launcher_open {
             let lr = self.launcher_rect();
@@ -927,6 +1000,7 @@ impl Desktop {
         let instant = self.tokens.reduced_motion;
         self.tokens.anim_ms = if instant { 0.0 } else { 180.0 };
         self.clock_ms += dt_ms;
+        self.poll_services();
         c.text_scale = [0.9, 1.0, 1.15][self.settings.text_scale.min(2)];
         for t in self.toasts.iter_mut() {
             t.age += dt_ms;
@@ -1010,7 +1084,7 @@ impl Desktop {
             self.ui.focus = None;
             self.last_top = active;
         }
-        let hover_win = if self.launcher_open || self.dock_rect().contains(self.ui.mx, self.ui.my) { None } else { self.topmost_at(self.ui.mx, self.ui.my) };
+        let hover_win = if self.launcher_open || self.qs_open || self.dock_rect().contains(self.ui.mx, self.ui.my) { None } else { self.topmost_at(self.ui.mx, self.ui.my) };
         let top_id = self.windows.last().map(|w| w.id);
         for i in 0..self.windows.len() {
             let mut tw = self.windows[i].open;
@@ -1071,6 +1145,9 @@ impl Desktop {
         if la.x > 0.002 {
             self.draw_launcher(c, la.unit());
         }
+        if self.qs_open {
+            self.draw_quick_settings(c);
+        }
         self.draw_toasts(c, instant);
         animating |= !self.toasts.is_empty();
         for h in self.dock_hover.iter() {
@@ -1110,9 +1187,7 @@ impl Desktop {
         };
         let title = title.as_str();
         c.text(70.0, 22.0, title, 14.0, false, t.text_dim);
-        let tag = if t.opaque { "Opaque" } else { "Glass" };
-        let wd = c.text_width(tag, 12.0, false);
-        c.text(self.w - wd - 14.0, 22.0, tag, 12.0, false, t.text_dim);
+        self.draw_status_cluster(c);
     }
 
     fn draw_dock(&mut self, c: &mut Canvas, dt: f32, instant: bool) {
@@ -1319,18 +1394,22 @@ impl Desktop {
     fn draw_settings(&mut self, c: &mut Canvas, i: usize, content: Rect, base: u32) {
         let t = self.tokens.clone();
         let before = self.settings.clone();
-        for (k, name) in PAGES.iter().enumerate() {
-            if self.ui.button(c, &t, base + 20 + k as u32, sidebar_item(content, k), name, self.windows[i].page == k) {
-                self.windows[i].page = k;
+        for (pos, &page) in SIDEBAR_ORDER.iter().enumerate() {
+            if self.ui.button(c, &t, base + 20 + page as u32, sidebar_item(content, pos), PAGES[page], self.windows[i].page == page) {
+                self.windows[i].page = page;
             }
         }
         c.fill_rrect(Rect::new(content.x + SIDEBAR_W - 1.0, content.y + 10.0, 1.0, content.h - 24.0), 0.0, [255, 255, 255, 28]);
         let pc = page_rect(content);
         match self.windows[i].page {
-            0 => self.settings_appearance(c, pc, base),
-            1 => self.settings_notifications(c, pc, base),
-            2 => self.settings_access(c, pc, base),
-            _ => self.settings_glass(c, pc, base),
+            P_APPEARANCE => self.settings_appearance(c, pc, base),
+            P_NOTIFICATIONS => self.settings_notifications(c, pc, base),
+            P_ACCESSIBILITY => self.settings_access(c, pc, base),
+            P_GLASS => self.settings_glass(c, pc, base),
+            P_NETWORK => self.settings_network(c, i, pc, base),
+            P_SOUND => self.settings_sound(c, pc, base),
+            P_BLUETOOTH => self.settings_bluetooth(c, pc, base),
+            _ => self.settings_power(c, pc, base),
         }
         if self.settings != before {
             self.settings_dirty = true;

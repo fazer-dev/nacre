@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 glass-ui = { version = "0.1.0", path = "../glass-ui" }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde_json = "1.0.154"
 softbuffer = "0.4.8"
 tiny-skia = "0.12.0"

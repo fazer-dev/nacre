@@ -289,6 +289,13 @@ impl Compositor {
         let _ = (&state.output_manager_state, &state.tablet_state);
         let mut desktop = Desktop::new(w, h, settings);
         desktop.external_launch = true;
+        // GLASS_SERVICES=fake gives tests/screenshots a deterministic machine (never touches the real one)
+        let backend: Box<dyn glass_shell::services::Backend> = if std::env::var("GLASS_SERVICES").map(|v| v == "fake").unwrap_or(false) {
+            Box::new(glass_shell::services::FakeBackend::new(Default::default()))
+        } else {
+            Box::new(glass_shell::services::SystemBackend::new())
+        };
+        desktop.attach_services(glass_shell::services::Services::start(backend));
         Ok(Compositor { display, state, listener, socket_name, desktop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, frames_drawn: 0, last_ptr: (-1.0, -1.0) })
     }
 
@@ -312,6 +319,7 @@ impl Compositor {
             }
         }
         let _ = self.display.dispatch_clients(&mut self.state);
+        self.dirty |= self.desktop.poll_services();
         let events: Vec<ClientEvent> = self.state.events.drain(..).collect();
         self.dirty |= !events.is_empty();
         for ev in events {

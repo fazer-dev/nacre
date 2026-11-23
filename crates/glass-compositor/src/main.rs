@@ -5,7 +5,7 @@
 //!   glass-session --headless              no window (CI / testing); runs until --seconds elapse
 //! Options: --reset-settings (back up and reset the settings file)   --socket NAME   --seconds N   --screenshot OUT.png (written on exit)   --spawn PROGRAM [ARGS...]
 //!          (--spawn must be last; the program is started with WAYLAND_DISPLAY pointing at this compositor)
-//! Keys (nested): F1 launcher, F2 dock, F3/Alt+Tab switch window, Ctrl+W close, Alt+arrows move, Alt+Shift+arrows resize,
+//! Keys (nested): F1 launcher, F2 dock, F4 quick settings (Wi-Fi, sound, Bluetooth, power), F3/Alt+Tab switch window, Ctrl+W close, Alt+arrows move, Alt+Shift+arrows resize,
 //!                F12 screenshot; everything else goes to the focused window.
 use glass_compositor::Compositor;
 use glass_ui::Settings;
@@ -200,6 +200,7 @@ impl ApplicationHandler for App {
                         Key::Named(NamedKey::F10) if self.alt => return self.comp.desktop.key_toggle_maximize(),
                         Key::Named(NamedKey::F9) if self.alt => return self.comp.desktop.key_minimize_window(),
                         Key::Named(NamedKey::F2) => return self.comp.desktop.key_dock_focus(),
+                        Key::Named(NamedKey::F4) => return self.comp.desktop.key_quick_settings(),
                         Key::Named(NamedKey::F3) => return self.comp.desktop.key_cycle_window(),
                         Key::Named(NamedKey::Tab) if self.alt => return self.comp.desktop.key_cycle_window(),
                         Key::Character(c) if self.ctrl && c.as_str().eq_ignore_ascii_case("w") => return self.comp.desktop.key_close_window(),

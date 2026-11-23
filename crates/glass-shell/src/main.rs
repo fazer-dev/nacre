@@ -106,6 +106,7 @@ impl ApplicationHandler for App {
                 Key::Named(NamedKey::F10) if self.alt => self.desktop.key_toggle_maximize(),
                 Key::Named(NamedKey::F9) if self.alt => self.desktop.key_minimize_window(),
                 Key::Named(NamedKey::F2) => self.desktop.key_dock_focus(),
+                Key::Named(NamedKey::F4) => self.desktop.key_quick_settings(),
                 Key::Named(NamedKey::F3) => self.desktop.key_cycle_window(),
                 Key::Named(NamedKey::Tab) if self.alt => self.desktop.key_cycle_window(),
                 Key::Character(c) if self.ctrl && c.as_str().eq_ignore_ascii_case("w") => self.desktop.key_close_window(),
