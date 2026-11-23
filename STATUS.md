@@ -1,5 +1,5 @@
 # Status
-Milestone 1 (nested desktop demonstration): COMPLETE with one documented shortfall (performance).
+Milestone 1 COMPLETE (see artifacts/INDEX.md). Now executing docs/ACCEPTANCE.md (roadmap 7–9), order 8a,8b,8c,8d,7,9a,9b,9c.
 Completed: shared glass tokens/controls; launcher + dock; windows open/move/resize/close; Settings page persisting values; Notes app on shared components; build/run docs (README.md); 18 scenario checks + unit test passing; 8 real screenshots inspected; windowed mode run on host display.
 Evidence: artifacts/releases/20261123T001153Z-milestone1/ (release-notes.md, logs, PNGs); indexed in artifacts/INDEX.md.
 Known issues: ~30 ms/frame CPU (~33 fps) vs 60 fps target; real input in windowed mode not driven by automation; no animation clip; stage-1 apps are in-process, not Wayland clients.
