@@ -639,9 +639,9 @@ impl Desktop {
         c.push_clip(pr);
         c.fill_rrect(pr, 14.0, [24, 28, 70, 255]);
         for k in 0..14 {
-            let cx = pr.x + 20.0 + k as f32 * (pr.w / 13.5);
+            let cx = pr.x + 34.0 + k as f32 * ((pr.w - 68.0) / 13.0);
             c.fill_circle(cx, pr.y + 28.0 + (k % 3) as f32 * 30.0, 16.0, ACCENTS[k % 4].1);
-            c.line(cx - 22.0, pr.bottom() - 18.0, cx + 22.0, pr.y + 12.0, 3.0, [255, 255, 255, 220]);
+            c.line(cx - 14.0, pr.bottom() - 14.0, cx + 14.0, pr.y + 14.0, 3.0, [255, 255, 255, 220]);
         }
         c.pop_clip();
         let lens = Rect::new(pr.x + pr.w * 0.22, pr.y + 18.0, pr.w * 0.56, pr.h - 36.0);

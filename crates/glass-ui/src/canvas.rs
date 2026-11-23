@@ -215,17 +215,26 @@ impl Canvas {
         if g.w < 4 || g.h < 4 {
             return;
         }
-        box_blur(&mut g.data, g.w, g.h, 2, 2); // keep distorted detail soft like thick glass
+        // Soften the source (thick-glass look) at half resolution: ~4x cheaper than blurring at full size.
+        let (fw, fh) = (g.w, g.h);
+        let mut g = downsample2(&g);
+        box_blur(&mut g.data, g.w, g.h, 1, 2);
+        let (ox, oy) = (g.x0, g.y0);
         let b = t.bezel;
         let skip = r.inset(b + 2.0);
         let pw = self.pm.width() as usize;
         let k = [1.0 + 0.8 * t.chromatic, 1.0, 1.0 - 0.8 * t.chromatic]; // R, G, B displacement scale
-        for y in 0..g.h {
-            for x in 0..g.w {
-                let (px, py) = ((g.x0 as usize + x) as f32 + 0.5, (g.y0 as usize + y) as f32 + 0.5);
-                if skip.contains(px, py) {
-                    continue;
-                }
+        for y in 0..fh {
+            let py = (oy as usize + y) as f32 + 0.5;
+            // Inside the skip rect only the left and right strips can be in the bezel.
+            let row_inside = py >= skip.y && py < skip.bottom();
+            let (lo_end, hi_start) = if row_inside {
+                (((skip.x - ox as f32).max(0.0) as usize).min(fw), ((skip.right() - ox as f32).max(0.0) as usize).min(fw))
+            } else {
+                (fw, fw)
+            };
+            for x in (0..lo_end).chain(hi_start..fw) {
+                let px = (ox as usize + x) as f32 + 0.5;
                 let (d, nx, ny) = rrect_sdf(px, py, r, rad);
                 if d < 0.0 || d >= b {
                     continue;
@@ -233,11 +242,13 @@ impl Canvas {
                 let w = 1.0 - d / b; // 1 at the rim, 0 at the inner edge of the bezel
                 let disp = t.refraction * b * 0.9 * w * w;
                 let mix = (w.sqrt() * (0.55 + 0.4 * t.refraction)).min(0.95);
-                let i = ((g.y0 as usize + y) * pw + g.x0 as usize + x) * 4;
+                let i = ((oy as usize + y) * pw + ox as usize + x) * 4;
                 let dst = self.pm.data_mut();
                 for ch in 0..3 {
-                    let s = sample_bilinear(&g, px - g.x0 as f32 - nx * disp * k[ch], py - g.y0 as f32 - ny * disp * k[ch], ch);
-                    dst[i + ch] = (dst[i + ch] as f32 * (1.0 - mix) + s * mix) as u8;
+                    let sx = (px - ox as f32 - nx * disp * k[ch]) * 0.5;
+                    let sy = (py - oy as f32 - ny * disp * k[ch]) * 0.5;
+                    let sv = sample_bilinear(&g, sx, sy, ch);
+                    dst[i + ch] = (dst[i + ch] as f32 * (1.0 - mix) + sv * mix) as u8;
                 }
             }
         }
@@ -352,6 +363,24 @@ struct Grab {
     w: usize,
     h: usize,
     data: Vec<u8>,
+}
+
+fn downsample2(g: &Grab) -> Grab {
+    let (w, h) = ((g.w / 2).max(1), (g.h / 2).max(1));
+    let mut data = vec![0u8; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            for ch in 0..4 {
+                let mut sum = 0u32;
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let (sx, sy) = ((x * 2 + dx).min(g.w - 1), (y * 2 + dy).min(g.h - 1));
+                    sum += g.data[(sy * g.w + sx) * 4 + ch] as u32;
+                }
+                data[(y * w + x) * 4 + ch] = (sum / 4) as u8;
+            }
+        }
+    }
+    Grab { x0: g.x0, y0: g.y0, w, h, data }
 }
 
 fn sample_bilinear(g: &Grab, x: f32, y: f32, ch: usize) -> f32 {
