@@ -1,0 +1,17 @@
+{
+  "enabled": false,
+  "claude_bin": "claude",
+  "model": "sonnet",
+  "workdir": "/home/YOU/Projects/glass-desktop",
+  "prompt_file": "tools/supervisor/continue-prompt.md",
+  "use_continue": true,
+  "permission_mode": "acceptEdits",
+  "window": { "start": "09:00", "end": "17:00", "days": [0, 1, 2, 3, 4] },
+  "max_runs_per_day": 4,
+  "cooldown_seconds": 300,
+  "run_timeout_seconds": 1800,
+  "max_network_retries": 2,
+  "quota_backoff_minutes": 60,
+  "verify_command": ["cargo", "test", "--release"],
+  "max_consecutive_failures": 3
+}

@@ -1,4 +1,4 @@
-Verified: milestone 1, 8a-8d, 10, 10b, 11, 12, 13a/b/d. NOT done: 13c standalone login session (needs user). Next: 7 supervisor, 9a install+recovery, 9b accessibility, 9c hardware. Criteria: docs/ACCEPTANCE.md.
+Verified: milestone 1, 8a-8d, 10, 10b, 11, 12, 13a/b/d, 7 (supervisor, fake-claude tests only). NOT done: 13c standalone login session (needs user). Next: 9a install+recovery, 9b accessibility, 9c hardware. Criteria: docs/ACCEPTANCE.md.
 Milestone 1 COMPLETE (see artifacts/INDEX.md). Now executing docs/ACCEPTANCE.md (roadmap 7–9), order 8a,8b,8c,8d,7,9a,9b,9c.
 Completed: shared glass tokens/controls; launcher + dock; windows open/move/resize/close; Settings page persisting values; Notes app on shared components; build/run docs (README.md); 18 scenario checks + unit test passing; 8 real screenshots inspected; windowed mode run on host display.
 Evidence: artifacts/releases/20261123T001153Z-milestone1/ (release-notes.md, logs, PNGs); indexed in artifacts/INDEX.md.
