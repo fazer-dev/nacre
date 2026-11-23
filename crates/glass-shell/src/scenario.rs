@@ -838,8 +838,16 @@ pub const VIEWPORTS: [(u32, u32); 6] = [(1024, 600), (1280, 720), (1366, 768), (
 /// Software-render the desktop at several display sizes and check layout invariants. Returns log lines; failures contain "FAIL".
 pub fn viewport_sweep(out: Option<&Path>) -> Vec<String> {
     let mut log = vec![];
+    // Files must show a neutral fixture, never the real home directory (screenshots are evidence)
+    let fixture = std::env::temp_dir().join(format!("glass-viewport-fixture-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&fixture);
+    for d in ["Documents", "Pictures", "Music"] {
+        let _ = std::fs::create_dir_all(fixture.join(d));
+    }
+    let _ = std::fs::write(fixture.join("readme.txt"), "fixture");
     for (w, h) in VIEWPORTS {
         let mut d = Desktop::new(w, h, Settings::default());
+        d.files_root = fixture.clone();
         d.settings.reduced_motion = true;
         let mut c = Canvas::new(w, h);
         d.open_app(AppKind::Settings);
@@ -898,6 +906,7 @@ pub fn viewport_sweep(out: Option<&Path>) -> Vec<String> {
             log.push(format!("      {status}"));
         }
     }
+    let _ = std::fs::remove_dir_all(&fixture);
     log
 }
 

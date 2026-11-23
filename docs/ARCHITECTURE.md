@@ -35,3 +35,13 @@ framebuffer captures of the shell's own surface, not compositor screen captures.
 
 ## Dependencies / licenses
 Recorded in docs/DEPENDENCIES.md after first lock file.
+
+## Status as built (2026-11-23)
+| Crate / tool | Role |
+|---|---|
+| glass-ui | tokens, CPU glass material (blur, refraction, chromatic aberration, rim light, adaptive WCAG legibility), widgets, springs, icons, settings (backup/recovery), WCAG helpers |
+| glass-shell | desktop shell (windows, dock, launcher incl. installed apps, notifications, Settings, Notes, Files), scripted scenario harness, `glass-shell` single-window demo |
+| glass-gpu | WGSL liquid-glass shader + wgpu pipeline; validated by naga and run on llvmpipe (Vulkan, GL); NOT yet used by the shell |
+| glass-compositor | smithay Wayland compositor hosting external clients (wl_shm), `glass-session` (nested window / headless), in-repo test client |
+| tools/ | install.sh (+tests), supervisor (+tests), recovery tests |
+Decision 3 ("stage 2: real Wayland compositor") is realised for nested and headless use. Remaining architecture gaps: DRM/KMS + libseat backend for a login session (13c), GPU compositing in the shell, dmabuf clients, popups/clipboard, HiDPI.
