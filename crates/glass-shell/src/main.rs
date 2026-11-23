@@ -103,6 +103,8 @@ impl ApplicationHandler for App {
                 Key::Named(NamedKey::Enter) => self.desktop.key_enter(),
                 Key::Named(NamedKey::Escape) => self.desktop.key_escape(),
                 Key::Named(NamedKey::F1) => self.desktop.toggle_launcher(),
+                Key::Named(NamedKey::F10) if self.alt => self.desktop.key_toggle_maximize(),
+                Key::Named(NamedKey::F9) if self.alt => self.desktop.key_minimize_window(),
                 Key::Named(NamedKey::F2) => self.desktop.key_dock_focus(),
                 Key::Named(NamedKey::F3) => self.desktop.key_cycle_window(),
                 Key::Named(NamedKey::Tab) if self.alt => self.desktop.key_cycle_window(),
@@ -141,7 +143,8 @@ impl ApplicationHandler for App {
 }
 
 const USAGE: &str = "glass-shell: the Glass desktop shell in one window (no external Wayland clients; see glass-session for those)
-  glass-shell                      run windowed (F1 launcher, F12 screenshot)
+  glass-shell                      start the Glass session (same as glass-session: compositor, your installed apps)
+  glass-shell --demo               old single-window demo without external apps
   glass-shell --selftest N OUT.png run N frames windowed, save a PNG, exit
   glass-shell headless OUT_DIR     run the scripted scenario, write screenshots + checks
   glass-shell --reset-settings     back up the settings file and start from defaults
@@ -153,7 +156,7 @@ fn main() {
         println!("{USAGE}");
         return;
     }
-    if let Some(bad) = args.first().filter(|a| a.starts_with('-') && !matches!(a.as_str(), "--selftest" | "--reset-settings")) {
+    if let Some(bad) = args.first().filter(|a| a.starts_with('-') && !matches!(a.as_str(), "--selftest" | "--reset-settings" | "--demo")) {
         eprintln!("unknown option {bad}\n{USAGE}");
         std::process::exit(2);
     }
@@ -191,6 +194,18 @@ fn main() {
         std::fs::write(out.join("scenario.log"), s.log.join("\n") + "\n").ok();
         println!("{} checks logged, {} failed", s.log.iter().filter(|l| l.starts_with("[PASS]") || l.starts_with("[FAIL]")).count(), s.failures);
         std::process::exit(if s.failures == 0 { 0 } else { 1 });
+    }
+    // Default: run the real session (compositor + launcher with your installed apps). The old single-window demo
+    // (no external apps) stays available as --demo for tests.
+    if args.is_empty() || (args.len() == 1 && args[0] == "--reset-settings") {
+        use std::os::unix::process::CommandExt;
+        if let Ok(exe) = std::env::current_exe() {
+            let sib = exe.with_file_name("glass-session");
+            if sib.exists() {
+                let err = std::process::Command::new(sib).args(&args).exec();
+                eprintln!("could not start glass-session: {err}");
+            }
+        }
     }
     let selftest = if args.first().map(String::as_str) == Some("--selftest") {
         // isolated config so a self-test never touches the user's settings

@@ -298,6 +298,9 @@ pub fn run(w: u32, h: u32, shots: Option<&Path>) -> Harness {
     // --- 8c/8d: Files app + Notes save/open ---
     section_8cd(&mut s, shots);
 
+    // --- window management: minimize / maximize / restore ---
+    window_management(&mut s, w, h, shots);
+
     // --- 9b: keyboard reach, reduced motion, legibility ---
     section_9b(&mut s, w, h, shots);
     s
@@ -638,6 +641,84 @@ fn section_12(s: &mut Harness, shots: Option<&Path>) {
     s.check("dock returns to the bottom", s.d.settings.dock_pos == 0 && d.w > d.h && d.bottom() > 700.0, format!("dock={:?}", (d.x as i32, d.y as i32, d.w as i32, d.h as i32)));
 }
 
+fn window_management(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
+    let mut m = Harness { d: Desktop::new(w, h, Settings::default()), c: Canvas::new(w, h), frame_ms: vec![], log: vec![], failures: 0 };
+    m.d.settings.reduced_motion = false;
+    m.d.open_app(AppKind::Notes);
+    m.d.open_app(AppKind::Settings);
+    m.settle();
+    let r0 = win_rect(&m, AppKind::Settings);
+    // minimize button
+    let c = center(minimize_rect(r0));
+    m.click(c.0, c.1);
+    m.settle();
+    let hidden = m.d.windows.iter().find(|x| x.app == AppKind::Settings).map(|x| x.minimized && x.open.x < 0.01).unwrap_or(false);
+    let slots = m.d.dock_slots();
+    s.check("minimize button hides the window and parks it in the dock", hidden && slots.iter().any(|x| matches!(x, DockSlot::Minimized(_))), format!("slots={}", slots.len()));
+    s.check("a minimized window no longer takes focus or clicks", m.d.windows.iter().rev().find(|x| !x.minimized).map(|x| x.app) == Some(AppKind::Notes), "top is Notes".into());
+    m.shot(shots, "31-window-minimized-in-dock.png");
+    // restore from the dock
+    let idx = m.d.dock_slots().iter().position(|x| matches!(x, DockSlot::Minimized(_))).unwrap();
+    let c = center(m.d.dock_item(idx));
+    m.click(c.0, c.1);
+    m.settle();
+    s.check("clicking the parked dock icon restores the window on top", m.d.windows.last().map(|x| (x.app, x.minimized)) == Some((AppKind::Settings, false)) && !m.d.dock_slots().iter().any(|x| matches!(x, DockSlot::Minimized(_))), "restored".into());
+    // maximize button + restore
+    let r1 = win_rect(&m, AppKind::Settings);
+    let c = center(maximize_rect(r1));
+    m.click(c.0, c.1);
+    m.settle();
+    let wa = m.d.work_area();
+    let r2 = win_rect(&m, AppKind::Settings);
+    s.check("maximize fills the work area (clear of top bar and dock)", (r2.x - wa.x).abs() < 1.0 && (r2.w - wa.w).abs() < 1.0 && r2.y >= 34.0 && r2.bottom() <= m.d.dock_rect().y, format!("{:?} vs {:?}", (r2.x as i32, r2.y as i32, r2.w as i32, r2.h as i32), (wa.x as i32, wa.y as i32, wa.w as i32, wa.h as i32)));
+    m.shot(shots, "32-window-maximized.png");
+    // resize grip and dragging are disabled while maximized
+    let g = center(grip_rect(r2));
+    m.drag(g, (g.0 - 200.0, g.1 - 100.0));
+    m.settle();
+    let r2b = win_rect(&m, AppKind::Settings);
+    s.check("a maximized window cannot be resized or dragged", r2b == r2, "unchanged".into());
+    let c = center(maximize_rect(r2));
+    m.click(c.0, c.1);
+    m.settle();
+    s.check("maximize button again restores the previous size and place", win_rect(&m, AppKind::Settings) == r1, "restored".into());
+    // double-click the title bar
+    let tb = (r1.x + 200.0, r1.y + 20.0);
+    m.click(tb.0, tb.1);
+    m.click(tb.0, tb.1);
+    m.settle();
+    let maxed = m.d.windows.last().unwrap().restore.is_some();
+    m.click(tb.0.min(m.d.work_area().right() - 150.0), m.d.work_area().y + 20.0);
+    m.click(tb.0.min(m.d.work_area().right() - 150.0), m.d.work_area().y + 20.0);
+    m.settle();
+    s.check("double-click on the title bar maximizes, and again restores", maxed && m.d.windows.last().unwrap().restore.is_none(), format!("maxed={maxed}"));
+    // keyboard
+    m.d.key_toggle_maximize();
+    m.settle();
+    let kmax = m.d.windows.last().unwrap().restore.is_some();
+    m.d.key_toggle_maximize();
+    m.d.key_minimize_window();
+    m.settle();
+    s.check("Alt+F10 maximizes/restores and Alt+F9 minimizes", kmax && m.d.windows.last().map(|x| x.minimized) == Some(true), format!("kmax={kmax}"));
+    m.d.open_app(AppKind::Files);
+    m.settle();
+    let before: Vec<_> = m.d.windows.iter().filter(|x| x.minimized).map(|x| x.id).collect();
+    m.d.key_cycle_window();
+    m.d.key_cycle_window();
+    let after: Vec<_> = m.d.windows.iter().filter(|x| x.minimized).map(|x| x.id).collect();
+    s.check("Alt+Tab only cycles visible windows and never un-parks a minimized one", before.len() == 1 && before == after && m.d.windows.iter().rev().find(|x| !x.minimized).is_some(), format!("minimized {:?} -> {:?}", before, after));
+    // maximized windows follow display and dock changes
+    let i = m.d.windows.iter().position(|x| x.app == AppKind::Settings).unwrap();
+    m.d.activate_dock_slot(DockSlot::Minimized(m.d.windows[i].id));
+    m.d.key_toggle_maximize();
+    m.d.settings.dock_pos = 1;
+    m.d.resize(1024, 600);
+    m.d.frame(DT, &mut m.c);
+    let wa = m.d.work_area();
+    let r = m.d.windows.last().unwrap().rect;
+    s.check("a maximized window follows a smaller display and a left dock", (r.x - wa.x).abs() < 1.0 && r.right() <= 1024.0 && r.x > m.d.dock_rect().right() && r.bottom() <= 600.0, format!("{:?}", (r.x as i32, r.y as i32, r.w as i32, r.h as i32)));
+}
+
 fn section_9b(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
     s.d.windows.clear();
     s.d.toasts.clear();
@@ -914,6 +995,13 @@ pub fn viewport_sweep(out: Option<&Path>) -> Vec<String> {
 mod tests {
     use super::*;
     use glass_ui::a11y::contrast;
+
+    #[test]
+    fn window_manager_minimize_maximize_restore() {
+        let mut s = Harness { d: Desktop::new(1280, 800, Settings::default()), c: Canvas::new(1280, 800), frame_ms: vec![], log: vec![], failures: 0 };
+        window_management(&mut s, 1280, 800, None);
+        assert_eq!(s.failures, 0, "{}", s.log.join("\n"));
+    }
 
     #[test]
     fn layout_holds_at_every_viewport() {

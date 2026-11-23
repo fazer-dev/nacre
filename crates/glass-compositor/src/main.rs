@@ -197,6 +197,8 @@ impl ApplicationHandler for App {
                 if pressed {
                     match &event.logical_key {
                         Key::Named(NamedKey::F1) => return self.comp.desktop.toggle_launcher(),
+                        Key::Named(NamedKey::F10) if self.alt => return self.comp.desktop.key_toggle_maximize(),
+                        Key::Named(NamedKey::F9) if self.alt => return self.comp.desktop.key_minimize_window(),
                         Key::Named(NamedKey::F2) => return self.comp.desktop.key_dock_focus(),
                         Key::Named(NamedKey::F3) => return self.comp.desktop.key_cycle_window(),
                         Key::Named(NamedKey::Tab) if self.alt => return self.comp.desktop.key_cycle_window(),

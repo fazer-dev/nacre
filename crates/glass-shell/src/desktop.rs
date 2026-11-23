@@ -27,6 +27,15 @@ pub const APPS: [AppDef; 3] = [
 ];
 /// Launcher button + one dock slot per app.
 pub const DOCK_N: usize = APPS.len() + 1;
+
+/// What a dock slot represents.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DockSlot {
+    Launcher,
+    App(usize),
+    /// A minimized window (by window id).
+    Minimized(u32),
+}
 pub const ROW_H: f32 = 30.0;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -152,6 +161,9 @@ pub struct Window {
     pub dirty: bool,
     pub caret: usize,
     pub files: Option<FilesState>,
+    pub minimized: bool,
+    /// Some(previous rect) while maximized.
+    pub restore: Option<Rect>,
 }
 
 #[derive(Clone, Copy)]
@@ -186,7 +198,8 @@ pub struct Desktop {
     pub dock_focus: Option<usize>,
     pub launcher_row0: usize,
     pub query: String,
-    pub dock_hover: [Spring; DOCK_N],
+    pub dock_hover: Vec<Spring>,
+    last_title_click: (u32, f32),
     pub files_root: std::path::PathBuf,
     pub externals: std::collections::HashMap<u32, ExtSurface>,
     pub events: Vec<ShellEvent>,
@@ -297,6 +310,12 @@ pub fn content_rect(win: Rect) -> Rect {
 pub fn close_rect(win: Rect) -> Rect {
     Rect::new(win.right() - 34.0, win.y + 9.0, 24.0, 24.0)
 }
+pub fn maximize_rect(win: Rect) -> Rect {
+    Rect::new(win.right() - 64.0, win.y + 9.0, 24.0, 24.0)
+}
+pub fn minimize_rect(win: Rect) -> Rect {
+    Rect::new(win.right() - 94.0, win.y + 9.0, 24.0, 24.0)
+}
 pub fn grip_rect(win: Rect) -> Rect {
     Rect::new(win.right() - 22.0, win.bottom() - 22.0, 22.0, 22.0)
 }
@@ -319,7 +338,8 @@ impl Desktop {
             dock_focus: None,
             launcher_row0: 0,
             query: String::new(),
-            dock_hover: [Spring::new(0.0, SPRING_HOVER); DOCK_N],
+            dock_hover: vec![Spring::new(0.0, SPRING_HOVER); DOCK_N],
+            last_title_click: (0, -1e9),
             files_root: std::env::var("GLASS_FILES_ROOT").or_else(|_| std::env::var("HOME")).map(std::path::PathBuf::from).unwrap_or_else(|_| "/".into()),
             clock_ms: 0.0,
             externals: Default::default(),
@@ -352,7 +372,7 @@ impl Desktop {
     /// Keep every window on screen after the display size changed; external clients are re-configured.
     fn refit_windows(&mut self) {
         for i in 0..self.windows.len() {
-            let fitted = self.fit_rect(self.windows[i].rect);
+            let fitted = if self.windows[i].restore.is_some() { self.work_area() } else { self.fit_rect(self.windows[i].rect) };
             if fitted != self.windows[i].rect {
                 self.windows[i].rect = fitted;
                 if let AppKind::External(id) = self.windows[i].app {
@@ -440,13 +460,69 @@ impl Desktop {
     pub fn key_end(&mut self) {
         self.ui.nav_end = true;
     }
+    pub fn activate_dock_slot(&mut self, slot: DockSlot) {
+        match slot {
+            DockSlot::Launcher => self.toggle_launcher(),
+            DockSlot::App(i) => self.open_app(APPS[i].kind),
+            DockSlot::Minimized(id) => {
+                if let Some(i) = self.windows.iter().position(|w| w.id == id) {
+                    let mut w = self.windows.remove(i);
+                    w.minimized = false;
+                    self.windows.push(w);
+                }
+            }
+        }
+    }
+    /// Area a maximized window occupies: below the top bar, clear of the dock.
+    pub fn work_area(&self) -> Rect {
+        let d = self.dock_rect();
+        let (x0, y0) = (if self.dock_left() { d.right() + 8.0 } else { 0.0 }, TOPBAR_H);
+        let bottom = if self.dock_left() { self.h } else { d.y - 8.0 };
+        Rect::new(x0 + 6.0, y0 + 6.0, (self.w - x0 - 12.0).max(MIN_W), (bottom - y0 - 12.0).max(MIN_H))
+    }
+    fn notify_resized(&mut self, i: usize) {
+        if let AppKind::External(id) = self.windows[i].app {
+            let size = ext_size(self.windows[i].rect);
+            if let Some(ext) = self.externals.get_mut(&id) {
+                if ext.configured != size {
+                    ext.configured = size;
+                    self.events.push(ShellEvent::Configure { id, w: size.0, h: size.1 });
+                }
+            }
+        }
+    }
+    pub fn toggle_maximize_at(&mut self, i: usize) {
+        if let Some(prev) = self.windows[i].restore.take() {
+            self.windows[i].rect = prev;
+        } else {
+            self.windows[i].restore = Some(self.windows[i].rect);
+            self.windows[i].rect = self.work_area();
+        }
+        self.notify_resized(i);
+    }
+    /// Alt+F10: maximize or restore the top window.
+    pub fn key_toggle_maximize(&mut self) {
+        if let Some(i) = self.top_index() {
+            self.toggle_maximize_at(i);
+        }
+    }
+    pub fn minimize_at(&mut self, i: usize) {
+        self.windows[i].minimized = true;
+        self.ui.focus = None;
+    }
+    /// Alt+F9: minimize the top window (it waits in the dock).
+    pub fn key_minimize_window(&mut self) {
+        if let Some(i) = self.top_index() {
+            self.minimize_at(i);
+        }
+    }
     /// F2: move keyboard focus into the dock (arrows choose, Enter opens, Esc leaves).
     pub fn key_dock_focus(&mut self) {
         self.launcher_open = false;
         self.dock_focus = if self.dock_focus.is_some() { None } else { Some(0) };
     }
     fn top_index(&self) -> Option<usize> {
-        self.windows.iter().rposition(|w| !w.closing)
+        self.windows.iter().rposition(|w| !w.closing && !w.minimized)
     }
     /// Ctrl+W: close the top window (external clients are asked to close).
     pub fn key_close_window(&mut self) {
@@ -458,8 +534,8 @@ impl Desktop {
     }
     /// Alt+Tab / F3: bring the bottom-most window to the front.
     pub fn key_cycle_window(&mut self) {
-        if let Some(i) = self.windows.iter().position(|w| !w.closing) {
-            if self.windows.iter().filter(|w| !w.closing).count() > 1 {
+        if let Some(i) = self.windows.iter().position(|w| !w.closing && !w.minimized) {
+            if self.windows.iter().filter(|w| !w.closing && !w.minimized).count() > 1 {
                 let w = self.windows.remove(i);
                 self.windows.push(w);
             }
@@ -579,7 +655,7 @@ impl Desktop {
         let n = self.windows.len() as f32;
         let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, TOPBAR_H + 40.0 + n * 40.0, 480.0 + 2.0 * EXT_PAD_X, 320.0 + TITLE_H + EXT_PAD_B));
         self.externals.insert(id, ExtSurface { title: title.into(), pm: None, configured: ext_size(rect) });
-        self.windows.push(Window { id: self.next_id, app: AppKind::External(id), rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, files: None });
+        self.windows.push(Window { id: self.next_id, app: AppKind::External(id), rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, files: None, minimized: false, restore: None });
         self.next_id += 1;
     }
     /// The content size to configure a new client with.
@@ -616,7 +692,7 @@ impl Desktop {
     }
     /// The external client that should receive keyboard input (top window), if any.
     pub fn top_external(&self) -> Option<u32> {
-        match self.windows.iter().rev().find(|w| !w.closing)?.app {
+        match self.windows.iter().rev().find(|w| !w.closing && !w.minimized)?.app {
             AppKind::External(id) => Some(id),
             _ => None,
         }
@@ -649,9 +725,15 @@ impl Desktop {
     pub fn dock_left(&self) -> bool {
         self.settings.dock_pos == 1
     }
+    pub fn dock_slots(&self) -> Vec<DockSlot> {
+        let mut v = vec![DockSlot::Launcher];
+        v.extend((0..APPS.len()).map(DockSlot::App));
+        v.extend(self.windows.iter().filter(|w| w.minimized && !w.closing).map(|w| DockSlot::Minimized(w.id)));
+        v
+    }
     pub fn dock_rect(&self) -> Rect {
         let s = self.settings.dock_icon;
-        let n = DOCK_N as f32;
+        let n = self.dock_slots().len() as f32;
         let len = n * s + (n - 1.0) * 14.0 + 28.0;
         if self.dock_left() {
             Rect::new(10.0, (self.h - len) / 2.0 + TOPBAR_H / 2.0, s + 28.0, len)
@@ -720,19 +802,20 @@ impl Desktop {
     pub fn open_app(&mut self, kind: AppKind) {
         // Re-focus an existing window instead of stacking duplicates.
         if let Some(i) = self.windows.iter().position(|w| w.app == kind && !w.closing) {
-            let w = self.windows.remove(i);
+            let mut w = self.windows.remove(i);
+            w.minimized = false;
             self.windows.push(w);
             return;
         }
         let d = def(kind);
         let n = self.windows.len() as f32;
         let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, TOPBAR_H + 40.0 + n * 40.0, d.size.0, d.size.1));
-        self.windows.push(Window { id: self.next_id, app: kind, rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, files: None });
+        self.windows.push(Window { id: self.next_id, app: kind, rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, files: None, minimized: false, restore: None });
         self.next_id += 1;
     }
 
     fn topmost_at(&self, x: f32, y: f32) -> Option<usize> {
-        (0..self.windows.len()).rev().find(|&i| !self.windows[i].closing && self.windows[i].rect.contains(x, y))
+        (0..self.windows.len()).rev().find(|&i| !self.windows[i].closing && !self.windows[i].minimized && self.windows[i].rect.contains(x, y))
     }
 
     fn handle_pointer(&mut self) {
@@ -786,13 +869,11 @@ impl Desktop {
             return;
         }
         if self.dock_rect().contains(mx, my) {
-            for i in 0..DOCK_N {
+            let slots = self.dock_slots();
+            for (i, slot) in slots.iter().enumerate() {
                 if self.dock_item(i).contains(mx, my) {
-                    if i == 0 {
-                        self.toggle_launcher();
-                    } else {
-                        self.open_app(APPS[i - 1].kind);
-                    }
+                    self.activate_dock_slot(*slot);
+                    break;
                 }
             }
             self.ui.clicked = false;
@@ -803,18 +884,34 @@ impl Desktop {
             let r = win.rect;
             let id = win.id;
             self.windows.push(win);
-            if close_rect(r).contains(mx, my) {
+            let top = self.windows.len() - 1;
+            if minimize_rect(r).contains(mx, my) && my < r.y + TITLE_H {
+                self.minimize_at(top);
+                self.ui.clicked = false;
+            } else if maximize_rect(r).contains(mx, my) && my < r.y + TITLE_H {
+                self.toggle_maximize_at(top);
+                self.ui.clicked = false;
+            } else if close_rect(r).contains(mx, my) {
                 match self.windows.last().unwrap().app {
                     // external clients are asked to close; the window goes away when they do
                     AppKind::External(eid) => self.events.push(ShellEvent::Close { id: eid }),
                     _ => self.windows.last_mut().unwrap().closing = true,
                 }
                 self.ui.clicked = false;
-            } else if grip_rect(r).contains(mx, my) {
+            } else if grip_rect(r).contains(mx, my) && self.windows[top].restore.is_none() {
                 self.drag = Some(Drag { id, kind: DragKind::Resize { start_w: r.w, start_h: r.h, mx, my } });
                 self.ui.clicked = false;
             } else if my < r.y + TITLE_H {
-                self.drag = Some(Drag { id, kind: DragKind::Move { off_x: mx - r.x, off_y: my - r.y } });
+                let now = self.clock_ms;
+                if self.last_title_click.0 == id && now - self.last_title_click.1 < 400.0 {
+                    self.toggle_maximize_at(top); // double-click the title bar
+                    self.last_title_click = (0, -1e9);
+                } else {
+                    self.last_title_click = (id, now);
+                    if self.windows[top].restore.is_none() {
+                        self.drag = Some(Drag { id, kind: DragKind::Move { off_x: mx - r.x, off_y: my - r.y } });
+                    }
+                }
                 self.ui.clicked = false;
             }
             // else: content click stays available to widgets
@@ -883,15 +980,13 @@ impl Desktop {
                 j = i.saturating_sub(1);
             }
             if next {
-                j = (i + 1).min(DOCK_N - 1);
+                j = (i + 1).min(self.dock_slots().len() - 1);
             }
             self.dock_focus = Some(j);
             if self.ui.activate {
                 self.dock_focus = None;
-                if j == 0 {
-                    self.toggle_launcher();
-                } else {
-                    self.open_app(APPS[j - 1].kind);
+                if let Some(slot) = self.dock_slots().get(j).copied() {
+                    self.activate_dock_slot(slot);
                 }
             }
             // the dock owns the keyboard while focused
@@ -910,7 +1005,7 @@ impl Desktop {
         self.draw_topbar(c);
 
         // Keyboard focus belongs to a window: switching the active window clears it.
-        let active = self.windows.iter().rev().find(|w| !w.closing).map(|w| w.id);
+        let active = self.windows.iter().rev().find(|w| !w.closing && !w.minimized).map(|w| w.id);
         if active != self.last_top {
             self.ui.focus = None;
             self.last_top = active;
@@ -919,16 +1014,24 @@ impl Desktop {
         let top_id = self.windows.last().map(|w| w.id);
         for i in 0..self.windows.len() {
             let mut tw = self.windows[i].open;
-            if self.windows[i].closing {
-                // closing must never bounce past zero: switch to the critically damped spring
+            if self.windows[i].closing || self.windows[i].minimized {
+                // closing/minimizing must never bounce past zero: critically damped spring
                 tw.target = 0.0;
                 (tw.omega, tw.zeta) = SPRING_SMOOTH;
+            } else {
+                tw.target = 1.0;
+                if tw.omega == SPRING_SMOOTH.0 {
+                    (tw.omega, tw.zeta) = SPRING_POP; // restoring from the dock pops back
+                }
             }
             tw.step(dt_ms, instant);
             self.windows[i].open = tw;
             animating |= tw.animating();
             let e = tw.x; // may overshoot 1.0 slightly (lively pop)
             let eu = tw.unit();
+            if self.windows[i].minimized && tw.x <= 0.004 {
+                continue; // fully minimized: nothing to draw
+            }
             let wid = self.windows[i].id;
             let is_top = Some(wid) == top_id;
             let (smx, smy, sclk) = (self.ui.mx, self.ui.my, self.ui.clicked);
@@ -1017,7 +1120,9 @@ impl Desktop {
         let d = self.dock_rect();
         c.soft_shadow(d, 22.0, 18.0, 0.6);
         c.glass(d, 22.0, &t);
-        for i in 0..DOCK_N {
+        let slots = self.dock_slots();
+        self.dock_hover.resize(slots.len(), Spring::new(0.0, SPRING_HOVER));
+        for (i, slot) in slots.iter().enumerate() {
             let base = self.dock_item(i);
             let hov = !self.launcher_open && base.contains(self.ui.mx, self.ui.my);
             let tgt = if hov { 1.0 } else { 0.0 };
@@ -1031,12 +1136,20 @@ impl Desktop {
             } else {
                 Rect::new(cx - base.w * s / 2.0, base.y + base.h - base.h * s, base.w * s, base.h * s)
             };
-            let icon = if i == 0 { Icon::Launcher } else { APPS[i - 1].icon };
+            let (icon, running) = match slot {
+                DockSlot::Launcher => (Icon::Launcher, false),
+                DockSlot::App(a) => (APPS[*a].icon, self.windows.iter().any(|w| w.app == APPS[*a].kind && !w.closing)),
+                DockSlot::Minimized(id) => (self.windows.iter().find(|w| w.id == *id).map(|w| app_icon_of(w.app)).unwrap_or(Icon::Generic), true),
+            };
             app_icon(c, r, icon);
+            if matches!(slot, DockSlot::Minimized(_)) {
+                // minimized windows wear a small bar so they read as "parked"
+                c.fill_rrect(Rect::new(r.x + r.w * 0.25, r.bottom() - 7.0, r.w * 0.5, 4.0), 2.0, [255, 255, 255, 200]);
+            }
             if self.dock_focus == Some(i) {
                 c.stroke_rrect(base.inset(-4.0), t.radius_control + 6.0, 2.5, t.accent);
             }
-            if i > 0 && self.windows.iter().any(|w| w.app == APPS[i - 1].kind && !w.closing) {
+            if running {
                 if self.dock_left() {
                     c.fill_circle(d.x + 7.0, cy, 2.5, t.text);
                 } else {
@@ -1148,6 +1261,21 @@ impl Desktop {
         c.fill_circle(cr.x + 12.0, cr.y + 12.0, 10.0, if hov { t.danger } else { [255, 255, 255, 40] });
         c.line(cr.x + 8.0, cr.y + 8.0, cr.x + 16.0, cr.y + 16.0, 1.8, if hov { [30, 10, 10, 255] } else { t.text });
         c.line(cr.x + 16.0, cr.y + 8.0, cr.x + 8.0, cr.y + 16.0, 1.8, if hov { [30, 10, 10, 255] } else { t.text });
+        let maxed = self.windows[i].restore.is_some();
+        for (btn, kind) in [(maximize_rect(r), 1), (minimize_rect(r), 0)] {
+            let bh = btn.contains(self.ui.mx, self.ui.my);
+            c.fill_circle(btn.x + 12.0, btn.y + 12.0, 10.0, if bh { t.control_hover } else { [255, 255, 255, 40] });
+            let g = t.text;
+            if kind == 0 {
+                c.line(btn.x + 7.0, btn.y + 15.0, btn.x + 17.0, btn.y + 15.0, 1.8, g);
+            } else if maxed {
+                c.stroke_rrect(Rect::new(btn.x + 6.5, btn.y + 9.5, 8.0, 8.0), 1.5, 1.5, g);
+                c.line(btn.x + 9.5, btn.y + 7.5, btn.x + 17.0, btn.y + 7.5, 1.5, g);
+                c.line(btn.x + 17.0, btn.y + 7.5, btn.x + 17.0, btn.y + 14.5, 1.5, g);
+            } else {
+                c.stroke_rrect(Rect::new(btn.x + 7.0, btn.y + 7.0, 10.0, 10.0), 1.5, 1.6, g);
+            }
+        }
         c.fill_rrect(Rect::new(r.x + 14.0, r.y + TITLE_H - 1.0, r.w - 28.0, 1.0), 0.0, [255, 255, 255, 28]);
         // content
         let content = content_rect(r);
@@ -1160,9 +1288,9 @@ impl Desktop {
             AppKind::External(id) => self.draw_external(c, content, id),
         }
         c.pop_clip();
-        // resize grip
+        // resize grip (not while maximized)
         let g = grip_rect(r);
-        for k in 0..3 {
+        for k in 0..(if self.windows[i].restore.is_some() { 0 } else { 3 }) {
             let o = 6.0 + k as f32 * 5.0;
             c.line(g.right() - o, g.bottom() - 6.0, g.right() - 6.0, g.bottom() - o, 1.4, [255, 255, 255, 110]);
         }
