@@ -91,7 +91,7 @@ pub fn sidebar_item(content: Rect, k: usize) -> Rect {
 }
 pub fn notif_test_rect(pc: Rect) -> Rect {
     let l = settings_layout(pc);
-    Rect::new(l.motion.right() - 120.0 + 44.0, l.motion.y - 2.0, 120.0, 30.0)
+    Rect::new(l.motion.right() - 120.0, l.motion.y - 2.0, 120.0, 30.0)
 }
 pub fn scale_btn(pc: Rect, k: usize) -> Rect {
     let l = settings_layout(pc);
