@@ -5,6 +5,7 @@ pub mod canvas;
 pub mod icons;
 pub mod settings;
 pub mod tokens;
+pub mod wallpaper;
 pub mod ui;
 
 pub use canvas::Canvas;

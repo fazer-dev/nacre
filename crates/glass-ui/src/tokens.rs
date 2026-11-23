@@ -33,7 +33,20 @@ pub struct Tokens {
     pub chromatic: f32,
     pub bezel: f32,
     pub anim_ms: f32,
+    /// Dark palette in effect (false = light). `ink` is the colour overlays are made of: white on dark, black on light.
+    pub dark: bool,
+    pub ink: [u8; 3],
+    pub win_border: f32,
+    pub win_pad: f32,
 }
+
+/// Colour glass-aware apps paint their background with when they want the glass to show through (see the shell).
+pub const GLASS_KEY: [u8; 3] = [1, 2, 3];
+pub const DARK_STYLES: [&str; 4] = ["Midnight", "Graphite", "Ink", "Twilight"];
+pub const LIGHT_STYLES: [&str; 4] = ["Daylight", "Paper", "Mist", "Blush"];
+/// (glass tint rgb, solid surface rgb) per palette.
+const DARK_TINTS: [([u8; 3], [u8; 3]); 4] = [([18, 24, 40], [30, 34, 46]), ([28, 28, 31], [40, 40, 44]), ([4, 4, 7], [15, 15, 18]), ([32, 18, 50], [42, 31, 62])];
+const LIGHT_TINTS: [([u8; 3], [u8; 3]); 4] = [([244, 247, 252], [247, 249, 252]), ([250, 246, 238], [252, 249, 243]), ([234, 241, 242], [239, 245, 246]), ([252, 240, 245], [253, 245, 248])];
 
 pub const ACCENTS: [(&str, Rgba); 4] = [
     ("Azure", [64, 156, 255, 255]),
@@ -43,24 +56,48 @@ pub const ACCENTS: [(&str, Rgba); 4] = [
 ];
 
 impl Tokens {
+    /// An overlay of the theme's ink (white on dark, black on light) with alpha `a` as authored for dark mode;
+    /// light mode uses roughly half the strength so washes stay gentle.
+    pub fn wash(&self, a: u8) -> Rgba {
+        let k = if self.dark { 1.0 } else { 0.5 };
+        [self.ink[0], self.ink[1], self.ink[2], (a as f32 * k) as u8]
+    }
     pub fn from_settings(s: &Settings) -> Tokens {
         let accent = ACCENTS[s.accent.min(ACCENTS.len() - 1)].1;
         let hc = s.high_contrast;
+        let dark = s.is_dark();
+        let (tint, surface) = if dark { DARK_TINTS[s.dark_style.min(3)] } else { LIGHT_TINTS[s.light_style.min(3)] };
+        let ink: [u8; 3] = if dark { [255, 255, 255] } else { [14, 20, 34] };
+        let bs = s.win_border.clamp(0.0, 1.0);
         Tokens {
-            radius_window: 18.0,
+            radius_window: s.win_radius.clamp(6.0, 32.0),
             radius_control: 9.0,
             blur_radius: s.blur,
             // Tint is dark-leaning to keep white text above 4.5:1 contrast on bright wallpaper.
-            glass_tint: if hc { [6, 8, 16, 238] } else { [18, 24, 40, (40.0 + 190.0 * s.glass_opacity.clamp(0.0, 1.0)) as u8] },
-            glass_border_hi: if hc { [255, 255, 255, 255] } else { [255, 255, 255, 110] },
-            glass_border_lo: if hc { [255, 255, 255, 200] } else { [255, 255, 255, 28] },
-            opaque_surface: [30, 34, 46, 255],
-            text: if hc { [255, 255, 255, 255] } else { [244, 247, 252, 255] },
-            text_dim: if hc { [232, 236, 244, 255] } else { [190, 198, 214, 255] },
+            glass_tint: match (hc, dark) {
+                (true, true) => [6, 8, 16, 238],
+                (true, false) => [255, 255, 255, 240],
+                _ => [tint[0], tint[1], tint[2], (40.0 + 190.0 * s.glass_opacity.clamp(0.0, 1.0)) as u8],
+            },
+            glass_border_hi: if hc { [255, 255, 255, 255] } else { [255, 255, 255, (220.0 * bs) as u8] },
+            glass_border_lo: if hc { [255, 255, 255, 200] } else { [255, 255, 255, (56.0 * bs) as u8] },
+            opaque_surface: [surface[0], surface[1], surface[2], 255],
+            text: match (hc, dark) {
+                (true, true) => [255, 255, 255, 255],
+                (true, false) => [0, 0, 0, 255],
+                (false, true) => [244, 247, 252, 255],
+                (false, false) => [22, 27, 38, 255],
+            },
+            text_dim: match (hc, dark) {
+                (true, true) => [232, 236, 244, 255],
+                (true, false) => [24, 28, 40, 255],
+                (false, true) => [190, 198, 214, 255],
+                (false, false) => [78, 86, 104, 255],
+            },
             accent,
             accent_text: [8, 14, 28, 255],
-            control_fill: [255, 255, 255, 34],
-            control_hover: [255, 255, 255, 62],
+            control_fill: [ink[0], ink[1], ink[2], if dark { 34 } else { 20 }],
+            control_hover: [ink[0], ink[1], ink[2], if dark { 62 } else { 38 }],
             danger: [255, 95, 96, 255],
             opaque: s.opaque,
             reduced_motion: s.reduced_motion,
@@ -76,6 +113,10 @@ impl Tokens {
             chromatic: s.chromatic.clamp(0.0, 1.0),
             bezel: s.bezel.clamp(4.0, 32.0),
             anim_ms: 180.0,
+            dark,
+            ink,
+            win_border: bs,
+            win_pad: s.win_pad.clamp(0.0, 14.0),
         }
     }
 }

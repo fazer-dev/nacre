@@ -15,11 +15,15 @@ it has its own layout, material (liquid glass with real refraction) and interact
 ## What you can customize today (Settings, saved to `~/.config/glass-desktop/settings.json`)
 | Page | Options |
 |---|---|
-| Appearance | Opaque mode, reduce motion, glass blur, accent colour (4), dock icon size, dock position (bottom / left) |
-| Notifications | Do not disturb, test notification |
-| Accessibility | Text size (small / normal / large), high contrast |
-| Glass | Style presets (Clear / Frosted / Dark), refraction, chromatic aberration, glass opacity, bezel width, specular highlight, light direction, live preview |
-| Network / Sound / Bluetooth / Power | Wi-Fi networks and passwords, volume + output device, Bluetooth devices, battery/brightness, Lock / Sleep / Restart / Shut down (two clicks) |
+| Wi-Fi & Network / Bluetooth / Sound / Power & Battery | Wi-Fi networks and passwords, Bluetooth devices, volume + output device, battery/brightness, Lock / Sleep / Restart / Shut down (two clicks) |
+| General | About, 12/24-hour clock, show date, **default web browser** (used for every link in the session), reset |
+| Appearance | **Mode** Light / Dark / Auto; dark palette Midnight / Graphite / Ink / Twilight; light palette Daylight / Paper / Mist / Blush; **wallpaper** Silk / Aurora / Solid; accent colour; opaque windows; **window frame**: corner radius, border strength, content padding |
+| Glass | Style presets (Liquid / Crystal / Frosted / Dark), clarity, frost, vibrancy, tint, refraction, dispersion, bezel, specular, light direction, depth, readable text, live preview |
+| Desktop & Taskbar | Taskbar position (bottom / left / top / right), icon size |
+| Notifications / Accessibility | Do not disturb, test notification; text size, high contrast, reduce motion |
+| Software | Installed applications with Pin to taskbar / Unpin |
+
+Right-click a taskbar icon or a launcher tile to pin or unpin it. Hover a window's maximize button for the snap-layout flyout (halves, thirds, 2/3 + 1/3, quarters, ...).
 
 ## Shortcuts
 `F1` launcher · `F2` dock · `F3`/`Alt+Tab` switch window · `F4` Quick Settings · `Alt+F9` minimize · `Alt+F10` maximize/restore · `Ctrl+W` close · `Alt+arrows` move · `Alt+Shift+arrows` resize · `Esc` close panel / clear focus · `Tab` move focus · `Space`/`Enter` activate · `Ctrl+S` save note · `F12` screenshot (window modes).

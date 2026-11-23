@@ -11,6 +11,8 @@ pub struct DesktopApp {
     pub wm_class: String,
     pub argv: Vec<String>,
     pub comment: String,
+    /// Handles http(s) links (MimeType x-scheme-handler/http or Categories WebBrowser).
+    pub browser: bool,
 }
 
 /// Directories searched, highest precedence first. `GLASS_APPS_DIRS` (colon separated) overrides (used by tests).
@@ -86,6 +88,7 @@ fn in_path(prog: &str) -> bool {
 pub fn parse_desktop(text: &str) -> Option<DesktopApp> {
     let mut in_entry = false;
     let (mut name, mut exec, mut comment, mut wm_class) = (None, None, String::new(), String::new());
+    let mut browser = false;
     let (mut typ, mut hidden, mut terminal, mut try_exec, mut only_show_in, mut not_show_in) = (None, false, false, None, false, false);
     for line in text.lines() {
         let line = line.trim();
@@ -106,6 +109,8 @@ pub fn parse_desktop(text: &str) -> Option<DesktopApp> {
             "Exec" => exec = Some(v.to_string()),
             "TryExec" => try_exec = Some(v.to_string()),
             "NoDisplay" | "Hidden" => hidden |= v.eq_ignore_ascii_case("true"),
+            "MimeType" => browser |= v.split(';').any(|m| m == "x-scheme-handler/http" || m == "x-scheme-handler/https"),
+            "Categories" => browser |= v.split(';').any(|m| m == "WebBrowser"),
             "Terminal" => terminal = v.eq_ignore_ascii_case("true"),
             "OnlyShowIn" => only_show_in = v.split(';').any(|s| !s.is_empty() && s != "Glass"),
             "NotShowIn" => not_show_in = v.split(';').any(|s| s == "Glass"),
@@ -124,7 +129,7 @@ pub fn parse_desktop(text: &str) -> Option<DesktopApp> {
     if argv.is_empty() {
         return None;
     }
-    Some(DesktopApp { id: String::new(), name: name.filter(|n| !n.is_empty())?, wm_class, argv, comment })
+    Some(DesktopApp { id: String::new(), name: name.filter(|n| !n.is_empty())?, wm_class, argv, comment, browser })
 }
 
 /// Split an Exec line into argv: honours double quotes and backslash escapes, drops field codes (%f %U ...), `%%` -> `%`.

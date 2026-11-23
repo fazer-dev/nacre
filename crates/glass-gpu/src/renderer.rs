@@ -75,6 +75,7 @@ pub struct Renderer {
     quarter: Tex,
     quarter2: Tex,
     wallpaper: Option<Tex>,
+    wallpaper_fp: u64,
     layers: Vec<Option<Tex>>,
     pub stats: Stats,
 }
@@ -141,7 +142,7 @@ impl Renderer {
         });
         let dummy = make_tex(d, 1, 1, wgpu::TextureUsages::TEXTURE_BINDING);
         let (fb, backdrop, half, half2, quarter, quarter2) = Self::targets(d, size);
-        Renderer { gpu, bgl, layout, module, pipes, sampler, dummy, size, fb, backdrop, half, half2, quarter, quarter2, wallpaper: None, layers: vec![], stats: Stats::default() }
+        Renderer { gpu, bgl, layout, module, pipes, sampler, dummy, size, fb, backdrop, half, half2, quarter, quarter2, wallpaper: None, wallpaper_fp: 0, layers: vec![], stats: Stats::default() }
     }
 
     fn targets(d: &wgpu::Device, (w, h): (u32, u32)) -> (Tex, Tex, Tex, Tex, Tex, Tex) {
@@ -326,6 +327,22 @@ impl Renderer {
     pub fn render(&mut self, wallpaper: &Pixmap, layers: &[Layer], present_to: Option<(&wgpu::TextureView, wgpu::TextureFormat)>) {
         self.stats = Stats::default();
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        // a cheap fingerprint of the pixels (sampled) tells us when the wallpaper itself changed, not only its size
+        let fp = {
+            let d = wallpaper.data();
+            let step = (d.len() / 4096).max(1) | 1;
+            let mut h: u64 = 1469598103934665603;
+            let mut i = 0;
+            while i < d.len() {
+                h = (h ^ d[i] as u64).wrapping_mul(1099511628211);
+                i += step;
+            }
+            h
+        };
+        if self.wallpaper_fp != fp {
+            self.wallpaper = None;
+            self.wallpaper_fp = fp;
+        }
         if self.wallpaper.as_ref().map(|t| (t.w, t.h)) != Some((wallpaper.width(), wallpaper.height())) {
             let t = make_tex(&self.gpu.device, wallpaper.width(), wallpaper.height(), wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
             self.upload(&t, wallpaper.data());

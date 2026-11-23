@@ -192,3 +192,57 @@ fn window_opens_out_of_its_taskbar_icon_on_the_gpu() {
         }
     }
 }
+
+/// Light mode on the GPU: dark text must stay readable over a *black* backdrop (the shader pushes the tint toward the
+/// light palette colour per pixel) and the whole light frame must agree with the CPU renderer.
+#[test]
+fn gpu_light_mode_matches_cpu_and_keeps_dark_text_readable() {
+    let (w, h) = (1280u32, 800u32);
+    let mut d = Desktop::new(w, h, Settings { reduced_motion: true, theme: 0, ..Default::default() });
+    d.open_app(AppKind::Settings);
+    d.windows.last_mut().unwrap().page = glass_shell::desktop::P_APPEARANCE;
+    let mut cpu = Canvas::new(w, h);
+    for _ in 0..4 {
+        d.frame(16.0, &mut cpu);
+    }
+    let mut rec = Canvas::new(w, h);
+    rec.begin_recording();
+    d.frame(16.0, &mut rec);
+    rec.end_layer();
+    let layers = std::mem::take(&mut rec.layers);
+    let mut r = renderer((w, h));
+    r.render(d.wallpaper_image(), &layers, None);
+    let gpu = r.read_fb();
+    save("gpu-light.png", &gpu, w, h);
+    save("cpu-light.png", cpu.pm.data(), w, h);
+    let mad: f64 = gpu.iter().zip(cpu.pm.data()).map(|(a, b)| (*a as i32 - *b as i32).abs() as f64).sum::<f64>() / gpu.len() as f64;
+    println!("light mode mean |GPU-CPU| = {mad:.2}/255");
+    assert!(mad < 7.0, "light frame differs: {mad}");
+
+    // dark text over a black backdrop
+    let (bw, bh) = (640u32, 400u32);
+    let black = tiny_skia::Pixmap::new(bw, bh).unwrap(); // transparent black = black
+    let mut black_opaque = black.clone();
+    for p in black_opaque.data_mut().chunks_exact_mut(4) {
+        p.copy_from_slice(&[0, 0, 0, 255]);
+    }
+    let t = Tokens::from_settings(&Settings { theme: 0, ..Default::default() });
+    let mut c = Canvas::new(bw, bh);
+    c.begin_recording();
+    c.begin_layer(Rect::new(40.0, 40.0, 560.0, 320.0), 1.0);
+    c.glass(Rect::new(60.0, 60.0, 520.0, 280.0), 24.0, &t);
+    c.end_layer();
+    let mut r2 = renderer((bw, bh));
+    r2.render(&black_opaque, &c.layers, None);
+    let fb = r2.read_fb();
+    save("gpu-light-over-black.png", &fb, bw, bh);
+    let mut worst = 99.0f32;
+    for y in (110..290).step_by(6) {
+        for x in (110..530).step_by(6) {
+            let i = ((y * bw + x) * 4) as usize;
+            worst = worst.min(contrast([t.text_dim[0], t.text_dim[1], t.text_dim[2]], [fb[i], fb[i + 1], fb[i + 2]]));
+        }
+    }
+    println!("worst dim-text contrast over black (light mode, GPU) = {worst:.2}:1");
+    assert!(worst >= 4.5, "dark text unreadable over a dark backdrop in light mode: {worst}");
+}

@@ -26,6 +26,7 @@ struct App {
     mods: Mods,
     started: Instant,
     title: String,
+    last_theme: Instant,
 }
 
 impl ApplicationHandler for App {
@@ -51,6 +52,11 @@ impl ApplicationHandler for App {
                 let Some(win) = self.window.clone() else { return };
                 let size = win.inner_size();
                 let (Some(w), Some(h)) = (std::num::NonZeroU32::new(size.width), std::num::NonZeroU32::new(size.height)) else { return };
+                // follow Settings (mode, palette, glass on/off) within a second of the user changing them
+                if self.last_theme.elapsed().as_millis() > 800 {
+                    self.last_theme = Instant::now();
+                    self.files.tokens = Tokens::from_settings(&Settings::load());
+                }
                 self.canvas.resize(size.width, size.height);
                 self.files.resize(size.width as f32, size.height as f32);
                 self.files.render(&mut self.canvas);
@@ -142,6 +148,6 @@ fn main() {
     let files = Files::new(dir, tokens, (960.0, 620.0), opener);
     let el = EventLoop::new().expect("event loop (needs a Wayland or X11 display)");
     el.set_control_flow(ControlFlow::Wait);
-    let mut app = App { files, canvas: Canvas::new(960, 620), window: None, ctx: None, surface: None, mods: Mods::default(), started: Instant::now(), title: String::new() };
+    let mut app = App { files, canvas: Canvas::new(960, 620), window: None, ctx: None, surface: None, mods: Mods::default(), started: Instant::now(), title: String::new(), last_theme: Instant::now() };
     el.run_app(&mut app).expect("run");
 }

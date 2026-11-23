@@ -57,7 +57,7 @@ impl Ui {
         let fill = if primary { t.accent } else if hov { t.control_hover } else { t.control_fill };
         c.fill_rrect(r, t.radius_control, fill);
         if !primary {
-            c.stroke_rrect(r.inset(0.5), t.radius_control, 1.0, [255, 255, 255, 40]);
+            c.stroke_rrect(r.inset(0.5), t.radius_control, 1.0, t.wash(40));
         }
         let tc = if primary { t.accent_text } else { t.text };
         let w = c.text_width(label, 14.0, true);
@@ -75,7 +75,7 @@ impl Ui {
         if (self.hover(hit) && self.clicked) || (self.focus == Some(id) && self.activate) {
             v = !v;
         }
-        c.fill_rrect(track, 13.0, if v { t.accent } else { [255, 255, 255, 60] });
+        c.fill_rrect(track, 13.0, if v { t.accent } else { t.wash(60) });
         let kx = if v { track.x + 20.0 } else { track.x + 2.0 };
         c.fill_circle(kx + 11.0, track.y + 13.0, 11.0, [255, 255, 255, 255]);
         self.focus_ring(c, id, track, t);
@@ -108,7 +108,7 @@ impl Ui {
         }
         let f = ((v - min) / (max - min)).clamp(0.0, 1.0);
         let cy = r.y + r.h / 2.0;
-        c.fill_rrect(Rect::new(r.x, cy - 3.0, r.w, 6.0), 3.0, [255, 255, 255, 55]);
+        c.fill_rrect(Rect::new(r.x, cy - 3.0, r.w, 6.0), 3.0, t.wash(55));
         c.fill_rrect(Rect::new(r.x, cy - 3.0, r.w * f, 6.0), 3.0, t.accent);
         c.fill_circle(r.x + r.w * f, cy, 9.0, [255, 255, 255, 255]);
         self.focus_ring(c, id, Rect::new(r.x - 9.0, cy - 9.0, r.w + 18.0, 18.0), t);

@@ -42,6 +42,20 @@ pub struct Settings {
     pub depth: f32,
     /// Light direction in degrees (0 = light from the right, 90 = from below, 225 = from the top-left).
     pub light_angle: f32,
+    /// Appearance mode: 0 light, 1 dark, 2 automatic (dark between 19:00 and 07:00).
+    pub theme: usize,
+    /// Dark palette: 0 Midnight, 1 Graphite, 2 Ink (OLED black), 3 Twilight.
+    pub dark_style: usize,
+    /// Light palette: 0 Daylight, 1 Paper, 2 Mist, 3 Blush.
+    pub light_style: usize,
+    /// Wallpaper: 0 Silk (follows mode and palette), 1 Aurora (soft colour blobs), 2 Solid (palette colour).
+    pub wallpaper: usize,
+    /// Window frame: corner radius px, border strength 0..1, padding between frame and app content px.
+    pub win_radius: f32,
+    pub win_border: f32,
+    pub win_pad: f32,
+    /// Default web browser as a desktop-file id ("" = first installed browser). Used for every link opened in the session.
+    pub default_browser: String,
     /// Fields this version does not know (from a newer version or hand edits): preserved on save.
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
@@ -71,12 +85,32 @@ impl Default for Settings {
             vibrancy: 0.3,
             depth: 0.35,
             light_angle: 225.0,
+            theme: 1,
+            dark_style: 0,
+            light_style: 0,
+            wallpaper: 0,
+            win_radius: 18.0,
+            win_border: 0.5,
+            win_pad: 6.0,
+            default_browser: String::new(),
             extra: BTreeMap::new(),
         }
     }
 }
 
 impl Settings {
+    /// Whether the dark palette is in effect (automatic mode follows the local clock).
+    pub fn is_dark(&self) -> bool {
+        match self.theme {
+            0 => false,
+            1 => true,
+            _ => {
+                use chrono::Timelike;
+                let h = chrono::Local::now().hour();
+                !(7..19).contains(&h)
+            }
+        }
+    }
     /// Clamp every value to its valid range (NaN/inf fall back to the default).
     pub fn sanitize(&mut self) {
         let d = Settings::default();
@@ -95,6 +129,16 @@ impl Settings {
         self.vibrancy = fix(self.vibrancy, 0.0, 1.0, d.vibrancy);
         self.depth = fix(self.depth, 0.0, 1.0, d.depth);
         self.light_angle = fix(self.light_angle, 0.0, 360.0, d.light_angle);
+        self.theme = self.theme.min(2);
+        self.dark_style = self.dark_style.min(3);
+        self.light_style = self.light_style.min(3);
+        self.wallpaper = self.wallpaper.min(2);
+        self.win_radius = fix(self.win_radius, 6.0, 32.0, d.win_radius);
+        self.win_border = fix(self.win_border, 0.0, 1.0, d.win_border);
+        self.win_pad = fix(self.win_pad, 0.0, 14.0, d.win_pad);
+        if self.default_browser.len() > 200 || self.default_browser.contains(['/', '\0', '\n']) {
+            self.default_browser.clear();
+        }
     }
 }
 

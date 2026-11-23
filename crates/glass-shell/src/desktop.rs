@@ -12,6 +12,9 @@ pub use taskbar::{clock_strings, clock_text, BAR_MARGIN};
 #[path = "settings_ui.rs"]
 mod settings_ui;
 pub use settings_ui::{preset_matches, sidebar_pos, GROUPS, N_PAGES, PAGE_TITLES, PRESETS, P_ACCESSIBILITY, P_APPEARANCE, P_BLUETOOTH, P_GENERAL, P_GLASS, P_NETWORK, P_NOTIFICATIONS, P_POWER, P_SOFTWARE, P_SOUND, P_TASKBAR, ROW_H as SETTINGS_ROW_H, SET_SIDEBAR_W};
+#[path = "menus.rs"]
+mod menus;
+pub use menus::{CtxAct, CtxMenu, SNAP_DELAY_MS, SNAP_LAYOUTS};
 #[path = "panels.rs"]
 mod panels;
 pub use panels::QsLayout;
@@ -68,6 +71,8 @@ pub struct ExtSurface {
     /// The client's app id (matches a desktop entry's StartupWMClass or id).
     pub app_id: String,
     pub pm: Option<Pixmap>,
+    /// `pm` with the glass key colour made transparent (glass-aware apps only), and a flag for whether to use it.
+    pub keyed: Option<Pixmap>,
     /// Content size last sent to the client as a configure.
     pub configured: (u32, u32),
 }
@@ -143,6 +148,13 @@ pub struct Desktop {
     pub dock_focus: Option<usize>,
     desktop_shown: Vec<u32>,
     drag_stretch: Spring,
+    pub ctx: Option<CtxMenu>,
+    helpers_key: (String, usize),
+    ctx_anim: Spring,
+    rclicked: bool,
+    pub snap_win: Option<u32>,
+    snap_hover: (u32, f32),
+    snap_anim: Spring,
     drag_prev: (f32, f32),
     pub qs_anim: Spring,
     last_insets: (f32, f32, f32, f32),
@@ -181,6 +193,7 @@ pub struct Desktop {
     drag: Option<Drag>,
     settings_dirty: bool,
     wallpaper: Option<Pixmap>,
+    wallpaper_key: (u32, u32, bool, usize, usize),
     pub saves: u32,
     pub toasts: Vec<Toast>,
 }
@@ -196,11 +209,16 @@ pub const TOAST_W: f32 = 320.0;
 pub const TOAST_H: f32 = 72.0;
 pub const MAX_TOASTS: usize = 4;
 /// External content is inset from the glass frame (rounded corners).
-pub const EXT_PAD_X: f32 = 6.0;
-pub const EXT_PAD_B: f32 = 6.0;
+static EXT_PAD_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x40c00000); // 6.0
+/// Space between the glass frame and a hosted app's content (a setting; refreshed every frame).
+pub fn ext_pad() -> f32 {
+    f32::from_bits(EXT_PAD_BITS.load(std::sync::atomic::Ordering::Relaxed))
+}
+/// The sentinel colour glass-aware apps (Files, ...) paint their background with: the shell shows the glass through it.
+pub const GLASS_KEY: [u8; 3] = glass_ui::tokens::GLASS_KEY;
 /// Content size for a client, given the window rect.
 pub fn ext_size(r: Rect) -> (u32, u32) {
-    ((r.w - 2.0 * EXT_PAD_X).max(1.0) as u32, (r.h - TITLE_H - EXT_PAD_B).max(1.0) as u32)
+    ((r.w - 2.0 * ext_pad()).max(1.0) as u32, (r.h - TITLE_H - ext_pad()).max(1.0) as u32)
 }
 /// Sidebar display order (page indices): essentials first.
 
@@ -241,6 +259,13 @@ impl Desktop {
             dock_focus: None,
             desktop_shown: vec![],
             drag_stretch: Spring::new(1.0, SPRING_HOVER),
+            ctx: None,
+            helpers_key: (String::new(), usize::MAX),
+            ctx_anim: Spring::new(0.0, SPRING_POP),
+            rclicked: false,
+            snap_win: None,
+            snap_hover: (0, 0.0),
+            snap_anim: Spring::new(0.0, SPRING_POP),
             drag_prev: (0.0, 0.0),
             qs_anim: Spring::new(0.0, SPRING_SMOOTH),
             last_insets: (0.0, 0.0, 0.0, 0.0),
@@ -278,6 +303,7 @@ impl Desktop {
             drag: None,
             settings_dirty: false,
             wallpaper: None,
+            wallpaper_key: (0, 0, false, 0, 0),
             saves: 0,
             toasts: vec![],
         }
@@ -354,7 +380,9 @@ impl Desktop {
         self.ui.focus = None;
     }
     pub fn key_escape(&mut self) {
-        if self.qs_open {
+        if self.ctx.is_some() {
+            self.ctx = None;
+        } else if self.qs_open {
             self.qs_open = false;
             self.power_menu = false;
         } else if self.dock_focus.is_some() {
@@ -415,12 +443,35 @@ impl Desktop {
     fn windows_of(&self, installed_idx: usize) -> Vec<usize> {
         (0..self.windows.len()).filter(|&i| matches!(self.windows[i].app, AppKind::External(id) if !self.windows[i].closing && self.app_matches(installed_idx, id))).collect()
     }
+    /// Open a web link in the default browser chosen in Settings. Returns false (with a notification) when it cannot.
+    pub fn open_url(&mut self, url: &str) -> bool {
+        match crate::links::open_argv(&self.settings, &self.installed, url) {
+            Some(argv) => {
+                self.events.push(ShellEvent::Launch { argv });
+                true
+            }
+            None => {
+                if crate::links::is_web_url(url) {
+                    self.notify("No web browser found", "Install a browser, then pick it in Settings > General.");
+                }
+                false
+            }
+        }
+    }
+    /// Test/tooling helper: add a hosted-app window with the given app id without a compositor.
+    pub fn open_external_for_test(&mut self, app_id: &str, title: &str) -> u32 {
+        let id = 9000 + self.next_id;
+        self.add_external(id, title);
+        self.set_external_app_id(id, app_id);
+        id
+    }
     pub fn refresh_installed(&mut self) {
         self.installed = crate::apps::scan(&crate::apps::app_dirs());
     }
     pub fn set_external_app_id(&mut self, id: u32, app_id: &str) {
         if let Some(e) = self.externals.get_mut(&id) {
             e.app_id = app_id.to_string();
+            e.keyed = if app_id.starts_with("glass-") { e.pm.as_ref().map(key_out) } else { None };
         }
     }
     /// Screen point a window animates from/to: the centre of its taskbar icon, or its own centre.
@@ -657,8 +708,8 @@ impl Desktop {
     /// Create a window for a new client toplevel.
     pub fn add_external(&mut self, id: u32, title: &str) {
         let n = self.windows.len() as f32;
-        let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, self.work_bounds().y + 40.0 + n * 40.0, 480.0 + 2.0 * EXT_PAD_X, 320.0 + TITLE_H + EXT_PAD_B));
-        self.externals.insert(id, ExtSurface { title: title.into(), app_id: String::new(), pm: None, configured: ext_size(rect) });
+        let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, self.work_bounds().y + 40.0 + n * 40.0, 480.0 + 2.0 * ext_pad(), 320.0 + TITLE_H + ext_pad()));
+        self.externals.insert(id, ExtSurface { title: title.into(), app_id: String::new(), pm: None, keyed: None, configured: ext_size(rect) });
         self.windows.push(Window { id: self.next_id, app: AppKind::External(id), rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, minimized: false, restore: None });
         self.next_id += 1;
     }
@@ -672,11 +723,12 @@ impl Desktop {
         let Some(ext) = self.externals.get_mut(&id) else { return };
         let first = ext.pm.is_none();
         ext.pm = tiny_skia::IntSize::from_wh(w, h).and_then(|sz| Pixmap::from_vec(rgba, sz));
+        ext.keyed = if ext.app_id.starts_with("glass-") { ext.pm.as_ref().map(key_out) } else { None };
         if first {
             // the window takes the size of the client's first frame (kept on screen)
             if let Some(i) = self.windows.iter().position(|x| x.app == AppKind::External(id)) {
                 let r = self.windows[i].rect;
-                let want = Rect::new(r.x, r.y, w as f32 + 2.0 * EXT_PAD_X, h as f32 + TITLE_H + EXT_PAD_B);
+                let want = Rect::new(r.x, r.y, w as f32 + 2.0 * ext_pad(), h as f32 + TITLE_H + ext_pad());
                 self.windows[i].rect = self.fit_rect(want);
                 let size = ext_size(self.windows[i].rect);
                 if let Some(ext) = self.externals.get_mut(&id) {
@@ -706,7 +758,7 @@ impl Desktop {
         }
         let w = &self.windows[self.topmost_at(x, y)?];
         match w.app {
-            AppKind::External(id) if y >= w.rect.y + TITLE_H => Some((id, x - (w.rect.x + EXT_PAD_X), y - (w.rect.y + TITLE_H))),
+            AppKind::External(id) if y >= w.rect.y + TITLE_H => Some((id, x - (w.rect.x + ext_pad()), y - (w.rect.y + TITLE_H))),
             _ => None,
         }
     }
@@ -718,16 +770,40 @@ impl Desktop {
         }
     }
     fn draw_external(&mut self, c: &mut Canvas, content: Rect, id: u32) {
-        c.fill_rrect(Rect::new(content.x + EXT_PAD_X, content.y, content.w - 2.0 * EXT_PAD_X, content.h - EXT_PAD_B), 6.0, [18, 20, 30, 255]);
-        let Some(pm) = self.externals.get(&id).and_then(|e| e.pm.as_ref()) else { return };
+        let t = self.tokens.clone();
+        let pad = ext_pad();
+        let area = Rect::new(content.x + pad, content.y, content.w - 2.0 * pad, content.h - pad);
+        // the inner surface follows the frame: radius = frame radius minus the padding, never sharper than 6 px
+        let rad = (t.radius_window - pad).clamp(6.0, 26.0);
+        let Some(ext) = self.externals.get(&id) else { return };
+        let glass_app = ext.keyed.is_some() && !t.opaque;
+        if glass_app {
+            // a faint inset card: the app's background is keyed out, so the glass shows through it
+            c.fill_rrect(area, rad, t.wash(10));
+            c.stroke_rrect(area.inset(0.5), rad, 1.0, t.wash(22));
+        } else {
+            c.fill_rrect(area, rad, if t.opaque { t.opaque_surface } else { [18, 20, 30, 255] });
+        }
+        let Some(pm) = (if glass_app { ext.keyed.as_ref() } else { ext.pm.as_ref() }) else { return };
         let (cw, ch) = ext_size(Rect::new(content.x, content.y - TITLE_H, content.w, content.h + TITLE_H));
-        let (x, y) = (content.x as i32 + EXT_PAD_X as i32, content.y as i32);
-        if pm.width() <= cw && pm.height() <= ch {
-            c.draw_image(x, y, pm);
+        let (x, y) = (content.x as i32 + pad as i32, content.y as i32);
+        let crop;
+        let img = if pm.width() <= cw && pm.height() <= ch {
+            pm
         } else if let Some(r) = tiny_skia::IntRect::from_xywh(0, 0, pm.width().min(cw), pm.height().min(ch)) {
-            if let Some(crop) = pm.clone_rect(r) {
-                c.draw_image(x, y, &crop);
+            match pm.clone_rect(r) {
+                Some(cr) => {
+                    crop = cr;
+                    &crop
+                }
+                None => return,
             }
+        } else {
+            return;
+        };
+        c.draw_image_rounded(x, y, img, rad);
+        if !t.opaque {
+            c.stroke_rrect(area.inset(0.5), rad, 1.0, t.wash(if t.dark { 18 } else { 30 }));
         }
     }
 
@@ -813,6 +889,7 @@ impl Desktop {
 
     fn handle_pointer(&mut self) {
         let (mx, my) = (self.ui.mx, self.ui.my);
+        self.handle_right_click();
         // continue drags
         let min_y = self.top_inset();
         if let Some(d) = &self.drag {
@@ -841,6 +918,9 @@ impl Desktop {
             }
         }
         if !self.ui.clicked {
+            return;
+        }
+        if self.ctx_click() || self.snap_click() {
             return;
         }
         if let Some(k) = (0..self.toasts.len()).find(|&k| self.toast_rect(k).contains(mx, my)) {
@@ -936,6 +1016,28 @@ impl Desktop {
     /// Process pending input, advance animation by dt_ms, and draw. Returns true while animating.
     pub fn frame(&mut self, dt_ms: f32, c: &mut Canvas) -> bool {
         self.tokens = Tokens::from_settings(&self.settings);
+        // keep the link helpers (xdg-open shim + browser file) in step with the chosen browser
+        if self.external_launch {
+            let key = (self.settings.default_browser.clone(), self.installed.len());
+            if key != self.helpers_key {
+                self.helpers_key = key;
+                let _ = crate::links::install_helpers(&self.settings, &self.installed);
+            }
+        }
+        let want_pad = self.tokens.win_pad.round();
+        if (ext_pad() - want_pad).abs() > 0.01 {
+            EXT_PAD_BITS.store(want_pad.to_bits(), std::sync::atomic::Ordering::Relaxed);
+            // the content area changed: tell every hosted app its new size
+            for w in self.windows.iter().filter(|w| matches!(w.app, AppKind::External(_))) {
+                if let AppKind::External(id) = w.app {
+                    let size = ext_size(w.rect);
+                    if let Some(e) = self.externals.get_mut(&id) {
+                        e.configured = size;
+                    }
+                    self.events.push(ShellEvent::Configure { id, w: size.0, h: size.1 });
+                }
+            }
+        }
         let instant = self.tokens.reduced_motion;
         self.tokens.anim_ms = if instant { 0.0 } else { 180.0 };
         self.clock_ms += dt_ms;
@@ -1134,6 +1236,11 @@ impl Desktop {
             self.ui.clicked = sclk;
             c.end_layer();
         }
+        animating |= self.update_snap(dt_ms, instant);
+        if self.snap_win.is_some() || (c.recording && self.snap_anim.x > 0.01) {
+            self.draw_snap_flyout(c);
+        }
+        animating |= self.draw_ctx_menu(c, dt_ms, instant);
         self.draw_toasts(c, instant);
         animating |= !self.toasts.is_empty();
         for h in self.dock_hover.iter() {
@@ -1151,21 +1258,39 @@ impl Desktop {
         animating
     }
 
-    fn draw_wallpaper(&mut self, c: &mut Canvas) {
-        let (w, h) = (self.w as u32, self.h as u32);
-        if self.wallpaper.as_ref().map(|p| (p.width(), p.height())) != Some((w, h)) {
-            self.wallpaper = Some(make_wallpaper(w, h));
+    /// Regenerate the wallpaper when the size, mode, palette or wallpaper choice changed.
+    fn ensure_wallpaper(&mut self) {
+        let dark = self.tokens.dark;
+        let style = if dark { self.settings.dark_style } else { self.settings.light_style };
+        let key = (self.w as u32, self.h as u32, dark, style, self.settings.wallpaper);
+        if self.wallpaper.is_none() || key != self.wallpaper_key {
+            self.wallpaper_key = key;
+            let (w, h) = (key.0, key.1);
+            self.wallpaper = Some(match key.4 {
+                1 => {
+                    let mut pm = make_wallpaper(w, h);
+                    if !dark {
+                        // lighten the classic blobs for light mode
+                        let mut p = Paint::default();
+                        p.set_color_rgba8(255, 255, 255, 150);
+                        pm.fill_rect(tiny_skia::Rect::from_xywh(0.0, 0.0, w as f32, h as f32).unwrap(), &p, Transform::identity(), None);
+                    }
+                    pm
+                }
+                2 => glass_ui::wallpaper::solid(w, h, dark, style),
+                _ => glass_ui::wallpaper::silk(w, h, dark, style),
+            });
         }
+    }
+    fn draw_wallpaper(&mut self, c: &mut Canvas) {
+        self.ensure_wallpaper();
         if !c.recording {
             c.pm.draw_pixmap(0, 0, self.wallpaper.as_ref().unwrap().as_ref(), &PixmapPaint::default(), Transform::identity(), None);
         }
     }
     /// The wallpaper image (the GPU renderer uploads it once).
     pub fn wallpaper_image(&mut self) -> &Pixmap {
-        let (w, h) = (self.w as u32, self.h as u32);
-        if self.wallpaper.as_ref().map(|p| (p.width(), p.height())) != Some((w, h)) {
-            self.wallpaper = Some(make_wallpaper(w, h));
-        }
+        self.ensure_wallpaper();
         self.wallpaper.as_ref().unwrap()
     }
 
@@ -1186,8 +1311,8 @@ impl Desktop {
         c.glass(r, 24.0, &t);
         // search field
         let sf = Rect::new(r.x + 24.0, r.y + 24.0, r.w - 48.0, 44.0);
-        c.fill_rrect(sf, 12.0, [255, 255, 255, 30]);
-        c.stroke_rrect(sf.inset(0.5), 12.0, 1.0, if self.query.is_empty() { [255, 255, 255, 40] } else { t.accent });
+        c.fill_rrect(sf, 12.0, t.wash(30));
+        c.stroke_rrect(sf.inset(0.5), 12.0, 1.0, if self.query.is_empty() { t.wash(40) } else { t.accent });
         if self.query.is_empty() {
             c.text(sf.x + 16.0, sf.y + 28.0, "Search applications", 16.0, false, t.text_dim);
         } else {
@@ -1205,7 +1330,7 @@ impl Desktop {
                 c.fill_rrect(tile, 14.0, [t.accent[0], t.accent[1], t.accent[2], 60]);
                 c.stroke_rrect(tile.inset(0.5), 14.0, 1.5, [t.accent[0], t.accent[1], t.accent[2], 200]);
             } else if hov {
-                c.fill_rrect(tile, 14.0, [255, 255, 255, 30]);
+                c.fill_rrect(tile, 14.0, t.wash(30));
             }
             let ir = Rect::new(tile.x + 22.0, tile.y + 8.0, 64.0, 64.0);
             match &en.target {
@@ -1222,10 +1347,10 @@ impl Desktop {
                         ([170, 220, 120, 255], [90, 160, 80, 255]),
                     ][hue as usize];
                     c.vgradient_rrect(ir, 16.0, top, bot);
-                    c.stroke_rrect(ir.inset(0.5), 16.0, 1.0, [255, 255, 255, 70]);
+                    c.stroke_rrect(ir.inset(0.5), 16.0, 1.0, t.wash(70));
                     let letter: String = en.name.chars().next().map(|ch| ch.to_uppercase().collect()).unwrap_or_default();
                     let lw = c.text_width(&letter, 30.0, true);
-                    c.text(ir.x + (ir.w - lw) / 2.0, ir.y + 44.0, &letter, 30.0, true, [255, 255, 255, 240]);
+                    c.text(ir.x + (ir.w - lw) / 2.0, ir.y + 44.0, &letter, 30.0, true, t.wash(240));
                 }
             }
             // name, ellipsized to the tile
@@ -1248,10 +1373,10 @@ impl Desktop {
         if entries.len() > LAUNCHER_COLS * LAUNCHER_ROWS {
             let total_rows = entries.len().div_ceil(LAUNCHER_COLS);
             let track = Rect::new(r.right() - 16.0, r.y + 84.0, 4.0, LAUNCHER_ROWS as f32 * 104.0);
-            c.fill_rrect(track, 2.0, [255, 255, 255, 30]);
+            c.fill_rrect(track, 2.0, t.wash(30));
             let th = (track.h * LAUNCHER_ROWS as f32 / total_rows as f32).max(18.0);
             let ty = track.y + (track.h - th) * self.launcher_row0 as f32 / (total_rows - LAUNCHER_ROWS).max(1) as f32;
-            c.fill_rrect(Rect::new(track.x, ty, 4.0, th), 2.0, [255, 255, 255, 120]);
+            c.fill_rrect(Rect::new(track.x, ty, 4.0, th), 2.0, t.wash(120));
         }
         let hint = format!("{} application{}  ·  arrows to browse  ·  Enter to open  ·  Esc to close", entries.len(), if entries.len() == 1 { "" } else { "s" });
         c.text(r.x + 24.0, r.bottom() - 16.0, &hint, 12.0, false, t.text_dim);
@@ -1276,13 +1401,13 @@ impl Desktop {
         c.text(r.x + 46.0, r.y + 27.0, &title, 15.0, true, tc);
         let cr = close_rect(r);
         let hov = cr.contains(self.ui.mx, self.ui.my);
-        c.fill_circle(cr.x + 12.0, cr.y + 12.0, 10.0, if hov { t.danger } else { [255, 255, 255, 40] });
+        c.fill_circle(cr.x + 12.0, cr.y + 12.0, 10.0, if hov { t.danger } else { t.wash(40) });
         c.line(cr.x + 8.0, cr.y + 8.0, cr.x + 16.0, cr.y + 16.0, 1.8, if hov { [30, 10, 10, 255] } else { t.text });
         c.line(cr.x + 16.0, cr.y + 8.0, cr.x + 8.0, cr.y + 16.0, 1.8, if hov { [30, 10, 10, 255] } else { t.text });
         let maxed = self.windows[i].restore.is_some();
         for (btn, kind) in [(maximize_rect(r), 1), (minimize_rect(r), 0)] {
             let bh = btn.contains(self.ui.mx, self.ui.my);
-            c.fill_circle(btn.x + 12.0, btn.y + 12.0, 10.0, if bh { t.control_hover } else { [255, 255, 255, 40] });
+            c.fill_circle(btn.x + 12.0, btn.y + 12.0, 10.0, if bh { t.control_hover } else { t.wash(40) });
             let g = t.text;
             if kind == 0 {
                 c.line(btn.x + 7.0, btn.y + 15.0, btn.x + 17.0, btn.y + 15.0, 1.8, g);
@@ -1294,7 +1419,7 @@ impl Desktop {
                 c.stroke_rrect(Rect::new(btn.x + 7.0, btn.y + 7.0, 10.0, 10.0), 1.5, 1.6, g);
             }
         }
-        c.fill_rrect(Rect::new(r.x + 14.0, r.y + TITLE_H - 1.0, r.w - 28.0, 1.0), 0.0, [255, 255, 255, 28]);
+        c.fill_rrect(Rect::new(r.x + 14.0, r.y + TITLE_H - 1.0, r.w - 28.0, 1.0), 0.0, t.wash(28));
         // content
         let content = content_rect(r);
         c.push_clip(Rect::new(content.x, content.y, content.w, content.h - 4.0));
@@ -1309,7 +1434,7 @@ impl Desktop {
         let g = grip_rect(r);
         for k in 0..(if self.windows[i].restore.is_some() { 0 } else { 3 }) {
             let o = 6.0 + k as f32 * 5.0;
-            c.line(g.right() - o, g.bottom() - 6.0, g.right() - 6.0, g.bottom() - o, 1.4, [255, 255, 255, 110]);
+            c.line(g.right() - o, g.bottom() - 6.0, g.right() - 6.0, g.bottom() - o, 1.4, t.wash(110));
         }
     }
 
@@ -1324,7 +1449,7 @@ impl Desktop {
             c.soft_shadow(r, 16.0, 14.0, 0.6);
             c.glass(r, 16.0, &t);
             if hov {
-                c.fill_rrect(r, 16.0, [255, 255, 255, 22]);
+                c.fill_rrect(r, 16.0, t.wash(22));
             }
             c.fill_rrect(Rect::new(r.x + 12.0, r.y + 14.0, 4.0, r.h - 28.0), 2.0, t.accent);
             c.push_clip(r.inset(2.0));
@@ -1339,7 +1464,7 @@ impl Desktop {
         let t = self.tokens.clone();
         let pad = Rect::new(content.x + 20.0, content.y + 12.0, content.w - 40.0, content.h - 76.0);
         c.fill_rrect(pad, 12.0, [0, 0, 0, if t.opaque { 60 } else { 46 }]);
-        c.stroke_rrect(pad.inset(0.5), 12.0, 1.0, [255, 255, 255, 30]);
+        c.stroke_rrect(pad.inset(0.5), 12.0, 1.0, t.wash(30));
         // editing goes to the text area when this window is on top and no button has focus
         if is_top && self.ui.focus.is_none() {
             let typed = self.ui.typed.clone();
@@ -1455,6 +1580,17 @@ fn blend_back(c: &mut Canvas, snap: &Pixmap, r: Rect, e: f32) {
             }
         }
     }
+}
+
+/// Make every pixel of the glass key colour transparent (premultiplied RGBA).
+fn key_out(pm: &Pixmap) -> Pixmap {
+    let mut out = pm.clone();
+    for px in out.data_mut().chunks_exact_mut(4) {
+        if px[3] == 255 && (px[0] as i32 - GLASS_KEY[0] as i32).abs() <= 1 && (px[1] as i32 - GLASS_KEY[1] as i32).abs() <= 1 && (px[2] as i32 - GLASS_KEY[2] as i32).abs() <= 1 {
+            px.copy_from_slice(&[0, 0, 0, 0]);
+        }
+    }
+    out
 }
 
 pub fn make_wallpaper(w: u32, h: u32) -> Pixmap {

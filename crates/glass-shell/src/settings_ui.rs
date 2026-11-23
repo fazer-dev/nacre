@@ -3,6 +3,7 @@
 use super::*;
 use crate::services::{Cmd, PowerAction};
 use glass_ui::icons::{settings_icon, SettingsGlyph};
+use glass_ui::tokens::{DARK_STYLES, LIGHT_STYLES};
 
 pub const SET_SIDEBAR_W: f32 = 214.0;
 pub const ROW_H: f32 = 54.0;
@@ -118,8 +119,8 @@ impl Desktop {
             self.set_scroll = 0.0;
         }
         // sidebar
-        c.fill_rrect(Rect::new(content.x, content.y, SET_SIDEBAR_W, content.h), 0.0, [255, 255, 255, 8]);
-        c.fill_rrect(Rect::new(content.x + SET_SIDEBAR_W - 1.0, content.y + 8.0, 1.0, content.h - 16.0), 0.0, [255, 255, 255, 26]);
+        c.fill_rrect(Rect::new(content.x, content.y, SET_SIDEBAR_W, content.h), 0.0, t.wash(8));
+        c.fill_rrect(Rect::new(content.x + SET_SIDEBAR_W - 1.0, content.y + 8.0, 1.0, content.h - 16.0), 0.0, t.wash(26));
         let mut y = content.y + 12.0;
         for g in GROUPS.iter() {
             for &p in g.iter() {
@@ -131,7 +132,7 @@ impl Desktop {
                 if sel {
                     c.fill_rrect(r, 10.0, [t.accent[0], t.accent[1], t.accent[2], 190]);
                 } else if hov {
-                    c.fill_rrect(r, 10.0, [255, 255, 255, 22]);
+                    c.fill_rrect(r, 10.0, t.wash(22));
                 }
                 if self.ui.focus == Some(id) {
                     c.stroke_rrect(r.inset(-1.0), 11.0, 2.0, t.text);
@@ -179,9 +180,9 @@ impl Desktop {
         // scrollbar
         if max > 0.0 {
             let track = Rect::new(view.right() - 9.0, view.y + 8.0, 4.0, view.h - 16.0);
-            c.fill_rrect(track, 2.0, [255, 255, 255, 22]);
+            c.fill_rrect(track, 2.0, t.wash(22));
             let th = (track.h * view.h / self.set_content_h).max(26.0);
-            c.fill_rrect(Rect::new(track.x, track.y + (track.h - th) * self.set_scroll / max, 4.0, th), 2.0, [255, 255, 255, 110]);
+            c.fill_rrect(Rect::new(track.x, track.y + (track.h - th) * self.set_scroll / max, 4.0, th), 2.0, t.wash(110));
         }
         c.pop_clip();
         self.ui.mx = smx;
@@ -207,9 +208,10 @@ impl Desktop {
     }
     /// A rounded card of the given height; rows are placed inside with `row_*`.
     fn card(&mut self, c: &mut Canvas, h: f32) -> Rect {
+        let t = self.tokens.clone();
         let r = Rect::new(self.sp.x, self.sp.y, self.sp.w, h);
-        c.fill_rrect(r, 14.0, [255, 255, 255, 16]);
-        c.stroke_rrect(r.inset(0.5), 14.0, 1.0, [255, 255, 255, 22]);
+        c.fill_rrect(r, 14.0, t.wash(16));
+        c.stroke_rrect(r.inset(0.5), 14.0, 1.0, t.wash(22));
         self.sp.ry = r.y;
         self.sp.first = true;
         self.sp.y += h + 22.0;
@@ -220,7 +222,7 @@ impl Desktop {
         let t = self.tokens.clone();
         let r = Rect::new(self.sp.x, self.sp.ry, self.sp.w, h);
         if !self.sp.first {
-            c.fill_rrect(Rect::new(r.x + 16.0, r.y, r.w - 32.0, 1.0), 0.0, [255, 255, 255, 20]);
+            c.fill_rrect(Rect::new(r.x + 16.0, r.y, r.w - 32.0, 1.0), 0.0, t.wash(20));
         }
         self.sp.first = false;
         self.sp.ry += h;
@@ -254,7 +256,7 @@ impl Desktop {
     fn row_segmented(&mut self, c: &mut Canvas, label: &str, sub: &str, opts: &[&str], sel: usize) -> Option<usize> {
         let t = self.tokens.clone();
         let r = self.row_begin(c, label, sub, ROW_H);
-        let bw = if opts.len() > 3 { 64.0 } else { 78.0 };
+        let bw = if opts.len() > 3 { 76.0 } else { 78.0 };
         let total = opts.len() as f32 * bw + (opts.len() as f32 - 1.0) * 6.0;
         let mut out = None;
         for (k, name) in opts.iter().enumerate() {
@@ -298,7 +300,7 @@ impl Desktop {
             c.fill_rrect(r, 9.0, [t.accent[0], t.accent[1], t.accent[2], 70]);
             c.stroke_rrect(r.inset(0.5), 9.0, 1.0, [t.accent[0], t.accent[1], t.accent[2], 170]);
         } else if hov {
-            c.fill_rrect(r, 9.0, [255, 255, 255, 22]);
+            c.fill_rrect(r, 9.0, t.wash(22));
         }
         if self.ui.focus == Some(id) {
             c.stroke_rrect(r.inset(-1.0), 10.0, 2.0, t.text);
@@ -363,7 +365,7 @@ impl Desktop {
                 };
                 for k in 0..4 {
                     let hh = 4.0 + k as f32 * 3.0;
-                    c.fill_rrect(Rect::new(r.x + 14.0 + k as f32 * 5.0, r.y + 28.0 - hh, 3.5, hh), 1.0, if k < lit { t.text } else { [255, 255, 255, 60] });
+                    c.fill_rrect(Rect::new(r.x + 14.0 + k as f32 * 5.0, r.y + 28.0 - hh, 3.5, hh), 1.0, if k < lit { t.text } else { t.wash(60) });
                 }
                 c.text(r.x + 48.0, r.y + 26.0, &net.ssid, 14.0, net.active, t.text);
                 let mut rx = r.right() - 14.0;
@@ -391,8 +393,8 @@ impl Desktop {
                 let f = Rect::new(r.right() - 16.0 - 250.0, r.y + 10.0, 250.0, 34.0);
                 self.ui.ids.push(self.sp.next_id + 1000);
                 self.reg("Password", f);
-                c.fill_rrect(f, 10.0, [255, 255, 255, 30]);
-                c.stroke_rrect(f.inset(0.5), 10.0, 1.0, if self.net_input { t.accent } else { [255, 255, 255, 50] });
+                c.fill_rrect(f, 10.0, t.wash(30));
+                c.stroke_rrect(f.inset(0.5), 10.0, 1.0, if self.net_input { t.accent } else { t.wash(50) });
                 if self.ui.hover(f) && self.ui.clicked {
                     self.net_input = true;
                     self.ui.focus = None;
@@ -585,6 +587,7 @@ impl Desktop {
         self.settings.clock_show_date = v;
         let (time, date) = clock_strings(self.settings.clock_24h, true);
         self.row_info(c, "Now", &format!("{time}  ·  {date}"));
+        self.page_browser(c);
         self.caption(c, "Reset");
         self.card(c, ROW_H);
         let label = if self.reset_armed { "Sure?" } else { "Reset…" };
@@ -599,8 +602,61 @@ impl Desktop {
         }
     }
 
+    /// Default web browser: every link opened anywhere in the session goes to the chosen one.
+    fn page_browser(&mut self, c: &mut Canvas) {
+        let t = self.tokens.clone();
+        self.caption(c, "Default web browser");
+        let list: Vec<(String, String)> = crate::links::browsers(&self.installed).iter().map(|b| (b.id.clone(), b.name.clone())).collect();
+        if list.is_empty() {
+            self.card(c, ROW_H);
+            self.row_info(c, "Web browser", "None installed");
+            return;
+        }
+        let cur = crate::links::chosen(&self.settings, &self.installed).map(|b| b.id.clone()).unwrap_or_default();
+        let card = self.card(c, list.len() as f32 * LIST_ROW_H + 8.0 + ROW_H);
+        self.sp.ry = card.y + 4.0;
+        for (id, name) in list {
+            if let Some(r) = self.list_row(c, &format!("browser:{name}"), id == cur, LIST_ROW_H) {
+                if self.ui_row_clicked {
+                    self.settings.default_browser = id.clone();
+                }
+                c.text(r.x + 14.0, r.y + 26.0, &name, 14.0, id == cur, t.text);
+                if id == cur {
+                    let w = c.text_width("Default", 12.0, false);
+                    c.text(r.right() - w - 14.0, r.y + 26.0, "Default", 12.0, false, t.accent);
+                }
+            }
+        }
+        self.sp.ry += 4.0;
+        if self.row_button(c, "Open a test link", "Links from every app and window use this browser", "Open", false) {
+            self.open_url("https://example.org/");
+        }
+    }
+
     fn page_appearance(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
+        self.caption(c, "Mode");
+        self.card(c, ROW_H * 3.0);
+        let th = self.settings.theme.min(2);
+        if let Some(k) = self.row_segmented(c, "Mode", ["Light", "Dark", "Auto"][th], &["Light", "Dark", "Auto"], th) {
+            self.settings.theme = k;
+        }
+        let ds = self.settings.dark_style.min(3);
+        if let Some(k) = self.row_segmented(c, "Dark style", DARK_STYLES[ds], &DARK_STYLES, ds) {
+            self.settings.dark_style = k;
+            self.settings.theme = 1;
+        }
+        let ls = self.settings.light_style.min(3);
+        if let Some(k) = self.row_segmented(c, "Light style", LIGHT_STYLES[ls], &LIGHT_STYLES, ls) {
+            self.settings.light_style = k;
+            self.settings.theme = 0;
+        }
+        self.caption(c, "Wallpaper");
+        self.card(c, ROW_H);
+        let wp = self.settings.wallpaper.min(2);
+        if let Some(k) = self.row_segmented(c, "Wallpaper", ["Silk follows the mode and palette", "Soft colour blobs", "A single palette colour"][wp], &["Silk", "Aurora", "Solid"], wp) {
+            self.settings.wallpaper = k;
+        }
         self.caption(c, "Accent colour");
         self.card(c, ROW_H);
         let r = self.row_begin(c, "Accent colour", ACCENTS[self.settings.accent.min(3)].0, ROW_H);
@@ -612,9 +668,9 @@ impl Desktop {
             c.fill_circle(sw.x + 14.0, sw.y + 14.0, 11.0, *col);
             let hov = self.ui.hover(sw);
             if self.settings.accent == k {
-                c.stroke_rrect(sw.inset(1.5), 13.0, 2.0, [255, 255, 255, 255]);
+                c.stroke_rrect(sw.inset(1.5), 13.0, 2.0, t.text);
             } else if hov {
-                c.stroke_rrect(sw.inset(1.5), 13.0, 1.5, [255, 255, 255, 120]);
+                c.stroke_rrect(sw.inset(1.5), 13.0, 1.5, t.wash(120));
             }
             if self.ui.focus == Some(id) {
                 c.stroke_rrect(sw.inset(-1.0), 15.0, 2.0, t.text);
@@ -624,9 +680,13 @@ impl Desktop {
             }
         }
         self.caption(c, "Windows");
-        self.card(c, ROW_H);
+        self.card(c, ROW_H * 4.0);
         let v = self.row_toggle(c, "Opaque windows", "Replace glass with solid surfaces", self.settings.opaque);
         self.settings.opaque = v;
+        let st = self.settings.clone();
+        self.settings.win_radius = self.row_slider(c, "Corner radius", &format!("{:.0} px", st.win_radius), st.win_radius, 6.0, 32.0);
+        self.settings.win_border = self.row_slider(c, "Border", &format!("{:.0}%", st.win_border * 100.0), st.win_border, 0.0, 1.0);
+        self.settings.win_pad = self.row_slider(c, "Content padding", "Space between the frame and the app", st.win_pad, 0.0, 14.0);
     }
 
     fn page_glass(&mut self, c: &mut Canvas) {
@@ -744,21 +804,14 @@ impl Desktop {
             let mut sub = comment.clone();
             while c.text_width(&sub, 12.0, false) > r.w - 260.0 && sub.pop().is_some() {}
             let row = self.row_begin(c, &name, &sub, ROW_H);
-            // letter tile
-            let hue = name.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 6;
-            let (top, bot) = [([255, 140, 120, 255], [214, 70, 100, 255]), ([150, 130, 255, 255], [90, 70, 200, 255]), ([90, 210, 190, 255], [30, 140, 150, 255]), ([255, 200, 100, 255], [230, 130, 50, 255]), ([110, 190, 255, 255], [50, 110, 220, 255]), ([170, 220, 120, 255], [90, 160, 80, 255])][hue as usize];
-            let _ = (t.clone(), top, bot);
-            let tb = self.nid();
-            let tg = Rect::new(row.right() - 16.0 - 44.0, row.y + (row.h - 26.0) / 2.0, 44.0, 26.0);
-            self.reg(&name, tg);
-            let v = self.ui.toggle(c, &t, tb, tg, pinned);
-            let lab = c.text_width("Pin", 12.0, false);
-            c.text(tg.x - lab - 10.0, row.y + row.h / 2.0 + 4.0, "Pin", 12.0, false, t.text_dim);
-            if v != pinned {
-                if v {
-                    self.settings.dock_pins.push(id.clone());
-                } else {
+                        let tb = self.nid();
+            let bt = Rect::new(row.right() - 16.0 - 96.0, row.y + (row.h - 30.0) / 2.0, 96.0, 30.0);
+            self.reg(&name, bt);
+            if self.ui.button(c, &t, tb, bt, if pinned { "Unpin" } else { "Pin to taskbar" }, !pinned) {
+                if pinned {
                     self.settings.dock_pins.retain(|p| p != &id);
+                } else {
+                    self.settings.dock_pins.push(id.clone());
                 }
             }
         }

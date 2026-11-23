@@ -251,7 +251,7 @@ impl Desktop {
             if !wins.is_empty() {
                 let active = wins.iter().any(|&k| Some((self.windows[k].id, self.windows[k].app)) == top_win);
                 let (len, th) = if active { (14.0, 3.5) } else { (5.0, 3.5) };
-                let col = if active { t.accent } else { [255, 255, 255, 190] };
+                let col = if active { t.accent } else { t.wash(190) };
                 let ind = match pos {
                     1 => Rect::new(d.x + 3.0, cy - len / 2.0, th, len),
                     2 => Rect::new(cx - len / 2.0, d.y + 3.0, len, th),
@@ -265,9 +265,9 @@ impl Desktop {
         if let Some(i) = separator_after {
             let b = self.dock_item(i);
             if vertical {
-                c.fill_rrect(Rect::new(d.x + 14.0, b.y - ITEM_GAP / 2.0 - 0.5, d.w - 28.0, 1.0), 0.0, [255, 255, 255, 50]);
+                c.fill_rrect(Rect::new(d.x + 14.0, b.y - ITEM_GAP / 2.0 - 0.5, d.w - 28.0, 1.0), 0.0, t.wash(50));
             } else {
-                c.fill_rrect(Rect::new(b.x - ITEM_GAP / 2.0 - 0.5, d.y + 14.0, 1.0, d.h - 28.0), 0.0, [255, 255, 255, 50]);
+                c.fill_rrect(Rect::new(b.x - ITEM_GAP / 2.0 - 0.5, d.y + 14.0, 1.0, d.h - 28.0), 0.0, t.wash(50));
             }
         }
         let _ = s_icon;
@@ -290,7 +290,7 @@ impl Desktop {
             if self.sys.wifi_present {
                 let sig = self.sys.wifi_list.iter().find(|n| n.active).map(|n| n.signal).unwrap_or(0);
                 let on = self.sys.wifi_on && self.sys.wifi_active.is_some();
-                signal_bars(c, cx - 9.0, y, if on { sig } else { 0 }, col, [255, 255, 255, 80]);
+                signal_bars(c, cx - 9.0, y, if on { sig } else { 0 }, col, t.wash(80));
                 y += 26.0;
             }
             if let Some((v, m)) = self.sys.volume {
@@ -318,7 +318,7 @@ impl Desktop {
             if self.sys.wifi_present {
                 let sig = self.sys.wifi_list.iter().find(|n| n.active).map(|n| n.signal).unwrap_or(0);
                 let on = self.sys.wifi_on && self.sys.wifi_active.is_some();
-                signal_bars(c, x, cy - 7.0, if on { sig } else { 0 }, col, [255, 255, 255, 80]);
+                signal_bars(c, x, cy - 7.0, if on { sig } else { 0 }, col, t.wash(80));
                 x += 30.0;
             }
             if let Some((v, m)) = self.sys.volume {

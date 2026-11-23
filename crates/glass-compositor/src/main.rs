@@ -329,6 +329,7 @@ impl ApplicationHandler for App {
                 };
                 self.comp.wheel(lines);
             }
+            WindowEvent::MouseInput { state, button: MouseButton::Right, .. } => self.comp.pointer_button_right(state == ElementState::Pressed),
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => self.comp.pointer_button(state == ElementState::Pressed),
             WindowEvent::KeyboardInput { event, .. } => {
                 let pressed = event.state == ElementState::Pressed;

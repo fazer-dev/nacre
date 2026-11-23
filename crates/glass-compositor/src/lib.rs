@@ -362,7 +362,9 @@ impl Compositor {
                 }
                 ShellEvent::Launch { argv } => {
                     let Some((prog, args)) = argv.split_first() else { continue };
-                    match std::process::Command::new(prog)
+                    let mut cmd = std::process::Command::new(prog);
+                    glass_shell::links::apply_env(&mut cmd);
+                    match cmd
                         .args(args)
                         .env("WAYLAND_DISPLAY", &self.socket_name)
                         .env_remove("DISPLAY")
@@ -484,6 +486,21 @@ impl Compositor {
         if let Some(ptr) = self.state.seat.get_pointer() {
             let state = if down { ButtonState::Pressed } else { ButtonState::Released };
             ptr.button(&mut self.state, &ButtonEvent { button: BTN_LEFT, state, serial: SERIAL_COUNTER.next_serial(), time: t });
+            ptr.frame(&mut self.state);
+        }
+    }
+    /// Right button: shell pop-ups (taskbar / launcher menus) first; otherwise the client under the pointer gets BTN_RIGHT.
+    pub fn pointer_button_right(&mut self, down: bool) {
+        self.dirty = true;
+        let over_client = self.desktop.external_under(self.last_ptr.0, self.last_ptr.1).is_some();
+        if !over_client {
+            self.desktop.pointer_button_right(down);
+            return;
+        }
+        let t = self.state.time_ms();
+        if let Some(ptr) = self.state.seat.get_pointer() {
+            let state = if down { ButtonState::Pressed } else { ButtonState::Released };
+            ptr.button(&mut self.state, &ButtonEvent { button: 0x111, state, serial: SERIAL_COUNTER.next_serial(), time: t });
             ptr.frame(&mut self.state);
         }
     }

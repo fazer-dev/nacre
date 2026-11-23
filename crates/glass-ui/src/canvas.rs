@@ -202,6 +202,21 @@ impl Canvas {
         self.pm.draw_pixmap(x - ox, y - oy, img.as_ref(), &PixmapPaint::default(), Transform::identity(), self.mask.as_ref());
     }
 
+    /// Like `draw_image`, but clipped to a rounded rectangle the size of the image (anti-aliased corners).
+    pub fn draw_image_rounded(&mut self, x: i32, y: i32, img: &Pixmap, rad: f32) {
+        let (ox, oy) = (self.origin.0 as i32, self.origin.1 as i32);
+        let (w, h) = (self.pm.width(), self.pm.height());
+        let Some(mut m) = Mask::new(w, h) else { return };
+        let r = Rect::new((x - ox) as f32, (y - oy) as f32, img.width() as f32, img.height() as f32);
+        m.fill_path(&rrect_path(r, rad), FillRule::Winding, true, Transform::identity());
+        if let Some(&(a, b, cc, d)) = self.clip.last() {
+            if let Some(cr) = tiny_skia::Rect::from_ltrb((a - ox) as f32, (b - oy) as f32, (cc - ox) as f32, (d - oy) as f32) {
+                m.intersect_path(&PathBuilder::from_rect(cr), FillRule::Winding, false, Transform::identity());
+            }
+        }
+        self.pm.draw_pixmap(x - ox, y - oy, img.as_ref(), &PixmapPaint::default(), Transform::identity(), Some(&m));
+    }
+
     pub fn fill_rrect(&mut self, r: Rect, rad: f32, c: Rgba) {
         self.pm.fill_path(&rrect_path(r, rad), &paint_color(c), FillRule::Winding, self.xf(), self.mask.as_ref());
     }
@@ -341,6 +356,9 @@ impl Canvas {
                 vibrancy: t.vibrancy,
                 depth: t.depth,
             }));
+            if !t.dark && tint.is_none() {
+                self.stroke_rrect(r.inset(0.5), rad, 1.0, t.wash(70));
+            }
             return;
         }
         let mut t = t.clone();
@@ -351,7 +369,8 @@ impl Canvas {
         let t = &t;
         if t.opaque {
             self.fill_rrect(r, rad, t.opaque_surface);
-            self.stroke_rrect(r.inset(0.5), rad, 1.0, [255, 255, 255, 40]);
+            self.vgradient_rrect(r, rad, t.wash(14), t.wash(0));
+            self.stroke_rrect(r.inset(0.5), rad, 1.0, t.wash(if t.dark { 44 } else { 90 }));
             return;
         }
         let optics = t.refraction > 0.001 && t.bezel >= 2.0;
@@ -385,6 +404,9 @@ impl Canvas {
         if optics {
             self.rim_light(r, rad, t);
         }
+        if !t.dark {
+            self.stroke_rrect(r.inset(0.5), rad, 1.0, t.wash(70));
+        }
     }
 
     /// Smallest tint alpha (>= the configured one) that keeps `text_dim` at WCAG AA (5.4:1 target: margin for the rim light and sheen) over the
@@ -412,7 +434,9 @@ impl Canvas {
             return base;
         }
         samples.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-        let worst = samples[samples.len() - 1].1; // brightest sampled pixel: no text may land on a failing spot
+        let text_is_light = luminance([t.text_dim[0], t.text_dim[1], t.text_dim[2]]) > 0.4;
+        // light text fails on the brightest sampled pixel, dark text on the darkest: no text may land on a failing spot
+        let worst = if text_is_light { samples[samples.len() - 1].1 } else { samples[0].1 };
         let tint = [t.glass_tint[0], t.glass_tint[1], t.glass_tint[2]];
         let text = [t.text_dim[0], t.text_dim[1], t.text_dim[2]];
         // the sheen adds up to 34/255 white at the top edge; include it so the top rows are covered too

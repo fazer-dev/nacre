@@ -229,13 +229,23 @@ impl Files {
     pub fn render(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
         let (w, h) = (self.w, self.h);
-        let panel = if t.high_contrast { [0, 0, 0, 255] } else { [22, 26, 38, 255] };
+        // Background: the glass key colour (the shell shows the glass through it) unless glass is off or contrast is maxed.
+        let panel = if t.high_contrast {
+            if t.dark { [0, 0, 0, 255] } else { [255, 255, 255, 255] }
+        } else if t.opaque {
+            t.opaque_surface
+        } else {
+            let k = glass_ui::tokens::GLASS_KEY;
+            [k[0], k[1], k[2], 255]
+        };
         c.fill_rrect(Rect::new(0.0, 0.0, w, h), 0.0, panel);
         // sidebar (hidden in narrow windows)
         let sw = self.sidebar_w();
         if sw > 0.0 {
-            c.fill_rrect(Rect::new(0.0, 0.0, sw, h), 0.0, [255, 255, 255, 10]);
-            c.fill_rrect(Rect::new(sw - 1.0, 0.0, 1.0, h), 0.0, [255, 255, 255, 26]);
+            if t.opaque || t.high_contrast {
+                c.fill_rrect(Rect::new(0.0, 0.0, sw, h), 0.0, t.wash(10));
+            }
+            c.fill_rrect(Rect::new(sw - 1.0, 0.0, 1.0, h), 0.0, t.wash(26));
         }
         for (k, p) in self.places.clone().iter().enumerate().filter(|_| sw > 0.0) {
             let r = place_rect(k);
@@ -243,7 +253,7 @@ impl Files {
             if here {
                 c.fill_rrect(r, 9.0, [t.accent[0], t.accent[1], t.accent[2], 70]);
             } else if r.contains(self.mx, self.my) {
-                c.fill_rrect(r, 9.0, [255, 255, 255, 22]);
+                c.fill_rrect(r, 9.0, t.wash(22));
             }
             let col = if p.name == "Root" { [150, 160, 190, 255] } else { [64, 156, 255, 255] };
             c.fill_rrect(Rect::new(r.x + 10.0, r.y + 8.0, 7.0, 4.0), 1.5, col);
@@ -254,7 +264,7 @@ impl Files {
         for (r, glyph, enabled) in [(back_rect(), 0, self.b.can_back()), (forward_rect(), 1, self.b.can_forward()), (up_rect(), 2, self.b.dir.parent().is_some())] {
             let hov = r.contains(self.mx, self.my) && enabled;
             c.fill_rrect(r, 9.0, if hov { t.control_hover } else { t.control_fill });
-            let col = if enabled { t.text } else { [255, 255, 255, 70] };
+            let col = if enabled { t.text } else { t.wash(70) };
             let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
             match glyph {
                 0 => {
@@ -291,7 +301,7 @@ impl Files {
             let r = Rect::new(x - 6.0, 12.0, wd + 12.0, 30.0);
             let last = i + 1 == crumbs.len();
             if r.contains(self.mx, self.my) && !last {
-                c.fill_rrect(r, 8.0, [255, 255, 255, 22]);
+                c.fill_rrect(r, 8.0, t.wash(22));
             }
             c.text(x, 33.0, name, 14.0, last, if last { t.text } else { t.text_dim });
             self.crumb_hits.push((r, path.clone()));
@@ -303,8 +313,8 @@ impl Files {
         }
         // filter field
         let f = self.filter_rect();
-        c.fill_rrect(f, 10.0, [255, 255, 255, 26]);
-        c.stroke_rrect(f.inset(0.5), 10.0, 1.0, if self.b.filter.is_empty() { [255, 255, 255, 40] } else { t.accent });
+        c.fill_rrect(f, 10.0, t.wash(26));
+        c.stroke_rrect(f.inset(0.5), 10.0, 1.0, if self.b.filter.is_empty() { t.wash(40) } else { t.accent });
         if self.b.filter.is_empty() {
             c.text(f.x + 12.0, f.y + 20.0, "Type to filter", 13.0, false, t.text_dim);
         } else {
@@ -315,7 +325,7 @@ impl Files {
         }
         // column header
         let l = self.list_rect();
-        c.fill_rrect(Rect::new(l.x, TOOLBAR_H, l.w, 1.0), 0.0, [255, 255, 255, 26]);
+        c.fill_rrect(Rect::new(l.x, TOOLBAR_H, l.w, 1.0), 0.0, t.wash(26));
         let show_mod = self.w >= HIDE_MODIFIED_BELOW;
         let show_size = self.w >= HIDE_SIZE_BELOW;
         let (size_x, mod_x) = (if show_mod { l.right() - 250.0 } else { l.right() - 110.0 }, l.right() - 150.0);
@@ -338,7 +348,7 @@ impl Files {
                 c.fill_rrect(r, 8.0, [t.accent[0], t.accent[1], t.accent[2], 70]);
                 c.stroke_rrect(r.inset(0.5), 8.0, 1.0, [t.accent[0], t.accent[1], t.accent[2], 170]);
             } else if r.contains(self.mx, self.my) {
-                c.fill_rrect(r, 8.0, [255, 255, 255, 20]);
+                c.fill_rrect(r, 8.0, t.wash(20));
             }
             let ic = Rect::new(r.x + 14.0, r.y + 7.0, 20.0, 15.0);
             if e.is_dir {
@@ -374,13 +384,13 @@ impl Files {
         let ms = self.max_scroll();
         if ms > 0.0 {
             let track = Rect::new(l.right() - 8.0, l.y + 4.0, 4.0, l.h - 8.0);
-            c.fill_rrect(track, 2.0, [255, 255, 255, 26]);
+            c.fill_rrect(track, 2.0, t.wash(26));
             let th = (track.h * l.h / (l.h + ms)).max(22.0);
-            c.fill_rrect(Rect::new(track.x, track.y + (track.h - th) * self.scroll / ms, 4.0, th), 2.0, [255, 255, 255, 120]);
+            c.fill_rrect(Rect::new(track.x, track.y + (track.h - th) * self.scroll / ms, 4.0, th), 2.0, t.wash(120));
         }
         // status bar
         let sy = h - STATUS_H;
-        c.fill_rrect(Rect::new(sw, sy, w - sw, 1.0), 0.0, [255, 255, 255, 26]);
+        c.fill_rrect(Rect::new(sw, sy, w - sw, 1.0), 0.0, t.wash(26));
         let shown = rows.len();
         let mut left = format!("{shown} of {} item{}", self.b.total(), if self.b.total() == 1 { "" } else { "s" });
         if let Some(e) = self.b.selected() {

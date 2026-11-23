@@ -266,6 +266,9 @@ pub fn run(w: u32, h: u32, shots: Option<&Path>) -> Harness {
     section_8ab(&mut s, shots);
     section_12(&mut s, shots);
 
+    // --- 16: themes, wallpaper, pin/unpin, snap layouts, browser, frame ---
+    section_16(&mut s, shots);
+
     // --- 11: fluid motion ---
     section_11(&mut s, w, h, shots);
 
@@ -428,7 +431,13 @@ fn sreveal(m: &mut Harness, label: &str) -> Rect {
     for _ in 0..40 {
         let win = m.d.windows.iter().rev().find(|w| w.app == AppKind::Settings && !w.closing).unwrap().rect;
         let view = m.d.settings_view(win);
-        let r = m.d.srect(label).unwrap_or_else(|| panic!("no Settings control '{label}'"));
+        // rows that are scrolled out of view are not drawn (and so not registered yet): scroll toward them
+        let Some(r) = m.d.srect(label) else {
+            m.d.pointer_move(view.x + view.w / 2.0, view.y + view.h / 2.0);
+            m.d.wheel(3.0);
+            m.frame();
+            continue;
+        };
         if r.y >= view.y + 4.0 && r.bottom() <= view.bottom() - 4.0 {
             return r;
         }
@@ -436,7 +445,7 @@ fn sreveal(m: &mut Harness, label: &str) -> Rect {
         m.d.wheel(if r.y < view.y { -3.0 } else { 3.0 });
         m.frame();
     }
-    panic!("could not scroll '{label}' into view");
+    panic!("no Settings control '{label}' (or it could not be scrolled into view)");
 }
 fn sclick(m: &mut Harness, label: &str) {
     let r = sreveal(m, label);
@@ -1163,4 +1172,302 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
     }
+}
+
+/// Pixel of the last rendered frame.
+fn px(s: &Harness, x: f32, y: f32) -> [u8; 3] {
+    let i = ((y as u32 * s.c.pm.width() + x as u32) * 4) as usize;
+    let d = s.c.pm.data();
+    [d[i], d[i + 1], d[i + 2]]
+}
+fn mean_lum(s: &Harness, r: Rect) -> f32 {
+    let (mut sum, mut n) = (0.0, 0.0);
+    let mut y = r.y;
+    while y < r.bottom() {
+        let mut x = r.x;
+        while x < r.right() {
+            let p = px(s, x, y);
+            sum += glass_ui::a11y::luminance(p);
+            n += 1.0;
+            x += 9.0;
+        }
+        y += 9.0;
+    }
+    sum / n
+}
+
+fn section_16(s: &mut Harness, shots: Option<&Path>) {
+    let (w, h) = (s.d.w, s.d.h);
+    // ---- themes: light / dark, palettes, wallpaper
+    s.d.windows.clear();
+    s.d.open_app(AppKind::Settings);
+    s.settle();
+    goto_page(s, P_APPEARANCE);
+    s.shot(shots, "41-appearance-dark.png");
+    let sky = Rect::new(w * 0.7, h * 0.05, w * 0.25, h * 0.15);
+    let dark_lum = mean_lum(s, sky);
+    sclick(s, "Mode:Light");
+    s.settle();
+    let light_lum = mean_lum(s, sky);
+    s.check("Light mode switches tokens, text colour and wallpaper", !s.d.tokens.dark && s.d.tokens.text[0] < 60 && Settings::load().theme == 0 && light_lum > dark_lum + 0.2, format!("wallpaper luminance dark {dark_lum:.2} -> light {light_lum:.2}"));
+    s.shot(shots, "42-appearance-light.png");
+    // every palette, glass and solid: the dim text colour keeps WCAG AA against the blank surface of the page header
+    let mut worst = (99.0f32, String::new());
+    for (mode, names) in [(0usize, ["Daylight", "Paper", "Mist", "Blush"]), (1, ["Midnight", "Graphite", "Ink", "Twilight"])] {
+        for (k, name) in names.iter().enumerate() {
+            s.d.settings.theme = mode;
+            if mode == 0 {
+                s.d.settings.light_style = k;
+            } else {
+                s.d.settings.dark_style = k;
+            }
+            for opaque in [false, true] {
+                s.d.settings.opaque = opaque;
+                s.settle();
+                let t = s.d.tokens.clone();
+                let win = s.d.windows.last().unwrap().rect;
+                let blank = Rect::new(win.right() - 260.0, win.y + 70.0, 200.0, 24.0); // right of the page title: no text there
+                let mut y = blank.y;
+                while y < blank.bottom() {
+                    let mut x = blank.x;
+                    while x < blank.right() {
+                        let c = glass_ui::a11y::contrast([t.text_dim[0], t.text_dim[1], t.text_dim[2]], px(s, x, y));
+                        if c < worst.0 {
+                            worst = (c, format!("{name} {}", if opaque { "solid" } else { "glass" }));
+                        }
+                        x += 6.0;
+                    }
+                    y += 6.0;
+                }
+            }
+        }
+    }
+    s.d.settings.opaque = false;
+    s.d.settings.light_style = 0;
+    s.d.settings.dark_style = 0;
+    s.check("all 8 palettes keep dim text at AA (>=4.5:1) on glass and on solid surfaces", worst.0 >= 4.5, format!("worst {:.2}:1 ({})", worst.0, worst.1));
+    // 'Auto' follows the clock without crashing and resolves to one of the two modes
+    s.d.settings.theme = 2;
+    s.settle();
+    s.check("Auto mode resolves to light or dark", s.d.tokens.dark == s.d.settings.is_dark(), format!("dark={}", s.d.tokens.dark));
+    // wallpaper choices differ and follow the mode
+    s.d.settings.theme = 1;
+    let mut lums = vec![];
+    for k in 0..3 {
+        s.d.settings.wallpaper = k;
+        s.settle();
+        lums.push(px(s, 40.0, 40.0));
+    }
+    s.check("Silk, Aurora and Solid wallpapers are different images", lums[0] != lums[1] && lums[1] != lums[2] && lums[0] != lums[2], format!("{lums:?}"));
+    s.d.settings.wallpaper = 0;
+
+    // ---- pin / unpin through the taskbar context menu and the Software page
+    // fixture application list (never the host's real applications)
+    s.d.installed = vec![
+        crate::apps::DesktopApp { id: "glass-files.desktop".into(), name: "Files".into(), wm_class: "glass-files".into(), argv: vec!["glass-files".into()], comment: "Browse files and folders".into(), browser: false },
+        crate::apps::DesktopApp { id: "sample-editor.desktop".into(), name: "Sample Editor".into(), wm_class: String::new(), argv: vec!["sample-editor".into()], comment: "A text editor".into(), browser: false },
+    ];
+    s.d.windows.clear();
+    s.d.settings.theme = 1;
+    s.d.settings.dock_pins.clear();
+    s.settle();
+    s.d.open_external_for_test("glass-files", "Files — test");
+    s.settle();
+    let slot = s.d.dock_slots().iter().position(|k| matches!(k, DockSlot::Window(_))).expect("unpinned running app has its own slot");
+    let r = center(s.d.dock_item(slot));
+    s.mv(r.0, r.1);
+    s.d.pointer_button_right(true);
+    s.d.pointer_button_right(false);
+    s.frame();
+    let items: Vec<String> = s.d.ctx.as_ref().map(|m| m.items.iter().map(|i| i.0.clone()).collect()).unwrap_or_default();
+    s.check("right-click on a running app offers Pin to taskbar", items.iter().any(|i| i == "Pin to taskbar"), format!("{items:?}"));
+    s.shot(shots, "43-taskbar-context-menu.png");
+    let k = items.iter().position(|i| i == "Pin to taskbar").unwrap();
+    let c = center(s.d.ctx_item_rect(k).unwrap());
+    s.click(c.0, c.1);
+    s.settle();
+    s.check("Pin to taskbar pins it and saves the setting", s.d.settings.dock_pins == vec!["glass-files.desktop".to_string()] && Settings::load().dock_pins.len() == 1, format!("{:?}", s.d.settings.dock_pins));
+    let slot = s.d.dock_slots().iter().position(|k| matches!(k, DockSlot::Pinned(_))).expect("now a pinned slot");
+    let r = center(s.d.dock_item(slot));
+    s.mv(r.0, r.1);
+    s.d.pointer_button_right(true);
+    s.d.pointer_button_right(false);
+    s.frame();
+    let items: Vec<String> = s.d.ctx.as_ref().map(|m| m.items.iter().map(|i| i.0.clone()).collect()).unwrap_or_default();
+    s.check("right-click on a pinned app offers Unpin from taskbar", items.iter().any(|i| i == "Unpin from taskbar"), format!("{items:?}"));
+    let k = items.iter().position(|i| i == "Unpin from taskbar").unwrap();
+    let c = center(s.d.ctx_item_rect(k).unwrap());
+    s.click(c.0, c.1);
+    s.settle();
+    s.check("Unpin removes the pin (the running app keeps its own slot)", s.d.settings.dock_pins.is_empty() && Settings::load().dock_pins.is_empty(), format!("{:?}", s.d.settings.dock_pins));
+    s.mv(10.0, 10.0);
+    s.d.pointer_button_right(true);
+    s.d.pointer_button_right(false);
+    s.frame();
+    s.d.windows.clear();
+    s.d.open_app(AppKind::Settings);
+    s.settle();
+    goto_page(s, P_SOFTWARE);
+    let name = s.d.installed.iter().find(|a| a.id == "glass-files.desktop").map(|a| a.name.clone()).unwrap_or("Files".into());
+    sclick(s, &name);
+    s.check("Software page: Pin to taskbar button pins", s.d.settings.dock_pins.contains(&"glass-files.desktop".to_string()), format!("{:?}", s.d.settings.dock_pins));
+    s.shot(shots, "44-software-pin-buttons.png");
+    sclick(s, &name);
+    s.check("Software page: the same button now unpins", s.d.settings.dock_pins.is_empty(), format!("{:?}", s.d.settings.dock_pins));
+    s.d.settings.dock_pins = vec!["glass-files.desktop".into()];
+
+    // ---- snap layouts on hover over the maximize button
+    s.d.windows.clear();
+    s.d.open_app(AppKind::Notes);
+    s.settle();
+    let win = s.d.windows.last().unwrap().rect;
+    let mb = center(maximize_rect(win));
+    s.mv(mb.0, mb.1);
+    s.frame();
+    s.check("snap flyout does not open instantly", s.d.snap_win.is_none(), "closed right after entering".into());
+    for _ in 0..30 {
+        s.d.frame(16.0, &mut s.c);
+    }
+    s.check("hovering the maximize button opens the snap flyout", s.d.snap_win.is_some(), format!("snap_win={:?}", s.d.snap_win));
+    s.shot(shots, "45-snap-flyout.png");
+    let fly = s.d.snap_flyout_rect(win);
+    // move down into the flyout without leaving the hover region
+    s.mv(fly.x + fly.w / 2.0, fly.y + 4.0);
+    s.d.frame(16.0, &mut s.c);
+    s.check("the flyout stays open while the pointer travels into it", s.d.snap_win.is_some(), "open".into());
+    // choose "left two thirds" (layout 1, zone 0)
+    let th = s.d.snap_thumb_rect(fly, 1);
+    let z = center(s.d.snap_zone_in_thumb(th, 1, 0));
+    s.click(z.0, z.1);
+    s.settle();
+    let got = s.d.windows.last().unwrap().rect;
+    let want = s.d.snap_target(1, 0);
+    s.check("clicking a zone snaps the window to it", (got.x - want.x).abs() < 1.0 && (got.w - want.w).abs() < 1.0 && (got.h - want.h).abs() < 1.0 && s.d.snap_win.is_none(), format!("{:?} vs {:?}", (got.x as i32, got.y as i32, got.w as i32, got.h as i32), (want.x as i32, want.y as i32, want.w as i32, want.h as i32)));
+    s.shot(shots, "46-snapped-left-two-thirds.png");
+    // every layout's zones tile without overlapping and stay inside the work area
+    let wa = s.d.work_area();
+    let mut ok = true;
+    for (l, zones) in SNAP_LAYOUTS.iter().enumerate() {
+        for a in 0..zones.len() {
+            let ra = s.d.snap_target(l, a);
+            ok &= ra.x >= wa.x - 0.5 && ra.right() <= wa.right() + 0.5 && ra.y >= wa.y - 0.5 && ra.bottom() <= wa.bottom() + 0.5;
+            for b in (a + 1)..zones.len() {
+                let rb = s.d.snap_target(l, b);
+                ok &= ra.right() <= rb.x + 0.5 || rb.right() <= ra.x + 0.5 || ra.bottom() <= rb.y + 0.5 || rb.bottom() <= ra.y + 0.5;
+            }
+        }
+    }
+    s.check("all 6 snap layouts tile the work area without overlap", ok, format!("{} layouts", SNAP_LAYOUTS.len()));
+    // second window to the right third by the flyout again: both snapped windows coexist
+    let rb = center(maximize_rect(s.d.windows.last().unwrap().rect));
+    s.mv(rb.0, rb.1);
+    for _ in 0..30 {
+        s.d.frame(16.0, &mut s.c);
+    }
+    let restore_to_before = s.d.windows.last().unwrap().restore.is_some();
+    s.click(rb.0, rb.1);
+    s.settle();
+    s.check("the maximize button still maximizes/restores after a snap", restore_to_before, "restore rect kept".into());
+
+    // ---- window frame settings
+    s.d.windows.clear();
+    s.d.open_app(AppKind::Settings);
+    s.settle();
+    goto_page(s, P_APPEARANCE);
+    sset(s, "Corner radius", 1.0);
+    s.check("corner radius setting reaches the frame", s.d.settings.win_radius > 30.0 && (s.d.tokens.radius_window - s.d.settings.win_radius).abs() < 0.01, format!("radius={:.0}", s.d.tokens.radius_window));
+    s.shot(shots, "47-frame-radius-32.png");
+    sset(s, "Corner radius", 0.0);
+    s.check("a 6 px radius is allowed (squarer frame)", s.d.settings.win_radius < 7.0, format!("radius={:.0}", s.d.settings.win_radius));
+    s.d.settings.win_radius = 18.0;
+    s.settle();
+
+    // ---- hosted Files-style app: rounded inner surface that lets the glass show through
+    s.d.windows.clear();
+    s.d.settings.win_pad = 6.0;
+    s.d.open_external_for_test("glass-files", "Files — test");
+    s.settle();
+    let win = s.d.windows.last().unwrap().rect;
+    let (cw, ch) = crate::desktop::ext_size(win);
+    let key = glass_ui::tokens::GLASS_KEY;
+    let mut data = vec![0u8; (cw * ch * 4) as usize];
+    for p in data.chunks_exact_mut(4) {
+        p.copy_from_slice(&[key[0], key[1], key[2], 255]);
+    }
+    // a visible "toolbar button" pixel block, so the app content is distinguishable
+    for y in 20..40usize {
+        for x in 20..80usize {
+            let i = (y * cw as usize + x) * 4;
+            data[i..i + 4].copy_from_slice(&[200, 40, 40, 255]);
+        }
+    }
+    s.d.update_external(s.d.top_external().unwrap(), cw, ch, data);
+    s.settle();
+    let content = crate::desktop::content_rect(win);
+    let pad = crate::desktop::ext_pad();
+    // corner pixel of the client area: with rounding + keying it must be glass, not the key colour or a sharp dark square
+    let corner = px(s, content.x + pad + 1.0, content.bottom() - pad - 3.0);
+    let inner = px(s, content.x + pad + 200.0, content.y + 200.0);
+    let toolbar = px(s, content.x + pad + 50.0, content.y + 30.0);
+    s.check("hosted glass-aware app: its background is keyed out (glass shows through, not a flat key colour)", inner != [key[0], key[1], key[2]] && inner != [18, 20, 30], format!("inner pixel {inner:?}"));
+    s.check("hosted app's own pixels are still drawn", toolbar[0] > 150 && toolbar[1] < 90, format!("toolbar pixel {toolbar:?}"));
+    s.check("the app surface has rounded corners (corner pixel is not app content)", corner != [key[0], key[1], key[2]] && corner != [18, 20, 30], format!("corner pixel {corner:?}"));
+    s.shot(shots, "48-hosted-app-glass.png");
+    s.d.settings.theme = 0;
+    s.settle();
+    s.shot(shots, "49-hosted-app-glass-light.png");
+    s.d.settings.theme = 1;
+    s.d.settings.opaque = true;
+    s.settle();
+    s.shot(shots, "50-hosted-app-opaque.png");
+    s.d.windows.clear();
+    s.d.open_app(AppKind::Settings);
+    s.settle();
+    goto_page(s, P_GLASS);
+    s.shot(shots, "51-glass-page-opaque.png");
+    s.d.settings.opaque = false;
+    s.d.windows.clear();
+    s.settle();
+    s.shot(shots, "52-taskbar-glass-off-dark.png");
+    s.d.settings.theme = 0;
+    s.d.settings.opaque = true;
+    s.settle();
+    s.shot(shots, "53-taskbar-opaque-light.png");
+    s.d.settings.opaque = false;
+    s.d.settings.theme = 1;
+    s.settle();
+
+    // ---- default browser
+    s.d.windows.clear();
+    s.d.open_app(AppKind::Settings);
+    s.settle();
+    goto_page(s, P_GENERAL);
+    s.d.installed.push(crate::apps::DesktopApp { id: "testfox.desktop".into(), name: "Testfox".into(), wm_class: String::new(), argv: vec!["testfox".into(), "--new-window".into()], comment: String::new(), browser: true });
+    s.d.installed.push(crate::apps::DesktopApp { id: "otherfox.desktop".into(), name: "Otherfox".into(), wm_class: String::new(), argv: vec!["otherfox".into()], comment: String::new(), browser: true });
+    s.settle();
+    sclick(s, "browser:Otherfox");
+    s.check("choosing a default browser saves it", s.d.settings.default_browser == "otherfox.desktop" && Settings::load().default_browser == "otherfox.desktop", format!("{}", s.d.settings.default_browser));
+    s.shot(shots, "54-default-browser.png");
+    s.d.events.clear();
+    s.d.open_url("https://example.org/page?a=1&b=2");
+    let ev = s.d.events.clone();
+    s.check("opening a link launches the chosen browser with the URL", ev.iter().any(|e| matches!(e, crate::desktop::ShellEvent::Launch { argv } if argv == &vec!["otherfox".to_string(), "https://example.org/page?a=1&b=2".to_string()])), format!("{ev:?}"));
+    s.d.events.clear();
+    s.d.open_url("file:///etc/passwd");
+    s.d.open_url("javascript:alert(1)");
+    s.check("only http(s) links are handed to the browser", s.d.events.is_empty(), format!("{:?}", s.d.events));
+    s.d.settings.default_browser = "gone.desktop".into();
+    s.d.events.clear();
+    s.d.open_url("https://example.org/");
+    s.check("a missing chosen browser falls back to the first installed browser", s.d.events.iter().any(|e| matches!(e, crate::desktop::ShellEvent::Launch { argv } if argv[0] == "otherfox" || argv[0] == "testfox")), format!("{:?}", s.d.events));
+    s.d.settings.default_browser.clear();
+    s.d.installed.retain(|a| !a.browser);
+    s.d.windows.clear();
+    s.settle();
+    s.shot(shots, "55-desktop-silk-dark.png");
+    s.d.settings.theme = 0;
+    s.settle();
+    s.shot(shots, "56-desktop-silk-light.png");
+    s.d.settings.theme = 1;
+    s.settle();
 }

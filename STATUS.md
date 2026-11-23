@@ -17,3 +17,7 @@ Model/budget: this session started on Opus 5.5 (could not self-switch), later So
 ## Round 15 (taskbar, Settings, fluid glass)
 - Done: unified taskbar (4 positions, 12/24h clock), categorised macOS-style Settings with scrolling, new glass controls/presets, GPU layer transforms for icon-anchored open/close morph. Evidence: artifacts/releases/20261123T123004Z-15-taskbar-settings-glass.
 - Next: login-session backend (13c), HiDPI scaling, screen reader, clipboard/popups for hosted apps, GPU layer caching.
+
+## Round 16 (themes, wallpaper, pin/unpin, snap, browser, frame)
+- Done: Light/Dark/Auto with 4+4 palettes, Silk wallpaper, taskbar/launcher pin-unpin, snap layout flyout, default browser for all session links (xdg-open shim), rounded keyed glass surface for hosted apps with frame settings, solid (glass-off) styling. Evidence: artifacts/releases/20261123T130056Z-16-themes-snap-pin-browser.
+- Next: login-session backend (13c), HiDPI, screen reader, clipboard/popups for hosted apps, link opening via D-Bus/portals, GPU layer caching.

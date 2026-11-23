@@ -3,3 +3,4 @@ pub mod apps;
 pub mod desktop;
 pub mod scenario;
 pub mod services;
+pub mod links;

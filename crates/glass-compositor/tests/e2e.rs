@@ -1,6 +1,6 @@
 //! End-to-end: a real compositor (in this process, headless) and real external Wayland client processes.
 use glass_compositor::Compositor;
-use glass_shell::desktop::{close_rect, grip_rect, AppKind, EXT_PAD_X, TITLE_H};
+use glass_shell::desktop::{close_rect, grip_rect, AppKind, ext_pad, TITLE_H};
 use glass_ui::Settings;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -112,7 +112,7 @@ fn external_client_end_to_end() {
     log_line(&format!("[PASS] client connected, window mapped with title '{title}'"));
     frames(&mut c, 6);
     let r = ext_rect(&c);
-    let (ox, oy) = (r.x as i32 + EXT_PAD_X as i32, r.y as i32 + TITLE_H as i32);
+    let (ox, oy) = (r.x as i32 + ext_pad() as i32, r.y as i32 + TITLE_H as i32);
     assert_eq!(px(&c, ox + 100, oy + 100), [220, 40, 40, 255], "left half should be the client's red");
     assert_eq!(px(&c, ox + 220, oy + 100), [40, 80, 220, 255], "right half should be the client's blue");
     assert_eq!(px(&c, ox + 5, oy + 5), [40, 220, 80, 255], "top-left square should be green");
