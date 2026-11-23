@@ -200,13 +200,23 @@ fn main() {
     // (no external apps) stays available as --demo for tests.
     if args.is_empty() || (args.len() == 1 && args[0] == "--reset-settings") {
         use std::os::unix::process::CommandExt;
+        let mut candidates = vec![];
         if let Ok(exe) = std::env::current_exe() {
-            let sib = exe.with_file_name("glass-session");
-            if sib.exists() {
-                let err = std::process::Command::new(sib).args(&args).exec();
-                eprintln!("could not start glass-session: {err}");
+            candidates.push(exe.with_file_name("glass-session"));
+            // `cargo run` puts us in target/debug; the session is usually built in target/release
+            if let Some(t) = exe.parent().and_then(|d| d.parent()) {
+                candidates.push(t.join("release/glass-session"));
+                candidates.push(t.join("debug/glass-session"));
             }
         }
+        candidates.extend(std::env::var("PATH").unwrap_or_default().split(':').map(|d| PathBuf::from(d).join("glass-session")));
+        if let Some(sess) = candidates.into_iter().find(|p| p.is_file()) {
+            let err = std::process::Command::new(sess).args(&args).exec();
+            eprintln!("could not start glass-session: {err}");
+            std::process::exit(1);
+        }
+        eprintln!("glass-shell: cannot find glass-session, so the launcher would have no installed apps.\nBuild it with:  cargo build --release -p glass-compositor\n(or run the old app-less demo explicitly with: glass-shell --demo)");
+        std::process::exit(1);
     }
     let selftest = if args.first().map(String::as_str) == Some("--selftest") {
         // isolated config so a self-test never touches the user's settings
