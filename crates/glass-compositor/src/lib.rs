@@ -239,6 +239,12 @@ pub struct Compositor {
     pub socket_name: String,
     pub desktop: Desktop,
     pub canvas: Canvas,
+    /// Something changed since the last drawn frame (input, client commit, shell event, resize).
+    dirty: bool,
+    was_animating: bool,
+    /// Frames actually drawn (idle frames are skipped).
+    pub frames_drawn: u64,
+    last_ptr: (f32, f32),
 }
 
 impl Compositor {
@@ -283,12 +289,19 @@ impl Compositor {
         let _ = (&state.output_manager_state, &state.tablet_state);
         let mut desktop = Desktop::new(w, h, settings);
         desktop.external_launch = true;
-        Ok(Compositor { display, state, listener, socket_name, desktop, canvas: Canvas::new(w, h) })
+        Ok(Compositor { display, state, listener, socket_name, desktop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, frames_drawn: 0, last_ptr: (-1.0, -1.0) })
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
+        if (w as f32, h as f32) != (self.canvas.width(), self.canvas.height()) {
+            self.dirty = true;
+        }
         self.canvas.resize(w, h);
         self.desktop.resize(w, h);
+    }
+    /// Request a redraw on the next `render_frame` (call after changing `desktop` directly).
+    pub fn invalidate(&mut self) {
+        self.dirty = true;
     }
 
     /// Accept clients, process their requests, apply them to the shell, and deliver shell events to clients.
@@ -300,6 +313,7 @@ impl Compositor {
         }
         let _ = self.display.dispatch_clients(&mut self.state);
         let events: Vec<ClientEvent> = self.state.events.drain(..).collect();
+        self.dirty |= !events.is_empty();
         for ev in events {
             match ev {
                 ClientEvent::NewWindow { id, title } => {
@@ -315,6 +329,7 @@ impl Compositor {
             }
         }
         let shell_events: Vec<ShellEvent> = self.desktop.events.drain(..).collect();
+        self.dirty |= !shell_events.is_empty();
         for ev in shell_events {
             match ev {
                 ShellEvent::Configure { id, w, h } => {
@@ -360,7 +375,19 @@ impl Compositor {
 
     /// Draw one frame, keep keyboard focus on the top external window, and release frame callbacks.
     pub fn render_frame(&mut self, dt_ms: f32) -> bool {
+        if !self.dirty && !self.was_animating {
+            // idle: nothing to draw, but clients waiting for a frame callback must not stall
+            let t = self.state.time_ms();
+            for cb in self.state.frame_callbacks.drain(..) {
+                cb.done(t);
+            }
+            let _ = self.display.flush_clients();
+            return false;
+        }
+        self.dirty = false;
+        self.frames_drawn += 1;
         let animating = self.desktop.frame(dt_ms, &mut self.canvas);
+        self.was_animating = animating;
         let want = if self.desktop.launcher_open { None } else { self.desktop.top_external() };
         if want != self.state.kbd_focus {
             let surface = want.and_then(|id| self.state.surface_of(id));
@@ -379,6 +406,10 @@ impl Compositor {
 
     // ---- input from the frontend ----
     pub fn pointer_move(&mut self, x: f32, y: f32) {
+        if (x, y) != self.last_ptr {
+            self.dirty = true;
+            self.last_ptr = (x, y);
+        }
         self.desktop.pointer_move(x, y);
         let focus = self.desktop.external_under(x, y).and_then(|(id, lx, ly)| {
             self.state.surface_of(id).map(|s| (s, smithay::utils::Point::from(((x - lx) as f64, (y - ly) as f64))))
@@ -390,6 +421,7 @@ impl Compositor {
         }
     }
     pub fn pointer_button(&mut self, down: bool) {
+        self.dirty = true;
         self.desktop.pointer_button(down);
         let t = self.state.time_ms();
         if let Some(ptr) = self.state.seat.get_pointer() {
@@ -400,6 +432,7 @@ impl Compositor {
     }
     /// Forward a key (Linux evdev code, e.g. KEY_A = 30) to the focused client.
     pub fn key(&mut self, evdev: u32, pressed: bool) {
+        self.dirty = true;
         let t = self.state.time_ms();
         if let Some(kbd) = self.state.seat.get_keyboard() {
             let st = if pressed { KeyState::Pressed } else { KeyState::Released };

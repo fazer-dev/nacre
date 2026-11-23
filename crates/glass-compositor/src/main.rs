@@ -173,6 +173,9 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
+        if !matches!(ev, WindowEvent::RedrawRequested) {
+            self.comp.invalidate(); // keyboard shortcuts act on the desktop directly
+        }
         match ev {
             WindowEvent::CloseRequested => {
                 if let Some(c) = self.child.as_mut() {

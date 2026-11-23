@@ -164,7 +164,14 @@ fn main() {
         let cfg = out.join(".config-test");
         let _ = std::fs::remove_dir_all(&cfg);
         unsafe { std::env::set_var("GLASS_CONFIG_DIR", &cfg) };
-        let s = glass_shell::scenario::run(1280, 800, Some(&out));
+        let mut s = glass_shell::scenario::run(1280, 800, Some(&out));
+        for l in glass_shell::scenario::viewport_sweep(Some(&out.join("viewports"))) {
+            println!("{l}");
+            if l.contains("[FAIL]") {
+                s.failures += 1;
+            }
+            s.log.push(l);
+        }
         // motion clip from the shell's own framebuffer (fixed 60 Hz virtual clock)
         let frames = out.join("frames-tmp");
         let n = glass_shell::scenario::record_motion(1280, 800, &frames);

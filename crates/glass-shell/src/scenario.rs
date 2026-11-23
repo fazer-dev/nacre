@@ -833,10 +833,87 @@ fn section_8ab(s: &mut Harness, shots: Option<&Path>) {
     s.settle();
 }
 
+pub const VIEWPORTS: [(u32, u32); 6] = [(1024, 600), (1280, 720), (1366, 768), (1920, 1080), (2560, 1440), (3840, 2160)];
+
+/// Software-render the desktop at several display sizes and check layout invariants. Returns log lines; failures contain "FAIL".
+pub fn viewport_sweep(out: Option<&Path>) -> Vec<String> {
+    let mut log = vec![];
+    for (w, h) in VIEWPORTS {
+        let mut d = Desktop::new(w, h, Settings::default());
+        d.settings.reduced_motion = true;
+        let mut c = Canvas::new(w, h);
+        d.open_app(AppKind::Settings);
+        d.open_app(AppKind::Notes);
+        d.open_app(AppKind::Files);
+        d.windows.last_mut().unwrap().page = 0;
+        for _ in 0..3 {
+            d.frame(DT, &mut c);
+        }
+        d.toggle_launcher();
+        d.frame(DT, &mut c);
+        let t = Instant::now();
+        let n = if w >= 3840 { 3 } else { 8 };
+        for _ in 0..n {
+            d.frame(DT, &mut c);
+        }
+        let ms = t.elapsed().as_secs_f32() * 1000.0 / n as f32;
+        let (wf, hf) = (w as f32, h as f32);
+        let mut problems = vec![];
+        for win in &d.windows {
+            let r = win.rect;
+            if r.x < -0.5 || r.y < 33.5 || r.right() > wf + 0.5 || r.bottom() > hf + 0.5 {
+                problems.push(format!("window {:?} at ({:.0},{:.0}) {:.0}x{:.0} leaves the screen", win.app, r.x, r.y, r.w, r.h));
+            }
+        }
+        let (lr, dr) = (d.launcher_rect(), d.dock_rect());
+        for (name, r) in [("launcher", lr), ("dock", dr)] {
+            if r.x < 0.0 || r.y < 0.0 || r.right() > wf || r.bottom() > hf {
+                problems.push(format!("{name} leaves the screen"));
+            }
+        }
+        if let Some(dir) = out {
+            let _ = std::fs::create_dir_all(dir);
+            let _ = c.save_png(&dir.join(format!("viewport-{w}x{h}.png")));
+        }
+        // left dock and a shrink from this size to the smallest one must also stay on screen
+        d.settings.dock_pos = 1;
+        d.toggle_launcher();
+        d.resize(1024, 600);
+        for _ in 0..2 {
+            d.frame(DT, &mut c);
+        }
+        for win in &d.windows {
+            let r = win.rect;
+            if r.x < -0.5 || r.y < 33.5 || r.right() > 1024.5 || r.bottom() > 600.5 {
+                problems.push(format!("after shrinking to 1024x600, window {:?} at ({:.0},{:.0}) {:.0}x{:.0} leaves the screen", win.app, r.x, r.y, r.w, r.h));
+            }
+        }
+        let dl = d.dock_rect();
+        if dl.bottom() > 600.0 || dl.y < 0.0 {
+            problems.push("left dock leaves the 1024x600 screen".into());
+        }
+        let status = if problems.is_empty() { "PASS".to_string() } else { format!("FAIL: {}", problems.join("; ")) };
+        log.push(format!("[{}] viewport {w}x{h}: layout stays on screen, {ms:.1} ms/frame (CPU)", status.split(':').next().unwrap()));
+        if !problems.is_empty() {
+            log.push(format!("      {status}"));
+        }
+    }
+    log
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use glass_ui::a11y::contrast;
+
+    #[test]
+    fn layout_holds_at_every_viewport() {
+        let log = viewport_sweep(None);
+        for l in &log {
+            println!("{l}");
+        }
+        assert!(log.iter().all(|l| !l.contains("FAIL")), "{}", log.join("\n"));
+    }
     use glass_ui::tokens::Tokens;
 
     /// Text must meet WCAG AA over the REAL wallpaper wherever a window is placed, for each style preset.

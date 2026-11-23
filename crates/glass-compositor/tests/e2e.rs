@@ -48,6 +48,7 @@ impl Drop for Client {
 
 /// Run the compositor loop until `cond` holds (or time out).
 fn run_until(c: &mut Compositor, timeout_s: u64, mut cond: impl FnMut(&mut Compositor) -> bool) -> bool {
+    c.invalidate();
     let t = Instant::now();
     while t.elapsed() < Duration::from_secs(timeout_s) {
         c.pump();
@@ -60,6 +61,7 @@ fn run_until(c: &mut Compositor, timeout_s: u64, mut cond: impl FnMut(&mut Compo
     false
 }
 fn frames(c: &mut Compositor, n: usize) {
+    c.invalidate(); // tests also poke `desktop` directly
     for _ in 0..n {
         c.pump();
         c.render_frame(DT);
@@ -255,6 +257,39 @@ fn real_terminal_kitty_accepts_typing() {
     log_line(&format!("[INFO] kitty window title as reported over xdg_toplevel: '{title}'"));
     save(&c, "24-kitty-terminal.png");
     drop(cl);
+}
+
+#[test]
+fn idle_frames_are_skipped_but_input_wakes_the_renderer() {
+    let mut c = setup("idle");
+    frames(&mut c, 5);
+    for _ in 0..30 {
+        c.render_frame(DT);
+    } // settle any animation
+    let drawn = c.frames_drawn;
+    for _ in 0..200 {
+        c.pump();
+        c.render_frame(DT);
+    }
+    assert_eq!(c.frames_drawn, drawn, "no input and no animation => no frames drawn");
+    log_line("[PASS] 200 idle frames drew nothing (CPU stays free when the desktop is at rest)");
+    c.pointer_move(300.0, 300.0);
+    c.render_frame(DT);
+    assert_eq!(c.frames_drawn, drawn + 1, "one pointer move should draw exactly one frame (drawn before = {drawn})");
+    c.pointer_move(300.0, 300.0); // same position: not an event
+    c.render_frame(DT);
+    c.render_frame(DT);
+    assert!(c.frames_drawn <= drawn + 2);
+    c.desktop.toggle_launcher();
+    c.invalidate();
+    let before = c.frames_drawn;
+    for _ in 0..5 {
+        c.render_frame(DT);
+    }
+    // reduced motion is on in this fixture, so the launcher snaps open: one frame, then idle again
+    assert_eq!(c.frames_drawn, before + 1);
+    assert!(c.desktop.launcher_open);
+    log_line("[PASS] pointer motion and shell changes wake the renderer; repeated identical positions do not; it returns to idle");
 }
 
 #[test]

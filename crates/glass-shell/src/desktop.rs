@@ -337,6 +337,35 @@ impl Desktop {
         self.w = w as f32;
         self.h = h as f32;
         self.wallpaper = None;
+        self.refit_windows();
+    }
+    /// Shrink and move a window rect so it lies fully on screen (below the top bar).
+    pub fn fit_rect(&self, mut r: Rect) -> Rect {
+        let maxw = (self.w - 16.0).max(1.0);
+        let maxh = (self.h - TOPBAR_H - 16.0).max(1.0);
+        r.w = r.w.min(maxw);
+        r.h = r.h.min(maxh);
+        r.x = r.x.clamp(8.0_f32.min(self.w - r.w), (self.w - r.w - 8.0).max(0.0));
+        r.y = r.y.clamp(TOPBAR_H, (self.h - r.h - 8.0).max(TOPBAR_H));
+        r
+    }
+    /// Keep every window on screen after the display size changed; external clients are re-configured.
+    fn refit_windows(&mut self) {
+        for i in 0..self.windows.len() {
+            let fitted = self.fit_rect(self.windows[i].rect);
+            if fitted != self.windows[i].rect {
+                self.windows[i].rect = fitted;
+                if let AppKind::External(id) = self.windows[i].app {
+                    let size = ext_size(fitted);
+                    if let Some(ext) = self.externals.get_mut(&id) {
+                        if ext.configured != size {
+                            ext.configured = size;
+                            self.events.push(ShellEvent::Configure { id, w: size.0, h: size.1 });
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // ---- input ----
@@ -548,8 +577,8 @@ impl Desktop {
     /// Create a window for a new client toplevel.
     pub fn add_external(&mut self, id: u32, title: &str) {
         let n = self.windows.len() as f32;
-        let rect = Rect::new(150.0 + n * 56.0, TOPBAR_H + 40.0 + n * 40.0, 480.0 + 2.0 * EXT_PAD_X, 320.0 + TITLE_H + EXT_PAD_B);
-        self.externals.insert(id, ExtSurface { title: title.into(), pm: None, configured: (480, 320) });
+        let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, TOPBAR_H + 40.0 + n * 40.0, 480.0 + 2.0 * EXT_PAD_X, 320.0 + TITLE_H + EXT_PAD_B));
+        self.externals.insert(id, ExtSurface { title: title.into(), pm: None, configured: ext_size(rect) });
         self.windows.push(Window { id: self.next_id, app: AppKind::External(id), rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, files: None });
         self.next_id += 1;
     }
@@ -697,7 +726,7 @@ impl Desktop {
         }
         let d = def(kind);
         let n = self.windows.len() as f32;
-        let rect = Rect::new(150.0 + n * 56.0, TOPBAR_H + 40.0 + n * 40.0, d.size.0, d.size.1);
+        let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, TOPBAR_H + 40.0 + n * 40.0, d.size.0, d.size.1));
         self.windows.push(Window { id: self.next_id, app: kind, rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, files: None });
         self.next_id += 1;
     }
