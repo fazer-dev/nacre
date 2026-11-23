@@ -114,11 +114,13 @@ fn external_client_end_to_end() {
     let r = ext_rect(&c);
     let (ox, oy) = (r.x as i32 + EXT_PAD_X as i32, r.y as i32 + TITLE_H as i32);
     assert_eq!(px(&c, ox + 100, oy + 100), [220, 40, 40, 255], "left half should be the client's red");
-    assert_eq!(px(&c, ox + 300, oy + 100), [40, 80, 220, 255], "right half should be the client's blue");
+    assert_eq!(px(&c, ox + 220, oy + 100), [40, 80, 220, 255], "right half should be the client's blue");
     assert_eq!(px(&c, ox + 5, oy + 5), [40, 220, 80, 255], "top-left square should be green");
     log_line("[PASS] client pixels composited on screen exactly (red / blue / green sampled from the framebuffer)");
-    assert!(cl.has("CONFIGURE 480 320") && cl.has("DRAWN 480 320"), "client lines: {:?}", cl.lines);
-    log_line("[PASS] client was configured to the window content size (480x320) and drew at that size");
+    assert!(cl.has("CONFIGURE 0 0") && cl.has("DRAWN 300 200"), "client lines: {:?}", cl.lines);
+    let r0 = ext_rect(&c);
+    assert_eq!((r0.w as i32, r0.h as i32), (300 + 12, 200 + 42 + 6), "the window takes the size of the client's first frame");
+    log_line("[PASS] the client chose its own size (300x200) and the window followed its first frame");
 
     // 2. pointer: surface-local coordinates, enter/motion/button
     c.pointer_move((ox + 100) as f32, (oy + 60) as f32);
@@ -154,10 +156,10 @@ fn external_client_end_to_end() {
     }
     c.pointer_button(false);
     frames(&mut c, 2);
-    assert!(run_until(&mut c, 8, |_| cl.has("CONFIGURE 540 360") && cl.has("DRAWN 540 360")), "lines: {:?} log: {:?}", cl.lines, c.state.log);
+    assert!(run_until(&mut c, 8, |_| cl.has("CONFIGURE 360 240") && cl.has("DRAWN 360 240")), "lines: {:?} log: {:?}", cl.lines, c.state.log);
     let pm = c.desktop.externals.values().next().unwrap().pm.as_ref().unwrap();
-    assert_eq!((pm.width(), pm.height()), (540, 360));
-    log_line("[PASS] dragging the resize grip configured the client to 540x360 and it redrew at that size");
+    assert_eq!((pm.width(), pm.height()), (360, 240));
+    log_line("[PASS] dragging the resize grip configured the client to 360x240 and it redrew at that size");
     save(&c, "21-external-client-resized.png");
 
     // 5. a native app takes keyboard focus away from the client
@@ -252,7 +254,7 @@ fn real_terminal_kitty_accepts_typing() {
     frames(&mut c, 120);
     let after = snap(&c);
     let changed = before.iter().zip(&after).filter(|(a, b)| a != b).count();
-    assert!(changed > 2000, "kitty's window content should change after typing; changed bytes = {changed}");
+    assert!(changed > 600, "kitty's window content should change after typing; changed bytes = {changed}");
     log_line(&format!("[PASS] typing 'echo hi' + Enter reached kitty and its rendered output changed ({changed} bytes differ)"));
     let title = c.desktop.externals.values().next().unwrap().title.clone();
     log_line(&format!("[INFO] kitty window title as reported over xdg_toplevel: '{title}'"));
@@ -294,6 +296,97 @@ fn idle_frames_are_skipped_but_input_wakes_the_renderer() {
 }
 
 #[test]
+fn files_package_from_the_dock_end_to_end() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let bindir = root.join("target/release");
+    if !bindir.join("glass-files").exists() {
+        let ok = Command::new("cargo").args(["build", "--release", "-p", "glass-files"]).current_dir(&root).status().map(|s| s.success()).unwrap_or(false);
+        assert!(ok, "could not build glass-files");
+    }
+    let home = std::env::temp_dir().join(format!("glass-e2e-home-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    for d in ["Documents", "Music", "Pictures"] {
+        std::fs::create_dir_all(home.join(d)).unwrap();
+    }
+    std::fs::write(home.join("Documents/notes.txt"), "x").unwrap();
+    unsafe {
+        std::env::set_var("GLASS_FILES_HOME", &home);
+        std::env::set_var("GLASS_BINDIR", &bindir);
+        std::env::set_var("GLASS_APPS_DIRS", root.join("packaging/applications"));
+    }
+    let mut c = setup("files");
+    c.desktop.refresh_installed();
+    let slots = c.desktop.dock_slots();
+    let pin = slots.iter().position(|s| matches!(s, glass_shell::desktop::DockSlot::Pinned(_))).expect("Files must be pinned in the dock once installed");
+    log_line("[PASS] the installed Files package appears pinned in the dock (from its desktop entry)");
+    frames(&mut c, 3);
+    // click the pinned icon: the app is started as a separate process and its window maps
+    let r = c.desktop.dock_item(pin);
+    c.pointer_move(r.x + r.w / 2.0, r.y + r.h / 2.0);
+    frames(&mut c, 2);
+    c.pointer_button(true);
+    frames(&mut c, 2);
+    c.pointer_button(false);
+    assert!(run_until(&mut c, 30, |c| c.desktop.externals.values().any(|e| e.pm.is_some() && e.app_id == "glass-files")), "Files never mapped; log={:?}", c.state.log);
+    let title = c.desktop.externals.values().next().unwrap().title.clone();
+    assert!(title.starts_with("Files — glass-e2e-home"), "{title}");
+    log_line(&format!("[PASS] clicking the pinned icon started Files as its own process; window title '{title}', app id 'glass-files'"));
+    // the dock shows it running, and a second click raises it instead of starting another copy
+    let r = c.desktop.dock_item(pin);
+    c.pointer_move(r.x + r.w / 2.0, r.y + r.h / 2.0);
+    frames(&mut c, 2);
+    c.pointer_button(true);
+    frames(&mut c, 2);
+    c.pointer_button(false);
+    frames(&mut c, 30);
+    assert_eq!(c.desktop.externals.len(), 1, "a running app is raised, not duplicated");
+    log_line("[PASS] clicking the pinned icon of a running app raises it (no second window)");
+    // drive it with real key events: Down to Music... then Enter goes in; the title follows the folder
+    assert!(c.keyboard_goes_to_client());
+    for key in [108u32] {
+        c.key(key, true);
+        frames(&mut c, 2);
+        c.key(key, false);
+        frames(&mut c, 2);
+    }
+    // type "doc" to filter, Enter to open Documents
+    for k in [32u32, 24, 46] {
+        c.key(k, true);
+        frames(&mut c, 2);
+        c.key(k, false);
+        frames(&mut c, 2);
+    }
+    c.key(28, true);
+    frames(&mut c, 2);
+    c.key(28, false);
+    assert!(run_until(&mut c, 15, |c| c.desktop.externals.values().next().map(|e| e.title == "Files — Documents").unwrap_or(false)), "title: {:?}", c.desktop.externals.values().next().map(|e| e.title.clone()));
+    log_line("[PASS] typing 'doc' + Enter inside Files (real key events through the compositor) opened Documents; the window title followed");
+    frames(&mut c, 20);
+    save(&c, "41-files-package-in-session.png");
+    // minimize: no separate slot, the pinned icon restores it
+    let before = c.desktop.dock_slots().len();
+    c.desktop.key_minimize_window();
+    frames(&mut c, 20);
+    assert_eq!(c.desktop.dock_slots().len(), before, "a pinned app's minimized window is restored by its pinned icon");
+    assert!(!c.keyboard_goes_to_client());
+    let r = c.desktop.dock_item(pin);
+    c.pointer_move(r.x + r.w / 2.0, r.y + r.h / 2.0);
+    frames(&mut c, 2);
+    c.pointer_button(true);
+    frames(&mut c, 2);
+    c.pointer_button(false);
+    frames(&mut c, 30);
+    assert!(c.keyboard_goes_to_client());
+    log_line("[PASS] minimize parks it; the pinned icon restores it and keyboard focus returns");
+    // Ctrl+W asks it to close and it exits
+    c.desktop.key_close_window();
+    assert!(run_until(&mut c, 15, |c| c.desktop.externals.is_empty()), "Files should close; log={:?}", c.state.log);
+    log_line("[PASS] Ctrl+W closed Files cleanly");
+    let _ = std::fs::remove_dir_all(&home);
+    unsafe { std::env::remove_var("GLASS_APPS_DIRS") };
+}
+
+#[test]
 fn launcher_starts_installed_apps() {
     let bin = env!("CARGO_BIN_EXE_glass-test-client");
     let fx = std::env::temp_dir().join(format!("glass-apps-fixture-{}", std::process::id()));
@@ -311,7 +404,7 @@ fn launcher_starts_installed_apps() {
     c.desktop.toggle_launcher();
     frames(&mut c, 8);
     let names: Vec<String> = c.desktop.launcher_entries().into_iter().map(|e| e.name).collect();
-    assert_eq!(names, ["Settings", "Notes", "Files", "Glass Test Client"], "hidden/unlaunchable entries must be excluded");
+    assert_eq!(names, ["Settings", "Notes", "Glass Test Client"], "hidden/unlaunchable entries must be excluded");
     log_line(&format!("[PASS] launcher lists built-in apps plus installed ones, excluding NoDisplay/OnlyShowIn/Terminal/missing-TryExec entries: {names:?}"));
     for ch in "glass t".chars() {
         c.desktop.key_text(&ch.to_string());

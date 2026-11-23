@@ -7,6 +7,10 @@ use model::*;
 use std::path::{Path, PathBuf};
 
 pub const SIDEBAR_W: f32 = 190.0;
+/// Below this window width the sidebar is hidden; below these the Modified / Size columns are dropped.
+pub const HIDE_SIDEBAR_BELOW: f32 = 560.0;
+pub const HIDE_MODIFIED_BELOW: f32 = 520.0;
+pub const HIDE_SIZE_BELOW: f32 = 380.0;
 pub const TOOLBAR_H: f32 = 54.0;
 pub const HEADER_H: f32 = 28.0;
 pub const STATUS_H: f32 = 28.0;
@@ -78,11 +82,16 @@ impl Files {
         self.h = h;
         self.clamp_scroll();
     }
+    pub fn sidebar_w(&self) -> f32 {
+        if self.w < HIDE_SIDEBAR_BELOW { 0.0 } else { SIDEBAR_W }
+    }
     pub fn list_rect(&self) -> Rect {
-        Rect::new(SIDEBAR_W, TOOLBAR_H + HEADER_H, (self.w - SIDEBAR_W).max(1.0), (self.h - TOOLBAR_H - HEADER_H - STATUS_H).max(1.0))
+        let sw = self.sidebar_w();
+        Rect::new(sw, TOOLBAR_H + HEADER_H, (self.w - sw).max(1.0), (self.h - TOOLBAR_H - HEADER_H - STATUS_H).max(1.0))
     }
     pub fn filter_rect(&self) -> Rect {
-        Rect::new((self.w - 250.0).max(SIDEBAR_W), 12.0, 236.0, 30.0)
+        let wd = (self.w * 0.34).clamp(110.0, 236.0);
+        Rect::new((self.w - wd - 14.0).max(140.0), 12.0, wd, 30.0)
     }
     pub fn row_rect(&self, i: usize) -> Rect {
         let l = self.list_rect();
@@ -197,7 +206,7 @@ impl Files {
             self.scroll = 0.0;
         } else if let Some(p) = self.crumb_hits.iter().find(|(r, _)| r.contains(x, y)).map(|(_, p)| p.clone()) {
             self.navigate(p);
-        } else if let Some(p) = (0..self.places.len()).find(|&k| place_rect(k).contains(x, y)).map(|k| self.places[k].path.clone()) {
+        } else if let Some(p) = (0..self.places.len()).filter(|_| self.sidebar_w() > 0.0).find(|&k| place_rect(k).contains(x, y)).map(|k| self.places[k].path.clone()) {
             self.navigate(p);
         } else if self.filter_rect().contains(x, y) && !self.b.filter.is_empty() && x > self.filter_rect().right() - 28.0 {
             self.b.set_filter(""); // the clear (x) button
@@ -222,10 +231,13 @@ impl Files {
         let (w, h) = (self.w, self.h);
         let panel = if t.high_contrast { [0, 0, 0, 255] } else { [22, 26, 38, 255] };
         c.fill_rrect(Rect::new(0.0, 0.0, w, h), 0.0, panel);
-        // sidebar
-        c.fill_rrect(Rect::new(0.0, 0.0, SIDEBAR_W, h), 0.0, [255, 255, 255, 10]);
-        c.fill_rrect(Rect::new(SIDEBAR_W - 1.0, 0.0, 1.0, h), 0.0, [255, 255, 255, 26]);
-        for (k, p) in self.places.clone().iter().enumerate() {
+        // sidebar (hidden in narrow windows)
+        let sw = self.sidebar_w();
+        if sw > 0.0 {
+            c.fill_rrect(Rect::new(0.0, 0.0, sw, h), 0.0, [255, 255, 255, 10]);
+            c.fill_rrect(Rect::new(sw - 1.0, 0.0, 1.0, h), 0.0, [255, 255, 255, 26]);
+        }
+        for (k, p) in self.places.clone().iter().enumerate().filter(|_| sw > 0.0) {
             let r = place_rect(k);
             let here = self.b.dir == p.path;
             if here {
@@ -263,6 +275,7 @@ impl Files {
         self.crumb_hits.clear();
         let crumbs = crumbs(&self.b.dir, &self.home);
         let avail = (self.filter_rect().x - 12.0) - 134.0;
+        let avail = avail.max(40.0);
         let widths: Vec<f32> = crumbs.iter().map(|(n, _)| c.text_width(n, 14.0, true) + 26.0).collect();
         let mut first = 0;
         while first + 1 < crumbs.len() && widths[first..].iter().sum::<f32>() > avail {
@@ -303,10 +316,16 @@ impl Files {
         // column header
         let l = self.list_rect();
         c.fill_rrect(Rect::new(l.x, TOOLBAR_H, l.w, 1.0), 0.0, [255, 255, 255, 26]);
-        let (size_x, mod_x) = (l.right() - 250.0, l.right() - 150.0);
+        let show_mod = self.w >= HIDE_MODIFIED_BELOW;
+        let show_size = self.w >= HIDE_SIZE_BELOW;
+        let (size_x, mod_x) = (if show_mod { l.right() - 250.0 } else { l.right() - 110.0 }, l.right() - 150.0);
         c.text(l.x + 52.0, TOOLBAR_H + 19.0, "Name", 12.0, true, t.text_dim);
-        c.text(size_x, TOOLBAR_H + 19.0, "Size", 12.0, true, t.text_dim);
-        c.text(mod_x, TOOLBAR_H + 19.0, "Modified", 12.0, true, t.text_dim);
+        if show_size {
+            c.text(size_x, TOOLBAR_H + 19.0, "Size", 12.0, true, t.text_dim);
+        }
+        if show_mod {
+            c.text(mod_x, TOOLBAR_H + 19.0, "Modified", 12.0, true, t.text_dim);
+        }
         // rows
         let rows: Vec<Entry> = self.b.visible().into_iter().cloned().collect();
         c.push_clip(l);
@@ -330,12 +349,17 @@ impl Files {
                 c.line(ic.x + 6.0, ic.y + 4.0, ic.x + 13.0, ic.y + 4.0, 1.2, [120, 130, 160, 255]);
                 c.line(ic.x + 6.0, ic.y + 8.0, ic.x + 13.0, ic.y + 8.0, 1.2, [120, 130, 160, 255]);
             }
-            c.push_clip(Rect::new(r.x, r.y, size_x - r.x - 10.0, r.h));
+            let name_right = if show_size { size_x - 10.0 } else { r.right() - 8.0 };
+            c.push_clip(Rect::new(r.x, r.y, name_right - r.x, r.h));
             c.text(r.x + 44.0, r.y + 20.0, &e.name, 14.0, false, t.text);
             c.pop_clip();
-            let size = if e.is_dir { "—".to_string() } else { human_size(e.size) };
-            c.text(size_x, r.y + 20.0, &size, 12.0, false, t.text_dim);
-            c.text(mod_x, r.y + 20.0, &human_time(e.modified), 12.0, false, t.text_dim);
+            if show_size {
+                let size = if e.is_dir { "—".to_string() } else { human_size(e.size) };
+                c.text(size_x, r.y + 20.0, &size, 12.0, false, t.text_dim);
+            }
+            if show_mod {
+                c.text(mod_x, r.y + 20.0, &human_time(e.modified), 12.0, false, t.text_dim);
+            }
         }
         c.pop_clip();
         if rows.is_empty() {
@@ -356,7 +380,7 @@ impl Files {
         }
         // status bar
         let sy = h - STATUS_H;
-        c.fill_rrect(Rect::new(SIDEBAR_W, sy, w - SIDEBAR_W, 1.0), 0.0, [255, 255, 255, 26]);
+        c.fill_rrect(Rect::new(sw, sy, w - sw, 1.0), 0.0, [255, 255, 255, 26]);
         let shown = rows.len();
         let mut left = format!("{shown} of {} item{}", self.b.total(), if self.b.total() == 1 { "" } else { "s" });
         if let Some(e) = self.b.selected() {
@@ -367,9 +391,14 @@ impl Files {
         if let Some(s) = &self.status {
             left = s.clone();
         }
-        c.text(SIDEBAR_W + 16.0, sy + 19.0, &left, 12.0, false, t.text_dim);
         let hint = format!("Ctrl+H: hidden files {}", if self.b.show_hidden { "shown" } else { "hidden" });
         let hw = c.text_width(&hint, 12.0, false);
-        c.text(w - hw - 16.0, sy + 19.0, &hint, 12.0, false, t.text_dim);
+        let lw = c.text_width(&left, 12.0, false);
+        c.push_clip(Rect::new(sw, sy, w - sw, STATUS_H));
+        c.text(sw + 16.0, sy + 19.0, &left, 12.0, false, t.text_dim);
+        if sw + 16.0 + lw + 24.0 + hw < w - 16.0 {
+            c.text(w - hw - 16.0, sy + 19.0, &hint, 12.0, false, t.text_dim);
+        }
+        c.pop_clip();
     }
 }

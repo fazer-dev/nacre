@@ -15,7 +15,6 @@ use crate::services::{PowerAction, Services, SysState};
 pub enum AppKind {
     Settings,
     Notes,
-    Files,
     /// A window owned by an external Wayland client (id assigned by the compositor).
     External(u32),
 }
@@ -25,10 +24,9 @@ pub struct AppDef {
     pub icon: Icon,
     pub size: (f32, f32),
 }
-pub const APPS: [AppDef; 3] = [
+pub const APPS: [AppDef; 2] = [
     AppDef { kind: AppKind::Settings, name: "Settings", icon: Icon::Settings, size: (660.0, 540.0) },
     AppDef { kind: AppKind::Notes, name: "Notes", icon: Icon::Notes, size: (480.0, 360.0) },
-    AppDef { kind: AppKind::Files, name: "Files", icon: Icon::Files, size: (560.0, 420.0) },
 ];
 /// Launcher button + one dock slot per app.
 pub const DOCK_N: usize = APPS.len() + 1;
@@ -38,74 +36,10 @@ pub const DOCK_N: usize = APPS.len() + 1;
 pub enum DockSlot {
     Launcher,
     App(usize),
+    /// An installed application pinned to the dock (index into `installed`).
+    Pinned(usize),
     /// A minimized window (by window id).
     Minimized(u32),
-}
-pub const ROW_H: f32 = 30.0;
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Entry {
-    pub name: String,
-    pub is_dir: bool,
-    pub size: u64,
-}
-
-/// Read-only directory listing: hidden files skipped, folders first, then case-insensitive name order.
-pub fn list_dir(dir: &std::path::Path) -> Result<Vec<Entry>, String> {
-    let rd = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
-    let mut v = vec![];
-    for e in rd.flatten() {
-        let name = e.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') {
-            continue;
-        }
-        let Ok(md) = std::fs::metadata(e.path()) else { continue }; // follows symlinks; broken links skipped
-        let is_dir = md.is_dir();
-        v.push(Entry { name, is_dir, size: if is_dir { 0 } else { md.len() } });
-    }
-    v.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
-    Ok(v)
-}
-
-pub struct FilesState {
-    pub dir: std::path::PathBuf,
-    pub entries: Vec<Entry>,
-    pub sel: usize,
-    pub scroll: usize,
-    pub err: Option<String>,
-    last_click: (usize, f32),
-}
-impl FilesState {
-    pub fn open(dir: std::path::PathBuf) -> FilesState {
-        let mut f = FilesState { dir, entries: vec![], sel: 0, scroll: 0, err: None, last_click: (usize::MAX, -1e9) };
-        f.refresh();
-        f
-    }
-    pub fn refresh(&mut self) {
-        match list_dir(&self.dir) {
-            Ok(e) => {
-                self.entries = e;
-                self.err = None;
-            }
-            Err(e) => {
-                self.entries.clear();
-                self.err = Some(e);
-            }
-        }
-        self.sel = 0;
-        self.scroll = 0;
-    }
-}
-fn human_size(n: u64) -> String {
-    match n {
-        0..=999 => format!("{n} B"),
-        1000..=999_999 => format!("{:.1} KB", n as f64 / 1000.0),
-        _ => format!("{:.1} MB", n as f64 / 1e6),
-    }
-}
-enum FilesAction {
-    Open(usize),
-    Up,
 }
 fn atomic_write(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_file_name(format!(".{}.glass-tmp", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()));
@@ -125,6 +59,8 @@ fn app_icon_of(k: AppKind) -> Icon {
 /// Pixels and metadata of an external client's surface (pushed by the compositor).
 pub struct ExtSurface {
     pub title: String,
+    /// The client's app id (matches a desktop entry's StartupWMClass or id).
+    pub app_id: String,
     pub pm: Option<Pixmap>,
     /// Content size last sent to the client as a configure.
     pub configured: (u32, u32),
@@ -165,7 +101,6 @@ pub struct Window {
     pub path: Option<std::path::PathBuf>,
     pub dirty: bool,
     pub caret: usize,
-    pub files: Option<FilesState>,
     pub minimized: bool,
     /// Some(previous rect) while maximized.
     pub restore: Option<Rect>,
@@ -221,7 +156,6 @@ pub struct Desktop {
     pub query: String,
     pub dock_hover: Vec<Spring>,
     last_title_click: (u32, f32),
-    pub files_root: std::path::PathBuf,
     pub externals: std::collections::HashMap<u32, ExtSurface>,
     pub events: Vec<ShellEvent>,
     pub clock_ms: f32,
@@ -390,7 +324,6 @@ impl Desktop {
             query: String::new(),
             dock_hover: vec![Spring::new(0.0, SPRING_HOVER); DOCK_N],
             last_title_click: (0, -1e9),
-            files_root: std::env::var("GLASS_FILES_ROOT").or_else(|_| std::env::var("HOME")).map(std::path::PathBuf::from).unwrap_or_else(|_| "/".into()),
             clock_ms: 0.0,
             externals: Default::default(),
             events: vec![],
@@ -411,12 +344,15 @@ impl Desktop {
     }
     /// Shrink and move a window rect so it lies fully on screen (below the top bar).
     pub fn fit_rect(&self, mut r: Rect) -> Rect {
-        let maxw = (self.w - 16.0).max(1.0);
-        let maxh = (self.h - TOPBAR_H - 16.0).max(1.0);
+        // keep windows clear of the dock and the top bar
+        let d = self.dock_rect();
+        let (x0, bottom) = if self.dock_left() { (d.right() + 8.0, self.h) } else { (0.0, (d.y - 8.0).max(TOPBAR_H + MIN_H)) };
+        let maxw = (self.w - x0 - 16.0).max(1.0);
+        let maxh = (bottom - TOPBAR_H - 8.0).max(1.0);
         r.w = r.w.min(maxw);
         r.h = r.h.min(maxh);
-        r.x = r.x.clamp(8.0_f32.min(self.w - r.w), (self.w - r.w - 8.0).max(0.0));
-        r.y = r.y.clamp(TOPBAR_H, (self.h - r.h - 8.0).max(TOPBAR_H));
+        r.x = r.x.clamp((x0 + 8.0).min(self.w - r.w), (self.w - r.w - 8.0).max(0.0));
+        r.y = r.y.clamp(TOPBAR_H, (bottom - r.h - 4.0).max(TOPBAR_H));
         r
     }
     /// Keep every window on screen after the display size changed; external clients are re-configured.
@@ -518,10 +454,40 @@ impl Desktop {
     pub fn key_end(&mut self) {
         self.ui.nav_end = true;
     }
+    /// Indices into `installed` of the pinned apps that are installed, in pin order.
+    pub fn pinned_indices(&self) -> Vec<usize> {
+        self.settings.dock_pins.iter().filter_map(|id| self.installed.iter().position(|a| &a.id == id)).collect()
+    }
+    fn app_matches(&self, installed_idx: usize, ext_id: u32) -> bool {
+        let (Some(app), Some(ext)) = (self.installed.get(installed_idx), self.externals.get(&ext_id)) else { return false };
+        let stem = app.id.trim_end_matches(".desktop");
+        !ext.app_id.is_empty() && (ext.app_id == app.wm_class || ext.app_id == stem || ext.app_id.eq_ignore_ascii_case(&app.name))
+    }
+    fn windows_of(&self, installed_idx: usize) -> Vec<usize> {
+        (0..self.windows.len()).filter(|&i| matches!(self.windows[i].app, AppKind::External(id) if !self.windows[i].closing && self.app_matches(installed_idx, id))).collect()
+    }
+    pub fn refresh_installed(&mut self) {
+        self.installed = crate::apps::scan(&crate::apps::app_dirs());
+    }
+    pub fn set_external_app_id(&mut self, id: u32, app_id: &str) {
+        if let Some(e) = self.externals.get_mut(&id) {
+            e.app_id = app_id.to_string();
+        }
+    }
     pub fn activate_dock_slot(&mut self, slot: DockSlot) {
         match slot {
             DockSlot::Launcher => self.toggle_launcher(),
             DockSlot::App(i) => self.open_app(APPS[i].kind),
+            DockSlot::Pinned(i) => {
+                // like KDE: a running app is raised, otherwise it is started
+                if let Some(&w) = self.windows_of(i).last() {
+                    let mut win = self.windows.remove(w);
+                    win.minimized = false;
+                    self.windows.push(win);
+                } else if let Some(app) = self.installed.get(i) {
+                    self.events.push(ShellEvent::Launch { argv: app.argv.clone() });
+                }
+            }
             DockSlot::Minimized(id) => {
                 if let Some(i) = self.windows.iter().position(|w| w.id == id) {
                     let mut w = self.windows.remove(i);
@@ -712,8 +678,8 @@ impl Desktop {
     pub fn add_external(&mut self, id: u32, title: &str) {
         let n = self.windows.len() as f32;
         let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, TOPBAR_H + 40.0 + n * 40.0, 480.0 + 2.0 * EXT_PAD_X, 320.0 + TITLE_H + EXT_PAD_B));
-        self.externals.insert(id, ExtSurface { title: title.into(), pm: None, configured: ext_size(rect) });
-        self.windows.push(Window { id: self.next_id, app: AppKind::External(id), rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, files: None, minimized: false, restore: None });
+        self.externals.insert(id, ExtSurface { title: title.into(), app_id: String::new(), pm: None, configured: ext_size(rect) });
+        self.windows.push(Window { id: self.next_id, app: AppKind::External(id), rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, minimized: false, restore: None });
         self.next_id += 1;
     }
     /// The content size to configure a new client with.
@@ -724,7 +690,23 @@ impl Desktop {
     /// A client committed a new buffer (premultiplied RGBA, tightly packed).
     pub fn update_external(&mut self, id: u32, w: u32, h: u32, rgba: Vec<u8>) {
         let Some(ext) = self.externals.get_mut(&id) else { return };
+        let first = ext.pm.is_none();
         ext.pm = tiny_skia::IntSize::from_wh(w, h).and_then(|sz| Pixmap::from_vec(rgba, sz));
+        if first {
+            // the window takes the size of the client's first frame (kept on screen)
+            if let Some(i) = self.windows.iter().position(|x| x.app == AppKind::External(id)) {
+                let r = self.windows[i].rect;
+                let want = Rect::new(r.x, r.y, w as f32 + 2.0 * EXT_PAD_X, h as f32 + TITLE_H + EXT_PAD_B);
+                self.windows[i].rect = self.fit_rect(want);
+                let size = ext_size(self.windows[i].rect);
+                if let Some(ext) = self.externals.get_mut(&id) {
+                    ext.configured = size;
+                }
+                if size != (w, h) {
+                    self.events.push(ShellEvent::Configure { id, w: size.0, h: size.1 }); // did not fit: ask the client to shrink
+                }
+            }
+        }
     }
     pub fn set_external_title(&mut self, id: u32, title: &str) {
         if let Some(e) = self.externals.get_mut(&id) {
@@ -789,7 +771,16 @@ impl Desktop {
     pub fn dock_slots(&self) -> Vec<DockSlot> {
         let mut v = vec![DockSlot::Launcher];
         v.extend((0..APPS.len()).map(DockSlot::App));
-        v.extend(self.windows.iter().filter(|w| w.minimized && !w.closing).map(|w| DockSlot::Minimized(w.id)));
+        let pinned = self.pinned_indices();
+        v.extend(pinned.iter().map(|&i| DockSlot::Pinned(i)));
+        // minimized windows of pinned apps are restored by their pinned icon, so they get no slot of their own
+        v.extend(
+            self.windows
+                .iter()
+                .filter(|w| w.minimized && !w.closing)
+                .filter(|w| !matches!(w.app, AppKind::External(id) if pinned.iter().any(|&i| self.app_matches(i, id))))
+                .map(|w| DockSlot::Minimized(w.id)),
+        );
         v
     }
     pub fn dock_rect(&self) -> Rect {
@@ -871,7 +862,7 @@ impl Desktop {
         let d = def(kind);
         let n = self.windows.len() as f32;
         let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, TOPBAR_H + 40.0 + n * 40.0, d.size.0, d.size.1));
-        self.windows.push(Window { id: self.next_id, app: kind, rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: self.default_settings_page, path: None, dirty: false, caret: 0, files: None, minimized: false, restore: None });
+        self.windows.push(Window { id: self.next_id, app: kind, rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: self.default_settings_page, path: None, dirty: false, caret: 0, minimized: false, restore: None });
         self.next_id += 1;
     }
 
@@ -1241,6 +1232,7 @@ impl Desktop {
             let (icon, running) = match slot {
                 DockSlot::Launcher => (Icon::Launcher, false),
                 DockSlot::App(a) => (APPS[*a].icon, self.windows.iter().any(|w| w.app == APPS[*a].kind && !w.closing)),
+                DockSlot::Pinned(i) => (if self.installed.get(*i).map(|a| a.id == "glass-files.desktop").unwrap_or(false) { Icon::Files } else { Icon::Generic }, !self.windows_of(*i).is_empty()),
                 DockSlot::Minimized(id) => (self.windows.iter().find(|w| w.id == *id).map(|w| app_icon_of(w.app)).unwrap_or(Icon::Generic), true),
             };
             app_icon(c, r, icon);
@@ -1393,7 +1385,6 @@ impl Desktop {
         match app {
             AppKind::Settings => self.draw_settings(c, i, content, ownid),
             AppKind::Notes => self.draw_notes(c, i, content, ownid, is_top),
-            AppKind::Files => self.draw_files(c, i, content, ownid, is_top),
             AppKind::External(id) => self.draw_external(c, content, id),
         }
         c.pop_clip();
@@ -1675,134 +1666,6 @@ impl Desktop {
         }
     }
 
-    fn draw_files(&mut self, c: &mut Canvas, i: usize, content: Rect, base: u32, is_top: bool) {
-        let t = self.tokens.clone();
-        if self.windows[i].files.is_none() {
-            self.windows[i].files = Some(FilesState::open(self.files_root.clone()));
-        }
-        let list_top = content.y + 48.0;
-        let rows_vis = (((content.h - 48.0 - 34.0) / ROW_H).floor() as usize).max(1);
-        let mut action: Option<FilesAction> = None;
-        // keyboard
-        if is_top && self.ui.focus.is_none() {
-            let (up, down, home, end, enter, bs) = (self.ui.nav_up, self.ui.nav_down, self.ui.nav_home, self.ui.nav_end, self.ui.activate, self.ui.backspace);
-            let f = self.windows[i].files.as_mut().unwrap();
-            let n = f.entries.len();
-            if down && f.sel + 1 < n {
-                f.sel += 1;
-            }
-            if up && f.sel > 0 {
-                f.sel -= 1;
-            }
-            if home {
-                f.sel = 0;
-            }
-            if end && n > 0 {
-                f.sel = n - 1;
-            }
-            if enter && n > 0 {
-                action = Some(FilesAction::Open(f.sel));
-            }
-            if bs {
-                action = Some(FilesAction::Up);
-            }
-        }
-        // toolbar
-        if self.ui.button(c, &t, base + 1, Rect::new(content.x + 16.0, content.y + 10.0, 56.0, 28.0), "Up", false) {
-            action = Some(FilesAction::Up);
-        }
-        let dir_text = {
-            let d = self.windows[i].files.as_ref().unwrap().dir.to_string_lossy().to_string();
-            match std::env::var("HOME") {
-                Ok(h) if !h.is_empty() && d.starts_with(&h) => format!("~{}", &d[h.len()..]),
-                _ => d,
-            }
-        };
-        c.push_clip(Rect::new(content.x + 84.0, content.y + 8.0, content.w - 100.0, 32.0));
-        c.text(content.x + 84.0, content.y + 29.0, &dir_text, 13.0, false, t.text_dim);
-        c.pop_clip();
-        c.fill_rrect(Rect::new(content.x + 14.0, content.y + 44.0, content.w - 28.0, 1.0), 0.0, [255, 255, 255, 28]);
-        // list
-        let (mx, my, clicked) = (self.ui.mx, self.ui.my, self.ui.clicked);
-        let clock = self.clock_ms;
-        let f = self.windows[i].files.as_mut().unwrap();
-        if f.sel < f.scroll {
-            f.scroll = f.sel;
-        } else if f.sel >= f.scroll + rows_vis {
-            f.scroll = f.sel + 1 - rows_vis;
-        }
-        let n = f.entries.len();
-        c.push_clip(Rect::new(content.x, list_top, content.w, rows_vis as f32 * ROW_H));
-        for k in 0..rows_vis.min(n.saturating_sub(f.scroll)) {
-            let idx = f.scroll + k;
-            let e = &f.entries[idx];
-            let r = Rect::new(content.x + 12.0, list_top + k as f32 * ROW_H, content.w - 28.0, ROW_H - 2.0);
-            let hov = r.contains(mx, my);
-            if idx == f.sel {
-                c.fill_rrect(r, 8.0, [t.accent[0], t.accent[1], t.accent[2], 70]);
-                c.stroke_rrect(r.inset(0.5), 8.0, 1.0, [t.accent[0], t.accent[1], t.accent[2], 160]);
-            } else if hov {
-                c.fill_rrect(r, 8.0, [255, 255, 255, 26]);
-            }
-            let ic = Rect::new(r.x + 10.0, r.y + 6.0, 18.0, 15.0);
-            if e.is_dir {
-                c.fill_rrect(Rect::new(ic.x, ic.y - 2.0, 8.0, 5.0), 2.0, [96, 190, 255, 255]);
-                c.fill_rrect(ic, 3.0, [64, 156, 255, 255]);
-            } else {
-                c.fill_rrect(Rect::new(ic.x + 3.0, ic.y - 2.0, 12.0, 17.0), 2.5, [235, 240, 250, 255]);
-                c.line(ic.x + 6.0, ic.y + 4.0, ic.x + 12.0, ic.y + 4.0, 1.2, [120, 130, 160, 255]);
-                c.line(ic.x + 6.0, ic.y + 8.0, ic.x + 12.0, ic.y + 8.0, 1.2, [120, 130, 160, 255]);
-            }
-            c.text(r.x + 40.0, r.y + 19.0, &e.name, 14.0, false, t.text);
-            let sz = if e.is_dir { "Folder".to_string() } else { human_size(e.size) };
-            let sw = c.text_width(&sz, 12.0, false);
-            c.text(r.right() - sw - 12.0, r.y + 19.0, &sz, 12.0, false, t.text_dim);
-            if hov && clicked {
-                f.sel = idx;
-                if f.last_click.0 == idx && clock - f.last_click.1 < 400.0 {
-                    action = Some(FilesAction::Open(idx));
-                }
-                f.last_click = (idx, clock);
-            }
-        }
-        if n == 0 {
-            let msg = f.err.clone().map(|e| format!("Can't read folder: {e}")).unwrap_or_else(|| "This folder is empty".into());
-            c.text(content.x + 28.0, list_top + 26.0, &msg, 14.0, false, t.text_dim);
-        }
-        c.pop_clip();
-        if n > rows_vis {
-            let track = Rect::new(content.right() - 10.0, list_top, 4.0, rows_vis as f32 * ROW_H);
-            c.fill_rrect(track, 2.0, [255, 255, 255, 30]);
-            let th = (track.h * rows_vis as f32 / n as f32).max(16.0);
-            let ty = track.y + (track.h - th) * f.scroll as f32 / (n - rows_vis) as f32;
-            c.fill_rrect(Rect::new(track.x, ty, 4.0, th), 2.0, [255, 255, 255, 120]);
-        }
-        let status = format!("{} item{} · Enter opens · Backspace goes up", n, if n == 1 { "" } else { "s" });
-        c.text(content.x + 18.0, content.bottom() - 18.0, &status, 12.0, false, t.text_dim);
-        // act (after the borrow of the state ends)
-        match action {
-            Some(FilesAction::Up) => {
-                let f = self.windows[i].files.as_mut().unwrap();
-                if let Some(p) = f.dir.parent().map(|p| p.to_path_buf()) {
-                    f.dir = p;
-                    f.refresh();
-                }
-            }
-            Some(FilesAction::Open(idx)) => {
-                let f = self.windows[i].files.as_mut().unwrap();
-                if let Some(e) = f.entries.get(idx).cloned() {
-                    let path = f.dir.join(&e.name);
-                    if e.is_dir {
-                        f.dir = path;
-                        f.refresh();
-                    } else {
-                        let _ = self.open_file_in_notes(&path);
-                    }
-                }
-            }
-            None => {}
-        }
-    }
 }
 
 fn setting_row(c: &mut Canvas, t: &Tokens, x: f32, r: Rect, name: &str, sub: &str) {

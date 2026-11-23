@@ -297,7 +297,7 @@ pub fn run(w: u32, h: u32, shots: Option<&Path>) -> Harness {
     s.d.toggle_launcher();
     s.settle();
 
-    // --- 8c/8d: Files app + Notes save/open ---
+    // --- 8d: Notes open/save ---
     section_8cd(&mut s, shots);
 
     // --- core services: Wi-Fi, sound, Bluetooth, power, quick settings ---
@@ -440,64 +440,29 @@ fn click_notes_button(s: &mut Harness, k: usize) {
 
 fn section_8cd(s: &mut Harness, shots: Option<&Path>) {
     use std::fs;
+    // Notes open/save (Files is a separate application now; its tests live in crates/glass-files)
     let root = std::env::temp_dir().join(format!("glass-fixture-{}", std::process::id()));
     let data = std::env::temp_dir().join(format!("glass-data-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let _ = fs::remove_dir_all(&data);
     fs::create_dir_all(root.join("Documents")).unwrap();
-    fs::create_dir_all(root.join("Pictures")).unwrap();
     fs::write(root.join("Documents/a.txt"), "alpha").unwrap();
     fs::write(root.join("Documents/b.md"), "# beta\nline two").unwrap();
-    fs::write(root.join("readme.txt"), "Hello from the fixture.\n").unwrap();
     fs::write(root.join("zeta.bin"), [0xffu8, 0xfe, 0x00, 0x80]).unwrap();
-    fs::write(root.join(".hidden"), "x").unwrap();
     unsafe { std::env::set_var("GLASS_DATA_DIR", &data) };
     s.d.windows.clear();
     s.d.toasts.clear();
     s.d.settings.dnd = false;
-    s.d.files_root = root.clone();
     let mut before = Tree::new();
     snapshot(&root, &mut before);
-
-    // open Files from the dock (index 3)
-    let c = center(s.d.dock_item(3));
-    s.click(c.0, c.1);
+    let a = root.join("Documents/a.txt");
+    let r = s.d.open_file_in_notes(&a);
     s.settle();
-    let names = |s: &Harness| -> Vec<String> { s.d.windows.last().unwrap().files.as_ref().unwrap().entries.iter().map(|e| e.name.clone()).collect() };
-    s.check(
-        "Files lists a folder: dirs first, sorted, hidden skipped",
-        s.d.windows.len() == 1 && names(s) == ["Documents", "Pictures", "readme.txt", "zeta.bin"],
-        format!("{:?}", names(s)),
-    );
-    // keyboard: Down selects Pictures, Enter opens it (empty), Backspace goes back up
-    s.d.key_down();
-    s.frame();
-    s.d.key_enter();
-    s.frame();
-    let dir_now = s.d.windows.last().unwrap().files.as_ref().unwrap().dir.clone();
-    s.check("Down+Enter enters a folder (empty folder shown)", dir_now == root.join("Pictures") && names(s).is_empty(), format!("dir={}", dir_now.display()));
-    s.d.key_backspace();
-    s.frame();
-    let dir_now = s.d.windows.last().unwrap().files.as_ref().unwrap().dir.clone();
-    s.check("Backspace goes to the parent folder", dir_now == root, format!("dir={}", dir_now.display()));
-    // mouse: double-click Documents
-    let content = content_rect(win_rect(s, AppKind::Files));
-    let row0 = Rect::new(content.x + 12.0, content.y + 48.0, content.w - 28.0, 28.0);
-    let rc = center(row0);
-    s.click(rc.0, rc.1);
-    s.click(rc.0, rc.1);
-    s.settle();
-    s.check("double-click opens a folder", s.d.windows.last().unwrap().files.as_ref().unwrap().dir == root.join("Documents") && names(s) == ["a.txt", "b.md"], format!("{:?}", names(s)));
-    s.shot(shots, "14-files-app.png");
-    // open a.txt in Notes with Enter
-    s.d.key_enter();
-    s.settle();
-    let notes_ok = s.d.windows.iter().any(|w| w.app == AppKind::Notes && w.path.as_deref() == Some(root.join("Documents/a.txt").as_path()) && !w.dirty);
-    s.check("opening a .txt from Files loads it in Notes", notes_ok && notes_text(s) == "alpha", format!("text='{}'", notes_text(s)));
+    let notes_ok = s.d.windows.iter().any(|w| w.app == AppKind::Notes && w.path.as_deref() == Some(a.as_path()) && !w.dirty);
+    s.check("a text file opens in Notes", r.is_ok() && notes_ok && notes_text(s) == "alpha", format!("text='{}'", notes_text(s)));
     let mut mid = Tree::new();
     snapshot(&root, &mut mid);
-    s.check("browsing and opening never modify files", mid == before, format!("{} files unchanged", mid.len()));
-
+    s.check("opening never modifies files", mid == before, format!("{} files unchanged", mid.len()));
     // caret editing
     s.type_str("X");
     s.check("typing appends at caret and marks dirty", notes_text(s) == "alphaX" && s.d.windows.last().unwrap().dirty, format!("'{}'", notes_text(s)));
@@ -518,11 +483,10 @@ fn section_8cd(s: &mut Harness, shots: Option<&Path>) {
     s.frame();
     let w = s.d.windows.last().unwrap();
     s.check("Backspace deletes before caret", notes_text(s) == "<alphYaX" && w.caret == 8, format!("'{}' caret={}", notes_text(s), w.caret));
-    s.shot(shots, "15-notes-editing-from-files.png");
-
+    s.shot(shots, "15-notes-editing.png");
     // save via the Save button; atomic write; others untouched
     click_notes_button(s, 0);
-    let saved = fs::read_to_string(root.join("Documents/a.txt")).unwrap();
+    let saved = fs::read_to_string(&a).unwrap();
     s.check("Save button writes the file and clears dirty", saved == "<alphYaX" && !s.d.windows.last().unwrap().dirty, format!("on disk='{saved}'"));
     s.check("Save shows a toast", s.d.toasts.iter().any(|t| t.title == "Saved" && t.body == "a.txt"), format!("toasts={}", s.d.toasts.len()));
     let leftovers: Vec<_> = fs::read_dir(root.join("Documents")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.contains("glass-tmp")).collect();
@@ -531,51 +495,37 @@ fn section_8cd(s: &mut Harness, shots: Option<&Path>) {
     snapshot(&root, &mut after);
     let changed: Vec<_> = after.iter().filter(|(k, v)| before.get(*k) != Some(*v)).map(|(k, _)| k.strip_prefix(&root).unwrap().to_string_lossy().to_string()).collect();
     s.check("only the saved file changed on disk", changed == ["Documents/a.txt"], format!("{:?}", changed));
-
-    // unicode round trip: Clear, type, save, close, reopen from Files
+    // unicode round trip
     click_notes_button(s, 1);
     let uni = "Héllo wörld — 日本語 🙂\nsecond line";
     s.type_str(uni);
     click_notes_button(s, 0);
-    s.check("unicode text saved byte-exact", fs::read(root.join("Documents/a.txt")).unwrap() == uni.as_bytes(), format!("{} bytes", uni.len()));
+    s.check("unicode text saved byte-exact", fs::read(&a).unwrap() == uni.as_bytes(), format!("{} bytes", uni.len()));
     s.d.windows.retain(|w| w.app != AppKind::Notes);
     s.settle();
-    s.d.key_enter(); // Files is on top again; a.txt is still selected
+    let _ = s.d.open_file_in_notes(&a);
     s.settle();
     s.check("save then reopen round-trips unicode", notes_text(s) == uni, format!("{} chars", notes_text(s).chars().count()));
-
-    // dirty guard: edit, then try to open b.md from Files
+    // dirty guard
     s.type_str("Z");
-    let fr = win_rect(s, AppKind::Files);
-    s.click(fr.x + 120.0, fr.y + 20.0); // raise Files via its title bar
-    s.settle();
-    s.d.key_down();
-    s.frame();
-    s.d.key_enter();
-    s.settle();
+    let refused = s.d.open_file_in_notes(&root.join("Documents/b.md"));
     s.check(
         "opening a file never clobbers unsaved edits",
-        notes_text(s).ends_with('Z') && s.d.toasts.iter().any(|t| t.title == "Can't open file"),
+        refused.is_err() && notes_text(s).ends_with('Z') && s.d.toasts.iter().any(|t| t.title == "Can't open file"),
         format!("toast='{}'", s.d.toasts.last().map(|t| t.body.clone()).unwrap_or_default()),
     );
-    // save it, then try a non-text file
     let ni = s.d.windows.iter().position(|w| w.app == AppKind::Notes).unwrap();
     let _ = s.d.save_notes(ni);
     s.d.toasts.clear();
-    s.d.key_backspace(); // up to the fixture root
-    s.frame();
-    s.d.key_end();
-    s.frame();
     let before_text = notes_text(s);
-    s.d.key_enter(); // zeta.bin
+    let bin = s.d.open_file_in_notes(&root.join("zeta.bin"));
     s.settle();
     s.check(
         "binary file is refused with an explanation",
-        notes_text(s) == before_text && s.d.toasts.iter().any(|t| t.body.contains("UTF-8")),
+        bin.is_err() && notes_text(s) == before_text && s.d.toasts.iter().any(|t| t.body.contains("UTF-8")),
         format!("toast='{}'", s.d.toasts.last().map(|t| t.body.clone()).unwrap_or_default()),
     );
-    s.shot(shots, "16-files-binary-refused.png");
-
+    s.shot(shots, "16-notes-binary-refused.png");
     // untitled note goes to the data dir
     s.d.windows.retain(|w| w.app != AppKind::Notes);
     s.d.open_app(AppKind::Notes);
@@ -847,8 +797,6 @@ fn window_management(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
     m.d.key_minimize_window();
     m.settle();
     s.check("Alt+F10 maximizes/restores and Alt+F9 minimizes", kmax && m.d.windows.last().map(|x| x.minimized) == Some(true), format!("kmax={kmax}"));
-    m.d.open_app(AppKind::Files);
-    m.settle();
     let before: Vec<_> = m.d.windows.iter().filter(|x| x.minimized).map(|x| x.id).collect();
     m.d.key_cycle_window();
     m.d.key_cycle_window();
@@ -957,7 +905,7 @@ fn section_9b(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
     m.d.pointer_move(it.0, it.1);
     m.frame();
     let hover = m.d.dock_hover[1].x;
-    m.d.open_app(AppKind::Files);
+    m.d.open_app(AppKind::Notes);
     m.frame();
     let win = m.d.windows[0].open.x;
     s.check("reduced motion snaps launcher, toast, dock hover and window springs in one frame", la == 1.0 && toast == 1.0 && hover == 1.0 && win == 1.0, format!("launcher={la} toast={toast} hover={hover} window={win}"));
@@ -1066,21 +1014,12 @@ pub const VIEWPORTS: [(u32, u32); 6] = [(1024, 600), (1280, 720), (1366, 768), (
 /// Software-render the desktop at several display sizes and check layout invariants. Returns log lines; failures contain "FAIL".
 pub fn viewport_sweep(out: Option<&Path>) -> Vec<String> {
     let mut log = vec![];
-    // Files must show a neutral fixture, never the real home directory (screenshots are evidence)
-    let fixture = std::env::temp_dir().join(format!("glass-viewport-fixture-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&fixture);
-    for d in ["Documents", "Pictures", "Music"] {
-        let _ = std::fs::create_dir_all(fixture.join(d));
-    }
-    let _ = std::fs::write(fixture.join("readme.txt"), "fixture");
     for (w, h) in VIEWPORTS {
         let mut d = Desktop::new(w, h, Settings::default());
-        d.files_root = fixture.clone();
         d.settings.reduced_motion = true;
         let mut c = Canvas::new(w, h);
         d.open_app(AppKind::Settings);
         d.open_app(AppKind::Notes);
-        d.open_app(AppKind::Files);
         d.windows.last_mut().unwrap().page = 0;
         for _ in 0..3 {
             d.frame(DT, &mut c);
@@ -1134,7 +1073,6 @@ pub fn viewport_sweep(out: Option<&Path>) -> Vec<String> {
             log.push(format!("      {status}"));
         }
     }
-    let _ = std::fs::remove_dir_all(&fixture);
     log
 }
 

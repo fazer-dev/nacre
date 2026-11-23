@@ -4,7 +4,11 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DesktopApp {
+    /// Desktop-file id, e.g. "glass-files.desktop".
+    pub id: String,
     pub name: String,
+    /// StartupWMClass (the window's app id), empty when the entry does not say.
+    pub wm_class: String,
     pub argv: Vec<String>,
     pub comment: String,
 }
@@ -23,6 +27,13 @@ pub fn app_dirs() -> Vec<PathBuf> {
     for d in sys.split(':').filter(|s| !s.is_empty()) {
         dirs.push(PathBuf::from(d).join("applications"));
     }
+    // Glass's own packages: next to our binary (an installed prefix) or in the source tree (development)
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(bin) = exe.parent() {
+            dirs.push(bin.join("../share/applications"));
+            dirs.push(bin.join("../../packaging/applications"));
+        }
+    }
     dirs
 }
 
@@ -30,22 +41,23 @@ pub fn app_dirs() -> Vec<PathBuf> {
 pub fn scan(dirs: &[PathBuf]) -> Vec<DesktopApp> {
     let mut seen_ids = std::collections::HashSet::new();
     let mut out: Vec<DesktopApp> = vec![];
+    let bindir = std::env::var("GLASS_BINDIR").ok().or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_string_lossy().to_string()))).unwrap_or_default();
     for dir in dirs {
-        walk(dir, dir, &mut seen_ids, &mut out);
+        walk(dir, dir, &bindir, &mut seen_ids, &mut out);
     }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.name.cmp(&b.name)));
     out.dedup_by(|a, b| a.name == b.name && a.argv == b.argv);
     out
 }
 
-fn walk(root: &Path, dir: &Path, seen: &mut std::collections::HashSet<String>, out: &mut Vec<DesktopApp>) {
+fn walk(root: &Path, dir: &Path, bindir: &str, seen: &mut std::collections::HashSet<String>, out: &mut Vec<DesktopApp>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     let mut entries: Vec<_> = rd.flatten().collect();
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
         let p = e.path();
         if p.is_dir() {
-            walk(root, &p, seen, out);
+            walk(root, &p, bindir, seen, out);
         } else if p.extension().is_some_and(|x| x == "desktop") {
             // desktop-file id: path relative to the applications dir with '/' -> '-'
             let id = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('/', "-");
@@ -53,7 +65,9 @@ fn walk(root: &Path, dir: &Path, seen: &mut std::collections::HashSet<String>, o
                 continue;
             }
             if let Ok(text) = std::fs::read_to_string(&p) {
-                if let Some(app) = parse_desktop(&text) {
+                // packaging entries use @BINDIR@ for the directory our own binaries live in
+                if let Some(mut app) = parse_desktop(&text.replace("@BINDIR@", bindir)) {
+                    app.id = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('/', "-");
                     out.push(app);
                 }
             }
@@ -71,7 +85,7 @@ fn in_path(prog: &str) -> bool {
 /// Parse one desktop entry. Returns None for entries that must not be shown or cannot be launched here.
 pub fn parse_desktop(text: &str) -> Option<DesktopApp> {
     let mut in_entry = false;
-    let (mut name, mut exec, mut comment) = (None, None, String::new());
+    let (mut name, mut exec, mut comment, mut wm_class) = (None, None, String::new(), String::new());
     let (mut typ, mut hidden, mut terminal, mut try_exec, mut only_show_in, mut not_show_in) = (None, false, false, None, false, false);
     for line in text.lines() {
         let line = line.trim();
@@ -88,6 +102,7 @@ pub fn parse_desktop(text: &str) -> Option<DesktopApp> {
             "Type" => typ = Some(v.to_string()),
             "Name" => name = Some(v.to_string()),
             "Comment" => comment = v.to_string(),
+            "StartupWMClass" => wm_class = v.to_string(),
             "Exec" => exec = Some(v.to_string()),
             "TryExec" => try_exec = Some(v.to_string()),
             "NoDisplay" | "Hidden" => hidden |= v.eq_ignore_ascii_case("true"),
@@ -109,7 +124,7 @@ pub fn parse_desktop(text: &str) -> Option<DesktopApp> {
     if argv.is_empty() {
         return None;
     }
-    Some(DesktopApp { name: name.filter(|n| !n.is_empty())?, argv, comment })
+    Some(DesktopApp { id: String::new(), name: name.filter(|n| !n.is_empty())?, wm_class, argv, comment })
 }
 
 /// Split an Exec line into argv: honours double quotes and backslash escapes, drops field codes (%f %U ...), `%%` -> `%`.
@@ -173,6 +188,8 @@ mod tests {
         let ok = "[Desktop Entry]\nType=Application\nName=Calc\nExec=calc %U\nComment=Do sums\n";
         let a = parse_desktop(ok).unwrap();
         assert_eq!((a.name.as_str(), a.argv.as_slice(), a.comment.as_str()), ("Calc", &["calc".to_string()][..], "Do sums"));
+        let w = parse_desktop("[Desktop Entry]\nType=Application\nName=Z\nExec=z\nStartupWMClass=zed\n").unwrap();
+        assert_eq!(w.wm_class, "zed");
         for bad in [
             "[Desktop Entry]\nType=Application\nName=X\nExec=x\nNoDisplay=true\n",
             "[Desktop Entry]\nType=Application\nName=X\nExec=x\nHidden=true\n",

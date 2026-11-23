@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Comment=Browse files and folders
+Exec=@BINDIR@/glass-files %U
+Icon=system-file-manager
+Terminal=false
+Categories=System;FileManager;
+StartupWMClass=glass-files

@@ -26,6 +26,8 @@ pub struct Settings {
     pub dock_pos: usize,
     /// Automatically strengthen the glass tint where the backdrop would make text hard to read (WCAG AA).
     pub legibility: bool,
+    /// Applications pinned to the dock, as desktop-file ids. Pins that are not installed are simply not shown.
+    pub dock_pins: Vec<String>,
     /// Specular rim strength 0..1.
     pub specular: f32,
     /// Light direction in degrees (0 = light from the right, 90 = from below, 225 = from the top-left).
@@ -51,6 +53,7 @@ impl Default for Settings {
             glass_opacity: 0.42,
             dock_pos: 0,
             legibility: true,
+            dock_pins: vec!["glass-files.desktop".into()],
             specular: 0.5,
             light_angle: 225.0,
             extra: BTreeMap::new(),

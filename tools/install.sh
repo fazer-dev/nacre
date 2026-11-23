@@ -36,7 +36,7 @@ if [ "$ALLOW_SYSTEM" -eq 0 ]; then
 fi
 
 MANIFEST="$PREFIX/share/glass-desktop/install-manifest.txt"
-BINS="glass-shell glass-session"
+BINS="glass-shell glass-session glass-files"
 
 owned_by_manifest() { [ -f "$MANIFEST" ] && grep -qxF "F $1" "$MANIFEST"; }
 
@@ -58,7 +58,7 @@ fi
 # ---- install
 for b in $BINS; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - build first: cargo build --release"; done
 DOCS_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-declare -a FILES=("bin/glass-shell" "bin/glass-session" "share/applications/glass-desktop.desktop" "share/doc/glass-desktop/README.md" "share/doc/glass-desktop/UX.md")
+declare -a FILES=("bin/glass-shell" "bin/glass-session" "bin/glass-files" "share/applications/glass-desktop.desktop" "share/applications/glass-files.desktop" "share/doc/glass-desktop/README.md" "share/doc/glass-desktop/UX.md")
 
 # refuse to overwrite anything that is not ours
 for rel in "${FILES[@]}"; do
@@ -78,6 +78,10 @@ if [ -f "$MANIFEST" ]; then while IFS= read -r l; do case "$l" in D\ *) CREATED_
 mk "$PREFIX/bin"; mk "$PREFIX/share/applications"; mk "$PREFIX/share/doc/glass-desktop"; mk "$PREFIX/share/glass-desktop"
 install -m 0755 "$SRC/glass-shell" "$PREFIX/bin/glass-shell"
 install -m 0755 "$SRC/glass-session" "$PREFIX/bin/glass-session"
+install -m 0755 "$SRC/glass-files" "$PREFIX/bin/glass-files"
+# Files is a separate package: its desktop entry comes from packaging/ with the real binary path filled in
+sed "s|@BINDIR@|$PREFIX/bin|" "$DOCS_SRC/packaging/applications/glass-files.desktop" > "$PREFIX/share/applications/glass-files.desktop"
+chmod 0644 "$PREFIX/share/applications/glass-files.desktop"
 install -m 0644 "$DOCS_SRC/README.md" "$PREFIX/share/doc/glass-desktop/README.md"
 install -m 0644 "$DOCS_SRC/docs/UX.md" "$PREFIX/share/doc/glass-desktop/UX.md"
 cat > "$PREFIX/share/applications/glass-desktop.desktop" <<DESKTOP

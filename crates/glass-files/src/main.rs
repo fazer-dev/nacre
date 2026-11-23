@@ -33,8 +33,9 @@ impl ApplicationHandler for App {
         if self.window.is_some() {
             return;
         }
-        // app id "glass-files" lets the desktop match this window to its dock entry
-        let attrs = Window::default_attributes().with_title(self.files.title()).with_inner_size(LogicalSize::new(960.0, 620.0)).with_name("glass-files", "glass-files");
+        // app id "glass-files" lets the desktop match this window to its dock entry; the desktop draws the frame
+        // (title bar, buttons), so the app asks for no decorations of its own
+        let attrs = Window::default_attributes().with_title(self.files.title()).with_inner_size(LogicalSize::new(960.0, 620.0)).with_decorations(false).with_name("glass-files", "glass-files");
         let win = Arc::new(el.create_window(attrs).expect("create window"));
         let ctx = softbuffer::Context::new(win.clone()).expect("softbuffer context");
         self.surface = Some(softbuffer::Surface::new(&ctx, win.clone()).expect("softbuffer surface"));

@@ -48,6 +48,7 @@ const BTN_LEFT: u32 = 0x110;
 enum ClientEvent {
     NewWindow { id: u32, title: String },
     Title { id: u32, title: String },
+    AppId { id: u32, app_id: String },
     Buffer { id: u32, w: u32, h: u32, rgba: Vec<u8> },
     Gone { id: u32 },
 }
@@ -96,6 +97,9 @@ impl State {
     }
     fn surface_of(&self, id: u32) -> Option<WlSurface> {
         self.toplevels.iter().find(|e| e.id == id).map(|e| e.toplevel.wl_surface().clone())
+    }
+    fn app_id_of(s: &WlSurface) -> String {
+        with_states(s, |st| st.data_map.get::<XdgToplevelSurfaceData>().and_then(|d| d.lock().unwrap().app_id.clone())).unwrap_or_default()
     }
     fn title_of(s: &WlSurface) -> String {
         with_states(s, |st| st.data_map.get::<XdgToplevelSurfaceData>().and_then(|d| d.lock().unwrap().title.clone())).unwrap_or_default()
@@ -188,7 +192,17 @@ impl XdgShellHandler for State {
         let title = State::title_of(surface.wl_surface());
         self.log.push(format!("new toplevel id={id} title='{title}'"));
         self.toplevels.push(Ext { id, toplevel: surface });
+        let app_id = State::app_id_of(self.toplevels.last().unwrap().toplevel.wl_surface());
         self.events.push(ClientEvent::NewWindow { id, title });
+        if !app_id.is_empty() {
+            self.events.push(ClientEvent::AppId { id, app_id });
+        }
+    }
+    fn app_id_changed(&mut self, surface: ToplevelSurface) {
+        if let Some(id) = self.id_of(surface.wl_surface()) {
+            let app_id = State::app_id_of(surface.wl_surface());
+            self.events.push(ClientEvent::AppId { id, app_id });
+        }
     }
     fn title_changed(&mut self, surface: ToplevelSurface) {
         if let Some(id) = self.id_of(surface.wl_surface()) {
@@ -289,6 +303,7 @@ impl Compositor {
         let _ = (&state.output_manager_state, &state.tablet_state);
         let mut desktop = Desktop::new(w, h, settings);
         desktop.external_launch = true;
+        desktop.refresh_installed();
         // GLASS_SERVICES=fake gives tests/screenshots a deterministic machine (never touches the real one)
         let backend: Box<dyn glass_shell::services::Backend> = if std::env::var("GLASS_SERVICES").map(|v| v == "fake").unwrap_or(false) {
             Box::new(glass_shell::services::FakeBackend::new(Default::default()))
@@ -325,13 +340,11 @@ impl Compositor {
         for ev in events {
             match ev {
                 ClientEvent::NewWindow { id, title } => {
+                    // No size in the first configure: the client picks its own size, and the window follows its first buffer.
                     self.desktop.add_external(id, &title);
-                    if let (Some((w, h)), Some(e)) = (self.desktop.external_content_size(id), self.state.toplevels.iter().find(|e| e.id == id)) {
-                        e.toplevel.with_pending_state(|s| s.size = Some((w as i32, h as i32).into()));
-                        e.toplevel.send_configure();
-                    }
                 }
                 ClientEvent::Title { id, title } => self.desktop.set_external_title(id, &title),
+                ClientEvent::AppId { id, app_id } => self.desktop.set_external_app_id(id, &app_id),
                 ClientEvent::Buffer { id, w, h, rgba } => self.desktop.update_external(id, w, h, rgba),
                 ClientEvent::Gone { id } => self.desktop.remove_external(id),
             }
