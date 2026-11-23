@@ -24,3 +24,17 @@ Each item needs: passing automated checks, a log, and (if visible) inspected rea
 - Automated WCAG contrast test (>=4.5:1 text on glass/opaque over worst-case wallpaper), high-contrast mode, full keyboard reach of launcher/dock/windows, reduced motion verified.
 ## 9c Broader hardware
 - Only this machine is available. Test other viewports (1024x600, 1920x1080, 2560x1440, HiDPI-like) in software; record that other GPUs/hosts are BLOCKED (no hardware access).
+
+# Added by user request (roadmap 10–13). Order: 10 -> 11 -> 8c/8d -> 12 -> 13 -> 7 -> 9
+## 10 Liquid-glass optics  [visible]
+- Glass material refracts the backdrop in an edge bezel (lens distortion), with per-channel (RGB) displacement = chromatic aberration, plus normal-dependent specular rim. Parameters (refraction, chromatic, bezel) are tokens driven by persisted settings; 0 disables each effect; opaque mode and high contrast bypass it.
+- Tests: unit test that refraction=0 reproduces the old output and refraction>0 changes only bezel pixels; chromatic>0 yields R/B channel difference at the rim. Screenshots show visible bending of wallpaper detail at window/dock edges (zoomed crops inspected).
+- GPU: WGSL shader with the same maths, validated by naga in a test; actual GPU execution only if a working adapter exists (host NVIDIA driver mismatch => likely BLOCKED; record exact result).
+- Perf measured and recorded.
+## 11 Fluid motion  [visible]
+- Spring (critically/under-damped, velocity-preserving) primitive replaces eased tweens for window open/close, dock hover magnify, launcher, toasts; interrupting an animation keeps velocity (tested). Reduced motion = snap.
+## 12 UX + customization  [visible]
+- Settings "Glass" page: refraction, chromatic aberration, blur, bezel width; theme presets (e.g. Clear, Frosted, Dark); dock size/position (bottom/left). All persisted; documented in docs/UX.md with the design principles (not a ChromeOS copy).
+## 13 Real desktop session  [partly host-gated]
+- Wayland compositor binary (smithay if buildable from crates + present system libs; otherwise record exact blocker) that runs nested inside the host session and hosts at least one real external Wayland client (verified with a screenshot + log).
+- Standalone-session (DRM/libseat) mode and display-manager entry file `glass-desktop.desktop` + start script provided in repo and validated by file checks. Installing into /usr/share/wayland-sessions needs root: NOT done without user approval; instructions documented. Standalone DRM run cannot be tested nested-safely on this host without switching VT => record as untested unless the user runs it.

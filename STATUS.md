@@ -1,4 +1,4 @@
-Milestone 1 COMPLETE. Roadmap 7–9 in progress per docs/ACCEPTANCE.md. Done+verified: 8a notifications, 8b settings pages/accessibility settings (evidence: artifacts/releases/*8ab*). Next: 8c Files app, 8d Notes save/open, then 7, 9a, 9b, 9c.
+Milestone 1 COMPLETE. 8a, 8b verified. User added roadmap items 10–13 (optics, fluid motion, UX/customization, real session) – see ROADMAP.md, docs/ACCEPTANCE.md. Order: 10 -> 11 -> 8c/8d -> 12 -> 13 -> 7 -> 9. Now: 10 liquid-glass optics.
 Milestone 1 COMPLETE (see artifacts/INDEX.md). Now executing docs/ACCEPTANCE.md (roadmap 7–9), order 8a,8b,8c,8d,7,9a,9b,9c.
 Completed: shared glass tokens/controls; launcher + dock; windows open/move/resize/close; Settings page persisting values; Notes app on shared components; build/run docs (README.md); 18 scenario checks + unit test passing; 8 real screenshots inspected; windowed mode run on host display.
 Evidence: artifacts/releases/20261123T001153Z-milestone1/ (release-notes.md, logs, PNGs); indexed in artifacts/INDEX.md.
