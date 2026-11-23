@@ -331,16 +331,23 @@ fn files_package_from_the_dock_end_to_end() {
     let title = c.desktop.externals.values().next().unwrap().title.clone();
     assert!(title.starts_with("Files — glass-e2e-home"), "{title}");
     log_line(&format!("[PASS] clicking the pinned icon started Files as its own process; window title '{title}', app id 'glass-files'"));
-    // the dock shows it running, and a second click raises it instead of starting another copy
-    let r = c.desktop.dock_item(pin);
-    c.pointer_move(r.x + r.w / 2.0, r.y + r.h / 2.0);
-    frames(&mut c, 2);
-    c.pointer_button(true);
-    frames(&mut c, 2);
-    c.pointer_button(false);
-    frames(&mut c, 30);
-    assert_eq!(c.desktop.externals.len(), 1, "a running app is raised, not duplicated");
-    log_line("[PASS] clicking the pinned icon of a running app raises it (no second window)");
+    // taskbar toggle: clicking the icon of the front window minimizes it (no second copy is started)...
+    let click_pin = |c: &mut Compositor| {
+        let r = c.desktop.dock_item(pin);
+        c.pointer_move(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        frames(c, 2);
+        c.pointer_button(true);
+        frames(c, 2);
+        c.pointer_button(false);
+        frames(c, 30);
+    };
+    click_pin(&mut c);
+    assert_eq!(c.desktop.externals.len(), 1, "a running app is never started twice");
+    assert!(c.desktop.windows.iter().any(|w| w.minimized), "the front window's icon minimizes it");
+    // ...and clicking again restores it with keyboard focus
+    click_pin(&mut c);
+    assert!(c.desktop.windows.iter().all(|w| !w.minimized) && c.keyboard_goes_to_client());
+    log_line("[PASS] the pinned icon toggles: minimize, then restore (never a second copy), keyboard focus returns");
     // drive it with real key events: Down to Music... then Enter goes in; the title follows the folder
     assert!(c.keyboard_goes_to_client());
     for key in [108u32] {

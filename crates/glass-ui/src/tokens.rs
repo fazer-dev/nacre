@@ -25,6 +25,9 @@ pub struct Tokens {
     pub legibility: bool,
     /// Specular rim strength 0..1 and light direction in degrees (0 = from the right, 90 = from below, 225 = top-left).
     pub specular: f32,
+    pub clarity: f32,
+    pub vibrancy: f32,
+    pub depth: f32,
     pub light_angle: f32,
     pub refraction: f32,
     pub chromatic: f32,
@@ -64,6 +67,9 @@ impl Tokens {
             high_contrast: hc,
             legibility: s.legibility,
             specular: s.specular.clamp(0.0, 1.0),
+            clarity: s.clarity.clamp(0.0, 1.0),
+            vibrancy: s.vibrancy.clamp(0.0, 1.0),
+            depth: s.depth.clamp(0.0, 1.0),
             light_angle: s.light_angle,
             // Optics are bypassed in opaque and high-contrast modes (legibility first).
             refraction: if hc || s.opaque { 0.0 } else { s.refraction.clamp(0.0, 1.0) },

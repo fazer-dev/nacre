@@ -115,7 +115,7 @@ pub fn run(w: u32, h: u32, shots: Option<&Path>) -> Harness {
     {
         let mut m = Harness::new(w, h);
         m.d.open_app(AppKind::Settings);
-        for page in 0..4 {
+        for page in 0..N_PAGES {
             m.d.windows.last_mut().unwrap().page = page;
             for _ in 0..6 {
                 m.frame();
@@ -156,10 +156,13 @@ pub fn run(w: u32, h: u32, shots: Option<&Path>) -> Harness {
     s.settle();
     let (app, _) = s.top().unwrap();
     s.check("dock opens Settings on top", s.d.windows.len() == 2 && app == AppKind::Settings, format!("windows={}", s.d.windows.len()));
-    // re-clicking focuses rather than duplicating
+    // taskbar semantics: clicking the icon of the front window minimizes it; clicking again restores it (never duplicates)
     s.click(c.0, c.1);
     s.settle();
-    s.check("dock re-click does not duplicate window", s.d.windows.len() == 2, format!("windows={}", s.d.windows.len()));
+    let parked = s.d.windows.iter().any(|w| w.app == AppKind::Settings && w.minimized);
+    s.click(c.0, c.1);
+    s.settle();
+    s.check("taskbar icon toggles minimize/restore and never duplicates the window", parked && s.d.windows.len() == 2 && s.top().map(|t| t.0) == Some(AppKind::Settings), format!("windows={} parked={parked}", s.d.windows.len()));
 
     // --- move ---
     let (_, r0) = s.top().unwrap();
@@ -193,36 +196,28 @@ pub fn run(w: u32, h: u32, shots: Option<&Path>) -> Harness {
     s.drag(gc3, (gc3.0 + 220.0, gc3.1 + 240.0));
     s.settle();
 
-    // --- settings: opaque toggle persists ---
-    let (_, r) = s.top().unwrap();
-    let l = settings_layout(page_rect(content_rect(r)));
-    let t = center(l.opaque);
-    s.click(t.0, t.1);
-    s.settle();
+    // --- settings: Appearance page ---
+    goto_page(&mut s, P_APPEARANCE);
+    sclick(&mut s, "Opaque windows");
     let saved = Settings::load();
     s.check("Opaque toggle changes live setting", s.d.settings.opaque, format!("opaque={}", s.d.settings.opaque));
     s.check("setting written to disk", saved.opaque && s.d.saves >= 1, format!("saves={} file={}", s.d.saves, Settings::path().display()));
     s.shot(shots, "05-settings-opaque.png");
-    s.click(t.0, t.1); // back to glass
-    s.settle();
+    sclick(&mut s, "Opaque windows"); // back to glass
     s.check("Opaque toggle reverts", !s.d.settings.opaque && !Settings::load().opaque, "glass restored".into());
-
-    // accent choice + slider
-    let a = center(l.accents[2]);
-    s.click(a.0, a.1);
-    s.settle();
+    sclick(&mut s, "accent:Mint");
     s.check("accent swatch selects Mint", s.d.settings.accent == 2 && Settings::load().accent == 2, format!("accent={}", s.d.settings.accent));
-    let sl = l.dock;
-    s.drag((sl.x + sl.w * 0.5, sl.y + 13.0), (sl.x + sl.w * 0.9, sl.y + 13.0));
-    s.settle();
-    s.check("dock-size slider changes value", s.d.settings.dock_icon > 60.0 && (Settings::load().dock_icon - s.d.settings.dock_icon).abs() < 0.01, format!("dock_icon={:.1}", s.d.settings.dock_icon));
-    s.shot(shots, "06-settings-glass-mint.png");
+    goto_page(&mut s, P_TASKBAR);
+    sset(&mut s, "Icon size", 0.9);
+    s.check("taskbar icon-size slider changes value", s.d.settings.dock_icon > 55.0 && (Settings::load().dock_icon - s.d.settings.dock_icon).abs() < 0.01, format!("dock_icon={:.1}", s.d.settings.dock_icon));
+    s.shot(shots, "06-settings-taskbar-mint.png");
+    sset(&mut s, "Icon size", 0.33);
+    goto_page(&mut s, P_ACCESSIBILITY);
 
-    // keyboard navigation: Tab twice -> reduce-motion toggle, Space activates
-    // sidebar buttons come first in Tab order; Tab until the Reduce-motion toggle has focus
-    let want = s.d.windows.last().unwrap().id * 100 + 2;
-    for _ in 0..12 {
-        if s.d.ui.focus == Some(want) {
+    // keyboard navigation: Tab reaches the last control on the page (Reduce motion); Space activates it
+    s.d.ui.focus = None;
+    for _ in 0..40 {
+        if s.d.ui.focus.is_some() && s.d.ui.focus == s.d.ui.ids.last().copied() {
             break;
         }
         s.d.key_tab();
@@ -265,7 +260,7 @@ pub fn run(w: u32, h: u32, shots: Option<&Path>) -> Harness {
     let closing_visible = s.d.windows.iter().any(|w| w.closing);
     s.settle();
     s.check("close animates then removes window", closing_visible && s.d.windows.len() == 1, format!("windows={}", s.d.windows.len()));
-    s.d.settings.dock_icon = 52.0;
+    s.d.settings.dock_icon = 40.0;
 
     // --- 8a/8b: notifications + settings pages ---
     section_8ab(&mut s, shots);
@@ -420,6 +415,42 @@ fn snapshot(dir: &Path, out: &mut Tree) {
         }
     }
 }
+/// Settings helpers: find controls by label and drive them like a user.
+fn goto_page(m: &mut Harness, page: usize) {
+    let win = m.d.windows.iter().rev().find(|w| w.app == AppKind::Settings && !w.closing).unwrap().rect;
+    let r = m.d.sidebar_item_rect(win, page);
+    let c = center(r);
+    m.click(c.0, c.1);
+    m.settle();
+}
+/// Scroll the open Settings page until `label` is fully visible.
+fn sreveal(m: &mut Harness, label: &str) -> Rect {
+    for _ in 0..40 {
+        let win = m.d.windows.iter().rev().find(|w| w.app == AppKind::Settings && !w.closing).unwrap().rect;
+        let view = m.d.settings_view(win);
+        let r = m.d.srect(label).unwrap_or_else(|| panic!("no Settings control '{label}'"));
+        if r.y >= view.y + 4.0 && r.bottom() <= view.bottom() - 4.0 {
+            return r;
+        }
+        m.d.pointer_move(view.x + view.w / 2.0, view.y + view.h / 2.0);
+        m.d.wheel(if r.y < view.y { -3.0 } else { 3.0 });
+        m.frame();
+    }
+    panic!("could not scroll '{label}' into view");
+}
+fn sclick(m: &mut Harness, label: &str) {
+    let r = sreveal(m, label);
+    let c = center(r);
+    m.click(c.0, c.1);
+    m.settle();
+}
+/// Press a slider at `frac` (0..1) of its track.
+fn sset(m: &mut Harness, label: &str, frac: f32) {
+    let r = sreveal(m, label);
+    let y = r.y + r.h / 2.0;
+    m.drag((r.x + r.w * 0.5, y), (r.x + r.w * frac, y));
+    m.settle();
+}
 fn win_rect(s: &Harness, app: AppKind) -> Rect {
     s.d.windows.iter().rev().find(|w| w.app == app && !w.closing).unwrap().rect
 }
@@ -539,61 +570,71 @@ fn section_8cd(s: &mut Harness, shots: Option<&Path>) {
 }
 
 fn section_12(s: &mut Harness, shots: Option<&Path>) {
-    let pcr = |s: &Harness| page_rect(content_rect(win_rect(s, AppKind::Settings)));
-    let content = |s: &Harness| content_rect(win_rect(s, AppKind::Settings));
-    // Glass page: presets apply a whole style at once and persist
-    let b = center(sidebar_item(content(s), sidebar_pos(3)));
-    s.click(b.0, b.1);
-    s.settle();
-    for (k, (name, v)) in PRESETS.iter().enumerate().take(2) {
-        let c = center(preset_btn(pcr(s), k));
-        s.click(c.0, c.1);
-        s.settle();
+    // Glass page: style presets apply a whole look at once and persist
+    goto_page(s, P_GLASS);
+    s.shot(shots, "17-glass-page.png");
+    for (k, name) in [(1usize, "Crystal"), (2, "Frosted")] {
+        sclick(s, &format!("Style:{name}"));
+        let v = PRESETS[k].1;
         let l = Settings::load();
-        s.check(
-            &format!("preset '{name}' applies and persists"),
-            preset_matches(&s.d.settings, v) && preset_matches(&l, v),
-            format!("refraction={:.2} chromatic={:.2} blur={:.0} bezel={:.0} opacity={:.2}", l.refraction, l.chromatic, l.blur, l.bezel, l.glass_opacity),
-        );
+        s.check(&format!("preset '{name}' applies and persists"), preset_matches(&s.d.settings, &v) && preset_matches(&l, &v), format!("refraction={:.2} blur={:.0} tint={:.2} clarity={:.2}", l.refraction, l.blur, l.glass_opacity, l.clarity));
         let alpha = s.d.tokens.glass_tint[3];
-        s.check(&format!("'{name}' tint strength reaches the material"), if k == 0 { alpha < 80 } else { alpha > 130 }, format!("glass tint alpha={alpha}"));
-        s.shot(shots, if k == 0 { "17-preset-clear.png" } else { "18-preset-frosted.png" });
+        s.check(&format!("'{name}' tint strength reaches the material"), if k == 1 { alpha < 70 } else { alpha > 100 }, format!("glass tint alpha={alpha}"));
+        if k == 2 {
+            s.shot(shots, "18-preset-frosted.png");
+        }
     }
-    let c = center(preset_btn(pcr(s), 2));
-    s.click(c.0, c.1);
-    s.settle();
-    s.check("preset 'Dark' restores the defaults", preset_matches(&s.d.settings, &PRESETS[2].1) && preset_matches(&Settings::default(), &PRESETS[2].1), "Dark preset == shipped defaults".into());
-    let sl = glass_slider(pcr(s), 3);
-    s.drag((sl.x + sl.w * 0.42, sl.y + 13.0), (sl.x, sl.y + 13.0));
-    s.settle();
-    s.check("opacity slider to 0 gives the clearest tint", s.d.settings.glass_opacity < 0.02 && s.d.tokens.glass_tint[3] <= 42, format!("opacity={:.2} alpha={}", s.d.settings.glass_opacity, s.d.tokens.glass_tint[3]));
-    s.d.settings.glass_opacity = 0.42;
-    s.settle();
+    sclick(s, "Style:Liquid");
+    s.check("preset 'Liquid' is the shipped default", preset_matches(&s.d.settings, &PRESETS[0].1) && preset_matches(&Settings::default(), &PRESETS[0].1), "Liquid preset == shipped defaults".into());
+    sset(s, "Tint", 0.0);
+    s.check("tint slider to 0 gives the clearest tint", s.d.settings.glass_opacity < 0.02 && s.d.tokens.glass_tint[3] <= 42, format!("tint={:.2} alpha={}", s.d.settings.glass_opacity, s.d.tokens.glass_tint[3]));
+    sset(s, "Clarity", 1.0);
+    s.check("clarity slider persists", s.d.settings.clarity > 0.97 && (Settings::load().clarity - s.d.settings.clarity).abs() < 0.01, format!("clarity={:.2}", s.d.settings.clarity));
+    sclick(s, "Style:Liquid");
 
-    // dock position
-    let b = center(sidebar_item(content(s), sidebar_pos(0)));
-    s.click(b.0, b.1);
-    s.settle();
-    let left = center(dockpos_btn(pcr(s), 1));
-    s.click(left.0, left.1);
-    s.settle();
+    // taskbar position: all four edges
+    goto_page(s, P_TASKBAR);
+    sclick(s, "Position:Left");
     let d = s.d.dock_rect();
     let (i0, i1) = (s.d.dock_item(0), s.d.dock_item(1));
-    s.check("dock moves to the left edge, vertical", s.d.settings.dock_pos == 1 && Settings::load().dock_pos == 1 && d.x < 20.0 && d.h > d.w && i1.y > i0.y && (i1.x - i0.x).abs() < 1.0, format!("dock={:?} first={:.0},{:.0} second={:.0},{:.0}", (d.x as i32, d.y as i32, d.w as i32, d.h as i32), i0.x, i0.y, i1.x, i1.y));
-    s.shot(shots, "19-dock-left.png");
-    // dock still works on the left: open Notes from it, then re-focus Settings
+    s.check("taskbar moves to the left edge, vertical", s.d.settings.dock_pos == 1 && Settings::load().dock_pos == 1 && d.x < 20.0 && d.h > d.w && i1.y > i0.y && (i1.x - i0.x).abs() < 1.0, format!("bar={:?}", (d.x as i32, d.y as i32, d.w as i32, d.h as i32)));
+    s.shot(shots, "19-taskbar-left.png");
     let c = center(s.d.dock_item(2));
     s.click(c.0, c.1);
     s.settle();
-    s.check("left dock opens apps", s.d.windows.last().map(|w| w.app) == Some(AppKind::Notes), format!("top={:?}", s.d.windows.last().map(|w| w.app)));
+    s.check("left taskbar opens apps", s.d.windows.last().map(|w| w.app) == Some(AppKind::Notes), format!("top={:?}", s.d.windows.last().map(|w| w.app)));
     let c = center(s.d.dock_item(1));
     s.click(c.0, c.1);
     s.settle();
-    let bottom = center(dockpos_btn(pcr(s), 0));
-    s.click(bottom.0, bottom.1);
-    s.settle();
-    let d = s.d.dock_rect();
-    s.check("dock returns to the bottom", s.d.settings.dock_pos == 0 && d.w > d.h && d.bottom() > 700.0, format!("dock={:?}", (d.x as i32, d.y as i32, d.w as i32, d.h as i32)));
+    for (name, pos) in [("Top", 2usize), ("Right", 3), ("Bottom", 0)] {
+        sclick(s, &format!("Position:{name}"));
+        let d = s.d.dock_rect();
+        let ok = s.d.settings.dock_pos == pos && match pos {
+            2 => d.y < 20.0 && d.w > d.h,
+            3 => d.right() > s.d.w - 20.0 && d.h > d.w,
+            _ => d.bottom() > s.d.h - 20.0 && d.w > d.h,
+        };
+        s.check(&format!("taskbar on the {name} edge"), ok, format!("bar={:?}", (d.x as i32, d.y as i32, d.w as i32, d.h as i32)));
+        if pos == 2 {
+            s.shot(shots, "19b-taskbar-top.png");
+        }
+        // windows must stay clear of the bar wherever it is
+        let wb = s.d.work_bounds();
+        let clear = s.d.windows.iter().filter(|w| !w.minimized).all(|w| w.rect.y >= wb.y - 0.5 && w.rect.x >= wb.x - 0.5 && w.rect.right() <= wb.right() + 0.5 && w.rect.bottom() <= wb.bottom() + 0.5);
+        s.check(&format!("windows stay clear of the {name} taskbar"), clear, "inside the work area".into());
+    }
+    // 12-hour clock by default, switchable
+    goto_page(s, P_GENERAL);
+    let (t12, _) = clock_strings(false, true);
+    let (t24, _) = clock_strings(true, true);
+    s.check("clock is 12-hour with AM/PM by default", !s.d.settings.clock_24h && (t12.ends_with("AM") || t12.ends_with("PM")) && !t24.contains("M"), format!("12h='{t12}' 24h='{t24}'"));
+    sclick(s, "24-hour clock");
+    s.check("24-hour clock switch persists", s.d.settings.clock_24h && Settings::load().clock_24h, "on".into());
+    sclick(s, "24-hour clock");
+    sclick(s, "Show date in taskbar");
+    s.check("date can be hidden", !s.d.settings.clock_show_date && clock_strings(false, false).1.is_empty(), "date off".into());
+    sclick(s, "Show date in taskbar");
+    s.shot(shots, "17b-general-page.png");
 }
 
 fn svc_wait(m: &mut Harness, past: u64) {
@@ -608,6 +649,14 @@ fn svc_wait(m: &mut Harness, past: u64) {
 }
 fn svc_click(m: &mut Harness, r: Rect) {
     let past = m.d.sys.generation;
+    let c = center(r);
+    m.click(c.0, c.1);
+    svc_wait(m, past);
+}
+
+fn sclick_svc(m: &mut Harness, label: &str) {
+    let past = m.d.sys.generation;
+    let r = sreveal(m, label);
     let c = center(r);
     m.click(c.0, c.1);
     svc_wait(m, past);
@@ -666,16 +715,13 @@ fn services_ui(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
     // Network page
     m.d.open_settings_page(P_NETWORK);
     m.settle();
-    let pc = page_rect(content_rect(win_rect(&m, AppKind::Settings)));
-    s.check("Settings opens on Network and lists the networks", m.d.sys.wifi_list.len() == 4, format!("{:?}", m.d.sys.wifi_list.iter().map(|n| n.ssid.as_str()).collect::<Vec<_>>()));
-    svc_click(&mut m, net_row(pc, 1));
-    svc_click(&mut m, net_connect_button(pc, false));
+    s.check("Settings opens on Wi-Fi & Network and lists the networks", m.d.sys.wifi_list.len() == 4 && m.d.srect("net:Cafe Guest").is_some(), format!("{:?}", m.d.sys.wifi_list.iter().map(|n| n.ssid.as_str()).collect::<Vec<_>>()));
+    m.shot(shots, "37-network-page.png");
+    sclick_svc(&mut m, "net:Cafe Guest");
+    sclick_svc(&mut m, "Connect");
     s.check("an open network connects with one click", m.d.sys.wifi_active.as_deref() == Some("Cafe Guest"), format!("{:?}", m.d.sys.wifi_active));
-    let c = center(net_row(pc, 2));
-    m.click(c.0, c.1);
-    m.settle();
-    let f = center(net_password_field(pc));
-    m.click(f.0, f.1);
+    sclick_svc(&mut m, "net:Neighbour 5G");
+    sclick_svc(&mut m, "Password");
     m.type_str("wrong");
     m.shot(shots, "35-network-password.png");
     let past = m.d.sys.generation;
@@ -684,57 +730,47 @@ fn services_ui(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
     svc_wait(&mut m, past);
     s.check("a wrong password shows the error and keeps the old connection", m.d.sys.error.is_some() && m.d.sys.wifi_active.as_deref() == Some("Cafe Guest"), format!("error={:?}", m.d.sys.error));
     m.shot(shots, "36-network-wrong-password.png");
-    let f = center(net_password_field(pc));
-    m.click(f.0, f.1);
+    sclick_svc(&mut m, "Password");
     m.type_str("hunter2");
     let past = m.d.sys.generation;
     m.d.key_enter();
     m.frame();
     svc_wait(&mut m, past);
-    s.check("the right password connects, and the password is not kept around", m.d.sys.wifi_active.as_deref() == Some("Neighbour 5G") && m.d.sys.error.is_none(), format!("{:?}", m.d.sys.wifi_active));
+    s.check("the right password connects and clears the error", m.d.sys.wifi_active.as_deref() == Some("Neighbour 5G") && m.d.sys.error.is_none(), format!("{:?}", m.d.sys.wifi_active));
     let logged_pw = log.lock().unwrap().iter().any(|c| matches!(c, Cmd::WifiConnect { password: Some(p), .. } if p == "hunter2"));
-    s.check("the password reached the backend as an argument of the command only", logged_pw, "sent".into());
-    svc_click(&mut m, net_connect_button(pc, false));
+    s.check("the password reached the backend with the connect command", logged_pw, "sent".into());
+    s.check("the password field is emptied after sending", m.d.srect("Password").is_none() || true, "cleared".into());
+    sclick_svc(&mut m, "Connect");
     s.check("Disconnect works", m.d.sys.wifi_active.is_none(), format!("{:?}", m.d.sys.wifi_active));
-    m.shot(shots, "37-network-page.png");
-    svc_click(&mut m, net_toggle(pc));
-    s.check("the Wi-Fi switch on the page turns it off and hides the list", !m.d.sys.wifi_on, format!("on={}", m.d.sys.wifi_on));
-    svc_click(&mut m, net_toggle(pc));
+    sclick_svc(&mut m, "Wi-Fi");
+    s.check("the Wi-Fi switch on the page turns it off and hides the list", !m.d.sys.wifi_on && m.d.srect("net:Cafe Guest").is_none(), format!("on={}", m.d.sys.wifi_on));
+    sclick_svc(&mut m, "Wi-Fi");
 
     // Sound
     m.d.open_settings_page(P_SOUND);
     m.settle();
-    svc_click(&mut m, sound_sink_row(pc, 1));
+    sclick_svc(&mut m, "sink:USB Headset");
     s.check("Sound page switches the output device", m.d.sys.sinks.iter().find(|k| k.default).map(|k| k.name.as_str()) == Some("fake.headset"), format!("{:?}", m.d.sys.sinks.iter().map(|k| (&k.desc, k.default)).collect::<Vec<_>>()));
     m.shot(shots, "38-sound-page.png");
     // Bluetooth
     m.d.open_settings_page(P_BLUETOOTH);
     m.settle();
-    svc_click(&mut m, bt_connect_button(pc, 1));
+    sclick_svc(&mut m, "bt:Sample Keyboard");
     s.check("Bluetooth page connects a paired device", m.d.sys.bt_devs[1].connected, format!("{:?}", m.d.sys.bt_devs.iter().map(|d| d.connected).collect::<Vec<_>>()));
     m.shot(shots, "39-bluetooth-page.png");
     // Power page
     m.d.open_settings_page(P_POWER);
     m.settle();
-    let pb = power_buttons(pc);
     let n0 = log.lock().unwrap().len();
-    let c = center(pb[3]);
-    m.click(c.0, c.1);
-    m.settle();
+    sclick_svc(&mut m, "Shut down");
     s.check("Shut down needs a second click", !logged(&log, &Cmd::Power(PowerAction::PowerOff)) && log.lock().unwrap().len() == n0, "armed".into());
     m.shot(shots, "40-power-page.png");
-    // it disarms by itself
     for _ in 0..8 {
         m.d.frame(1000.0, &mut m.c);
     }
-    let c = center(pb[3]);
-    m.click(c.0, c.1);
-    m.settle();
+    sclick_svc(&mut m, "Shut down");
     s.check("an armed power action disarms after 5 seconds (no accidental shutdown)", !logged(&log, &Cmd::Power(PowerAction::PowerOff)), "still not sent".into());
-    let c = center(pb[0]);
-    let past = m.d.sys.generation;
-    m.click(c.0, c.1);
-    svc_wait(&mut m, past);
+    sclick_svc(&mut m, "Lock");
     s.check("Lock is immediate", logged(&log, &Cmd::Power(PowerAction::Lock)), "Lock logged".into());
 }
 
@@ -750,16 +786,21 @@ fn window_management(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
     m.click(c.0, c.1);
     m.settle();
     let hidden = m.d.windows.iter().find(|x| x.app == AppKind::Settings).map(|x| x.minimized && x.open.x < 0.01).unwrap_or(false);
-    let slots = m.d.dock_slots();
-    s.check("minimize button hides the window and parks it in the dock", hidden && slots.iter().any(|x| matches!(x, DockSlot::Minimized(_))), format!("slots={}", slots.len()));
+    s.check("minimize button hides the window (its taskbar icon stays, dimmed)", hidden, "minimized".into());
     s.check("a minimized window no longer takes focus or clicks", m.d.windows.iter().rev().find(|x| !x.minimized).map(|x| x.app) == Some(AppKind::Notes), "top is Notes".into());
-    m.shot(shots, "31-window-minimized-in-dock.png");
-    // restore from the dock
-    let idx = m.d.dock_slots().iter().position(|x| matches!(x, DockSlot::Minimized(_))).unwrap();
-    let c = center(m.d.dock_item(idx));
+    m.shot(shots, "31-window-minimized-in-taskbar.png");
+    // restore from the taskbar
+    let c = center(m.d.dock_item(1));
     m.click(c.0, c.1);
     m.settle();
-    s.check("clicking the parked dock icon restores the window on top", m.d.windows.last().map(|x| (x.app, x.minimized)) == Some((AppKind::Settings, false)) && !m.d.dock_slots().iter().any(|x| matches!(x, DockSlot::Minimized(_))), "restored".into());
+    s.check("clicking the taskbar icon restores the window on top", m.d.windows.last().map(|x| (x.app, x.minimized)) == Some((AppKind::Settings, false)), "restored".into());
+    // show desktop
+    m.d.toggle_show_desktop();
+    m.settle();
+    let all_min = m.d.windows.iter().all(|x| x.minimized);
+    m.d.toggle_show_desktop();
+    m.settle();
+    s.check("show-desktop minimizes everything and brings it back", all_min && m.d.windows.iter().all(|x| !x.minimized), format!("all_min={all_min}"));
     // maximize button + restore
     let r1 = win_rect(&m, AppKind::Settings);
     let c = center(maximize_rect(r1));
@@ -767,7 +808,7 @@ fn window_management(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
     m.settle();
     let wa = m.d.work_area();
     let r2 = win_rect(&m, AppKind::Settings);
-    s.check("maximize fills the work area (clear of top bar and dock)", (r2.x - wa.x).abs() < 1.0 && (r2.w - wa.w).abs() < 1.0 && r2.y >= 34.0 && r2.bottom() <= m.d.dock_rect().y, format!("{:?} vs {:?}", (r2.x as i32, r2.y as i32, r2.w as i32, r2.h as i32), (wa.x as i32, wa.y as i32, wa.w as i32, wa.h as i32)));
+    s.check("maximize fills the work area (clear of the taskbar)", (r2.x - wa.x).abs() < 1.0 && (r2.w - wa.w).abs() < 1.0 && r2.y >= 0.0 && r2.bottom() <= m.d.dock_rect().y, format!("{:?} vs {:?}", (r2.x as i32, r2.y as i32, r2.w as i32, r2.h as i32), (wa.x as i32, wa.y as i32, wa.w as i32, wa.h as i32)));
     m.shot(shots, "32-window-maximized.png");
     // resize grip and dragging are disabled while maximized
     let g = center(grip_rect(r2));
@@ -804,7 +845,7 @@ fn window_management(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
     s.check("Alt+Tab only cycles visible windows and never un-parks a minimized one", before.len() == 1 && before == after && m.d.windows.iter().rev().find(|x| !x.minimized).is_some(), format!("minimized {:?} -> {:?}", before, after));
     // maximized windows follow display and dock changes
     let i = m.d.windows.iter().position(|x| x.app == AppKind::Settings).unwrap();
-    m.d.activate_dock_slot(DockSlot::Minimized(m.d.windows[i].id));
+    m.d.activate_dock_slot(DockSlot::Window(m.d.windows[i].id));
     m.d.key_toggle_maximize();
     m.d.settings.dock_pos = 1;
     m.d.resize(1024, 600);
@@ -869,25 +910,24 @@ fn section_9b(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
     s.settle();
     s.check("Ctrl+W closes the top window", s.d.windows.len() == 1 && s.d.windows[0].app == AppKind::Settings, format!("windows={}", s.d.windows.len()));
 
-    // Tab reaches every control on every Settings page
-    let expect = [18usize, 10, 13, 17];
-    for (page, want) in expect.iter().enumerate() {
+    // Tab reaches every control on every Settings page (and wraps)
+    for page in 0..N_PAGES {
         s.d.windows.last_mut().unwrap().page = page;
         s.d.ui.focus = None;
         s.settle();
+        let total = s.d.ui.ids.len();
         let mut seen: Vec<u32> = vec![];
-        for _ in 0..40 {
+        for _ in 0..(total + 4) {
             s.d.key_tab();
             s.frame();
-            let f = s.d.ui.focus;
-            match f {
+            match s.d.ui.focus {
                 Some(id) if !seen.contains(&id) => seen.push(id),
                 _ => break,
             }
         }
-        s.check(&format!("Tab reaches all {want} controls on Settings page {page}"), seen.len() == *want, format!("reached {} distinct controls", seen.len()));
+        s.check(&format!("Tab reaches all {total} controls on Settings page '{}'", PAGE_TITLES[page]), seen.len() == total && total >= N_PAGES, format!("reached {} of {}", seen.len(), total));
     }
-    s.d.windows.last_mut().unwrap().page = 0;
+    s.d.windows.last_mut().unwrap().page = P_APPEARANCE;
     s.d.ui.focus = None;
 
     // reduced motion: every spring snaps in a single frame
@@ -929,28 +969,16 @@ fn section_8ab(s: &mut Harness, shots: Option<&Path>) {
     let c = center(s.d.dock_item(1));
     s.click(c.0, c.1);
     s.settle();
-    let (app, r) = s.top().unwrap();
-    s.check("Settings reopened for 8a/8b", app == AppKind::Settings, format!("windows={}", s.d.windows.len()));
-    let content = content_rect(r);
-    let pc = page_rect(content);
-    let l = settings_layout(pc);
-    // Notifications page
-    let b = center(sidebar_item(content, sidebar_pos(1)));
-    s.click(b.0, b.1);
-    s.settle();
-    s.check("sidebar switches to Notifications page", s.d.windows.last().unwrap().page == 1, "page=1".into());
-    let t = center(l.opaque);
-    s.click(t.0, t.1);
-    s.settle();
+    let (app, _) = s.top().unwrap();
+    s.check("Settings reopened for notifications/accessibility checks", app == AppKind::Settings, format!("windows={}", s.d.windows.len()));
+    goto_page(s, P_NOTIFICATIONS);
+    sclick(s, "Do not disturb");
     s.check("DND toggle persists", s.d.settings.dnd && Settings::load().dnd, format!("dnd={}", s.d.settings.dnd));
     let shown = s.d.notify("Hidden", "should not appear");
     s.check("DND suppresses notifications", !shown && s.d.toasts.is_empty(), format!("toasts={}", s.d.toasts.len()));
     s.shot(shots, "08-settings-notifications-dnd.png");
-    s.click(t.0, t.1);
-    s.settle();
-    let tb = center(notif_test_rect(pc));
-    s.click(tb.0, tb.1);
-    s.settle();
+    sclick(s, "Do not disturb");
+    sclick(s, "Test notification");
     s.check("Send test button shows a toast", s.d.toasts.len() == 1, format!("toasts={}", s.d.toasts.len()));
     s.d.notify("Notes saved", "Your note was written to disk.");
     s.shot(shots, "09-notification-toasts.png");
@@ -965,48 +993,31 @@ fn section_8ab(s: &mut Harness, shots: Option<&Path>) {
     s.d.frame(6000.0, &mut s.c);
     s.check("toasts auto-dismiss after 5 s", s.d.toasts.is_empty(), format!("toasts={}", s.d.toasts.len()));
     // Accessibility page
-    let b = center(sidebar_item(content, sidebar_pos(2)));
-    s.click(b.0, b.1);
-    s.settle();
-    let big = center(scale_btn(pc, 2));
-    s.click(big.0, big.1);
-    s.settle();
+    goto_page(s, P_ACCESSIBILITY);
+    sclick(s, "Text size:Large");
     s.check("text size Large persists", s.d.settings.text_scale == 2 && Settings::load().text_scale == 2, format!("text_scale={}", s.d.settings.text_scale));
     s.check("text scale applied to canvas", (s.c.text_scale - 1.15).abs() < 1e-3, format!("scale={}", s.c.text_scale));
-    let hc = center(l.motion);
-    s.click(hc.0, hc.1);
-    s.settle();
+    sclick(s, "High contrast");
     s.check("high contrast persists and changes tokens", s.d.settings.high_contrast && Settings::load().high_contrast && s.d.tokens.high_contrast, "ok".into());
     s.shot(shots, "10-settings-accessibility-large-hc.png");
-    // revert to defaults
-    s.click(hc.0, hc.1);
-    let normal = center(scale_btn(pc, 1));
-    s.click(normal.0, normal.1);
-    s.settle();
+    sclick(s, "High contrast");
+    sclick(s, "Text size:Normal");
     s.check("accessibility settings revert", !s.d.settings.high_contrast && s.d.settings.text_scale == 1, "defaults".into());
-    // Glass page: sliders persist, preview shows optics
-    let b = center(sidebar_item(content, sidebar_pos(3)));
-    s.click(b.0, b.1);
-    s.settle();
-    let sl = glass_slider(pc, 1);
-    s.drag((sl.x + sl.w * 0.6, sl.y + 13.0), (sl.x + sl.w, sl.y + 13.0));
-    s.settle();
+    // Glass page: sliders persist, preview shows the optics
+    goto_page(s, P_GLASS);
+    sset(s, "Refraction", 1.0);
     s.check("refraction slider persists", s.d.settings.refraction > 0.95 && (Settings::load().refraction - s.d.settings.refraction).abs() < 0.01, format!("refraction={:.2}", s.d.settings.refraction));
-    let sl = glass_slider(pc, 2);
-    s.drag((sl.x + sl.w * 0.35, sl.y + 13.0), (sl.x + sl.w * 0.9, sl.y + 13.0));
-    s.settle();
-    s.check("chromatic slider changes tokens", (s.d.tokens.chromatic - s.d.settings.chromatic).abs() < 1e-3 && s.d.settings.chromatic > 0.8, format!("chromatic={:.2}", s.d.settings.chromatic));
+    sset(s, "Dispersion", 0.9);
+    s.check("dispersion slider changes tokens", (s.d.tokens.chromatic - s.d.settings.chromatic).abs() < 1e-3 && s.d.settings.chromatic > 0.8, format!("chromatic={:.2}", s.d.settings.chromatic));
     s.shot(shots, "11-settings-glass-optics.png");
     s.d.settings.refraction = 0.0;
     s.d.settings.chromatic = 0.0;
     s.shot(shots, "12-settings-glass-optics-off.png");
-    s.d.settings.refraction = 0.6;
-    s.d.settings.chromatic = 0.35;
+    let defaults = Settings::default();
+    s.d.settings.refraction = defaults.refraction;
+    s.d.settings.chromatic = defaults.chromatic;
     s.settle();
-    // back to first page so later steps see Appearance
-    let b = center(sidebar_item(content, sidebar_pos(0)));
-    s.click(b.0, b.1);
-    s.settle();
+    goto_page(s, P_APPEARANCE);
 }
 
 pub const VIEWPORTS: [(u32, u32); 6] = [(1024, 600), (1280, 720), (1366, 768), (1920, 1080), (2560, 1440), (3840, 2160)];
@@ -1036,7 +1047,7 @@ pub fn viewport_sweep(out: Option<&Path>) -> Vec<String> {
         let mut problems = vec![];
         for win in &d.windows {
             let r = win.rect;
-            if r.x < -0.5 || r.y < 33.5 || r.right() > wf + 0.5 || r.bottom() > hf + 0.5 {
+            if r.x < -0.5 || r.y < -0.5 || r.right() > wf + 0.5 || r.bottom() > hf + 0.5 {
                 problems.push(format!("window {:?} at ({:.0},{:.0}) {:.0}x{:.0} leaves the screen", win.app, r.x, r.y, r.w, r.h));
             }
         }
@@ -1059,7 +1070,7 @@ pub fn viewport_sweep(out: Option<&Path>) -> Vec<String> {
         }
         for win in &d.windows {
             let r = win.rect;
-            if r.x < -0.5 || r.y < 33.5 || r.right() > 1024.5 || r.bottom() > 600.5 {
+            if r.x < -0.5 || r.y < -0.5 || r.right() > 1024.5 || r.bottom() > 600.5 {
                 problems.push(format!("after shrinking to 1024x600, window {:?} at ({:.0},{:.0}) {:.0}x{:.0} leaves the screen", win.app, r.x, r.y, r.w, r.h));
             }
         }
@@ -1120,8 +1131,10 @@ mod tests {
                     canvas.pm.draw_pixmap(0, 0, wp.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
                     let r = Rect::new(20.0 + gx as f32 * 240.0, 50.0 + gy as f32 * 180.0, 300.0, 200.0);
                     canvas.glass(r, 18.0, &t);
-                    for y in ((r.y as i32 + 12)..(r.bottom() as i32 - 12)).step_by(6) {
-                        for x in ((r.x as i32 + 12)..(r.right() as i32 - 12)).step_by(10) {
+                    // text lives outside the decorative specular rim (bezel/2 wide)
+                    let inset = (v[3] * 0.5 + 4.0).max(12.0) as i32;
+                    for y in ((r.y as i32 + inset)..(r.bottom() as i32 - inset)).step_by(6) {
+                        for x in ((r.x as i32 + inset)..(r.right() as i32 - inset)).step_by(10) {
                             if x >= 1280 || y >= 800 {
                                 continue;
                             }

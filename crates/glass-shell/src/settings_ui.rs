@@ -1,0 +1,766 @@
+//! The Settings app, macOS-style: a sidebar of categories (coloured icons, grouped) and pages made of cards of rows.
+//! A child module of `desktop`. Every control registers its rect under its label (`srect`) so tests and tools can find it.
+use super::*;
+use crate::services::{Cmd, PowerAction};
+use glass_ui::icons::{settings_icon, SettingsGlyph};
+
+pub const SET_SIDEBAR_W: f32 = 214.0;
+pub const ROW_H: f32 = 54.0;
+const LIST_ROW_H: f32 = 44.0;
+
+pub const P_NETWORK: usize = 0;
+pub const P_BLUETOOTH: usize = 1;
+pub const P_SOUND: usize = 2;
+pub const P_POWER: usize = 3;
+pub const P_GENERAL: usize = 4;
+pub const P_APPEARANCE: usize = 5;
+pub const P_GLASS: usize = 6;
+pub const P_TASKBAR: usize = 7;
+pub const P_NOTIFICATIONS: usize = 8;
+pub const P_ACCESSIBILITY: usize = 9;
+pub const P_SOFTWARE: usize = 10;
+pub const N_PAGES: usize = 11;
+
+pub const PAGE_TITLES: [&str; N_PAGES] = ["Wi-Fi & Network", "Bluetooth", "Sound", "Power & Battery", "General", "Appearance", "Glass", "Desktop & Taskbar", "Notifications", "Accessibility", "Software"];
+const GLYPHS: [SettingsGlyph; N_PAGES] = [
+    SettingsGlyph::Network,
+    SettingsGlyph::Bluetooth,
+    SettingsGlyph::Sound,
+    SettingsGlyph::Power,
+    SettingsGlyph::General,
+    SettingsGlyph::Appearance,
+    SettingsGlyph::Glass,
+    SettingsGlyph::Taskbar,
+    SettingsGlyph::Notifications,
+    SettingsGlyph::Accessibility,
+    SettingsGlyph::Software,
+];
+/// Sidebar groups (like System Settings): connectivity, hardware, personalisation, system.
+pub const GROUPS: [&[usize]; 4] = [&[P_NETWORK, P_BLUETOOTH], &[P_SOUND, P_POWER], &[P_GENERAL, P_APPEARANCE, P_GLASS, P_TASKBAR], &[P_NOTIFICATIONS, P_ACCESSIBILITY, P_SOFTWARE]];
+
+/// Glass style presets: refraction, dispersion, frost (blur px), bezel, tint, clarity, vibrancy, depth.
+pub const PRESETS: [(&str, [f32; 8]); 4] = [
+    ("Liquid", [0.8, 0.5, 14.0, 26.0, 0.16, 0.6, 0.3, 0.35]),
+    ("Crystal", [1.0, 0.7, 6.0, 30.0, 0.08, 0.9, 0.4, 0.3]),
+    ("Frosted", [0.4, 0.2, 34.0, 16.0, 0.5, 0.1, 0.2, 0.25]),
+    ("Dark", [0.6, 0.3, 22.0, 18.0, 0.4, 0.25, 0.1, 0.5]),
+];
+pub fn preset_matches(s: &Settings, v: &[f32; 8]) -> bool {
+    let near = |a: f32, b: f32, e: f32| (a - b).abs() < e;
+    near(s.refraction, v[0], 0.005) && near(s.chromatic, v[1], 0.005) && near(s.blur, v[2], 0.05) && near(s.bezel, v[3], 0.05) && near(s.glass_opacity, v[4], 0.005) && near(s.clarity, v[5], 0.005) && near(s.vibrancy, v[6], 0.005) && near(s.depth, v[7], 0.005)
+}
+pub fn sidebar_pos(page: usize) -> usize {
+    GROUPS.iter().flat_map(|g| g.iter()).position(|&p| p == page).unwrap_or(0)
+}
+
+/// Layout cursor of the page being drawn.
+#[derive(Default)]
+pub struct Pane {
+    view: Rect,
+    x: f32,
+    w: f32,
+    /// y of the next element
+    y: f32,
+    /// y of the next row inside the current card
+    ry: f32,
+    first: bool,
+    next_id: u32,
+}
+
+fn glyph_page_icon(c: &mut Canvas, r: Rect, page: usize) {
+    settings_icon(c, r, GLYPHS[page]);
+}
+
+impl Desktop {
+    /// Rect of a control by its label, as drawn last frame (for tests and tooling).
+    pub fn srect(&self, label: &str) -> Option<Rect> {
+        self.srects.iter().find(|(l, _)| l == label).map(|(_, r)| *r)
+    }
+    pub fn settings_view(&self, win: Rect) -> Rect {
+        let c = content_rect(win);
+        Rect::new(c.x + SET_SIDEBAR_W, c.y, c.w - SET_SIDEBAR_W, c.h)
+    }
+    pub fn sidebar_item_rect(&self, win: Rect, page: usize) -> Rect {
+        let c = content_rect(win);
+        let mut y = c.y + 12.0;
+        for g in GROUPS.iter() {
+            for &p in g.iter() {
+                if p == page {
+                    return Rect::new(c.x + 10.0, y, SET_SIDEBAR_W - 20.0, 36.0);
+                }
+                y += 40.0;
+            }
+            y += 12.0;
+        }
+        Rect::new(0.0, 0.0, 0.0, 0.0)
+    }
+    /// Scroll the Settings page under the pointer. Returns true if something there consumed the wheel.
+    pub fn wheel(&mut self, lines: f32) -> bool {
+        let (mx, my) = (self.ui.mx, self.ui.my);
+        if let Some(i) = self.topmost_at(mx, my) {
+            if self.windows[i].app == AppKind::Settings && self.settings_view(self.windows[i].rect).contains(mx, my) {
+                let max = (self.set_content_h - self.settings_view(self.windows[i].rect).h).max(0.0);
+                self.set_scroll = (self.set_scroll + lines * 54.0).clamp(0.0, max);
+                return true;
+            }
+        }
+        false
+    }
+
+    // ------------------------------------------------------------------ drawing the app
+    pub(super) fn draw_settings(&mut self, c: &mut Canvas, i: usize, content: Rect, base: u32) {
+        let t = self.tokens.clone();
+        let before = self.settings.clone();
+        self.srects.clear();
+        let page = self.windows[i].page.min(N_PAGES - 1);
+        if page != self.set_page_prev {
+            self.set_page_prev = page;
+            self.set_scroll = 0.0;
+        }
+        // sidebar
+        c.fill_rrect(Rect::new(content.x, content.y, SET_SIDEBAR_W, content.h), 0.0, [255, 255, 255, 8]);
+        c.fill_rrect(Rect::new(content.x + SET_SIDEBAR_W - 1.0, content.y + 8.0, 1.0, content.h - 16.0), 0.0, [255, 255, 255, 26]);
+        let mut y = content.y + 12.0;
+        for g in GROUPS.iter() {
+            for &p in g.iter() {
+                let r = Rect::new(content.x + 10.0, y, SET_SIDEBAR_W - 20.0, 36.0);
+                let id = base + 20 + p as u32;
+                self.ui.ids.push(id);
+                let sel = page == p;
+                let hov = self.ui.hover(r);
+                if sel {
+                    c.fill_rrect(r, 10.0, [t.accent[0], t.accent[1], t.accent[2], 190]);
+                } else if hov {
+                    c.fill_rrect(r, 10.0, [255, 255, 255, 22]);
+                }
+                if self.ui.focus == Some(id) {
+                    c.stroke_rrect(r.inset(-1.0), 11.0, 2.0, t.text);
+                }
+                glyph_page_icon(c, Rect::new(r.x + 8.0, r.y + 6.0, 24.0, 24.0), p);
+                c.text(r.x + 42.0, r.y + 23.0, PAGE_TITLES[p], 14.0, sel, if sel { [255, 255, 255, 255] } else { t.text });
+                if (hov && self.ui.clicked) || (self.ui.focus == Some(id) && self.ui.activate) {
+                    self.windows[i].page = p;
+                }
+                self.srects.push((format!("sidebar:{}", PAGE_TITLES[p]), r));
+                y += 40.0;
+            }
+            y += 12.0;
+        }
+        // page
+        let view = Rect::new(content.x + SET_SIDEBAR_W, content.y, content.w - SET_SIDEBAR_W, content.h - 4.0);
+        let (smx, smy, sclk) = (self.ui.mx, self.ui.my, self.ui.clicked);
+        if !view.contains(smx, smy) {
+            self.ui.mx = -1000.0;
+            self.ui.my = -1000.0;
+            self.ui.clicked = false;
+        }
+        c.push_clip(view);
+        let top = view.y + 18.0 - self.set_scroll;
+        self.sp = Pane { view, x: view.x + 24.0, w: view.w - 48.0, y: top, ry: top, first: true, next_id: base + 100 };
+        let (px, py) = (self.sp.x, self.sp.y);
+        c.text(px, py + 22.0, PAGE_TITLES[page], 24.0, true, t.text);
+        self.sp.y += 44.0;
+        match page {
+            P_NETWORK => self.page_network(c, i),
+            P_BLUETOOTH => self.page_bluetooth(c),
+            P_SOUND => self.page_sound(c),
+            P_POWER => self.page_power(c),
+            P_GENERAL => self.page_general(c),
+            P_APPEARANCE => self.page_appearance(c),
+            P_GLASS => self.page_glass(c),
+            P_TASKBAR => self.page_taskbar(c),
+            P_NOTIFICATIONS => self.page_notifications(c),
+            P_ACCESSIBILITY => self.page_accessibility(c),
+            _ => self.page_software(c),
+        }
+        self.set_content_h = self.sp.y - top + 24.0;
+        let max = (self.set_content_h - view.h).max(0.0);
+        self.set_scroll = self.set_scroll.clamp(0.0, max);
+        // scrollbar
+        if max > 0.0 {
+            let track = Rect::new(view.right() - 9.0, view.y + 8.0, 4.0, view.h - 16.0);
+            c.fill_rrect(track, 2.0, [255, 255, 255, 22]);
+            let th = (track.h * view.h / self.set_content_h).max(26.0);
+            c.fill_rrect(Rect::new(track.x, track.y + (track.h - th) * self.set_scroll / max, 4.0, th), 2.0, [255, 255, 255, 110]);
+        }
+        c.pop_clip();
+        self.ui.mx = smx;
+        self.ui.my = smy;
+        self.ui.clicked = sclk;
+        if self.settings != before {
+            self.settings_dirty = true;
+        }
+    }
+
+    // ------------------------------------------------------------------ layout helpers
+    fn nid(&mut self) -> u32 {
+        self.sp.next_id += 1;
+        self.sp.next_id
+    }
+    fn reg(&mut self, label: &str, r: Rect) {
+        self.srects.push((label.to_string(), r));
+    }
+    fn caption(&mut self, c: &mut Canvas, text: &str) {
+        let t = self.tokens.clone();
+        c.text(self.sp.x + 4.0, self.sp.y + 14.0, &text.to_uppercase(), 11.0, true, t.text_dim);
+        self.sp.y += 24.0;
+    }
+    /// A rounded card of the given height; rows are placed inside with `row_*`.
+    fn card(&mut self, c: &mut Canvas, h: f32) -> Rect {
+        let r = Rect::new(self.sp.x, self.sp.y, self.sp.w, h);
+        c.fill_rrect(r, 14.0, [255, 255, 255, 16]);
+        c.stroke_rrect(r.inset(0.5), 14.0, 1.0, [255, 255, 255, 22]);
+        self.sp.ry = r.y;
+        self.sp.first = true;
+        self.sp.y += h + 22.0;
+        r
+    }
+    /// Start a row of `h` height; returns its rect and draws the separator and the label/sub text.
+    fn row_begin(&mut self, c: &mut Canvas, label: &str, sub: &str, h: f32) -> Rect {
+        let t = self.tokens.clone();
+        let r = Rect::new(self.sp.x, self.sp.ry, self.sp.w, h);
+        if !self.sp.first {
+            c.fill_rrect(Rect::new(r.x + 16.0, r.y, r.w - 32.0, 1.0), 0.0, [255, 255, 255, 20]);
+        }
+        self.sp.first = false;
+        self.sp.ry += h;
+        if sub.is_empty() {
+            c.text(r.x + 16.0, r.y + h / 2.0 + 5.0, label, 15.0, false, t.text);
+        } else {
+            c.text(r.x + 16.0, r.y + h / 2.0 - 3.0, label, 15.0, false, t.text);
+            c.text(r.x + 16.0, r.y + h / 2.0 + 14.0, sub, 12.0, false, t.text_dim);
+        }
+        r
+    }
+    fn visible(&self, r: Rect) -> bool {
+        r.bottom() > self.sp.view.y - 4.0 && r.y < self.sp.view.bottom() + 4.0
+    }
+    fn row_toggle(&mut self, c: &mut Canvas, label: &str, sub: &str, value: bool) -> bool {
+        let t = self.tokens.clone();
+        let r = self.row_begin(c, label, sub, ROW_H);
+        let id = self.nid();
+        let tg = Rect::new(r.right() - 16.0 - 44.0, r.y + (r.h - 26.0) / 2.0, 44.0, 26.0);
+        self.reg(label, tg);
+        self.ui.toggle(c, &t, id, tg, value)
+    }
+    fn row_slider(&mut self, c: &mut Canvas, label: &str, sub: &str, value: f32, min: f32, max: f32) -> f32 {
+        let t = self.tokens.clone();
+        let r = self.row_begin(c, label, sub, ROW_H);
+        let id = self.nid();
+        let sl = Rect::new(r.right() - 16.0 - 220.0, r.y + (r.h - 10.0) / 2.0, 220.0, 10.0);
+        self.reg(label, sl);
+        self.ui.slider(c, &t, id, sl, value, min, max)
+    }
+    fn row_segmented(&mut self, c: &mut Canvas, label: &str, sub: &str, opts: &[&str], sel: usize) -> Option<usize> {
+        let t = self.tokens.clone();
+        let r = self.row_begin(c, label, sub, ROW_H);
+        let bw = if opts.len() > 3 { 64.0 } else { 78.0 };
+        let total = opts.len() as f32 * bw + (opts.len() as f32 - 1.0) * 6.0;
+        let mut out = None;
+        for (k, name) in opts.iter().enumerate() {
+            let id = self.nid();
+            let b = Rect::new(r.right() - 16.0 - total + k as f32 * (bw + 6.0), r.y + (r.h - 30.0) / 2.0, bw, 30.0);
+            self.reg(&format!("{label}:{name}"), b);
+            if self.ui.button(c, &t, id, b, name, sel == k) {
+                out = Some(k);
+            }
+        }
+        out
+    }
+    fn row_button(&mut self, c: &mut Canvas, label: &str, sub: &str, btn: &str, primary: bool) -> bool {
+        let t = self.tokens.clone();
+        let r = self.row_begin(c, label, sub, ROW_H);
+        let id = self.nid();
+        let b = Rect::new(r.right() - 16.0 - 120.0, r.y + (r.h - 30.0) / 2.0, 120.0, 30.0);
+        self.reg(label, b);
+        self.ui.button(c, &t, id, b, btn, primary)
+    }
+    fn row_info(&mut self, c: &mut Canvas, label: &str, value: &str) {
+        let t = self.tokens.clone();
+        let r = self.row_begin(c, label, "", ROW_H - 6.0);
+        let mut v = value.to_string();
+        while c.text_width(&v, 14.0, false) > r.w * 0.6 && v.pop().is_some() {}
+        let w = c.text_width(&v, 14.0, false);
+        c.text(r.right() - 16.0 - w, r.y + r.h / 2.0 + 5.0, &v, 14.0, false, t.text_dim);
+    }
+    fn list_row(&mut self, c: &mut Canvas, label: &str, selected: bool, h: f32) -> Option<Rect> {
+        let t = self.tokens.clone();
+        let r = Rect::new(self.sp.x + 6.0, self.sp.ry, self.sp.w - 12.0, h - 2.0);
+        self.sp.ry += h;
+        self.sp.first = false;
+        if !self.visible(r) {
+            return None;
+        }
+        let id = self.nid();
+        self.ui.ids.push(id);
+        let hov = self.ui.hover(r);
+        if selected {
+            c.fill_rrect(r, 9.0, [t.accent[0], t.accent[1], t.accent[2], 70]);
+            c.stroke_rrect(r.inset(0.5), 9.0, 1.0, [t.accent[0], t.accent[1], t.accent[2], 170]);
+        } else if hov {
+            c.fill_rrect(r, 9.0, [255, 255, 255, 22]);
+        }
+        if self.ui.focus == Some(id) {
+            c.stroke_rrect(r.inset(-1.0), 10.0, 2.0, t.text);
+        }
+        self.reg(label, r);
+        if (hov && self.ui.clicked) || (self.ui.focus == Some(id) && self.ui.activate) {
+            self.ui_row_clicked = true;
+        } else {
+            self.ui_row_clicked = false;
+        }
+        Some(r)
+    }
+    fn error_line(&mut self, c: &mut Canvas) {
+        if let Some(e) = self.sys.error.clone() {
+            let t = self.tokens.clone();
+            c.text(self.sp.x + 4.0, self.sp.y + 10.0, &e, 12.0, false, t.danger);
+            self.sp.y += 26.0;
+        }
+    }
+
+    // ------------------------------------------------------------------ pages
+    fn page_network(&mut self, c: &mut Canvas, _i: usize) {
+        let t = self.tokens.clone();
+        let s = self.sys.clone();
+        if !s.wifi_present {
+            self.card(c, ROW_H);
+            self.row_info(c, "Wi-Fi", "No adapter found");
+            c.text(self.sp.x + 4.0, self.sp.y, "Wired connections are managed by NetworkManager.", 12.0, false, t.text_dim);
+            self.sp.y += 20.0;
+            return;
+        }
+        self.card(c, ROW_H);
+        let v = self.row_toggle(c, "Wi-Fi", &s.busy.clone().unwrap_or_else(|| s.wifi_status()), s.wifi_on);
+        if v != s.wifi_on {
+            self.svc(Cmd::WifiPower(v));
+        }
+        if !s.wifi_on {
+            return;
+        }
+        self.caption(c, "Networks");
+        let n = s.wifi_list.len();
+        let h = (n.max(1) as f32) * LIST_ROW_H + 8.0;
+        let card = self.card(c, h);
+        self.sp.ry = card.y + 4.0;
+        if n == 0 {
+            c.text(card.x + 18.0, card.y + 30.0, "No networks found. Try Scan.", 13.0, false, t.text_dim);
+        }
+        for net in s.wifi_list.iter() {
+            let sel = self.net_sel.as_deref() == Some(net.ssid.as_str());
+            if let Some(r) = self.list_row(c, &format!("net:{}", net.ssid), sel, LIST_ROW_H) {
+                if self.ui_row_clicked {
+                    self.net_sel = Some(net.ssid.clone());
+                    self.net_input = false;
+                    self.net_password.clear();
+                }
+                let sig = net.signal;
+                let lit = match sig {
+                    0..=20 => 1,
+                    21..=45 => 2,
+                    46..=70 => 3,
+                    _ => 4,
+                };
+                for k in 0..4 {
+                    let hh = 4.0 + k as f32 * 3.0;
+                    c.fill_rrect(Rect::new(r.x + 14.0 + k as f32 * 5.0, r.y + 28.0 - hh, 3.5, hh), 1.0, if k < lit { t.text } else { [255, 255, 255, 60] });
+                }
+                c.text(r.x + 48.0, r.y + 26.0, &net.ssid, 14.0, net.active, t.text);
+                let mut rx = r.right() - 14.0;
+                if net.secured {
+                    rx -= 12.0;
+                    c.stroke_rrect(Rect::new(rx, r.y + 17.0, 11.0, 9.0), 2.0, 1.5, t.text_dim);
+                    c.stroke_rrect(Rect::new(rx + 2.0, r.y + 11.0, 7.0, 8.0), 3.0, 1.4, t.text_dim);
+                    rx -= 10.0;
+                }
+                if net.active {
+                    let w = c.text_width("Connected", 12.0, false);
+                    c.text(rx - w, r.y + 26.0, "Connected", 12.0, false, t.accent);
+                }
+            }
+        }
+        // actions for the selected network
+        let sel = self.net_sel.as_ref().and_then(|ss| s.wifi_list.iter().find(|w| &w.ssid == ss).cloned());
+        if let Some(net) = sel {
+            let needs_pw = net.secured && !net.active;
+            self.caption(c, &net.ssid);
+            self.card(c, if needs_pw { ROW_H * 2.0 } else { ROW_H });
+            let is_top = true;
+            if needs_pw {
+                let r = self.row_begin(c, "Password", "", ROW_H);
+                let f = Rect::new(r.right() - 16.0 - 250.0, r.y + 10.0, 250.0, 34.0);
+                self.ui.ids.push(self.sp.next_id + 1000);
+                self.reg("Password", f);
+                c.fill_rrect(f, 10.0, [255, 255, 255, 30]);
+                c.stroke_rrect(f.inset(0.5), 10.0, 1.0, if self.net_input { t.accent } else { [255, 255, 255, 50] });
+                if self.ui.hover(f) && self.ui.clicked {
+                    self.net_input = true;
+                    self.ui.focus = None;
+                }
+                if self.net_input && is_top {
+                    for ch in self.ui.typed.clone().chars().filter(|ch| !ch.is_control()) {
+                        self.net_password.push(ch);
+                    }
+                    if self.ui.backspace {
+                        self.net_password.pop();
+                    }
+                }
+                if self.net_password.is_empty() && !self.net_input {
+                    c.text(f.x + 12.0, f.y + 22.0, "Password", 14.0, false, t.text_dim);
+                } else {
+                    let dots = "•".repeat(self.net_password.chars().count().min(24));
+                    let w = c.text(f.x + 12.0, f.y + 23.0, &dots, 14.0, false, t.text);
+                    if self.net_input {
+                        c.fill_rrect(Rect::new(f.x + 14.0 + w, f.y + 8.0, 2.0, 18.0), 1.0, t.accent);
+                    }
+                }
+            }
+            let label = if net.active { "Disconnect" } else { "Connect" };
+            let r = self.row_begin(c, "", "", ROW_H);
+            let id = self.nid();
+            let b = Rect::new(r.right() - 16.0 - 110.0, r.y + 12.0, 110.0, 30.0);
+            self.reg("Connect", b);
+            let scan = Rect::new(b.x - 96.0, b.y, 86.0, 30.0);
+            self.reg("Scan", scan);
+            let id2 = self.nid();
+            let go = (self.net_input && self.ui.activate) || self.ui.button(c, &t, id, b, label, !net.active);
+            if self.ui.button(c, &t, id2, scan, "Scan", false) {
+                self.svc(Cmd::Scan);
+            }
+            if go {
+                if net.active {
+                    self.svc(Cmd::WifiDisconnect);
+                } else {
+                    let pw = if needs_pw && !self.net_password.is_empty() { Some(std::mem::take(&mut self.net_password)) } else { None };
+                    self.svc(Cmd::WifiConnect { ssid: net.ssid.clone(), password: pw });
+                    self.net_input = false;
+                }
+            }
+        } else {
+            self.card(c, ROW_H);
+            let r = self.row_begin(c, "", "", ROW_H);
+            let id = self.nid();
+            let scan = Rect::new(r.right() - 16.0 - 86.0, r.y + 12.0, 86.0, 30.0);
+            self.reg("Scan", scan);
+            c.text(r.x + 16.0, r.y + 32.0, "Select a network to connect.", 13.0, false, t.text_dim);
+            if self.ui.button(c, &t, id, scan, "Scan", false) {
+                self.svc(Cmd::Scan);
+            }
+        }
+        self.error_line(c);
+    }
+
+    fn page_bluetooth(&mut self, c: &mut Canvas) {
+        let t = self.tokens.clone();
+        let s = self.sys.clone();
+        if !s.bt_present {
+            self.card(c, ROW_H);
+            self.row_info(c, "Bluetooth", "No adapter found");
+            return;
+        }
+        self.card(c, ROW_H);
+        let v = self.row_toggle(c, "Bluetooth", if s.bt_on { "On" } else { "Off" }, s.bt_on);
+        if v != s.bt_on {
+            self.svc(Cmd::BtPower(v));
+        }
+        if !s.bt_on {
+            return;
+        }
+        self.caption(c, "Devices");
+        let n = s.bt_devs.len();
+        self.card(c, n.max(1) as f32 * ROW_H);
+        if n == 0 {
+            c.text(self.sp.x + 18.0, self.sp.ry + 32.0, "No known devices. Pair new devices with bluetoothctl for now.", 13.0, false, t.text_dim);
+        }
+        for d in s.bt_devs.iter() {
+            let r = self.row_begin(c, &d.name, if d.connected { "Connected" } else if d.paired { "Paired" } else { "Not paired" }, ROW_H);
+            let id = self.nid();
+            let b = Rect::new(r.right() - 16.0 - 110.0, r.y + 12.0, 110.0, 30.0);
+            self.reg(&format!("bt:{}", d.name), b);
+            if self.ui.button(c, &t, id, b, if d.connected { "Disconnect" } else { "Connect" }, false) {
+                self.svc(Cmd::BtConnect { addr: d.addr.clone(), connect: !d.connected });
+            }
+        }
+        self.error_line(c);
+    }
+
+    fn page_sound(&mut self, c: &mut Canvas) {
+        let t = self.tokens.clone();
+        let s = self.sys.clone();
+        let Some((v, muted)) = s.volume else {
+            self.card(c, ROW_H);
+            self.row_info(c, "Sound", "No audio service found");
+            return;
+        };
+        let shown = self.pending_volume.map(|(p, _)| p).unwrap_or(v);
+        self.caption(c, "Output");
+        self.card(c, ROW_H * 2.0);
+        let nv = self.row_slider(c, "Output volume", &format!("{shown}%"), shown as f32, 0.0, 100.0);
+        self.volume_changed(nv.round() as u8, shown);
+        let on = self.row_toggle(c, "Sound on", if muted { "Muted" } else { "" }, !muted);
+        if on == muted {
+            self.svc(Cmd::SetMute(!on));
+        }
+        self.caption(c, "Output device");
+        let n = s.sinks.len();
+        let card = self.card(c, n.max(1) as f32 * LIST_ROW_H + 8.0);
+        self.sp.ry = card.y + 4.0;
+        for sink in s.sinks.iter() {
+            if let Some(r) = self.list_row(c, &format!("sink:{}", sink.desc), sink.default, LIST_ROW_H) {
+                if self.ui_row_clicked {
+                    self.svc(Cmd::SetSink(sink.name.clone()));
+                }
+                let mut d = sink.desc.clone();
+                while c.text_width(&d, 14.0, false) > r.w - 110.0 && d.pop().is_some() {}
+                c.text(r.x + 14.0, r.y + 26.0, &d, 14.0, sink.default, t.text);
+                if sink.default {
+                    let w = c.text_width("In use", 12.0, false);
+                    c.text(r.right() - w - 14.0, r.y + 26.0, "In use", 12.0, false, t.accent);
+                }
+            }
+        }
+    }
+
+    fn page_power(&mut self, c: &mut Canvas) {
+        let s = self.sys.clone();
+        self.caption(c, "Battery & display");
+        self.card(c, ROW_H * 2.0 - 6.0);
+        match s.battery {
+            Some((p, ch)) => self.row_info(c, "Battery", &format!("{p}%{}", if ch { " · charging" } else { "" })),
+            None => self.row_info(c, "Battery", "No battery (desktop computer)"),
+        }
+        match s.brightness {
+            Some((cur, max)) => {
+                let nv = self.row_slider(c, "Screen brightness", &format!("{:.0}%", cur as f32 * 100.0 / max as f32), cur as f32, 0.0, max as f32);
+                if (nv - cur as f32).abs() >= 1.0 {
+                    self.svc(Cmd::SetBrightness(nv.round() as u32));
+                }
+            }
+            None => self.row_info(c, "Screen brightness", "No built-in backlight"),
+        }
+        self.caption(c, "Session");
+        self.card(c, ROW_H * 4.0);
+        let actions = [("Lock", None, "Lock"), ("Sleep", Some(PowerAction::Suspend), "Sleep"), ("Restart", Some(PowerAction::Reboot), "Restart"), ("Shut down", Some(PowerAction::PowerOff), "Shut Down")];
+        for (label, act, btn) in actions {
+            let armed = matches!((act, self.power_armed), (Some(a), Some(b)) if a == b);
+            let sub = if act.is_some() { "Asks you to confirm" } else { "" };
+            let label_btn = if armed { "Sure?" } else { btn };
+            if self.row_button(c, label, sub, label_btn, armed) {
+                match act {
+                    None => self.svc(Cmd::Power(PowerAction::Lock)),
+                    Some(a) if armed => {
+                        self.power_armed = None;
+                        self.power_pending = None;
+                        self.svc(Cmd::Power(a));
+                    }
+                    Some(a) => {
+                        self.power_armed = Some(a);
+                        self.power_pending = Some((a, self.clock_ms));
+                    }
+                }
+            }
+        }
+        if let Some((_, t0)) = self.power_pending {
+            if self.clock_ms - t0 > 5000.0 {
+                self.power_pending = None;
+                self.power_armed = None;
+            }
+        }
+        self.error_line(c);
+    }
+
+    fn page_general(&mut self, c: &mut Canvas) {
+        self.caption(c, "About");
+        self.card(c, (ROW_H - 6.0) * 4.0);
+        self.row_info(c, "Glass Desktop", "0.1 (development)");
+        let r = if self.renderer_info.is_empty() { "unknown".to_string() } else { self.renderer_info.clone() };
+        self.row_info(c, "Renderer", &r);
+        self.row_info(c, "Display", &format!("{} × {}", self.w as u32, self.h as u32));
+        self.row_info(c, "Applications", &format!("{} installed", self.installed.len()));
+        self.caption(c, "Date & Time");
+        self.card(c, ROW_H * 3.0 - 6.0);
+        let v = self.row_toggle(c, "24-hour clock", "Off shows 12-hour time with AM/PM", self.settings.clock_24h);
+        self.settings.clock_24h = v;
+        let v = self.row_toggle(c, "Show date in taskbar", "", self.settings.clock_show_date);
+        self.settings.clock_show_date = v;
+        let (time, date) = clock_strings(self.settings.clock_24h, true);
+        self.row_info(c, "Now", &format!("{time}  ·  {date}"));
+        self.caption(c, "Reset");
+        self.card(c, ROW_H);
+        let label = if self.reset_armed { "Sure?" } else { "Reset…" };
+        if self.row_button(c, "Reset all settings", "Restores every setting to its default", label, self.reset_armed) {
+            if self.reset_armed {
+                let extra = std::mem::take(&mut self.settings.extra);
+                self.settings = Settings { extra, ..Settings::default() };
+                self.reset_armed = false;
+            } else {
+                self.reset_armed = true;
+            }
+        }
+    }
+
+    fn page_appearance(&mut self, c: &mut Canvas) {
+        let t = self.tokens.clone();
+        self.caption(c, "Accent colour");
+        self.card(c, ROW_H);
+        let r = self.row_begin(c, "Accent colour", ACCENTS[self.settings.accent.min(3)].0, ROW_H);
+        for (k, (name, col)) in ACCENTS.iter().enumerate() {
+            let id = self.nid();
+            self.ui.ids.push(id);
+            let sw = Rect::new(r.right() - 16.0 - 4.0 * 36.0 + k as f32 * 36.0, r.y + (r.h - 28.0) / 2.0, 28.0, 28.0);
+            self.reg(&format!("accent:{name}"), sw);
+            c.fill_circle(sw.x + 14.0, sw.y + 14.0, 11.0, *col);
+            let hov = self.ui.hover(sw);
+            if self.settings.accent == k {
+                c.stroke_rrect(sw.inset(1.5), 13.0, 2.0, [255, 255, 255, 255]);
+            } else if hov {
+                c.stroke_rrect(sw.inset(1.5), 13.0, 1.5, [255, 255, 255, 120]);
+            }
+            if self.ui.focus == Some(id) {
+                c.stroke_rrect(sw.inset(-1.0), 15.0, 2.0, t.text);
+            }
+            if (hov && self.ui.clicked) || (self.ui.focus == Some(id) && self.ui.activate) {
+                self.settings.accent = k;
+            }
+        }
+        self.caption(c, "Windows");
+        self.card(c, ROW_H);
+        let v = self.row_toggle(c, "Opaque windows", "Replace glass with solid surfaces", self.settings.opaque);
+        self.settings.opaque = v;
+    }
+
+    fn page_glass(&mut self, c: &mut Canvas) {
+        // live preview first: a lens over bright, detailed content
+        self.caption(c, "Preview");
+        let card = self.card(c, 130.0);
+        let pr = Rect::new(card.x + 14.0, card.y + 14.0, card.w - 28.0, 102.0);
+        c.push_clip(pr);
+        c.fill_rrect(pr, 12.0, [24, 28, 70, 255]);
+        for k in 0..16 {
+            let cx = pr.x + 24.0 + k as f32 * ((pr.w - 48.0) / 15.0);
+            c.fill_circle(cx, pr.y + 26.0 + (k % 3) as f32 * 24.0, 14.0, ACCENTS[k % 4].1);
+            c.line(cx - 14.0, pr.bottom() - 12.0, cx + 14.0, pr.y + 12.0, 3.0, [255, 255, 255, 220]);
+        }
+        c.pop_clip();
+        self.tokens = Tokens::from_settings(&self.settings);
+        let tk = self.tokens.clone();
+        let lens = Rect::new(pr.x + pr.w * 0.2, pr.y + 12.0, pr.w * 0.6, pr.h - 24.0);
+        c.glass(lens, 28.0, &tk);
+        let lw = c.text_width("Liquid glass", 16.0, true);
+        c.text(lens.x + (lens.w - lw) / 2.0, lens.y + lens.h / 2.0 + 6.0, "Liquid glass", 16.0, true, tk.text);
+        self.reg("preview", lens);
+
+        self.caption(c, "Style");
+        self.card(c, ROW_H);
+        let cur = PRESETS.iter().position(|(_, v)| preset_matches(&self.settings, v));
+        let names: Vec<&str> = PRESETS.iter().map(|(n, _)| *n).collect();
+        if let Some(k) = self.row_segmented(c, "Style", cur.map(|k| PRESETS[k].0).unwrap_or("Custom"), &names, cur.unwrap_or(99)) {
+            let v = PRESETS[k].1;
+            let st = &mut self.settings;
+            (st.refraction, st.chromatic, st.blur, st.bezel, st.glass_opacity, st.clarity, st.vibrancy, st.depth) = (v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+        }
+        self.caption(c, "Material");
+        self.card(c, ROW_H * 4.0);
+        let st = self.settings.clone();
+        self.settings.clarity = self.row_slider(c, "Clarity", &format!("{:.0}%", st.clarity * 100.0), st.clarity, 0.0, 1.0);
+        self.settings.blur = self.row_slider(c, "Frost", &format!("{:.0} px", st.blur), st.blur, 0.0, 40.0);
+        self.settings.vibrancy = self.row_slider(c, "Vibrancy", &format!("{:.0}%", st.vibrancy * 100.0), st.vibrancy, 0.0, 1.0);
+        self.settings.glass_opacity = self.row_slider(c, "Tint", &format!("{:.0}%", st.glass_opacity * 100.0), st.glass_opacity, 0.0, 1.0);
+        self.caption(c, "Lens");
+        self.card(c, ROW_H * 6.0);
+        self.settings.refraction = self.row_slider(c, "Refraction", &format!("{:.0}%", st.refraction * 100.0), st.refraction, 0.0, 1.0);
+        self.settings.chromatic = self.row_slider(c, "Dispersion", &format!("{:.0}%", st.chromatic * 100.0), st.chromatic, 0.0, 1.0);
+        self.settings.bezel = self.row_slider(c, "Bezel width", &format!("{:.0} px", st.bezel), st.bezel, 6.0, 36.0);
+        self.settings.specular = self.row_slider(c, "Specular highlight", &format!("{:.0}%", st.specular * 100.0), st.specular, 0.0, 1.0);
+        self.settings.light_angle = self.row_slider(c, "Light direction", &format!("{:.0}°", st.light_angle), st.light_angle, 0.0, 360.0);
+        self.settings.depth = self.row_slider(c, "Depth", &format!("{:.0}%", st.depth * 100.0), st.depth, 0.0, 1.0);
+        self.caption(c, "Legibility");
+        self.card(c, ROW_H);
+        let v = self.row_toggle(c, "Readable text", "Darkens glass only where the backdrop would hide text", self.settings.legibility);
+        self.settings.legibility = v;
+    }
+
+    fn page_taskbar(&mut self, c: &mut Canvas) {
+        self.caption(c, "Taskbar");
+        self.card(c, ROW_H * 2.0);
+        let pos = self.settings.dock_pos.min(3);
+        if let Some(k) = self.row_segmented(c, "Position", ["Bottom", "Left", "Top", "Right"][pos], &["Bottom", "Left", "Top", "Right"], pos) {
+            self.settings.dock_pos = k;
+        }
+        let v = self.settings.dock_icon;
+        self.settings.dock_icon = self.row_slider(c, "Icon size", &format!("{v:.0} px"), v, 28.0, 64.0);
+        self.caption(c, "Pinned apps");
+        let pins = self.settings.dock_pins.len();
+        self.card(c, ROW_H);
+        self.row_info(c, "Pinned to the taskbar", &format!("{pins} app{} (manage in Software)", if pins == 1 { "" } else { "s" }));
+    }
+
+    fn page_notifications(&mut self, c: &mut Canvas) {
+        self.caption(c, "Pop-ups");
+        self.card(c, ROW_H * 2.0);
+        let v = self.row_toggle(c, "Do not disturb", "Hide pop-up notifications", self.settings.dnd);
+        self.settings.dnd = v;
+        if self.row_button(c, "Test notification", if self.settings.dnd { "Disabled while Do not disturb is on" } else { "Show a sample pop-up" }, "Send", false) {
+            self.notify("Test notification", "Glass notifications are working.");
+        }
+    }
+
+    fn page_accessibility(&mut self, c: &mut Canvas) {
+        self.caption(c, "Display");
+        self.card(c, ROW_H * 3.0);
+        let sc = self.settings.text_scale.min(2);
+        if let Some(k) = self.row_segmented(c, "Text size", ["Small", "Normal", "Large"][sc], &["Small", "Normal", "Large"], sc) {
+            self.settings.text_scale = k;
+        }
+        let v = self.row_toggle(c, "High contrast", "Stronger borders and text", self.settings.high_contrast);
+        self.settings.high_contrast = v;
+        let v = self.row_toggle(c, "Readable text", "Darkens glass only where the backdrop would hide text", self.settings.legibility);
+        self.settings.legibility = v;
+        self.caption(c, "Motion");
+        self.card(c, ROW_H);
+        let v = self.row_toggle(c, "Reduce motion", "Skip animations", self.settings.reduced_motion);
+        self.settings.reduced_motion = v;
+    }
+
+    fn page_software(&mut self, c: &mut Canvas) {
+        let t = self.tokens.clone();
+        let n = self.installed.len();
+        self.caption(c, &format!("Installed applications ({n})"));
+        if n == 0 {
+            self.card(c, ROW_H);
+            self.row_info(c, "Applications", "Available in the Glass session");
+            return;
+        }
+        self.card(c, n as f32 * ROW_H);
+        let apps: Vec<(String, String, String)> = self.installed.iter().map(|a| (a.id.clone(), a.name.clone(), a.comment.clone())).collect();
+        for (id, name, comment) in apps {
+            let r = Rect::new(self.sp.x, self.sp.ry, self.sp.w, ROW_H);
+            if !self.visible(r) {
+                self.sp.ry += ROW_H;
+                self.sp.first = false;
+                continue;
+            }
+            let pinned = self.settings.dock_pins.contains(&id);
+            let mut sub = comment.clone();
+            while c.text_width(&sub, 12.0, false) > r.w - 260.0 && sub.pop().is_some() {}
+            let row = self.row_begin(c, &name, &sub, ROW_H);
+            // letter tile
+            let hue = name.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 6;
+            let (top, bot) = [([255, 140, 120, 255], [214, 70, 100, 255]), ([150, 130, 255, 255], [90, 70, 200, 255]), ([90, 210, 190, 255], [30, 140, 150, 255]), ([255, 200, 100, 255], [230, 130, 50, 255]), ([110, 190, 255, 255], [50, 110, 220, 255]), ([170, 220, 120, 255], [90, 160, 80, 255])][hue as usize];
+            let _ = (t.clone(), top, bot);
+            let tb = self.nid();
+            let tg = Rect::new(row.right() - 16.0 - 44.0, row.y + (row.h - 26.0) / 2.0, 44.0, 26.0);
+            self.reg(&name, tg);
+            let v = self.ui.toggle(c, &t, tb, tg, pinned);
+            let lab = c.text_width("Pin", 12.0, false);
+            c.text(tg.x - lab - 10.0, row.y + row.h / 2.0 + 4.0, "Pin", 12.0, false, t.text_dim);
+            if v != pinned {
+                if v {
+                    self.settings.dock_pins.push(id.clone());
+                } else {
+                    self.settings.dock_pins.retain(|p| p != &id);
+                }
+            }
+        }
+    }
+}

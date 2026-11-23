@@ -13,3 +13,7 @@ KNOWN GAPS: no HiDPI scaling; no screen reader; popups/clipboard for hosted apps
 Resume: `cd ~/Projects/glass-desktop && cat STATUS.md docs/GPU.md && cargo build --release && cargo test --release`
 Next suggested: after the reboot, measure the GPU path and cache unchanged layers; then HiDPI scale factor; then DRM session with a spare VT.
 Model/budget: this session started on Opus 5.5 (could not self-switch), later Sonnet 5.5; no teammates; no usage/quota info was ever reported.
+
+## Round 15 (taskbar, Settings, fluid glass)
+- Done: unified taskbar (4 positions, 12/24h clock), categorised macOS-style Settings with scrolling, new glass controls/presets, GPU layer transforms for icon-anchored open/close morph. Evidence: artifacts/releases/20261123T123004Z-15-taskbar-settings-glass.
+- Next: login-session backend (13c), HiDPI scaling, screen reader, clipboard/popups for hosted apps, GPU layer caching.

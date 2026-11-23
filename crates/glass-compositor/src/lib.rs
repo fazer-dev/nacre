@@ -9,11 +9,11 @@
 use glass_shell::desktop::{Desktop, ShellEvent};
 use glass_ui::{Canvas, Settings};
 use smithay::{
-    backend::input::{ButtonState, KeyState},
+    backend::input::{Axis, AxisSource, ButtonState, KeyState},
     delegate_compositor, delegate_data_device, delegate_output, delegate_seat, delegate_shm, delegate_tablet_manager, delegate_xdg_shell,
     input::{
         keyboard::{FilterResult, Keycode, XkbConfig},
-        pointer::{ButtonEvent, MotionEvent},
+        pointer::{AxisFrame, ButtonEvent, MotionEvent},
         Seat, SeatHandler, SeatState,
     },
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
@@ -458,6 +458,23 @@ impl Compositor {
         if let Some(ptr) = self.state.seat.get_pointer() {
             ptr.motion(&mut self.state, focus, &MotionEvent { location: (x as f64, y as f64).into(), serial: SERIAL_COUNTER.next_serial(), time: t });
             ptr.frame(&mut self.state);
+        }
+    }
+    /// Mouse wheel / touchpad scroll: `lines` > 0 scrolls content down. Shell pages scroll themselves; hosted apps
+    /// under the pointer get a Wayland axis event.
+    pub fn wheel(&mut self, lines: f32) {
+        self.dirty = true;
+        if self.desktop.wheel(lines) {
+            return;
+        }
+        let over_client = self.desktop.external_under(self.last_ptr.0, self.last_ptr.1).is_some();
+        if over_client {
+            let t = self.state.time_ms();
+            if let Some(ptr) = self.state.seat.get_pointer() {
+                let frame = AxisFrame::new(t).source(AxisSource::Wheel).value(Axis::Vertical, lines as f64 * 15.0).v120(Axis::Vertical, (lines * 120.0) as i32);
+                ptr.axis(&mut self.state, frame);
+                ptr.frame(&mut self.state);
+            }
         }
     }
     pub fn pointer_button(&mut self, down: bool) {

@@ -138,3 +138,57 @@ fn gpu_timing_harness() {
     println!("GPU frame times on {}: {:?} ms (first frame includes uploads)", r.gpu.describe(), times.iter().map(|t| (t * 10.0).round() / 10.0).collect::<Vec<_>>());
     assert!(times.iter().all(|t| t.is_finite()));
 }
+
+#[test]
+fn window_opens_out_of_its_taskbar_icon_on_the_gpu() {
+    let (w, h) = (1280u32, 800u32);
+    let mut d = Desktop::new(w, h, Settings { reduced_motion: false, ..Default::default() });
+    for _ in 0..3 {
+        let mut c = Canvas::new(w, h);
+        d.frame(16.0, &mut c);
+    }
+    d.open_app(AppKind::Notes);
+    d.type_notes_for_screenshot();
+    let icon = {
+        let k = d.dock_slots().iter().position(|s| matches!(s, glass_shell::desktop::DockSlot::App(1))).unwrap();
+        let r = d.dock_item(k);
+        (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    };
+    let mut rec = Canvas::new(w, h);
+    let mut r = renderer((w, h));
+    let mut scales = vec![];
+    let mut frames = vec![];
+    for f in 0..14 {
+        rec.begin_recording();
+        d.frame(16.0, &mut rec);
+        rec.end_layer();
+        let layers = std::mem::take(&mut rec.layers);
+        // the Notes window is the layer(s) with a glass op of window size
+        let win = layers.iter().find(|l| l.ops.iter().any(|o| matches!(o, glass_ui::canvas::Op::Glass(g) if g.rect.w > 300.0 && g.rect.h > 200.0))).expect("window layer");
+        scales.push((win.scale, win.anchor, win.alpha));
+        r.render(d.wallpaper_image(), &layers, None);
+        if matches!(f, 1 | 3 | 5 | 8 | 13) {
+            frames.push(r.read_fb());
+        }
+    }
+    println!("layer scale over time: {:?}", scales.iter().map(|s| (s.0 * 100.0).round() / 100.0).collect::<Vec<_>>());
+    assert!(scales[0].0 < 0.5, "starts small: {}", scales[0].0);
+    assert!(scales.windows(2).take(8).all(|p| p[1].0 >= p[0].0 - 1e-3), "grows monotonically while opening: {:?}", scales);
+    assert!((scales.last().unwrap().0 - 1.0).abs() < 0.03, "ends at full size");
+    assert!(((scales[0].1).0 - icon.0).abs() < 1.0 && ((scales[0].1).1 - icon.1).abs() < 1.0, "anchored on the taskbar icon");
+    assert!(scales[0].2 < 0.6 && scales.last().unwrap().2 > 0.99, "fades in");
+    if let Ok(dir) = std::env::var("GLASS_GPU_OUT") {
+        std::fs::create_dir_all(&dir).ok();
+        let mut sheet = tiny_skia::Pixmap::new(w * 3 / 2, h / 2 + h / 4).unwrap();
+        for (i, fr) in frames.iter().enumerate() {
+            let mut pm = tiny_skia::Pixmap::new(w, h).unwrap();
+            pm.data_mut().copy_from_slice(fr);
+            let (cx, cy) = ((i % 3) as i32 * (w as i32 / 2), (i / 3) as i32 * (h as i32 / 4 + 0));
+            sheet.draw_pixmap(cx, cy, pm.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::from_scale(0.5, 0.5).post_translate(0.0, 0.0), None);
+        }
+        let _ = sheet.save_png(std::path::Path::new(&dir).join("open-from-taskbar-sheet.png"));
+        for (i, fr) in frames.iter().enumerate() {
+            save(&format!("open-frame-{i}.png"), fr, w, h);
+        }
+    }
+}

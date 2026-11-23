@@ -17,6 +17,7 @@ struct Uni {
     d: [f32; 4],
     e: [f32; 4],
     f: [f32; 4],
+    g: [f32; 4],
 }
 
 struct Tex {
@@ -265,7 +266,7 @@ impl Renderer {
         );
     }
 
-    fn glass_op(&mut self, enc: &mut wgpu::CommandEncoder, g: &GlassParams, layer_alpha: f32) {
+    fn glass_op(&mut self, enc: &mut wgpu::CommandEncoder, g: &GlassParams, layer_alpha: f32, scale: f32, anchor: (f32, f32)) {
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
         self.stats.glass_ops += 1;
         // 1. snapshot what is under the glass right now
@@ -302,10 +303,11 @@ impl Renderer {
             self.pass(enc, PipeId::Blur, DstId::Quarter, true, &uq, TexId::Quarter2, TexId::Dummy, 3);
         }
         // 4. the glass itself
-        let r = g.rect;
+        let r = glass_ui::Rect::new(anchor.0 + (g.rect.x - anchor.0) * scale, anchor.1 + (g.rect.y - anchor.1) * scale, g.rect.w * scale, g.rect.h * scale);
+        let (radius, bezel) = (g.radius * scale, g.bezel * scale.max(0.5));
         let mut ug = Uni::default();
         ug.rect = [r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0];
-        ug.a = [g.radius, g.bezel, g.refraction, g.chromatic];
+        ug.a = [radius, bezel, g.refraction, g.chromatic];
         ug.b = [r.x, r.y, r.w, r.h];
         let f = |v: u8| v as f32 / 255.0;
         ug.c = match g.opaque {
@@ -315,6 +317,7 @@ impl Renderer {
         ug.d = [f(g.border_hi), f(g.border_lo), layer_alpha, if g.legibility { 1.0 } else { 0.0 }];
         ug.f = [f(g.text_dim[0]), f(g.text_dim[1]), f(g.text_dim[2]), g.specular];
         ug.e = [w, h, g.light_angle.to_radians(), if g.opaque.is_some() { 1.0 } else { 0.0 }];
+        ug.g = [g.clarity, g.vibrancy, g.depth, 0.0];
         let t0 = if blurred { TexId::Quarter } else { TexId::Backdrop };
         self.pass(enc, PipeId::Glass, DstId::Fb, false, &ug, t0, TexId::Half, 6);
     }
@@ -352,6 +355,9 @@ impl Renderer {
             for op in &l.ops {
                 match op {
                     Op::Shadow { rect, radius, spread, strength } => {
+                        let (sc, an) = (l.scale, l.anchor);
+                        let rect = glass_ui::Rect::new(an.0 + (rect.x - an.0) * sc, an.1 + (rect.y - an.1) * sc, rect.w * sc, rect.h * sc);
+                        let (radius, spread) = (&(radius * sc), &(spread * sc));
                         let base = [rect.x, rect.y + spread * 0.35, rect.w, rect.h];
                         let m = spread * 1.7 + 4.0;
                         let mut us = Uni::default();
@@ -368,12 +374,13 @@ impl Renderer {
                         ud.e = [w, h, 0.0, 0.0];
                         self.pass(&mut enc, PipeId::Dim, DstId::Fb, false, &ud, TexId::Dummy, TexId::Dummy, 6);
                     }
-                    Op::Glass(g) => self.glass_op(&mut enc, g, l.alpha),
+                    Op::Glass(g) => self.glass_op(&mut enc, g, l.alpha, l.scale, l.anchor),
                 }
             }
             if l.drawn {
                 let mut ub = Uni::default();
-                ub.rect = [l.origin.0 as f32, l.origin.1 as f32, l.pm.width() as f32, l.pm.height() as f32];
+                let (sc, an) = (l.scale, l.anchor);
+                ub.rect = [an.0 + (l.origin.0 as f32 - an.0) * sc, an.1 + (l.origin.1 as f32 - an.1) * sc, l.pm.width() as f32 * sc, l.pm.height() as f32 * sc];
                 ub.a = [l.alpha, 0.0, 0.0, 0.0];
                 ub.e = [w, h, 0.0, 0.0];
                 self.pass(&mut enc, PipeId::Blit, DstId::Fb, false, &ub, TexId::Layer(i), TexId::Dummy, 6);

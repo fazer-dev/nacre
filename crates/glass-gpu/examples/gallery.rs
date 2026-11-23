@@ -21,7 +21,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let out = args.get(1).cloned().unwrap_or_else(|| "gallery.png".into());
     let software = args.iter().any(|a| a == "--software");
-    let (w, h) = (1280u32, 820u32);
+    let (w, h) = (1280u32, 1300u32);
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let (attempts, chosen) = open_gpu(&instance, None, software);
     let Some((gpu, _)) = chosen else {
@@ -36,7 +36,10 @@ fn main() {
     c.begin_layer(Rect::new(0.0, 0.0, w as f32, h as f32), 1.0);
     // (label, settings tweak) rows of 3 variants
     type Tweak = fn(&mut Settings, f32);
-    let rows: [(&str, [f32; 3], Tweak); 5] = [
+    let rows: [(&str, [f32; 3], Tweak); 8] = [
+        ("Clarity", [0.0, 0.6, 1.0], |s, v| s.clarity = v),
+        ("Vibrancy", [0.0, 0.4, 1.0], |s, v| s.vibrancy = v),
+        ("Depth", [0.0, 0.4, 1.0], |s, v| s.depth = v),
         ("Refraction", [0.0, 0.5, 1.0], |s, v| s.refraction = v),
         ("Chromatic aberration", [0.0, 0.5, 1.0], |s, v| s.chromatic = v),
         ("Frost (blur px)", [0.0, 14.0, 40.0], |s, v| s.blur = v),
@@ -46,7 +49,7 @@ fn main() {
     let t0 = Tokens::from_settings(&Settings::default());
     for (ri, (name, vals, tweak)) in rows.iter().enumerate() {
         for (ci, v) in vals.iter().enumerate() {
-            let mut s = Settings { refraction: 0.8, chromatic: 0.4, glass_opacity: 0.25, bezel: 22.0, ..Default::default() };
+            let mut s = Settings::default();
             tweak(&mut s, *v);
             let t = Tokens::from_settings(&s);
             let rect = Rect::new(36.0 + ci as f32 * 410.0, 28.0 + ri as f32 * 158.0, 380.0, 128.0);

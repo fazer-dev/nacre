@@ -12,6 +12,7 @@ struct U {
     d: vec4<f32>,
     e: vec4<f32>,
     f: vec4<f32>,
+    g: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: U;
@@ -192,7 +193,13 @@ fn fs_glass(@builtin(position) f: vec4<f32>) -> @location(0) vec4<f32> {
     let refraction = u.a.z;
     let chroma = u.a.w;
 
-    var col = tex_px(tex0, p, view).rgb;
+    // Interior: frosted (tex0) blended toward the lightly softened backdrop (tex1) by "clarity", then vibrancy.
+    let clarity = u.g.x;
+    let vib = 1.0 + 0.9 * u.g.y;
+    let frosted = tex_px(tex0, p, view).rgb;
+    var col = mix(frosted, tex_px(tex1, p, view).rgb, clarity);
+    let lum0 = dot(col, vec3<f32>(0.299, 0.587, 0.114));
+    col = mix(vec3<f32>(lum0), col, vib);
 
     // Opaque mode: a solid surface with just the edge line.
     if (u.e.w > 0.5) {
@@ -202,21 +209,25 @@ fn fs_glass(@builtin(position) f: vec4<f32>) -> @location(0) vec4<f32> {
         return vec4<f32>(oc * coverage * layer_alpha, coverage * layer_alpha);
     }
 
-    // Refraction: in the bezel the backdrop is bent along the inward normal; R/G/B bend by different amounts.
+    let light = vec2<f32>(cos(u.e.z), sin(u.e.z));
+    let facing = max(dot(n, light), 0.0);
+    let away = max(dot(n, -light), 0.0);
+
+    // Lens: the bezel bends the backdrop like a thick convex edge. Displacement rises steeply toward the rim; R/G/B
+    // bend by different amounts (dispersion); near the rim the refracted image fully replaces the interior.
     if (refraction > 0.001 && d_in >= 0.0 && d_in < bezel) {
         let w = 1.0 - d_in / bezel;
-        let disp = refraction * bezel * 0.9 * w * w;
-        let k = vec3<f32>(1.0 + 0.8 * chroma, 1.0, 1.0 - 0.8 * chroma);
-        let sm = w * w * (3.0 - 2.0 * w); // smoothstep: zero slope where the bezel meets the frosted interior (no visible contour)
-        let mixw = min(sm * (0.8 + 0.2 * refraction), 0.95);
-        let rr = tex_px(tex1, p - n * disp * k.x, view).r;
-        let gg = tex_px(tex1, p - n * disp * k.y, view).g;
-        let bb = tex_px(tex1, p - n * disp * k.z, view).b;
-        col = mix(col, vec3<f32>(rr, gg, bb), mixw);
+        let disp = refraction * bezel * 1.15 * pow(w, 1.7);
+        let k = vec3<f32>(1.0 + 1.1 * chroma, 1.0, 1.0 - 1.1 * chroma);
+        var lens = vec3<f32>(tex_px(tex1, p - n * disp * k.x, view).r, tex_px(tex1, p - n * disp * k.y, view).g, tex_px(tex1, p - n * disp * k.z, view).b);
+        let ll = dot(lens, vec3<f32>(0.299, 0.587, 0.114));
+        lens = mix(vec3<f32>(ll), lens, vib);
+        let amt = smoothstep(0.0, 0.5, w) * 0.96;
+        col = mix(col, lens, amt);
     }
 
     // Tint (strengthened per pixel only where text would become unreadable), then the sheen.
-    let sheen = 0.1333 * (1.0 - top_t);
+    let sheen = 0.1333 * (1.0 - top_t) * (0.4 + 0.6 * (1.0 - clarity * 0.5));
     var ta = u.c.a;
     if (u.d.w > 0.5) {
         ta = legible_alpha(col, u.c.rgb, ta, u.f.rgb, sheen);
@@ -224,18 +235,25 @@ fn fs_glass(@builtin(position) f: vec4<f32>) -> @location(0) vec4<f32> {
     col = mix(col, u.c.rgb, ta);
     col = mix(col, vec3<f32>(1.0), sheen);
 
+    // Depth: a soft inner shadow on the side away from the light, and a faint fresnel brightening toward the rim.
+    let band = max(bezel * 1.1, 6.0);
+    if (d_in >= 0.0 && d_in < band) {
+        let t = 1.0 - d_in / band;
+        col *= 1.0 - u.g.z * 0.42 * away * t * t;
+        col += vec3<f32>(1.0) * pow(t, 3.0) * 0.07 * (0.4 + u.f.a);
+    }
+
     // Edge line, brighter at the top (lit from above).
     let edge = clamp(1.0 - abs(d_in - 0.5), 0.0, 1.0);
     col = mix(col, vec3<f32>(1.0), mix(u.d.x, u.d.y, top_t) * edge);
 
-    // Specular rim: bright where the edge faces the light.
+    // Specular: a crisp thin highlight where the edge faces the light plus a broader soft glow.
     let rim_w = max(bezel * 0.5, 2.0);
     if (refraction > 0.001 && d_in >= 0.0 && d_in < rim_w) {
         let fw = 1.0 - d_in / rim_w;
-        let light = vec2<f32>(cos(u.e.z), sin(u.e.z));
-        let facing = max(dot(n, light), 0.0);
-        let a = min(fw * fw * fw * (0.10 + 1.1 * u.f.a * facing * facing * refraction), 0.8);
-        col = mix(col, vec3<f32>(1.0), a);
+        let glow = fw * fw * fw * (0.08 + 0.9 * u.f.a * facing * facing * refraction);
+        let line = exp(-d_in * d_in / (2.0 * 1.3 * 1.3)) * facing * facing * u.f.a * 0.85;
+        col = mix(col, vec3<f32>(1.0), min(glow + line, 0.9));
     }
 
     // Dither: removes banding in the smooth gradients (blurred backdrops are very smooth).

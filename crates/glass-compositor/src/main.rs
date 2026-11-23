@@ -161,7 +161,7 @@ enum Gfx {
     Gpu { surface: wgpu::Surface<'static>, renderer: glass_gpu::Renderer, config: wgpu::SurfaceConfiguration },
 }
 
-fn init_gpu(el: &ActiveEventLoop, win: &Arc<Window>, software_ok: bool) -> Result<Gfx, String> {
+fn init_gpu(el: &ActiveEventLoop, win: &Arc<Window>, software_ok: bool) -> Result<(Gfx, String), String> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(el.owned_display_handle())));
     let surface = instance.create_surface(win.clone()).map_err(|e| format!("cannot create a GPU surface: {e}"))?;
     let (attempts, chosen) = glass_gpu::open_gpu(&instance, Some(&surface), software_ok);
@@ -179,8 +179,9 @@ fn init_gpu(el: &ActiveEventLoop, win: &Arc<Window>, software_ok: bool) -> Resul
     config.present_mode = wgpu::PresentMode::AutoNoVsync;
     surface.configure(&gpu.device, &config);
     println!("renderer: GPU {}", gpu.describe());
+    let name = format!("{} ({:?})", gpu.info.name, gpu.info.backend);
     let renderer = glass_gpu::Renderer::new(gpu, (config.width, config.height));
-    Ok(Gfx::Gpu { surface, renderer, config })
+    Ok((Gfx::Gpu { surface, renderer, config }, name))
 }
 
 struct App {
@@ -272,7 +273,10 @@ impl ApplicationHandler for App {
         let mut gfx = None;
         if self.opts.gfx != GfxChoice::Cpu {
             match init_gpu(el, &win, software_ok) {
-                Ok(g) => gfx = Some(g),
+                Ok((g, name)) => {
+                    self.comp.desktop.renderer_info = format!("GPU: {name}");
+                    gfx = Some(g)
+                }
                 Err(e) if self.opts.gfx == GfxChoice::Gpu => {
                     eprintln!("glass-session: --gpu requested but {e}");
                     std::process::exit(1);
@@ -282,6 +286,7 @@ impl ApplicationHandler for App {
         }
         let gfx = gfx.unwrap_or_else(|| {
             println!("renderer: CPU (software rasterizer)");
+            self.comp.desktop.renderer_info = "CPU (software rasterizer)".into();
             let ctx = softbuffer::Context::new(win.clone()).expect("softbuffer context");
             let surface = softbuffer::Surface::new(&ctx, win.clone()).expect("softbuffer surface");
             Gfx::Cpu { _ctx: ctx, surface }
@@ -317,6 +322,13 @@ impl ApplicationHandler for App {
                 self.shift = m.state().shift_key();
             }
             WindowEvent::CursorMoved { position, .. } => self.comp.pointer_move(position.x as f32, position.y as f32),
+            WindowEvent::MouseWheel { delta, .. } => {
+                let lines = match delta {
+                    winit::event::MouseScrollDelta::LineDelta(_, y) => -y,
+                    winit::event::MouseScrollDelta::PixelDelta(p) => -(p.y as f32) / 40.0,
+                };
+                self.comp.wheel(lines);
+            }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => self.comp.pointer_button(state == ElementState::Pressed),
             WindowEvent::KeyboardInput { event, .. } => {
                 let pressed = event.state == ElementState::Pressed;

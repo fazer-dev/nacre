@@ -22,14 +22,24 @@ pub struct Settings {
     pub bezel: f32,
     /// Glass tint strength 0..1 (low = clearer glass).
     pub glass_opacity: f32,
-    /// Dock edge: 0 bottom, 1 left.
+    /// Taskbar edge: 0 bottom, 1 left, 2 top, 3 right.
     pub dock_pos: usize,
+    /// 24-hour clock instead of 12-hour (AM/PM).
+    pub clock_24h: bool,
+    /// Show the date under the time in the taskbar.
+    pub clock_show_date: bool,
     /// Automatically strengthen the glass tint where the backdrop would make text hard to read (WCAG AA).
     pub legibility: bool,
     /// Applications pinned to the dock, as desktop-file ids. Pins that are not installed are simply not shown.
     pub dock_pins: Vec<String>,
     /// Specular rim strength 0..1.
     pub specular: f32,
+    /// 0 = fully frosted interior, 1 = nearly clear glass (the backdrop stays sharp).
+    pub clarity: f32,
+    /// Colour boost of what is seen through the glass, 0..1 (Apple-style vibrancy).
+    pub vibrancy: f32,
+    /// Inner edge shadow that gives the glass thickness, 0..1.
+    pub depth: f32,
     /// Light direction in degrees (0 = light from the right, 90 = from below, 225 = from the top-left).
     pub light_angle: f32,
     /// Fields this version does not know (from a newer version or hand edits): preserved on save.
@@ -42,19 +52,24 @@ impl Default for Settings {
             opaque: false,
             reduced_motion: false,
             accent: 0,
-            blur: 24.0,
-            dock_icon: 52.0,
+            blur: 14.0,
+            dock_icon: 40.0,
             dnd: false,
             text_scale: 1,
             high_contrast: false,
-            refraction: 0.6,
-            chromatic: 0.35,
-            bezel: 16.0,
-            glass_opacity: 0.42,
+            refraction: 0.8,
+            chromatic: 0.5,
+            bezel: 26.0,
+            glass_opacity: 0.16,
             dock_pos: 0,
+            clock_24h: false,
+            clock_show_date: true,
             legibility: true,
             dock_pins: vec!["glass-files.desktop".into()],
-            specular: 0.5,
+            specular: 0.6,
+            clarity: 0.6,
+            vibrancy: 0.3,
+            depth: 0.35,
             light_angle: 225.0,
             extra: BTreeMap::new(),
         }
@@ -67,15 +82,18 @@ impl Settings {
         let d = Settings::default();
         let fix = |v: f32, lo: f32, hi: f32, dflt: f32| if v.is_finite() { v.clamp(lo, hi) } else { dflt };
         self.blur = fix(self.blur, 0.0, 40.0, d.blur);
-        self.dock_icon = fix(self.dock_icon, 36.0, 72.0, d.dock_icon);
+        self.dock_icon = fix(self.dock_icon, 28.0, 64.0, d.dock_icon);
         self.refraction = fix(self.refraction, 0.0, 1.0, d.refraction);
         self.chromatic = fix(self.chromatic, 0.0, 1.0, d.chromatic);
         self.glass_opacity = fix(self.glass_opacity, 0.0, 1.0, d.glass_opacity);
         self.bezel = fix(self.bezel, 4.0, 32.0, d.bezel);
         self.accent = self.accent.min(3);
         self.text_scale = self.text_scale.min(2);
-        self.dock_pos = self.dock_pos.min(1);
+        self.dock_pos = self.dock_pos.min(3);
         self.specular = fix(self.specular, 0.0, 1.0, d.specular);
+        self.clarity = fix(self.clarity, 0.0, 1.0, d.clarity);
+        self.vibrancy = fix(self.vibrancy, 0.0, 1.0, d.vibrancy);
+        self.depth = fix(self.depth, 0.0, 1.0, d.depth);
         self.light_angle = fix(self.light_angle, 0.0, 360.0, d.light_angle);
     }
 }
@@ -240,10 +258,11 @@ mod tests {
         let d = tmpdir("clamp");
         std::fs::write(d.join("settings.json"), r#"{"blur":9999,"dock_icon":-5,"accent":99,"text_scale":7,"refraction":3.5,"bezel":0,"dock_pos":5,"glass_opacity":-1}"#).unwrap();
         let s = Settings::load_checked_in(&d).settings;
-        assert_eq!((s.blur, s.dock_icon, s.accent, s.text_scale, s.refraction, s.bezel, s.dock_pos, s.glass_opacity), (40.0, 36.0, 3, 2, 1.0, 4.0, 1, 0.0));
+        assert_eq!((s.blur, s.dock_icon, s.accent, s.text_scale, s.refraction, s.bezel, s.dock_pos, s.glass_opacity), (40.0, 28.0, 3, 2, 1.0, 4.0, 3, 0.0));
         let mut n = Settings { blur: f32::NAN, chromatic: f32::INFINITY, ..Default::default() };
         n.sanitize();
-        assert_eq!((n.blur, n.chromatic), (24.0, 0.35));
+        let dflt = Settings::default();
+        assert_eq!((n.blur, n.chromatic), (dflt.blur, dflt.chromatic));
         n.save_in(&d).expect("NaN must never make saving fail");
     }
 

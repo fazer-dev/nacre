@@ -56,3 +56,125 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
         }
     }
 }
+
+/// Categories of the Settings app (macOS-style coloured squircles with a white glyph).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SettingsGlyph {
+    Network,
+    Bluetooth,
+    Sound,
+    Power,
+    General,
+    Appearance,
+    Glass,
+    Taskbar,
+    Notifications,
+    Accessibility,
+    Software,
+}
+
+fn arc(c: &mut Canvas, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, w: f32, col: [u8; 4]) {
+    let n = 14;
+    let pts: Vec<(f32, f32)> = (0..=n)
+        .map(|i| {
+            let a = (a0 + (a1 - a0) * i as f32 / n as f32).to_radians();
+            (cx + r * a.cos(), cy + r * a.sin())
+        })
+        .collect();
+    c.polyline(&pts, w, col);
+}
+
+/// Draw a Settings category icon filling `r`.
+pub fn settings_icon(c: &mut Canvas, r: Rect, g: SettingsGlyph) {
+    use SettingsGlyph::*;
+    let (top, bot) = match g {
+        Network => ([86, 170, 255, 255], [10, 110, 235, 255]),
+        Bluetooth => ([110, 160, 255, 255], [40, 100, 240, 255]),
+        Sound => ([255, 100, 130, 255], [235, 40, 80, 255]),
+        Power => ([90, 225, 130, 255], [40, 170, 80, 255]),
+        General => ([170, 175, 190, 255], [110, 115, 130, 255]),
+        Appearance => ([150, 140, 255, 255], [90, 80, 215, 255]),
+        Glass => ([110, 215, 245, 255], [40, 150, 215, 255]),
+        Taskbar => ([130, 130, 245, 255], [80, 80, 205, 255]),
+        Notifications => ([255, 120, 105, 255], [235, 60, 50, 255]),
+        Accessibility => ([80, 160, 255, 255], [20, 105, 230, 255]),
+        Software => ([255, 195, 80, 255], [245, 135, 20, 255]),
+    };
+    c.vgradient_rrect(r, r.w * 0.24, top, bot);
+    c.stroke_rrect(r.inset(0.5), r.w * 0.24, 1.0, [255, 255, 255, 60]);
+    let (cx, cy, u) = (r.x + r.w / 2.0, r.y + r.h / 2.0, r.w);
+    let w = [255, 255, 255, 245];
+    let lw = (u * 0.075).max(1.4);
+    match g {
+        Network => {
+            for (k, rad) in [0.13f32, 0.23, 0.33].iter().enumerate() {
+                arc(c, cx, cy + u * 0.17, u * rad, 225.0, 315.0, lw, [255, 255, 255, 255 - k as u8 * 20]);
+            }
+            c.fill_circle(cx, cy + u * 0.17, u * 0.05, w);
+        }
+        Bluetooth => {
+            let p = |x: f32, y: f32| (cx + x * u, cy + y * u);
+            c.polyline(&[p(-0.16, -0.14), p(0.16, 0.14), p(0.0, 0.3), p(0.0, -0.3), p(0.16, -0.14), p(-0.16, 0.14)], lw, w);
+        }
+        Sound => {
+            c.fill_rrect(Rect::new(cx - u * 0.28, cy - u * 0.09, u * 0.12, u * 0.18), u * 0.02, w);
+            c.fill_poly(&[(cx - u * 0.17, cy - u * 0.09), (cx + u * 0.02, cy - u * 0.24), (cx + u * 0.02, cy + u * 0.24), (cx - u * 0.17, cy + u * 0.09)], w);
+            arc(c, cx + u * 0.02, cy, u * 0.14, -50.0, 50.0, lw, w);
+            arc(c, cx + u * 0.02, cy, u * 0.25, -50.0, 50.0, lw, [255, 255, 255, 215]);
+        }
+        Power => {
+            c.stroke_rrect(Rect::new(cx - u * 0.3, cy - u * 0.15, u * 0.55, u * 0.3), u * 0.06, lw, w);
+            c.fill_rrect(Rect::new(cx + u * 0.27, cy - u * 0.06, u * 0.06, u * 0.12), u * 0.02, w);
+            c.fill_rrect(Rect::new(cx - u * 0.24, cy - u * 0.09, u * 0.32, u * 0.18), u * 0.03, w);
+        }
+        General => {
+            for k in 0..8 {
+                let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                c.line(cx + a.cos() * u * 0.22, cy + a.sin() * u * 0.22, cx + a.cos() * u * 0.33, cy + a.sin() * u * 0.33, u * 0.09, w);
+            }
+            c.fill_circle(cx, cy, u * 0.24, w);
+            c.fill_circle(cx, cy, u * 0.1, [120, 125, 140, 255]);
+        }
+        Appearance => {
+            c.stroke_rrect(Rect::new(cx - u * 0.3, cy - u * 0.3, u * 0.6, u * 0.6), u * 0.3, lw, w);
+            // right half filled
+            let pts: Vec<(f32, f32)> = (0..=18).map(|i| {
+                let a = (-90.0 + 10.0 * i as f32).to_radians();
+                (cx + u * 0.3 * a.cos(), cy + u * 0.3 * a.sin())
+            }).collect();
+            c.fill_poly(&pts, w);
+        }
+        Glass => {
+            let p = |x: f32, y: f32| (cx + x * u, cy + y * u);
+            c.fill_poly(&[p(0.0, -0.33), p(0.27, -0.02), p(0.0, 0.3), p(-0.27, -0.02)], [255, 255, 255, 120]);
+            c.polyline(&[p(0.0, -0.33), p(0.27, -0.02), p(0.0, 0.3), p(-0.27, -0.02), p(0.0, -0.33)], lw, w);
+            c.polyline(&[p(-0.27, -0.02), p(0.27, -0.02)], lw * 0.7, [255, 255, 255, 200]);
+        }
+        Taskbar => {
+            c.stroke_rrect(Rect::new(cx - u * 0.33, cy - u * 0.25, u * 0.66, u * 0.5), u * 0.07, lw * 0.9, [255, 255, 255, 200]);
+            c.fill_rrect(Rect::new(cx - u * 0.27, cy + u * 0.06, u * 0.54, u * 0.12), u * 0.05, w);
+            for k in 0..3 {
+                c.fill_circle(cx - u * 0.15 + k as f32 * u * 0.15, cy + u * 0.12, u * 0.03, [90, 90, 210, 255]);
+            }
+        }
+        Notifications => {
+            c.fill_circle(cx, cy - u * 0.05, u * 0.22, w);
+            c.fill_rrect(Rect::new(cx - u * 0.22, cy - u * 0.05, u * 0.44, u * 0.2), u * 0.04, w);
+            c.fill_rrect(Rect::new(cx - u * 0.3, cy + u * 0.12, u * 0.6, u * 0.06), u * 0.03, w);
+            c.fill_circle(cx, cy + u * 0.26, u * 0.06, w);
+            c.fill_circle(cx, cy - u * 0.3, u * 0.04, w);
+        }
+        Accessibility => {
+            c.fill_circle(cx, cy - u * 0.25, u * 0.07, w);
+            c.line(cx - u * 0.3, cy - u * 0.1, cx + u * 0.3, cy - u * 0.1, lw, w);
+            c.line(cx, cy - u * 0.1, cx, cy + u * 0.12, lw, w);
+            c.line(cx, cy + u * 0.12, cx - u * 0.16, cy + u * 0.34, lw, w);
+            c.line(cx, cy + u * 0.12, cx + u * 0.16, cy + u * 0.34, lw, w);
+        }
+        Software => {
+            for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                c.fill_rrect(Rect::new(cx - u * 0.3 + i as f32 * u * 0.32, cy - u * 0.3 + j as f32 * u * 0.32, u * 0.28, u * 0.28), u * 0.07, if (i, j) == (1, 0) { [255, 255, 255, 160] } else { w });
+            }
+        }
+    }
+}

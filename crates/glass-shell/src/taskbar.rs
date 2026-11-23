@@ -1,0 +1,346 @@
+//! The taskbar: one floating glass bar (replaces the old top bar + dock) on any screen edge.
+//! Left/top: launcher, pinned and built-in apps, running windows. Right/bottom end: tray (Wi-Fi, sound, battery),
+//! clock + date, show-desktop. A child module of `desktop` so it can use the desktop's private state.
+use super::*;
+
+pub const BAR_MARGIN: f32 = 8.0;
+const ITEM_GAP: f32 = 8.0;
+const PAD: f32 = 10.0;
+
+fn signal_bars(c: &mut Canvas, x: f32, y: f32, signal: u8, col: [u8; 4], dim: [u8; 4]) {
+    let lit = match signal {
+        0..=20 => 1,
+        21..=45 => 2,
+        46..=70 => 3,
+        _ => 4,
+    };
+    for k in 0..4 {
+        let h = 4.0 + k as f32 * 3.0;
+        c.fill_rrect(Rect::new(x + k as f32 * 5.0, y + 13.0 - h, 3.5, h), 1.0, if k < lit { col } else { dim });
+    }
+}
+fn speaker(c: &mut Canvas, x: f32, y: f32, muted: bool, level: u8, col: [u8; 4]) {
+    c.fill_rrect(Rect::new(x, y + 4.0, 4.0, 6.0), 1.0, col);
+    c.line(x + 4.0, y + 4.0, x + 9.0, y, 2.2, col);
+    c.line(x + 4.0, y + 10.0, x + 9.0, y + 14.0, 2.2, col);
+    c.line(x + 9.0, y, x + 9.0, y + 14.0, 2.2, col);
+    if muted {
+        c.line(x + 12.0, y + 3.0, x + 19.0, y + 11.0, 1.8, col);
+        c.line(x + 19.0, y + 3.0, x + 12.0, y + 11.0, 1.8, col);
+    } else {
+        c.line(x + 13.0, y + 4.0, x + 13.0, y + 10.0, 1.8, col);
+        if level > 40 {
+            c.line(x + 17.0, y + 2.0, x + 17.0, y + 12.0, 1.8, col);
+        }
+    }
+}
+fn battery_icon(c: &mut Canvas, x: f32, y: f32, pct: u8, charging: bool, col: [u8; 4]) {
+    c.stroke_rrect(Rect::new(x + 0.5, y + 0.5, 20.0, 11.0), 3.0, 1.4, col);
+    c.fill_rrect(Rect::new(x + 21.5, y + 3.5, 2.0, 5.0), 1.0, col);
+    let w = 16.0 * pct as f32 / 100.0;
+    let fill = if charging { [90, 220, 140, 255] } else if pct <= 15 { [255, 95, 96, 255] } else { col };
+    c.fill_rrect(Rect::new(x + 2.5, y + 2.5, w.max(1.5), 7.0), 1.5, fill);
+}
+
+/// Time and date strings for the tray, honouring the 12/24-hour setting.
+pub fn clock_strings(h24: bool, show_date: bool) -> (String, String) {
+    let now = chrono::Local::now();
+    let time = if h24 { now.format("%H:%M").to_string() } else { now.format("%-I:%M %p").to_string() };
+    (time, if show_date { now.format("%a, %b %-d").to_string() } else { String::new() })
+}
+/// Clock text used to detect "something changed" (redraw once a minute).
+pub fn clock_text() -> String {
+    let (t, d) = clock_strings(false, true);
+    format!("{t} {d}")
+}
+
+impl Desktop {
+    // ------------------------------------------------------------------ geometry
+    /// 0 bottom, 1 left, 2 top, 3 right.
+    pub fn bar_pos(&self) -> usize {
+        self.settings.dock_pos.min(3)
+    }
+    pub fn bar_vertical(&self) -> bool {
+        matches!(self.bar_pos(), 1 | 3)
+    }
+    /// Kept for older call sites: the bar is on the left edge.
+    pub fn dock_left(&self) -> bool {
+        self.bar_pos() == 1
+    }
+    pub fn icon_size(&self) -> f32 {
+        self.settings.dock_icon.clamp(28.0, 64.0)
+    }
+    fn bar_thickness(&self) -> f32 {
+        self.icon_size() + 2.0 * PAD
+    }
+    /// Space the bar reserves on each screen edge: (left, top, right, bottom).
+    pub fn insets(&self) -> (f32, f32, f32, f32) {
+        let t = self.bar_thickness() + 2.0 * BAR_MARGIN;
+        match self.bar_pos() {
+            1 => (t, 0.0, 0.0, 0.0),
+            2 => (0.0, t, 0.0, 0.0),
+            3 => (0.0, 0.0, t, 0.0),
+            _ => (0.0, 0.0, 0.0, t),
+        }
+    }
+    pub fn top_inset(&self) -> f32 {
+        self.insets().1
+    }
+    /// Screen area not covered by the bar.
+    pub fn work_bounds(&self) -> Rect {
+        let (l, t, r, b) = self.insets();
+        Rect::new(l, t, (self.w - l - r).max(1.0), (self.h - t - b).max(1.0))
+    }
+    /// The bar itself.
+    pub fn dock_rect(&self) -> Rect {
+        let t = self.bar_thickness();
+        let m = BAR_MARGIN;
+        match self.bar_pos() {
+            1 => Rect::new(m, m, t, self.h - 2.0 * m),
+            2 => Rect::new(m, m, self.w - 2.0 * m, t),
+            3 => Rect::new(self.w - m - t, m, t, self.h - 2.0 * m),
+            _ => Rect::new(m, self.h - m - t, self.w - 2.0 * m, t),
+        }
+    }
+    pub fn dock_slots(&self) -> Vec<DockSlot> {
+        let mut v = vec![DockSlot::Launcher];
+        v.extend((0..APPS.len()).map(DockSlot::App));
+        let pinned = self.pinned_indices();
+        v.extend(pinned.iter().map(|&i| DockSlot::Pinned(i)));
+        // every other external window gets its own slot (minimized ones included)
+        v.extend(
+            self.windows
+                .iter()
+                .filter(|w| !w.closing)
+                .filter(|w| matches!(w.app, AppKind::External(id) if !pinned.iter().any(|&i| self.app_matches(i, id))))
+                .map(|w| DockSlot::Window(w.id)),
+        );
+        v
+    }
+    fn slot_origin(&self, i: usize) -> f32 {
+        PAD + i as f32 * (self.icon_size() + ITEM_GAP)
+    }
+    pub fn dock_item(&self, i: usize) -> Rect {
+        let (d, s) = (self.dock_rect(), self.icon_size());
+        let o = self.slot_origin(i);
+        if self.bar_vertical() {
+            Rect::new(d.x + PAD, d.y + o, s, s)
+        } else {
+            Rect::new(d.x + o, d.y + PAD, s, s)
+        }
+    }
+    /// Length of the tray along the bar.
+    fn tray_len(&self) -> f32 {
+        if self.bar_vertical() {
+            let mut n = 70.0 + 8.0; // clock
+            for on in [self.sys.wifi_present, self.sys.volume.is_some(), self.sys.battery.is_some()] {
+                if on {
+                    n += 26.0;
+                }
+            }
+            n + 16.0
+        } else {
+            let mut n = 18.0 + if self.settings.clock_show_date { 96.0 } else { 70.0 };
+            for (on, w) in [(self.sys.wifi_present, 30.0), (self.sys.volume.is_some(), 30.0), (self.sys.battery.is_some(), 54.0)] {
+                if on {
+                    n += w;
+                }
+            }
+            n + 12.0
+        }
+    }
+    /// The status area (Wi-Fi, sound, battery, clock). Clicking it opens Quick Settings.
+    pub fn tray_rect(&self) -> Rect {
+        let d = self.dock_rect();
+        let n = self.tray_len();
+        let sd = 16.0; // show-desktop sliver
+        if self.bar_vertical() {
+            Rect::new(d.x + 4.0, d.bottom() - sd - n - 4.0, d.w - 8.0, n)
+        } else {
+            Rect::new(d.right() - sd - n - 4.0, d.y + 4.0, n, d.h - 8.0)
+        }
+    }
+    /// The thin "show desktop" button at the far end of the bar.
+    pub fn show_desktop_rect(&self) -> Rect {
+        let d = self.dock_rect();
+        if self.bar_vertical() {
+            Rect::new(d.x + 8.0, d.bottom() - 14.0, d.w - 16.0, 10.0)
+        } else {
+            Rect::new(d.right() - 14.0, d.y + 8.0, 10.0, d.h - 16.0)
+        }
+    }
+    pub fn qs_button_rect(&self) -> Rect {
+        self.tray_rect()
+    }
+    /// Where Quick Settings opens: next to the tray, on the side facing the screen's inside.
+    pub fn qs_anchor(&self, w: f32, h: f32) -> Rect {
+        let d = self.dock_rect();
+        let g = 10.0;
+        match self.bar_pos() {
+            1 => Rect::new(d.right() + g, (self.h - BAR_MARGIN - h).max(BAR_MARGIN), w, h),
+            2 => Rect::new((self.w - BAR_MARGIN - w).max(BAR_MARGIN), d.bottom() + g, w, h),
+            3 => Rect::new(d.x - g - w, (self.h - BAR_MARGIN - h).max(BAR_MARGIN), w, h),
+            _ => Rect::new((self.w - BAR_MARGIN - w).max(BAR_MARGIN), d.y - g - h, w, h),
+        }
+    }
+
+    // ------------------------------------------------------------------ show desktop
+    /// Minimize everything, or bring back what the last press minimized.
+    pub fn toggle_show_desktop(&mut self) {
+        if self.desktop_shown.is_empty() {
+            for w in self.windows.iter_mut().filter(|w| !w.closing && !w.minimized) {
+                w.minimized = true;
+                self.desktop_shown.push(w.id);
+            }
+        } else {
+            let ids = std::mem::take(&mut self.desktop_shown);
+            for w in self.windows.iter_mut().filter(|w| ids.contains(&w.id)) {
+                w.minimized = false;
+            }
+        }
+        self.ui.focus = None;
+    }
+
+    // ------------------------------------------------------------------ drawing
+    pub(super) fn draw_taskbar(&mut self, c: &mut Canvas, dt: f32, instant: bool) {
+        let t = self.tokens.clone();
+        let d = self.dock_rect();
+        let pad = 40.0;
+        c.begin_layer(Rect::new(d.x - pad, d.y - pad, d.w + 2.0 * pad, d.h + 2.0 * pad), 1.0);
+        c.soft_shadow(d, 26.0, 20.0, 0.6);
+        c.glass(d, 26.0, &t);
+        let slots = self.dock_slots();
+        self.dock_hover.resize(slots.len(), Spring::new(0.0, SPRING_HOVER));
+        let top_win = self.windows.iter().rev().find(|w| !w.closing && !w.minimized).map(|w| (w.id, w.app));
+        let vertical = self.bar_vertical();
+        let pos = self.bar_pos();
+        let s_icon = self.icon_size();
+        let mut separator_after: Option<usize> = None;
+        for (i, slot) in slots.iter().enumerate() {
+            let base = self.dock_item(i);
+            let hov = !self.launcher_open && !self.qs_open && base.contains(self.ui.mx, self.ui.my);
+            self.dock_hover[i].target = if hov { 1.0 } else { 0.0 };
+            self.dock_hover[i].step(dt, instant);
+            let sc = 1.0 + 0.16 * self.dock_hover[i].x;
+            let (cx, cy) = (base.x + base.w / 2.0, base.y + base.h / 2.0);
+            // magnify away from the bar's outer edge (toward the screen's inside)
+            let (w2, h2) = (base.w * sc, base.h * sc);
+            let r = match pos {
+                1 => Rect::new(base.x, cy - h2 / 2.0, w2, h2),
+                2 => Rect::new(cx - w2 / 2.0, base.y, w2, h2),
+                3 => Rect::new(base.right() - w2, cy - h2 / 2.0, w2, h2),
+                _ => Rect::new(cx - w2 / 2.0, base.bottom() - h2, w2, h2),
+            };
+            let (icon, wins): (Icon, Vec<usize>) = match slot {
+                DockSlot::Launcher => (Icon::Launcher, vec![]),
+                DockSlot::App(a) => (APPS[*a].icon, (0..self.windows.len()).filter(|&k| self.windows[k].app == APPS[*a].kind && !self.windows[k].closing).collect()),
+                DockSlot::Pinned(p) => (if self.installed.get(*p).map(|a| a.id == "glass-files.desktop").unwrap_or(false) { Icon::Files } else { Icon::Generic }, self.windows_of(*p)),
+                DockSlot::Window(id) => (self.windows.iter().find(|w| w.id == *id).map(|w| app_icon_of(w.app)).unwrap_or(Icon::Generic), self.windows.iter().position(|w| w.id == *id).into_iter().collect()),
+            };
+            if matches!(slot, DockSlot::Window(_)) && separator_after.is_none() {
+                separator_after = Some(i);
+            }
+            app_icon(c, r, icon);
+            let all_minimized = !wins.is_empty() && wins.iter().all(|&k| self.windows[k].minimized);
+            if all_minimized {
+                c.fill_rrect(r, r.w * 0.26, [10, 14, 28, 110]); // minimized apps look parked
+            }
+            if self.dock_focus == Some(i) {
+                c.stroke_rrect(base.inset(-4.0), t.radius_control + 6.0, 2.5, t.accent);
+            }
+            if !wins.is_empty() {
+                let active = wins.iter().any(|&k| Some((self.windows[k].id, self.windows[k].app)) == top_win);
+                let (len, th) = if active { (14.0, 3.5) } else { (5.0, 3.5) };
+                let col = if active { t.accent } else { [255, 255, 255, 190] };
+                let ind = match pos {
+                    1 => Rect::new(d.x + 3.0, cy - len / 2.0, th, len),
+                    2 => Rect::new(cx - len / 2.0, d.y + 3.0, len, th),
+                    3 => Rect::new(d.right() - 3.0 - th, cy - len / 2.0, th, len),
+                    _ => Rect::new(cx - len / 2.0, d.bottom() - 3.0 - th, len, th),
+                };
+                c.fill_rrect(ind, 2.0, col);
+            }
+        }
+        // hairline between apps and open windows
+        if let Some(i) = separator_after {
+            let b = self.dock_item(i);
+            if vertical {
+                c.fill_rrect(Rect::new(d.x + 14.0, b.y - ITEM_GAP / 2.0 - 0.5, d.w - 28.0, 1.0), 0.0, [255, 255, 255, 50]);
+            } else {
+                c.fill_rrect(Rect::new(b.x - ITEM_GAP / 2.0 - 0.5, d.y + 14.0, 1.0, d.h - 28.0), 0.0, [255, 255, 255, 50]);
+            }
+        }
+        let _ = s_icon;
+        self.draw_tray(c);
+        c.end_layer();
+    }
+
+    fn draw_tray(&mut self, c: &mut Canvas) {
+        let t = self.tokens.clone();
+        let tr = self.tray_rect();
+        self.qs_button = tr;
+        if self.qs_open || tr.contains(self.ui.mx, self.ui.my) {
+            c.fill_rrect(tr, 14.0, [255, 255, 255, if self.qs_open { 46 } else { 26 }]);
+        }
+        let (time, date) = clock_strings(self.settings.clock_24h, self.settings.clock_show_date);
+        let col = t.text;
+        if self.bar_vertical() {
+            let cx = tr.x + tr.w / 2.0;
+            let mut y = tr.y + 8.0;
+            if self.sys.wifi_present {
+                let sig = self.sys.wifi_list.iter().find(|n| n.active).map(|n| n.signal).unwrap_or(0);
+                let on = self.sys.wifi_on && self.sys.wifi_active.is_some();
+                signal_bars(c, cx - 9.0, y, if on { sig } else { 0 }, col, [255, 255, 255, 80]);
+                y += 26.0;
+            }
+            if let Some((v, m)) = self.sys.volume {
+                speaker(c, cx - 10.0, y, m || v == 0, v, col);
+                y += 26.0;
+            }
+            if let Some((p, ch)) = self.sys.battery {
+                battery_icon(c, cx - 12.0, y, p, ch, col);
+                y += 26.0;
+            }
+            // compact clock: "3:45" over "PM"
+            let (hm, ap) = match time.rsplit_once(' ') {
+                Some((a, b)) => (a.to_string(), b.to_string()),
+                None => (time.clone(), String::new()),
+            };
+            let w = c.text_width(&hm, 13.0, true);
+            c.text(cx - w / 2.0, y + 16.0, &hm, 13.0, true, col);
+            if !ap.is_empty() {
+                let w = c.text_width(&ap, 11.0, false);
+                c.text(cx - w / 2.0, y + 32.0, &ap, 11.0, false, t.text_dim);
+            }
+        } else {
+            let mut x = tr.x + 12.0;
+            let cy = tr.y + tr.h / 2.0;
+            if self.sys.wifi_present {
+                let sig = self.sys.wifi_list.iter().find(|n| n.active).map(|n| n.signal).unwrap_or(0);
+                let on = self.sys.wifi_on && self.sys.wifi_active.is_some();
+                signal_bars(c, x, cy - 7.0, if on { sig } else { 0 }, col, [255, 255, 255, 80]);
+                x += 30.0;
+            }
+            if let Some((v, m)) = self.sys.volume {
+                speaker(c, x, cy - 7.0, m || v == 0, v, col);
+                x += 30.0;
+            }
+            if let Some((p, ch)) = self.sys.battery {
+                battery_icon(c, x, cy - 6.0, p, ch, col);
+                x += 54.0;
+            }
+            let tw = c.text_width(&time, 14.0, true);
+            if date.is_empty() {
+                c.text(x + 6.0, cy + 5.0, &time, 14.0, true, col);
+            } else {
+                c.text(x + (90.0 - tw).max(0.0), cy - 2.0, &time, 14.0, true, col);
+                let dw = c.text_width(&date, 11.0, false);
+                c.text(x + (90.0 - dw).max(0.0), cy + 13.0, &date, 11.0, false, t.text_dim);
+            }
+        }
+        // show desktop
+        let sd = self.show_desktop_rect();
+        let hov = sd.contains(self.ui.mx, self.ui.my);
+        c.fill_rrect(sd, 4.0, [255, 255, 255, if hov { 90 } else if self.desktop_shown.is_empty() { 36 } else { 70 }]);
+    }
+}

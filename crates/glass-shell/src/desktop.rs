@@ -6,9 +6,15 @@ use glass_ui::tokens::{Tokens, ACCENTS};
 use glass_ui::{Rect, Settings, Ui};
 use tiny_skia::*;
 
+#[path = "taskbar.rs"]
+mod taskbar;
+pub use taskbar::{clock_strings, clock_text, BAR_MARGIN};
+#[path = "settings_ui.rs"]
+mod settings_ui;
+pub use settings_ui::{preset_matches, sidebar_pos, GROUPS, N_PAGES, PAGE_TITLES, PRESETS, P_ACCESSIBILITY, P_APPEARANCE, P_BLUETOOTH, P_GENERAL, P_GLASS, P_NETWORK, P_NOTIFICATIONS, P_POWER, P_SOFTWARE, P_SOUND, P_TASKBAR, ROW_H as SETTINGS_ROW_H, SET_SIDEBAR_W};
 #[path = "panels.rs"]
 mod panels;
-pub use panels::{bt_connect_button, bt_toggle, clock_text, net_connect_button, net_password_field, net_row, net_scan_button, net_toggle, power_buttons, sound_sink_row, sound_slider, QsLayout};
+pub use panels::QsLayout;
 use crate::services::{PowerAction, Services, SysState};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -25,7 +31,7 @@ pub struct AppDef {
     pub size: (f32, f32),
 }
 pub const APPS: [AppDef; 2] = [
-    AppDef { kind: AppKind::Settings, name: "Settings", icon: Icon::Settings, size: (660.0, 540.0) },
+    AppDef { kind: AppKind::Settings, name: "Settings", icon: Icon::Settings, size: (800.0, 600.0) },
     AppDef { kind: AppKind::Notes, name: "Notes", icon: Icon::Notes, size: (480.0, 360.0) },
 ];
 /// Launcher button + one dock slot per app.
@@ -38,8 +44,8 @@ pub enum DockSlot {
     App(usize),
     /// An installed application pinned to the dock (index into `installed`).
     Pinned(usize),
-    /// A minimized window (by window id).
-    Minimized(u32),
+    /// A window of an app that has no pinned entry (by window id); minimized ones stay here.
+    Window(u32),
 }
 fn atomic_write(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_file_name(format!(".{}.glass-tmp", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()));
@@ -116,7 +122,6 @@ struct Drag {
     kind: DragKind,
 }
 
-pub const TOPBAR_H: f32 = 34.0;
 const MIN_W: f32 = 320.0;
 const MIN_H: f32 = 200.0;
 pub const TITLE_H: f32 = 42.0;
@@ -136,6 +141,19 @@ pub struct Desktop {
     pub launcher_sel: usize,
     /// Keyboard focus inside the dock (F2): index of the focused slot.
     pub dock_focus: Option<usize>,
+    desktop_shown: Vec<u32>,
+    drag_stretch: Spring,
+    drag_prev: (f32, f32),
+    pub qs_anim: Spring,
+    last_insets: (f32, f32, f32, f32),
+    srects: Vec<(String, Rect)>,
+    sp: settings_ui::Pane,
+    set_scroll: f32,
+    set_content_h: f32,
+    set_page_prev: usize,
+    ui_row_clicked: bool,
+    pub renderer_info: String,
+    reset_armed: bool,
     pub services: Option<Services>,
     pub sys: SysState,
     pub qs_open: bool,
@@ -143,7 +161,6 @@ pub struct Desktop {
     net_sel: Option<String>,
     net_password: String,
     net_input: bool,
-    net_scroll: usize,
     power_pending: Option<(PowerAction, f32)>,
     power_armed: Option<PowerAction>,
     power_menu: bool,
@@ -178,7 +195,6 @@ pub const TOAST_MS: f32 = 5000.0;
 pub const TOAST_W: f32 = 320.0;
 pub const TOAST_H: f32 = 72.0;
 pub const MAX_TOASTS: usize = 4;
-pub const SIDEBAR_W: f32 = 140.0;
 /// External content is inset from the glass frame (rounded corners).
 pub const EXT_PAD_X: f32 = 6.0;
 pub const EXT_PAD_B: f32 = 6.0;
@@ -186,93 +202,11 @@ pub const EXT_PAD_B: f32 = 6.0;
 pub fn ext_size(r: Rect) -> (u32, u32) {
     ((r.w - 2.0 * EXT_PAD_X).max(1.0) as u32, (r.h - TITLE_H - EXT_PAD_B).max(1.0) as u32)
 }
-pub const PAGES: [&str; 8] = ["Appearance", "Notifications", "Accessibility", "Glass", "Network", "Sound", "Bluetooth", "Power"];
-pub const P_APPEARANCE: usize = 0;
-pub const P_NOTIFICATIONS: usize = 1;
-pub const P_ACCESSIBILITY: usize = 2;
-pub const P_GLASS: usize = 3;
-pub const P_NETWORK: usize = 4;
-pub const P_SOUND: usize = 5;
-pub const P_BLUETOOTH: usize = 6;
-pub const P_POWER: usize = 7;
 /// Sidebar display order (page indices): essentials first.
-pub const SIDEBAR_ORDER: [usize; 8] = [P_NETWORK, P_SOUND, P_BLUETOOTH, P_POWER, P_APPEARANCE, P_GLASS, P_NOTIFICATIONS, P_ACCESSIBILITY];
-pub fn sidebar_pos(page: usize) -> usize {
-    SIDEBAR_ORDER.iter().position(|&p| p == page).unwrap_or(0)
-}
-pub const SCALE_NAMES: [&str; 3] = ["Small", "Normal", "Large"];
 
-pub fn page_rect(content: Rect) -> Rect {
-    Rect::new(content.x + SIDEBAR_W, content.y, content.w - SIDEBAR_W, content.h)
-}
-pub fn sidebar_item(content: Rect, k: usize) -> Rect {
-    Rect::new(content.x + 12.0, content.y + 12.0 + k as f32 * 42.0, SIDEBAR_W - 24.0, 34.0)
-}
-pub fn notif_test_rect(pc: Rect) -> Rect {
-    let l = settings_layout(pc);
-    Rect::new(l.motion.right() - 120.0, l.motion.y - 2.0, 120.0, 30.0)
-}
 /// Glass page rows: 0 style presets, 1 refraction, 2 chromatic aberration, 3 opacity, 4 bezel width.
-pub const GLASS_ROW: f32 = 44.0;
-pub fn glass_slider(pc: Rect, k: usize) -> Rect {
-    let l = settings_layout(pc);
-    Rect::new(l.blur.x, l.opaque.y + k as f32 * GLASS_ROW, 200.0, 26.0)
-}
-pub fn preset_btn(pc: Rect, k: usize) -> Rect {
-    let r = glass_slider(pc, 0);
-    Rect::new(r.x + k as f32 * 68.0, r.y - 2.0, 64.0, 30.0)
-}
-pub fn dockpos_btn(pc: Rect, k: usize) -> Rect {
-    let r = settings_layout(pc).dockpos;
-    Rect::new(r.x + k as f32 * 104.0, r.y - 2.0, 96.0, 30.0)
-}
-pub fn glass_preview(pc: Rect) -> Rect {
-    Rect::new(pc.x + 24.0, pc.y + 58.0 + 7.0 * GLASS_ROW + 2.0, pc.w - 48.0, 92.0)
-}
 /// Style presets: refraction, chromatic aberration, blur, bezel width, glass opacity.
-pub const PRESETS: [(&str, [f32; 5]); 3] = [
-    ("Clear", [0.9, 0.5, 8.0, 22.0, 0.12]),
-    ("Frosted", [0.35, 0.15, 34.0, 14.0, 0.55]),
-    ("Dark", [0.6, 0.35, 24.0, 16.0, 0.42]),
-];
-pub fn preset_matches(s: &Settings, v: &[f32; 5]) -> bool {
-    (s.refraction - v[0]).abs() < 0.005 && (s.chromatic - v[1]).abs() < 0.005 && (s.blur - v[2]).abs() < 0.05 && (s.bezel - v[3]).abs() < 0.05 && (s.glass_opacity - v[4]).abs() < 0.005
-}
-pub fn scale_btn(pc: Rect, k: usize) -> Rect {
-    let l = settings_layout(pc);
-    Rect::new(l.opaque.right() - 3.0 * 72.0 + 6.0 + k as f32 * 72.0 - 6.0, l.opaque.y - 2.0, 66.0, 30.0)
-}
 
-/// Settings page layout shared by drawing and tests.
-pub struct SettingsLayout {
-    pub opaque: Rect,
-    pub motion: Rect,
-    pub blur: Rect,
-    pub accents: [Rect; 4],
-    pub dock: Rect,
-    pub dockpos: Rect,
-}
-pub fn settings_layout(c: Rect) -> SettingsLayout {
-    let x = c.x + 24.0;
-    let right = c.right() - 24.0;
-    let row = |i: f32| c.y + 58.0 + i * 54.0;
-    SettingsLayout {
-        opaque: Rect::new(right - 44.0, row(0.0), 44.0, 26.0),
-        motion: Rect::new(right - 44.0, row(1.0), 44.0, 26.0),
-        blur: Rect::new(right - 200.0, row(2.0), 200.0, 26.0),
-        accents: std::array::from_fn(|i| Rect::new(right - 4.0 * 40.0 + i as f32 * 40.0, row(3.0), 32.0, 26.0)),
-        dock: Rect::new(right - 200.0, row(4.0), 200.0, 26.0).inset(0.0).into_x(x),
-        dockpos: Rect::new(right - 200.0, row(5.0), 200.0, 26.0),
-    }
-}
-trait IntoX {
-    fn into_x(self, _x: f32) -> Self;
-}
-impl IntoX for Rect {
-    fn into_x(self, _x: f32) -> Self {
-        self
-    }
-}
 pub fn content_rect(win: Rect) -> Rect {
     Rect::new(win.x, win.y + TITLE_H, win.w, win.h - TITLE_H)
 }
@@ -305,6 +239,19 @@ impl Desktop {
             external_launch: false,
             launcher_sel: 0,
             dock_focus: None,
+            desktop_shown: vec![],
+            drag_stretch: Spring::new(1.0, SPRING_HOVER),
+            drag_prev: (0.0, 0.0),
+            qs_anim: Spring::new(0.0, SPRING_SMOOTH),
+            last_insets: (0.0, 0.0, 0.0, 0.0),
+            srects: vec![],
+            sp: Default::default(),
+            set_scroll: 0.0,
+            set_content_h: 0.0,
+            set_page_prev: usize::MAX,
+            ui_row_clicked: false,
+            renderer_info: String::new(),
+            reset_armed: false,
             services: None,
             sys: SysState::default(),
             qs_open: false,
@@ -312,7 +259,6 @@ impl Desktop {
             net_sel: None,
             net_password: String::new(),
             net_input: false,
-            net_scroll: 0,
             power_pending: None,
             power_armed: None,
             power_menu: false,
@@ -344,15 +290,12 @@ impl Desktop {
     }
     /// Shrink and move a window rect so it lies fully on screen (below the top bar).
     pub fn fit_rect(&self, mut r: Rect) -> Rect {
-        // keep windows clear of the dock and the top bar
-        let d = self.dock_rect();
-        let (x0, bottom) = if self.dock_left() { (d.right() + 8.0, self.h) } else { (0.0, (d.y - 8.0).max(TOPBAR_H + MIN_H)) };
-        let maxw = (self.w - x0 - 16.0).max(1.0);
-        let maxh = (bottom - TOPBAR_H - 8.0).max(1.0);
-        r.w = r.w.min(maxw);
-        r.h = r.h.min(maxh);
-        r.x = r.x.clamp((x0 + 8.0).min(self.w - r.w), (self.w - r.w - 8.0).max(0.0));
-        r.y = r.y.clamp(TOPBAR_H, (bottom - r.h - 4.0).max(TOPBAR_H));
+        // keep windows clear of the taskbar
+        let b = self.work_bounds();
+        r.w = r.w.min((b.w - 16.0).max(1.0));
+        r.h = r.h.min((b.h - 16.0).max(1.0));
+        r.x = r.x.clamp(b.x + 8.0, (b.right() - r.w - 8.0).max(b.x + 8.0));
+        r.y = r.y.clamp(b.y + 8.0, (b.bottom() - r.h - 8.0).max(b.y + 8.0));
         r
     }
     /// Keep every window on screen after the display size changed; external clients are re-configured.
@@ -433,9 +376,6 @@ impl Desktop {
         }
         true
     }
-    pub fn toast_rect(&self, k: usize) -> Rect {
-        Rect::new(self.w - 16.0 - TOAST_W, TOPBAR_H + 12.0 + k as f32 * (TOAST_H + 10.0), TOAST_W, TOAST_H)
-    }
     pub fn key_up(&mut self) {
         self.ui.nav_up = true;
     }
@@ -453,6 +393,15 @@ impl Desktop {
     }
     pub fn key_end(&mut self) {
         self.ui.nav_end = true;
+    }
+    /// Area a maximized window occupies: clear of the taskbar.
+    pub fn work_area(&self) -> Rect {
+        let b = self.work_bounds();
+        Rect::new(b.x + 6.0, b.y + 6.0, (b.w - 12.0).max(MIN_W), (b.h - 12.0).max(MIN_H))
+    }
+    pub fn toast_rect(&self, k: usize) -> Rect {
+        let b = self.work_bounds();
+        Rect::new(b.right() - 16.0 - TOAST_W, b.y + 14.0 + k as f32 * (TOAST_H + 10.0), TOAST_W, TOAST_H)
     }
     /// Indices into `installed` of the pinned apps that are installed, in pin order.
     pub fn pinned_indices(&self) -> Vec<usize> {
@@ -474,35 +423,65 @@ impl Desktop {
             e.app_id = app_id.to_string();
         }
     }
+    /// Screen point a window animates from/to: the centre of its taskbar icon, or its own centre.
+    pub fn window_anchor(&self, i: usize) -> (f32, f32) {
+        let w = &self.windows[i];
+        let slots = self.dock_slots();
+        let idx = slots.iter().position(|s| match s {
+            DockSlot::App(a) => APPS[*a].kind == w.app,
+            DockSlot::Pinned(p) => self.windows_of(*p).contains(&i),
+            DockSlot::Window(id) => *id == w.id,
+            DockSlot::Launcher => false,
+        });
+        match idx {
+            Some(k) => {
+                let r = self.dock_item(k);
+                (r.x + r.w / 2.0, r.y + r.h / 2.0)
+            }
+            None => (w.rect.x + w.rect.w / 2.0, w.rect.y + w.rect.h / 2.0),
+        }
+    }
     pub fn activate_dock_slot(&mut self, slot: DockSlot) {
         match slot {
             DockSlot::Launcher => self.toggle_launcher(),
-            DockSlot::App(i) => self.open_app(APPS[i].kind),
-            DockSlot::Pinned(i) => {
-                // like KDE: a running app is raised, otherwise it is started
-                if let Some(&w) = self.windows_of(i).last() {
-                    let mut win = self.windows.remove(w);
-                    win.minimized = false;
-                    self.windows.push(win);
-                } else if let Some(app) = self.installed.get(i) {
-                    self.events.push(ShellEvent::Launch { argv: app.argv.clone() });
-                }
+            DockSlot::App(i) => {
+                let kind = APPS[i].kind;
+                let idx = self.windows.iter().rposition(|w| w.app == kind && !w.closing);
+                self.focus_or_toggle(idx, |d| d.open_app(kind));
             }
-            DockSlot::Minimized(id) => {
-                if let Some(i) = self.windows.iter().position(|w| w.id == id) {
-                    let mut w = self.windows.remove(i);
-                    w.minimized = false;
-                    self.windows.push(w);
-                }
+            DockSlot::Pinned(i) => {
+                let ws = self.windows_of(i);
+                // prefer the visible-and-top window if any, else the topmost one
+                let idx = ws.iter().rev().copied().find(|&k| self.is_active(k)).or_else(|| ws.last().copied());
+                let argv = self.installed.get(i).map(|a| a.argv.clone());
+                self.focus_or_toggle(idx, |d| {
+                    if let Some(a) = argv {
+                        d.events.push(ShellEvent::Launch { argv: a });
+                    }
+                });
+            }
+            DockSlot::Window(id) => {
+                let idx = self.windows.iter().position(|w| w.id == id);
+                self.focus_or_toggle(idx, |_| {});
             }
         }
     }
-    /// Area a maximized window occupies: below the top bar, clear of the dock.
-    pub fn work_area(&self) -> Rect {
-        let d = self.dock_rect();
-        let (x0, y0) = (if self.dock_left() { d.right() + 8.0 } else { 0.0 }, TOPBAR_H);
-        let bottom = if self.dock_left() { self.h } else { d.y - 8.0 };
-        Rect::new(x0 + 6.0, y0 + 6.0, (self.w - x0 - 12.0).max(MIN_W), (bottom - y0 - 12.0).max(MIN_H))
+    fn is_active(&self, idx: usize) -> bool {
+        self.windows.iter().rposition(|w| !w.closing && !w.minimized) == Some(idx)
+    }
+    /// Taskbar click on an app: no window -> `start`; minimized -> restore; already in front -> minimize; else raise.
+    fn focus_or_toggle(&mut self, idx: Option<usize>, start: impl FnOnce(&mut Desktop)) {
+        let Some(i) = idx else { return start(self) };
+        if self.windows[i].minimized {
+            let mut w = self.windows.remove(i);
+            w.minimized = false;
+            self.windows.push(w);
+        } else if self.is_active(i) {
+            self.minimize_at(i);
+        } else {
+            let w = self.windows.remove(i);
+            self.windows.push(w);
+        }
     }
     fn notify_resized(&mut self, i: usize) {
         if let AppKind::External(id) = self.windows[i].app {
@@ -568,9 +547,10 @@ impl Desktop {
     /// Alt+arrows: move the top window.
     pub fn key_move_window(&mut self, dx: f32, dy: f32) {
         if let Some(i) = self.top_index() {
+            let top = self.top_inset();
             let r = &mut self.windows[i].rect;
             r.x += dx;
-            r.y = (r.y + dy).max(TOPBAR_H);
+            r.y = (r.y + dy).max(top);
         }
     }
     /// Alt+Shift+arrows: resize the top window (clamped to the minimum size).
@@ -677,7 +657,7 @@ impl Desktop {
     /// Create a window for a new client toplevel.
     pub fn add_external(&mut self, id: u32, title: &str) {
         let n = self.windows.len() as f32;
-        let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, TOPBAR_H + 40.0 + n * 40.0, 480.0 + 2.0 * EXT_PAD_X, 320.0 + TITLE_H + EXT_PAD_B));
+        let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, self.work_bounds().y + 40.0 + n * 40.0, 480.0 + 2.0 * EXT_PAD_X, 320.0 + TITLE_H + EXT_PAD_B));
         self.externals.insert(id, ExtSurface { title: title.into(), app_id: String::new(), pm: None, configured: ext_size(rect) });
         self.windows.push(Window { id: self.next_id, app: AppKind::External(id), rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, minimized: false, restore: None });
         self.next_id += 1;
@@ -751,9 +731,6 @@ impl Desktop {
         }
     }
 
-    pub fn qs_button_rect(&self) -> Rect {
-        self.qs_button
-    }
     pub fn toggle_launcher(&mut self) {
         self.launcher_open = !self.launcher_open;
         self.query.clear();
@@ -765,45 +742,9 @@ impl Desktop {
     }
 
     // ---- layout ----
-    pub fn dock_left(&self) -> bool {
-        self.settings.dock_pos == 1
-    }
-    pub fn dock_slots(&self) -> Vec<DockSlot> {
-        let mut v = vec![DockSlot::Launcher];
-        v.extend((0..APPS.len()).map(DockSlot::App));
-        let pinned = self.pinned_indices();
-        v.extend(pinned.iter().map(|&i| DockSlot::Pinned(i)));
-        // minimized windows of pinned apps are restored by their pinned icon, so they get no slot of their own
-        v.extend(
-            self.windows
-                .iter()
-                .filter(|w| w.minimized && !w.closing)
-                .filter(|w| !matches!(w.app, AppKind::External(id) if pinned.iter().any(|&i| self.app_matches(i, id))))
-                .map(|w| DockSlot::Minimized(w.id)),
-        );
-        v
-    }
-    pub fn dock_rect(&self) -> Rect {
-        let s = self.settings.dock_icon;
-        let n = self.dock_slots().len() as f32;
-        let len = n * s + (n - 1.0) * 14.0 + 28.0;
-        if self.dock_left() {
-            Rect::new(10.0, (self.h - len) / 2.0 + TOPBAR_H / 2.0, s + 28.0, len)
-        } else {
-            Rect::new((self.w - len) / 2.0, self.h - s - 28.0 - 10.0, len, s + 28.0)
-        }
-    }
-    pub fn dock_item(&self, i: usize) -> Rect {
-        let d = self.dock_rect();
-        let s = self.settings.dock_icon;
-        if self.dock_left() {
-            Rect::new(d.x + 14.0, d.y + 14.0 + i as f32 * (s + 14.0), s, s)
-        } else {
-            Rect::new(d.x + 14.0 + i as f32 * (s + 14.0), d.y + 14.0, s, s)
-        }
-    }
     pub fn launcher_rect(&self) -> Rect {
-        Rect::new((self.w - 640.0) / 2.0, (self.h * 0.10).max(TOPBAR_H + 8.0), 640.0, 440.0)
+        let b = self.work_bounds();
+        Rect::new(b.x + (b.w - 640.0) / 2.0, b.y + ((b.h - 440.0) * 0.3).max(12.0), 640.0, 440.0)
     }
     /// Built-in apps first, then installed applications, filtered by the search query (case-insensitive substring).
     pub fn launcher_entries(&self) -> Vec<LauncherEntry> {
@@ -861,7 +802,7 @@ impl Desktop {
         }
         let d = def(kind);
         let n = self.windows.len() as f32;
-        let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, TOPBAR_H + 40.0 + n * 40.0, d.size.0, d.size.1));
+        let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, self.work_bounds().y + 40.0 + n * 40.0, d.size.0, d.size.1));
         self.windows.push(Window { id: self.next_id, app: kind, rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: self.default_settings_page, path: None, dirty: false, caret: 0, minimized: false, restore: None });
         self.next_id += 1;
     }
@@ -873,6 +814,7 @@ impl Desktop {
     fn handle_pointer(&mut self) {
         let (mx, my) = (self.ui.mx, self.ui.my);
         // continue drags
+        let min_y = self.top_inset();
         if let Some(d) = &self.drag {
             if !self.ui.down {
                 self.drag = None;
@@ -880,7 +822,7 @@ impl Desktop {
                 match d.kind {
                     DragKind::Move { off_x, off_y } => {
                         win.rect.x = mx - off_x;
-                        win.rect.y = (my - off_y).max(TOPBAR_H);
+                        win.rect.y = (my - off_y).max(min_y);
                     }
                     DragKind::Resize { start_w, start_h, mx: sx, my: sy } => {
                         win.rect.w = (start_w + mx - sx).max(MIN_W);
@@ -903,6 +845,11 @@ impl Desktop {
         }
         if let Some(k) = (0..self.toasts.len()).find(|&k| self.toast_rect(k).contains(mx, my)) {
             self.toasts.remove(k);
+            self.ui.clicked = false;
+            return;
+        }
+        if self.show_desktop_rect().contains(mx, my) {
+            self.toggle_show_desktop();
             self.ui.clicked = false;
             return;
         }
@@ -992,6 +939,12 @@ impl Desktop {
         let instant = self.tokens.reduced_motion;
         self.tokens.anim_ms = if instant { 0.0 } else { 180.0 };
         self.clock_ms += dt_ms;
+        // the taskbar moved or changed size: keep windows clear of it
+        let ins = self.insets();
+        if ins != self.last_insets {
+            self.last_insets = ins;
+            self.refit_windows();
+        }
         self.poll_services();
         c.text_scale = [0.9, 1.0, 1.15][self.settings.text_scale.min(2)];
         for t in self.toasts.iter_mut() {
@@ -1066,9 +1019,20 @@ impl Desktop {
         }
         self.handle_pointer();
         let mut animating = false;
+        // liquid stretch while dragging: the scale follows window speed through a spring
+        let speed = match &self.drag {
+            Some(d) if matches!(d.kind, DragKind::Move { .. }) => self.windows.iter().find(|w| w.id == d.id).map(|w| {
+                let v = ((w.rect.x - self.drag_prev.0).powi(2) + (w.rect.y - self.drag_prev.1).powi(2)).sqrt();
+                self.drag_prev = (w.rect.x, w.rect.y);
+                v
+            }),
+            _ => None,
+        };
+        self.drag_stretch.target = 1.0 + speed.map(|v| (v * 0.003).min(0.05)).unwrap_or(0.0);
+        self.drag_stretch.step(dt_ms, instant);
+        animating |= self.drag_stretch.animating();
 
         self.draw_wallpaper(c);
-        self.draw_topbar(c);
 
         // Keyboard focus belongs to a window: switching the active window clears it.
         let active = self.windows.iter().rev().find(|w| !w.closing && !w.minimized).map(|w| w.id);
@@ -1112,6 +1076,13 @@ impl Desktop {
             if rec {
                 let r = self.windows[i].rect;
                 c.begin_layer(Rect::new(r.x - 3.0, r.y - 3.0 + (1.0 - e) * 14.0, r.w + 6.0, r.h + 6.0), eu);
+                // GPU only: windows grow out of / shrink into their taskbar icon, and stretch slightly while dragged
+                let anchor = self.window_anchor(i);
+                let mut sc = 0.1 + 0.9 * e.clamp(0.0, 1.06);
+                if matches!(&self.drag, Some(d) if d.id == wid) {
+                    sc *= self.drag_stretch.x;
+                }
+                c.set_layer_transform(sc, anchor);
             }
             self.draw_window(c, i, is_top, e);
             c.end_layer();
@@ -1132,7 +1103,7 @@ impl Desktop {
         self.windows.retain(|w| !(w.closing && w.open.x <= 0.004));
 
         // dock
-        self.draw_dock(c, dt_ms, instant);
+        self.draw_taskbar(c, dt_ms, instant);
         // launcher
         let lt = if self.launcher_open { 1.0 } else { 0.0 };
         let mut la = self.launcher_anim;
@@ -1143,10 +1114,24 @@ impl Desktop {
         if la.x > 0.002 {
             self.draw_launcher(c, la.unit());
         }
-        if self.qs_open {
+        self.qs_anim.target = if self.qs_open { 1.0 } else { 0.0 };
+        self.qs_anim.step(dt_ms, instant);
+        animating |= self.qs_anim.animating();
+        if self.qs_open || (c.recording && self.qs_anim.x > 0.004) {
             let q = self.qs_rect();
-            c.begin_layer(Rect::new(q.x - 4.0, q.y - 4.0, q.w + 8.0, q.h + 8.0), 1.0);
+            let tr = self.tray_rect();
+            c.begin_layer(Rect::new(q.x - 4.0, q.y - 4.0, q.w + 8.0, q.h + 8.0), self.qs_anim.unit());
+            c.set_layer_transform(0.9 + 0.1 * self.qs_anim.x.clamp(0.0, 1.04), (tr.x + tr.w / 2.0, tr.y + tr.h / 2.0));
+            let (smx, smy, sclk) = (self.ui.mx, self.ui.my, self.ui.clicked);
+            if !self.qs_open {
+                self.ui.mx = -1000.0;
+                self.ui.my = -1000.0;
+                self.ui.clicked = false;
+            }
             self.draw_quick_settings(c);
+            self.ui.mx = smx;
+            self.ui.my = smy;
+            self.ui.clicked = sclk;
             c.end_layer();
         }
         self.draw_toasts(c, instant);
@@ -1184,76 +1169,6 @@ impl Desktop {
         self.wallpaper.as_ref().unwrap()
     }
 
-    fn draw_topbar(&mut self, c: &mut Canvas) {
-        let t = self.tokens.clone();
-        let r = Rect::new(0.0, 0.0, self.w, TOPBAR_H);
-        if c.recording {
-            c.begin_layer(r, 1.0);
-            c.glass_with(r, 0.0, &t, Some([10, 14, 28, 110]));
-        } else {
-            c.blur_backdrop(r, 0.0, t.blur_radius);
-            c.fill_rrect(r, 0.0, if t.opaque { t.opaque_surface } else { [10, 14, 28, 110] });
-        }
-        c.fill_rrect(Rect::new(0.0, TOPBAR_H - 1.0, self.w, 1.0), 0.0, [255, 255, 255, 30]);
-        c.text(14.0, 22.0, "Glass", 14.0, true, t.text);
-        let title = match self.windows.last().map(|w| w.app) {
-            Some(AppKind::External(id)) => self.externals.get(&id).map(|e| e.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Window".into()),
-            Some(k) => def(k).name.to_string(),
-            None => "Desktop".to_string(),
-        };
-        let title = title.as_str();
-        c.text(70.0, 22.0, title, 14.0, false, t.text_dim);
-        self.draw_status_cluster(c);
-        c.end_layer();
-    }
-
-    fn draw_dock(&mut self, c: &mut Canvas, dt: f32, instant: bool) {
-        let t = self.tokens.clone();
-        let d = self.dock_rect();
-        c.begin_layer(Rect::new(d.x - 24.0, d.y - 36.0, d.w + 48.0, d.h + 60.0), 1.0);
-        c.soft_shadow(d, 22.0, 18.0, 0.6);
-        c.glass(d, 22.0, &t);
-        let slots = self.dock_slots();
-        self.dock_hover.resize(slots.len(), Spring::new(0.0, SPRING_HOVER));
-        for (i, slot) in slots.iter().enumerate() {
-            let base = self.dock_item(i);
-            let hov = !self.launcher_open && base.contains(self.ui.mx, self.ui.my);
-            let tgt = if hov { 1.0 } else { 0.0 };
-            self.dock_hover[i].target = tgt;
-            self.dock_hover[i].step(dt, instant);
-            let s = 1.0 + 0.14 * self.dock_hover[i].x;
-            let (cx, cy) = (base.x + base.w / 2.0, base.y + base.h / 2.0);
-            // magnify toward the screen edge the dock sits on
-            let r = if self.dock_left() {
-                Rect::new(base.x, cy - base.h * s / 2.0, base.w * s, base.h * s)
-            } else {
-                Rect::new(cx - base.w * s / 2.0, base.y + base.h - base.h * s, base.w * s, base.h * s)
-            };
-            let (icon, running) = match slot {
-                DockSlot::Launcher => (Icon::Launcher, false),
-                DockSlot::App(a) => (APPS[*a].icon, self.windows.iter().any(|w| w.app == APPS[*a].kind && !w.closing)),
-                DockSlot::Pinned(i) => (if self.installed.get(*i).map(|a| a.id == "glass-files.desktop").unwrap_or(false) { Icon::Files } else { Icon::Generic }, !self.windows_of(*i).is_empty()),
-                DockSlot::Minimized(id) => (self.windows.iter().find(|w| w.id == *id).map(|w| app_icon_of(w.app)).unwrap_or(Icon::Generic), true),
-            };
-            app_icon(c, r, icon);
-            if matches!(slot, DockSlot::Minimized(_)) {
-                // minimized windows wear a small bar so they read as "parked"
-                c.fill_rrect(Rect::new(r.x + r.w * 0.25, r.bottom() - 7.0, r.w * 0.5, 4.0), 2.0, [255, 255, 255, 200]);
-            }
-            if self.dock_focus == Some(i) {
-                c.stroke_rrect(base.inset(-4.0), t.radius_control + 6.0, 2.5, t.accent);
-            }
-            if running {
-                if self.dock_left() {
-                    c.fill_circle(d.x + 7.0, cy, 2.5, t.text);
-                } else {
-                    c.fill_circle(cx, d.bottom() - 7.0, 2.5, t.text);
-                }
-            }
-        }
-        c.end_layer();
-    }
-
     fn draw_launcher(&mut self, c: &mut Canvas, e: f32) {
         let t = self.tokens.clone();
         let snap = if e < 1.0 && !c.recording { Some(c.pm.clone()) } else { None };
@@ -1261,6 +1176,8 @@ impl Desktop {
         r.y += (1.0 - e) * 16.0;
         if c.recording {
             c.begin_layer(Rect::new(0.0, 0.0, self.w, self.h), e);
+            let lr = self.launcher_rect();
+            c.set_layer_transform(0.94 + 0.06 * e, (lr.x + lr.w / 2.0, lr.y + lr.h / 2.0));
             c.dim(70);
         } else {
             c.fill_rrect(Rect::new(0.0, 0.0, self.w, self.h), 0.0, [0, 0, 0, (70.0 * e) as u8]);
@@ -1418,157 +1335,6 @@ impl Desktop {
         }
     }
 
-    fn draw_settings(&mut self, c: &mut Canvas, i: usize, content: Rect, base: u32) {
-        let t = self.tokens.clone();
-        let before = self.settings.clone();
-        for (pos, &page) in SIDEBAR_ORDER.iter().enumerate() {
-            if self.ui.button(c, &t, base + 20 + page as u32, sidebar_item(content, pos), PAGES[page], self.windows[i].page == page) {
-                self.windows[i].page = page;
-            }
-        }
-        c.fill_rrect(Rect::new(content.x + SIDEBAR_W - 1.0, content.y + 10.0, 1.0, content.h - 24.0), 0.0, [255, 255, 255, 28]);
-        let pc = page_rect(content);
-        match self.windows[i].page {
-            P_APPEARANCE => self.settings_appearance(c, pc, base),
-            P_NOTIFICATIONS => self.settings_notifications(c, pc, base),
-            P_ACCESSIBILITY => self.settings_access(c, pc, base),
-            P_GLASS => self.settings_glass(c, pc, base),
-            P_NETWORK => self.settings_network(c, i, pc, base),
-            P_SOUND => self.settings_sound(c, pc, base),
-            P_BLUETOOTH => self.settings_bluetooth(c, pc, base),
-            _ => self.settings_power(c, pc, base),
-        }
-        if self.settings != before {
-            self.settings_dirty = true;
-        }
-        c.text(pc.x + 24.0, pc.bottom() - 22.0, "Changes are saved automatically.", 12.0, false, t.text_dim);
-    }
-
-    fn settings_notifications(&mut self, c: &mut Canvas, content: Rect, base: u32) {
-        let t = self.tokens.clone();
-        let l = settings_layout(content);
-        let x = content.x + 24.0;
-        c.text(x, content.y + 34.0, "Notifications", 20.0, true, t.text);
-        setting_row(c, &t, x, l.opaque, "Do not disturb", "Hide pop-up notifications");
-        setting_row(c, &t, x, l.motion, "Test notification", if self.settings.dnd { "Disabled while Do not disturb is on" } else { "Show a sample toast" });
-        self.settings.dnd = self.ui.toggle(c, &t, base + 11, l.opaque, self.settings.dnd);
-        if self.ui.button(c, &t, base + 12, notif_test_rect(content), "Send test", false) {
-            self.notify("Test notification", "Glass notifications are working.");
-        }
-    }
-
-    fn settings_glass(&mut self, c: &mut Canvas, content: Rect, base: u32) {
-        let t = self.tokens.clone();
-        let x = content.x + 24.0;
-        c.text(x, content.y + 34.0, "Glass", 20.0, true, t.text);
-        let active = PRESETS.iter().find(|(_, v)| preset_matches(&self.settings, v)).map(|(n, _)| *n).unwrap_or("Custom");
-        let rows = [
-            ("Style", active.to_string()),
-            ("Refraction", format!("{:.0}%", self.settings.refraction * 100.0)),
-            ("Chromatic aberration", format!("{:.0}%", self.settings.chromatic * 100.0)),
-            ("Glass opacity", format!("{:.0}%", self.settings.glass_opacity * 100.0)),
-            ("Bezel width", format!("{:.0} px", self.settings.bezel)),
-            ("Specular highlight", format!("{:.0}%", self.settings.specular * 100.0)),
-            ("Light direction", format!("{:.0}°", self.settings.light_angle)),
-        ];
-        for (k, (name, sub)) in rows.iter().enumerate() {
-            setting_row(c, &t, x, glass_slider(content, k), name, sub);
-        }
-        for (k, (name, v)) in PRESETS.iter().enumerate() {
-            let on = preset_matches(&self.settings, v);
-            if self.ui.button(c, &t, base + 30 + k as u32, preset_btn(content, k), name, on) {
-                self.settings.refraction = v[0];
-                self.settings.chromatic = v[1];
-                self.settings.blur = v[2];
-                self.settings.bezel = v[3];
-                self.settings.glass_opacity = v[4];
-            }
-        }
-        let ui = &mut self.ui;
-        self.settings.refraction = ui.slider(c, &t, base + 17, glass_slider(content, 1), self.settings.refraction, 0.0, 1.0);
-        self.settings.chromatic = ui.slider(c, &t, base + 18, glass_slider(content, 2), self.settings.chromatic, 0.0, 1.0);
-        self.settings.glass_opacity = ui.slider(c, &t, base + 33, glass_slider(content, 3), self.settings.glass_opacity, 0.0, 1.0);
-        self.settings.bezel = ui.slider(c, &t, base + 19, glass_slider(content, 4), self.settings.bezel, 6.0, 28.0);
-        self.settings.specular = ui.slider(c, &t, base + 35, glass_slider(content, 5), self.settings.specular, 0.0, 1.0);
-        self.settings.light_angle = ui.slider(c, &t, base + 36, glass_slider(content, 6), self.settings.light_angle, 0.0, 360.0);
-        // live preview: a pane of glass over bright, high-detail content so the optics are easy to judge
-        let pr = glass_preview(content);
-        c.push_clip(pr);
-        c.fill_rrect(pr, 14.0, [24, 28, 70, 255]);
-        for k in 0..14 {
-            let cx = pr.x + 34.0 + k as f32 * ((pr.w - 68.0) / 13.0);
-            c.fill_circle(cx, pr.y + 24.0 + (k % 3) as f32 * 24.0, 14.0, ACCENTS[k % 4].1);
-            c.line(cx - 14.0, pr.bottom() - 12.0, cx + 14.0, pr.y + 12.0, 3.0, [255, 255, 255, 220]);
-        }
-        c.pop_clip();
-        let lens = Rect::new(pr.x + pr.w * 0.22, pr.y + 14.0, pr.w * 0.56, pr.h - 28.0);
-        self.tokens = Tokens::from_settings(&self.settings);
-        let tk = self.tokens.clone();
-        c.glass(lens, 26.0, &tk);
-        c.text(lens.x + 20.0, lens.y + lens.h / 2.0 + 5.0, "Liquid glass preview", 15.0, true, tk.text);
-    }
-
-    fn settings_access(&mut self, c: &mut Canvas, content: Rect, base: u32) {
-        let t = self.tokens.clone();
-        let l = settings_layout(content);
-        let x = content.x + 24.0;
-        c.text(x, content.y + 34.0, "Accessibility", 20.0, true, t.text);
-        setting_row(c, &t, x, l.opaque, "Text size", SCALE_NAMES[self.settings.text_scale.min(2)]);
-        for (k, name) in SCALE_NAMES.iter().enumerate() {
-            if self.ui.button(c, &t, base + 13 + k as u32, scale_btn(content, k), name, self.settings.text_scale == k) {
-                self.settings.text_scale = k;
-            }
-        }
-        setting_row(c, &t, x, l.motion, "High contrast", "Stronger borders and text");
-        self.settings.high_contrast = self.ui.toggle(c, &t, base + 16, l.motion, self.settings.high_contrast);
-        setting_row(c, &t, x, l.blur, "Readable text", "Darkens glass only where the backdrop would hide text");
-        let tr = Rect::new(l.motion.x, l.blur.y, 44.0, 26.0);
-        self.settings.legibility = self.ui.toggle(c, &t, base + 34, tr, self.settings.legibility);
-    }
-
-    fn settings_appearance(&mut self, c: &mut Canvas, content: Rect, base: u32) {
-        let t = self.tokens.clone();
-        let l = settings_layout(content);
-        let x = content.x + 24.0;
-        c.text(x, content.y + 34.0, "Appearance", 20.0, true, t.text);
-        setting_row(c, &t, x, l.opaque, "Opaque mode", "Replace glass with solid surfaces");
-        setting_row(c, &t, x, l.motion, "Reduce motion", "Skip animations");
-        setting_row(c, &t, x, l.blur, "Glass blur", &format!("{:.0} px", self.settings.blur));
-        setting_row(c, &t, x, l.accents[0], "Accent colour", ACCENTS[self.settings.accent.min(3)].0);
-        setting_row(c, &t, x, l.dock, "Dock icon size", &format!("{:.0} px", self.settings.dock_icon));
-        let ui = &mut self.ui;
-        self.settings.opaque = ui.toggle(c, &t, base + 1, l.opaque, self.settings.opaque);
-        self.settings.reduced_motion = ui.toggle(c, &t, base + 2, l.motion, self.settings.reduced_motion);
-        self.settings.blur = ui.slider(c, &t, base + 3, l.blur, self.settings.blur, 0.0, 40.0);
-        for (i, r) in l.accents.iter().enumerate() {
-            let sel = self.settings.accent == i;
-            let hov = r.contains(ui.mx, ui.my);
-            ui.ids.push(base + 4 + i as u32);
-            c.fill_circle(r.x + 16.0, r.y + 13.0, 11.0, ACCENTS[i].1);
-            if sel {
-                c.stroke_rrect(Rect::new(r.x + 3.0, r.y + 0.0, 26.0, 26.0), 13.0, 2.0, [255, 255, 255, 255]);
-            } else if hov {
-                c.stroke_rrect(Rect::new(r.x + 3.0, r.y + 0.0, 26.0, 26.0), 13.0, 1.5, [255, 255, 255, 120]);
-            }
-            if ui.focus == Some(base + 4 + i as u32) {
-                c.stroke_rrect(Rect::new(r.x + 1.0, r.y - 2.0, 30.0, 30.0), 15.0, 2.0, t.text);
-                if ui.activate {
-                    self.settings.accent = i;
-                }
-            }
-            if hov && ui.clicked {
-                self.settings.accent = i;
-            }
-        }
-        self.settings.dock_icon = ui.slider(c, &t, base + 8, l.dock, self.settings.dock_icon, 36.0, 72.0);
-        setting_row(c, &t, x, l.dockpos, "Dock position", if self.settings.dock_pos == 1 { "Left edge" } else { "Bottom edge" });
-        for (k, name) in ["Bottom", "Left"].iter().enumerate() {
-            if self.ui.button(c, &t, base + 9 + k as u32, dockpos_btn(content, k), name, self.settings.dock_pos == k) {
-                self.settings.dock_pos = k;
-            }
-        }
-    }
-
     fn draw_notes(&mut self, c: &mut Canvas, i: usize, content: Rect, base: u32, is_top: bool) {
         let t = self.tokens.clone();
         let pad = Rect::new(content.x + 20.0, content.y + 12.0, content.w - 40.0, content.h - 76.0);
@@ -1668,10 +1434,6 @@ impl Desktop {
 
 }
 
-fn setting_row(c: &mut Canvas, t: &Tokens, x: f32, r: Rect, name: &str, sub: &str) {
-    c.text(x, r.y + 12.0, name, 15.0, false, t.text);
-    c.text(x, r.y + 30.0, sub, 12.0, false, t.text_dim);
-}
 
 /// Fade the freshly drawn region from `snap` (state before drawing) toward the result by `e`.
 fn blend_back(c: &mut Canvas, snap: &Pixmap, r: Rect, e: f32) {
