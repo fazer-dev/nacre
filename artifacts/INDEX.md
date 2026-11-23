@@ -5,3 +5,4 @@
 - 2026-11-23T00:55Z – 10b-gpu-shader – `artifacts/releases/20261123T003429Z-10b-gpu-shader/` – WGSL liquid-glass shader validated + executed on llvmpipe (Vulkan, GL), parity with CPU; real NVIDIA GPU BLOCKED (driver mismatch).
 - 2026-11-23T00:41Z – 11-fluid-motion – `artifacts/releases/20261123T003725Z-11-fluid-motion/` – spring animations, 38/38 checks, mp4 clip (virtual 60 Hz) + contact sheet; real-time smoothness limited by CPU renderer.
 - 2026-11-23T00:46Z – 8cd-files-notes – `artifacts/releases/20261123T004518Z-8cd-files-notes/` – read-only Files app, Notes caret/save/open, safety checks, unicode round trip; 57/57 checks; 3 new screenshots inspected.
+- 2026-11-23T01:00Z – 13a-compositor – `artifacts/releases/20261123T005937Z-13a-compositor/` – real Wayland compositor hosting external clients (in-repo client, wev, kitty); 3/3 e2e tests; 6 screenshots inspected. Standalone DRM session (13c) NOT done/untested.

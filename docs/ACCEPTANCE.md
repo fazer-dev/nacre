@@ -44,3 +44,6 @@ Each item needs: passing automated checks, a log, and (if visible) inspected rea
   Verification: an in-repo test client (separate process) AND the third-party clients `wev` (and `kitty` if it works in shm mode): window appears, pixels match, injected pointer/keyboard events arrive with correct surface-local coordinates, resize configure received, close handled; screenshot of the composed desktop.
 - 13b Nested frontend `glass-session` (winit window on the host) + headless frontend (tests).
 - 13c Standalone login session (DRM/KMS + libseat + libinput): NOT implemented/tested here. Running it would take over a VT/GPU from the live GNOME session and the NVIDIA driver is mismatched, so it needs the user to test on a spare VT/machine. A session entry will NOT be shipped until that backend exists and has run. Record as BLOCKED pending user approval.
+
+## 13d Launch external applications (added 2026-11-23, needed to use Glass as a real desktop)
+- Launcher lists installed applications from XDG .desktop files (Name, Icon fallback, Exec with field codes stripped, NoDisplay/Hidden respected), searchable; launching spawns the app with WAYLAND_DISPLAY pointed at the compositor. Verified with a fixture applications dir and a real spawn (test client).
