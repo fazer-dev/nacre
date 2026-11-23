@@ -735,6 +735,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "glass-files"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "glass-ui",
+ "softbuffer",
+ "tiny-skia 0.12.0",
+ "winit",
+]
+
+[[package]]
 name = "glass-gpu"
 version = "0.1.0"
 dependencies = [
