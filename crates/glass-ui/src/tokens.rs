@@ -21,6 +21,7 @@ pub struct Tokens {
     pub danger: Rgba,
     pub opaque: bool,
     pub reduced_motion: bool,
+    pub high_contrast: bool,
     pub anim_ms: f32,
 }
 
@@ -34,17 +35,18 @@ pub const ACCENTS: [(&str, Rgba); 4] = [
 impl Tokens {
     pub fn from_settings(s: &Settings) -> Tokens {
         let accent = ACCENTS[s.accent.min(ACCENTS.len() - 1)].1;
+        let hc = s.high_contrast;
         Tokens {
             radius_window: 18.0,
             radius_control: 9.0,
             blur_radius: s.blur,
             // Tint is dark-leaning to keep white text above 4.5:1 contrast on bright wallpaper.
-            glass_tint: [18, 24, 40, 120],
-            glass_border_hi: [255, 255, 255, 110],
-            glass_border_lo: [255, 255, 255, 28],
+            glass_tint: if hc { [6, 8, 16, 238] } else { [18, 24, 40, 120] },
+            glass_border_hi: if hc { [255, 255, 255, 255] } else { [255, 255, 255, 110] },
+            glass_border_lo: if hc { [255, 255, 255, 200] } else { [255, 255, 255, 28] },
             opaque_surface: [30, 34, 46, 255],
-            text: [244, 247, 252, 255],
-            text_dim: [190, 198, 214, 255],
+            text: if hc { [255, 255, 255, 255] } else { [244, 247, 252, 255] },
+            text_dim: if hc { [232, 236, 244, 255] } else { [190, 198, 214, 255] },
             accent,
             accent_text: [8, 14, 28, 255],
             control_fill: [255, 255, 255, 34],
@@ -52,6 +54,7 @@ impl Tokens {
             danger: [255, 95, 96, 255],
             opaque: s.opaque,
             reduced_motion: s.reduced_motion,
+            high_contrast: hc,
             anim_ms: 180.0,
         }
     }

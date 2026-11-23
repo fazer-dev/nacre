@@ -10,10 +10,14 @@ pub struct Settings {
     pub accent: usize,
     pub blur: f32,
     pub dock_icon: f32,
+    pub dnd: bool,
+    /// 0 small, 1 normal, 2 large
+    pub text_scale: usize,
+    pub high_contrast: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { opaque: false, reduced_motion: false, accent: 0, blur: 24.0, dock_icon: 52.0 }
+        Self { opaque: false, reduced_motion: false, accent: 0, blur: 24.0, dock_icon: 52.0, dnd: false, text_scale: 1, high_contrast: false }
     }
 }
 

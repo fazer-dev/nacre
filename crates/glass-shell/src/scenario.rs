@@ -181,7 +181,7 @@ pub fn run(w: u32, h: u32, shots: Option<&Path>) -> Harness {
 
     // --- settings: opaque toggle persists ---
     let (_, r) = s.top().unwrap();
-    let l = settings_layout(content_rect(r));
+    let l = settings_layout(page_rect(content_rect(r)));
     let t = center(l.opaque);
     s.click(t.0, t.1);
     s.settle();
@@ -205,10 +205,15 @@ pub fn run(w: u32, h: u32, shots: Option<&Path>) -> Harness {
     s.shot(shots, "06-settings-glass-mint.png");
 
     // keyboard navigation: Tab twice -> reduce-motion toggle, Space activates
-    s.d.key_tab();
-    s.frame();
-    s.d.key_tab();
-    s.frame();
+    // sidebar buttons come first in Tab order; Tab until the Reduce-motion toggle has focus
+    let want = s.d.windows.last().unwrap().id * 100 + 2;
+    for _ in 0..12 {
+        if s.d.ui.focus == Some(want) {
+            break;
+        }
+        s.d.key_tab();
+        s.frame();
+    }
     s.d.key_text(" ");
     s.frame();
     s.settle();
@@ -248,6 +253,9 @@ pub fn run(w: u32, h: u32, shots: Option<&Path>) -> Harness {
     s.check("close animates then removes window", closing_visible && s.d.windows.len() == 1, format!("windows={}", s.d.windows.len()));
     s.d.settings.dock_icon = 52.0;
 
+    // --- 8a/8b: notifications + settings pages ---
+    section_8ab(&mut s, shots);
+
     // --- performance ---
     let c = center(s.d.dock_item(1));
     s.click(c.0, c.1);
@@ -271,6 +279,71 @@ pub fn run(w: u32, h: u32, shots: Option<&Path>) -> Harness {
     s.d.toggle_launcher();
     s.settle();
     s
+}
+
+fn section_8ab(s: &mut Harness, shots: Option<&Path>) {
+    let c = center(s.d.dock_item(1));
+    s.click(c.0, c.1);
+    s.settle();
+    let (app, r) = s.top().unwrap();
+    s.check("Settings reopened for 8a/8b", app == AppKind::Settings, format!("windows={}", s.d.windows.len()));
+    let content = content_rect(r);
+    let pc = page_rect(content);
+    let l = settings_layout(pc);
+    // Notifications page
+    let b = center(sidebar_item(content, 1));
+    s.click(b.0, b.1);
+    s.settle();
+    s.check("sidebar switches to Notifications page", s.d.windows.last().unwrap().page == 1, "page=1".into());
+    let t = center(l.opaque);
+    s.click(t.0, t.1);
+    s.settle();
+    s.check("DND toggle persists", s.d.settings.dnd && Settings::load().dnd, format!("dnd={}", s.d.settings.dnd));
+    let shown = s.d.notify("Hidden", "should not appear");
+    s.check("DND suppresses notifications", !shown && s.d.toasts.is_empty(), format!("toasts={}", s.d.toasts.len()));
+    s.shot(shots, "08-settings-notifications-dnd.png");
+    s.click(t.0, t.1);
+    s.settle();
+    let tb = center(notif_test_rect(pc));
+    s.click(tb.0, tb.1);
+    s.settle();
+    s.check("Send test button shows a toast", s.d.toasts.len() == 1, format!("toasts={}", s.d.toasts.len()));
+    s.d.notify("Notes saved", "Your note was written to disk.");
+    s.shot(shots, "09-notification-toasts.png");
+    let tr = center(s.d.toast_rect(0));
+    s.click(tr.0, tr.1);
+    s.settle();
+    s.check("clicking a toast dismisses it", s.d.toasts.len() == 1 && s.d.toasts[0].title == "Notes saved", format!("toasts={}", s.d.toasts.len()));
+    for i in 0..6 {
+        s.d.notify(&format!("Item {i}"), "stack test");
+    }
+    s.check("toast stack capped at 4", s.d.toasts.len() == 4, format!("toasts={}", s.d.toasts.len()));
+    s.d.frame(6000.0, &mut s.c);
+    s.check("toasts auto-dismiss after 5 s", s.d.toasts.is_empty(), format!("toasts={}", s.d.toasts.len()));
+    // Accessibility page
+    let b = center(sidebar_item(content, 2));
+    s.click(b.0, b.1);
+    s.settle();
+    let big = center(scale_btn(pc, 2));
+    s.click(big.0, big.1);
+    s.settle();
+    s.check("text size Large persists", s.d.settings.text_scale == 2 && Settings::load().text_scale == 2, format!("text_scale={}", s.d.settings.text_scale));
+    s.check("text scale applied to canvas", (s.c.text_scale - 1.15).abs() < 1e-3, format!("scale={}", s.c.text_scale));
+    let hc = center(l.motion);
+    s.click(hc.0, hc.1);
+    s.settle();
+    s.check("high contrast persists and changes tokens", s.d.settings.high_contrast && Settings::load().high_contrast && s.d.tokens.high_contrast, "ok".into());
+    s.shot(shots, "10-settings-accessibility-large-hc.png");
+    // revert to defaults
+    s.click(hc.0, hc.1);
+    let normal = center(scale_btn(pc, 1));
+    s.click(normal.0, normal.1);
+    s.settle();
+    s.check("accessibility settings revert", !s.d.settings.high_contrast && s.d.settings.text_scale == 1, "defaults".into());
+    // back to first page so later steps see Appearance
+    let b = center(sidebar_item(content, 0));
+    s.click(b.0, b.1);
+    s.settle();
 }
 
 #[cfg(test)]

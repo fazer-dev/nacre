@@ -18,7 +18,7 @@ pub struct AppDef {
     pub size: (f32, f32),
 }
 pub const APPS: [AppDef; 2] = [
-    AppDef { kind: AppKind::Settings, name: "Settings", icon: Icon::Settings, size: (520.0, 440.0) },
+    AppDef { kind: AppKind::Settings, name: "Settings", icon: Icon::Settings, size: (660.0, 440.0) },
     AppDef { kind: AppKind::Notes, name: "Notes", icon: Icon::Notes, size: (480.0, 360.0) },
 ];
 fn def(k: AppKind) -> &'static AppDef {
@@ -32,6 +32,8 @@ pub struct Window {
     pub open: Tween,
     pub closing: bool,
     pub text: String,
+    /// Settings page index (Appearance, Notifications, Accessibility).
+    pub page: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -65,6 +67,35 @@ pub struct Desktop {
     settings_dirty: bool,
     wallpaper: Option<Pixmap>,
     pub saves: u32,
+    pub toasts: Vec<Toast>,
+}
+
+pub struct Toast {
+    pub title: String,
+    pub body: String,
+    pub age: f32,
+}
+pub const TOAST_MS: f32 = 5000.0;
+pub const TOAST_W: f32 = 320.0;
+pub const TOAST_H: f32 = 72.0;
+pub const MAX_TOASTS: usize = 4;
+pub const SIDEBAR_W: f32 = 140.0;
+pub const PAGES: [&str; 3] = ["Appearance", "Notifications", "Accessibility"];
+pub const SCALE_NAMES: [&str; 3] = ["Small", "Normal", "Large"];
+
+pub fn page_rect(content: Rect) -> Rect {
+    Rect::new(content.x + SIDEBAR_W, content.y, content.w - SIDEBAR_W, content.h)
+}
+pub fn sidebar_item(content: Rect, k: usize) -> Rect {
+    Rect::new(content.x + 12.0, content.y + 12.0 + k as f32 * 42.0, SIDEBAR_W - 24.0, 34.0)
+}
+pub fn notif_test_rect(pc: Rect) -> Rect {
+    let l = settings_layout(pc);
+    Rect::new(l.motion.right() - 120.0 + 44.0, l.motion.y - 2.0, 120.0, 30.0)
+}
+pub fn scale_btn(pc: Rect, k: usize) -> Rect {
+    let l = settings_layout(pc);
+    Rect::new(l.opaque.right() - 3.0 * 72.0 + 6.0 + k as f32 * 72.0 - 6.0, l.opaque.y - 2.0, 66.0, 30.0)
 }
 
 /// Settings page layout shared by drawing and tests.
@@ -124,6 +155,7 @@ impl Desktop {
             settings_dirty: false,
             wallpaper: None,
             saves: 0,
+            toasts: vec![],
         }
     }
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -170,6 +202,20 @@ impl Desktop {
             self.ui.focus = None;
         }
     }
+    /// Show a toast unless Do-not-disturb is on. Returns whether it was shown.
+    pub fn notify(&mut self, title: &str, body: &str) -> bool {
+        if self.settings.dnd {
+            return false;
+        }
+        self.toasts.push(Toast { title: title.into(), body: body.into(), age: 0.0 });
+        while self.toasts.len() > MAX_TOASTS {
+            self.toasts.remove(0);
+        }
+        true
+    }
+    pub fn toast_rect(&self, k: usize) -> Rect {
+        Rect::new(self.w - 16.0 - TOAST_W, TOPBAR_H + 12.0 + k as f32 * (TOAST_H + 10.0), TOAST_W, TOAST_H)
+    }
     pub fn toggle_launcher(&mut self) {
         self.launcher_open = !self.launcher_open;
         self.query.clear();
@@ -209,7 +255,7 @@ impl Desktop {
         let d = def(kind);
         let n = self.windows.len() as f32;
         let rect = Rect::new(150.0 + n * 56.0, TOPBAR_H + 40.0 + n * 40.0, d.size.0, d.size.1);
-        self.windows.push(Window { id: self.next_id, app: kind, rect, open: Tween::new(self.tokens.anim_ms), closing: false, text: String::new() });
+        self.windows.push(Window { id: self.next_id, app: kind, rect, open: Tween::new(self.tokens.anim_ms), closing: false, text: String::new(), page: 0 });
         self.next_id += 1;
     }
 
@@ -237,6 +283,11 @@ impl Desktop {
             }
         }
         if !self.ui.clicked {
+            return;
+        }
+        if let Some(k) = (0..self.toasts.len()).find(|&k| self.toast_rect(k).contains(mx, my)) {
+            self.toasts.remove(k);
+            self.ui.clicked = false;
             return;
         }
         if self.launcher_open {
@@ -295,6 +346,11 @@ impl Desktop {
         self.tokens = Tokens::from_settings(&self.settings);
         let instant = self.tokens.reduced_motion;
         self.tokens.anim_ms = if instant { 0.0 } else { 180.0 };
+        c.text_scale = [0.9, 1.0, 1.15][self.settings.text_scale.min(2)];
+        for t in self.toasts.iter_mut() {
+            t.age += dt_ms;
+        }
+        self.toasts.retain(|t| t.age < TOAST_MS);
         // keyboard routing for launcher
         if self.launcher_open {
             self.query.push_str(&self.ui.typed.replace('\n', ""));
@@ -365,6 +421,8 @@ impl Desktop {
         if la.t > 0.0 {
             self.draw_launcher(c, la.eased());
         }
+        self.draw_toasts(c, instant);
+        animating |= !self.toasts.is_empty();
         for h in self.dock_hover.iter() {
             animating |= *h > 0.001 && *h < 0.999;
         }
@@ -486,7 +544,7 @@ impl Desktop {
         c.push_clip(Rect::new(content.x, content.y, content.w, content.h - 4.0));
         let ownid = self.windows[i].id * 100;
         match app {
-            AppKind::Settings => self.draw_settings(c, content, ownid),
+            AppKind::Settings => self.draw_settings(c, i, content, ownid),
             AppKind::Notes => self.draw_notes(c, i, content, ownid, is_top),
         }
         c.pop_clip();
@@ -498,21 +556,85 @@ impl Desktop {
         }
     }
 
-    fn draw_settings(&mut self, c: &mut Canvas, content: Rect, base: u32) {
+    fn draw_toasts(&mut self, c: &mut Canvas, instant: bool) {
+        let t = self.tokens.clone();
+        for k in 0..self.toasts.len() {
+            let e = if instant { 1.0 } else { glass_ui::anim::ease_out_cubic(self.toasts[k].age / 200.0) };
+            let mut r = self.toast_rect(k);
+            r.x += (1.0 - e) * 40.0;
+            let hov = r.contains(self.ui.mx, self.ui.my);
+            c.soft_shadow(r, 16.0, 14.0, 0.6);
+            c.glass(r, 16.0, &t);
+            if hov {
+                c.fill_rrect(r, 16.0, [255, 255, 255, 22]);
+            }
+            c.fill_rrect(Rect::new(r.x + 12.0, r.y + 14.0, 4.0, r.h - 28.0), 2.0, t.accent);
+            c.push_clip(r.inset(2.0));
+            c.text(r.x + 28.0, r.y + 28.0, &self.toasts[k].title, 14.0, true, t.text);
+            c.text(r.x + 28.0, r.y + 50.0, &self.toasts[k].body, 13.0, false, t.text_dim);
+            c.pop_clip();
+        }
+    }
+
+    fn draw_settings(&mut self, c: &mut Canvas, i: usize, content: Rect, base: u32) {
+        let t = self.tokens.clone();
+        let before = self.settings.clone();
+        for (k, name) in PAGES.iter().enumerate() {
+            if self.ui.button(c, &t, base + 20 + k as u32, sidebar_item(content, k), name, self.windows[i].page == k) {
+                self.windows[i].page = k;
+            }
+        }
+        c.fill_rrect(Rect::new(content.x + SIDEBAR_W - 1.0, content.y + 10.0, 1.0, content.h - 24.0), 0.0, [255, 255, 255, 28]);
+        let pc = page_rect(content);
+        match self.windows[i].page {
+            0 => self.settings_appearance(c, pc, base),
+            1 => self.settings_notifications(c, pc, base),
+            _ => self.settings_access(c, pc, base),
+        }
+        if self.settings != before {
+            self.settings_dirty = true;
+        }
+        c.text(pc.x + 24.0, pc.bottom() - 22.0, "Changes are saved automatically.", 12.0, false, t.text_dim);
+    }
+
+    fn settings_notifications(&mut self, c: &mut Canvas, content: Rect, base: u32) {
         let t = self.tokens.clone();
         let l = settings_layout(content);
-        let before = self.settings.clone();
+        let x = content.x + 24.0;
+        c.text(x, content.y + 34.0, "Notifications", 20.0, true, t.text);
+        setting_row(c, &t, x, l.opaque, "Do not disturb", "Hide pop-up notifications");
+        setting_row(c, &t, x, l.motion, "Test notification", if self.settings.dnd { "Disabled while Do not disturb is on" } else { "Show a sample toast" });
+        self.settings.dnd = self.ui.toggle(c, &t, base + 11, l.opaque, self.settings.dnd);
+        if self.ui.button(c, &t, base + 12, notif_test_rect(content), "Send test", false) {
+            self.notify("Test notification", "Glass notifications are working.");
+        }
+    }
+
+    fn settings_access(&mut self, c: &mut Canvas, content: Rect, base: u32) {
+        let t = self.tokens.clone();
+        let l = settings_layout(content);
+        let x = content.x + 24.0;
+        c.text(x, content.y + 34.0, "Accessibility", 20.0, true, t.text);
+        setting_row(c, &t, x, l.opaque, "Text size", SCALE_NAMES[self.settings.text_scale.min(2)]);
+        for (k, name) in SCALE_NAMES.iter().enumerate() {
+            if self.ui.button(c, &t, base + 13 + k as u32, scale_btn(content, k), name, self.settings.text_scale == k) {
+                self.settings.text_scale = k;
+            }
+        }
+        setting_row(c, &t, x, l.motion, "High contrast", "Stronger borders and text");
+        self.settings.high_contrast = self.ui.toggle(c, &t, base + 16, l.motion, self.settings.high_contrast);
+    }
+
+    fn settings_appearance(&mut self, c: &mut Canvas, content: Rect, base: u32) {
+        let t = self.tokens.clone();
+        let l = settings_layout(content);
         let x = content.x + 24.0;
         c.text(x, content.y + 34.0, "Appearance", 20.0, true, t.text);
-        let row = |c: &mut Canvas, r: Rect, name: &str, sub: &str| {
-            c.text(x, r.y + 12.0, name, 15.0, false, t.text);
-            c.text(x, r.y + 30.0, sub, 12.0, false, t.text_dim);
-        };
-        row(c, l.opaque, "Opaque mode", "Replace glass with solid surfaces");
-        row(c, l.motion, "Reduce motion", "Skip animations");
-        row(c, l.blur, "Glass blur", &format!("{:.0} px", self.settings.blur));
-        row(c, l.accents[0], "Accent colour", ACCENTS[self.settings.accent.min(3)].0);
-        row(c, l.dock, "Dock icon size", &format!("{:.0} px", self.settings.dock_icon));
+        setting_row(c, &t, x, l.opaque, "Opaque mode", "Replace glass with solid surfaces");
+        setting_row(c, &t, x, l.motion, "Reduce motion", "Skip animations");
+        setting_row(c, &t, x, l.blur, "Glass blur", &format!("{:.0} px", self.settings.blur));
+        setting_row(c, &t, x, l.accents[0], "Accent colour", ACCENTS[self.settings.accent.min(3)].0);
+        setting_row(c, &t, x, l.dock, "Dock icon size", &format!("{:.0} px", self.settings.dock_icon));
         let ui = &mut self.ui;
         self.settings.opaque = ui.toggle(c, &t, base + 1, l.opaque, self.settings.opaque);
         self.settings.reduced_motion = ui.toggle(c, &t, base + 2, l.motion, self.settings.reduced_motion);
@@ -538,10 +660,6 @@ impl Desktop {
             }
         }
         self.settings.dock_icon = ui.slider(c, &t, base + 8, l.dock, self.settings.dock_icon, 36.0, 72.0);
-        if self.settings != before {
-            self.settings_dirty = true;
-        }
-        c.text(x, content.bottom() - 22.0, "Changes are saved automatically.", 12.0, false, t.text_dim);
     }
 
     fn draw_notes(&mut self, c: &mut Canvas, i: usize, content: Rect, base: u32, is_top: bool) {
@@ -584,6 +702,11 @@ impl Desktop {
             self.windows[i].text.clear();
         }
     }
+}
+
+fn setting_row(c: &mut Canvas, t: &Tokens, x: f32, r: Rect, name: &str, sub: &str) {
+    c.text(x, r.y + 12.0, name, 15.0, false, t.text);
+    c.text(x, r.y + 30.0, sub, 12.0, false, t.text_dim);
 }
 
 /// Fade the freshly drawn region from `snap` (state before drawing) toward the result by `e`.

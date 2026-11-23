@@ -40,6 +40,8 @@ pub struct Canvas {
     pub fonts: Fonts,
     glyphs: HashMap<(char, u32, bool), (fontdue::Metrics, Vec<u8>)>,
     clip: Vec<(i32, i32, i32, i32)>,
+    /// Global text-size multiplier (accessibility setting).
+    pub text_scale: f32,
 }
 
 pub fn rrect_path(r: Rect, rad: f32) -> Path {
@@ -71,7 +73,7 @@ fn paint_color(c: Rgba) -> Paint<'static> {
 
 impl Canvas {
     pub fn new(w: u32, h: u32) -> Canvas {
-        Canvas { pm: Pixmap::new(w, h).unwrap(), fonts: Fonts::load(), glyphs: HashMap::new(), clip: vec![] }
+        Canvas { pm: Pixmap::new(w, h).unwrap(), fonts: Fonts::load(), glyphs: HashMap::new(), clip: vec![], text_scale: 1.0 }
     }
     pub fn width(&self) -> f32 {
         self.pm.width() as f32
@@ -202,11 +204,13 @@ impl Canvas {
         }
     }
     pub fn text_width(&mut self, s: &str, size: f32, medium: bool) -> f32 {
+        let size = size * self.text_scale;
         let f = self.font(medium);
         s.chars().map(|c| f.metrics(c, size).advance_width).sum()
     }
     /// Draw text with its baseline at `y`. Returns advance width.
     pub fn text(&mut self, x: f32, y: f32, s: &str, size: f32, medium: bool, c: Rgba) -> f32 {
+        let size = size * self.text_scale;
         let mut pen = x;
         let (w, h) = (self.pm.width() as i32, self.pm.height() as i32);
         let (cx0, cy0, cx1, cy1) = self.clip.last().copied().unwrap_or((0, 0, w, h));
