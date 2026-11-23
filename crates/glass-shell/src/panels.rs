@@ -98,12 +98,15 @@ impl Desktop {
         self.launcher_open = false;
         self.power_pending = None;
     }
-    pub fn qs_rect(&self) -> Rect {
+    fn qs_base_h(&self) -> f32 {
         let rows = [self.sys.wifi_present, self.sys.bt_present].iter().filter(|b| **b).count() as f32 * 54.0
             + [self.sys.volume.is_some(), self.sys.brightness.is_some()].iter().filter(|b| **b).count() as f32 * 58.0
             + if self.sys.battery.is_some() { 24.0 } else { 0.0 };
-        let h = 18.0 + rows + 40.0 + 24.0 + 70.0 + if self.power_menu { 48.0 } else { 0.0 };
-        Rect::new((self.w - 360.0).max(0.0), TOPBAR_H + 6.0, 350.0, h)
+        18.0 + rows + 40.0 + 24.0 + 70.0
+    }
+    pub fn qs_rect(&self) -> Rect {
+        // the power menu grows the panel downward; the buttons above it never move
+        Rect::new((self.w - 360.0).max(0.0), TOPBAR_H + 6.0, 350.0, self.qs_base_h() + if self.power_menu { 50.0 } else { 0.0 })
     }
 
     // ------------------------------------------------------------------ top bar
@@ -175,14 +178,14 @@ impl Desktop {
         l.dnd_y = y;
         y += 40.0;
         l.info_y = y;
-        let by = r.bottom() - 58.0;
+        let by = r.y + self.qs_base_h() - 58.0;
         let bw = (r.w - 40.0 - 16.0) / 3.0;
         l.settings = Rect::new(x, by, bw, 34.0);
         l.lock = Rect::new(x + bw + 8.0, by, bw, 34.0);
         l.power = Rect::new(x + 2.0 * (bw + 8.0), by, bw, 34.0);
         let pw = (r.w - 40.0 - 16.0) / 3.0;
         for k in 0..3 {
-            l.power_items[k] = Rect::new(x + k as f32 * (pw + 8.0), by - 46.0, pw, 38.0);
+            l.power_items[k] = Rect::new(x + k as f32 * (pw + 8.0), by + 44.0, pw, 38.0);
         }
         l
     }
