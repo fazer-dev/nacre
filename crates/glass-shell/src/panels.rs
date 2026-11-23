@@ -99,7 +99,11 @@ impl Desktop {
         self.power_pending = None;
     }
     pub fn qs_rect(&self) -> Rect {
-        Rect::new((self.w - 360.0).max(0.0), TOPBAR_H + 6.0, 350.0, 452.0)
+        let rows = [self.sys.wifi_present, self.sys.bt_present].iter().filter(|b| **b).count() as f32 * 54.0
+            + [self.sys.volume.is_some(), self.sys.brightness.is_some()].iter().filter(|b| **b).count() as f32 * 58.0
+            + if self.sys.battery.is_some() { 24.0 } else { 0.0 };
+        let h = 18.0 + rows + 40.0 + 24.0 + 70.0 + if self.power_menu { 48.0 } else { 0.0 };
+        Rect::new((self.w - 360.0).max(0.0), TOPBAR_H + 6.0, 350.0, h)
     }
 
     // ------------------------------------------------------------------ top bar
