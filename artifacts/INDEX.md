@@ -4,3 +4,4 @@
 - 2026-11-23T00:38Z – 10-liquid-glass-optics – `artifacts/releases/20261123T002820Z-10-liquid-glass-optics/` – CPU refraction/chromatic aberration/rim light, Glass settings page; 32/32 checks, before/after crops inspected; 43 ms/frame CPU.
 - 2026-11-23T00:55Z – 10b-gpu-shader – `artifacts/releases/20261123T003429Z-10b-gpu-shader/` – WGSL liquid-glass shader validated + executed on llvmpipe (Vulkan, GL), parity with CPU; real NVIDIA GPU BLOCKED (driver mismatch).
 - 2026-11-23T00:41Z – 11-fluid-motion – `artifacts/releases/20261123T003725Z-11-fluid-motion/` – spring animations, 38/38 checks, mp4 clip (virtual 60 Hz) + contact sheet; real-time smoothness limited by CPU renderer.
+- 2026-11-23T00:46Z – 8cd-files-notes – `artifacts/releases/20261123T004518Z-8cd-files-notes/` – read-only Files app, Notes caret/save/open, safety checks, unicode round trip; 57/57 checks; 3 new screenshots inspected.
