@@ -1,0 +1,68 @@
+[PASS] a window that draws exactly the screen size becomes borderless fullscreen automatically (no request needed)
+[PASS] ...and is informed through the fullscreen state so it can adapt
+[PASS] clipboard: text copied by one client (wl-copy) is pasted by another (wl-paste) through the compositor
+[PASS] primary selection (select to copy, middle-click to paste) works between clients too
+[PASS] client connected, window mapped with title 'External Test Client'
+[PASS] client pixels composited on screen exactly (red / blue / green sampled from the framebuffer)
+[PASS] the client chose its own size (300x200) and the window followed its first frame
+[PASS] pointer enter/motion/button delivered with exact surface-local coordinates (100,60) (120,70), BTN_LEFT=272
+[PASS] keyboard focus entered the client and key 30 (KEY_A) press/release arrived
+[PASS] dragging the resize grip configured the client to 360x240 and it redrew at that size
+[PASS] opening a native app moved keyboard focus off the client (KB_LEAVE)
+[PASS] close button sent xdg close, client exited, window removed
+[compositor log] new toplevel id=1 title=''
+[compositor log] configure id=1 310x206
+[compositor log] configure id=1 320x213
+[compositor log] configure id=1 330x220
+[compositor log] configure id=1 340x226
+[compositor log] configure id=1 350x233
+[compositor log] configure id=1 360x240
+[compositor log] close requested id=1
+[compositor log] toplevel destroyed id=1
+[PASS] the installed Files package appears pinned in the dock (from its desktop entry)
+[PASS] clicking the pinned icon started Files as its own process; window title 'Files — glass-e2e-home-91812', app id 'glass-files'
+[PASS] the pinned icon toggles: minimize, then restore (never a second copy), keyboard focus returns
+[PASS] typing 'doc' + Enter inside Files (real key events through the compositor) opened Documents; the window title followed
+[PASS] minimize parks it; the pinned icon restores it and keyboard focus returns
+[PASS] Ctrl+W closed Files cleanly
+[PERF] 1280x800 CPU frame: fullscreen direct path 0.001 ms vs composed desktop 32.09 ms (28112x cheaper)
+[PASS] set_fullscreen: the client is configured 1280x800 with the fullscreen state
+[PASS] the window covers the output exactly and the taskbar is out of reach
+[PASS] fullscreen fast path: the screen is presented straight from the client's pixels (no wallpaper/glass/taskbar passes)
+[PASS] game mode: notifications are held back during fullscreen and kept in the notification centre
+[PASS] fullscreen windows have no title bar or buttons: clicks go to the app at screen coordinates
+[PASS] leaving fullscreen restores the window size, the frame and the taskbar
+[PASS] 200 idle frames drew nothing (CPU stays free when the desktop is at rest)
+[PASS] pointer motion and shell changes wake the renderer; repeated identical positions do not; it returns to idle
+[PASS] zwp_idle_inhibitor_v1: the compositor knows a client prevents idling (video/game)
+[PASS] ...and forgets it when the client goes away
+[PASS] the launcher draws an application's real icon from the icon theme (hicolor PNG)
+[PASS] a Terminal=true application starts inside the terminal emulator ($TERMINAL -e command)
+[PASS] launcher lists built-in apps plus installed ones (console apps included), excluding NoDisplay/OnlyShowIn/missing-TryExec entries: ["Settings", "Notes", "Glass Test Client", "Terminal App"]
+[PASS] typing 'glass t' narrows the launcher to the installed app
+[PASS] Enter in the launcher started the application, which connected to the compositor and mapped a window
+[INFO] real system scan found 103 launcher entries (3 built-in)
+[PASS] arrow keys move the selection and scroll the grid (sel=20, first visible row=2)
+[PASS] zwp_locked_pointer: the lock activates when the pointer is over the client and the client is told (LOCKED)
+[PASS] zwp_relative_pointer: raw deltas (7,-3) and (2,5) arrive; the locked pointer itself does not move
+[PASS] raw key events: F1 opens the launcher, letters are typed through the xkb keymap, Esc closes it
+[PASS] tapping Super opens the launcher; using it as a modifier does not
+[PASS] raw key events: Super+Left snaps, Alt+Tab opens the switcher and releasing Alt switches
+[PASS] raw key events: Alt+F4 closes the top window
+[PASS] real application 'kitty' (GPU terminal, software-rendered) mapped a window via wl_shm
+[PASS] typing 'echo hi' + Enter reached kitty and its rendered output changed (2808 bytes differ)
+[INFO] kitty window title as reported over xdg_toplevel: 'sh'
+[PASS] a subsurface (magenta, 50x50 at 220,120) is composited into the window at its offset
+[PASS] an xdg_popup is positioned by its positioner (50,50 120x80), configured and drawn over the window
+[PASS] the pointer over the popup is delivered to the popup surface with popup-local coordinates (60,40)
+[PASS] the pointer over the subsurface is delivered to the subsurface with its own local coordinates (10,10)
+[PASS] leaving the popup returns pointer focus to the root surface
+[PASS] third-party client 'wev' connected and created a toplevel window
+[PASS] wev printed key events from our injected KEY_A: ["[        16:     wl_keyboard] key: serial: 132; time: 194; key: 38; state: 1 (pressed)", "[        16:     wl_keyboard] key: serial: 133; time: 194; key: 38; state: 0 (released)"]
+[PASS] wev reported pointer events from our injected motion
+[PASS] Xwayland started on :3 and the glass X window manager attached
+[PASS] an X11 window (Tk) is mapped into the glass shell with its title, in a normal glass frame
+[PASS] X11 client pixels reach the screen (red canvas, green square sampled from the framebuffer)
+[PASS] a click at (150,120) of the window arrives in the X11 app at CLICK 150 120
+[PASS] an X11 pop-up menu (override-redirect) appears at its own position (276,182) over the window
+[PASS] moving the window re-places the X11 window (X coordinates follow the shell)

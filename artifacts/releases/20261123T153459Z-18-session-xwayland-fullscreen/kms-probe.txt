@@ -1,0 +1,6 @@
+/dev/dri/card1: driver nvidia-drm
+  HDMIA-1: Disconnected, 0 mode(s), preferred no modes
+  DisplayPort-1: Connected, 30 mode(s), preferred 3440x1440@60Hz
+  DisplayPort-2: Disconnected, 0 mode(s), preferred no modes
+  DisplayPort-3: Disconnected, 0 mode(s), preferred no modes
+  4 CRTC(s)
