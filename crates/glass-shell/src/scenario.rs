@@ -118,8 +118,8 @@ pub fn run(w: u32, h: u32, shots: Option<&Path>) -> Harness {
     s.check("dock launcher button opens launcher", s.d.launcher_open, format!("launcher_open={}", s.d.launcher_open));
     s.shot(shots, "02-launcher.png");
     s.type_str("not");
-    let m = s.d.launcher_matches().len();
-    s.check("launcher search filters apps", m == 1 && s.d.launcher_matches()[0].kind == AppKind::Notes, format!("query='{}' matches={m}", s.d.query));
+    let m = s.d.launcher_entries();
+    s.check("launcher search filters apps", m.len() == 1 && m[0].target == LaunchTarget::Builtin(AppKind::Notes), format!("query='{}' matches={}", s.d.query, m.len()));
     s.shot(shots, "03-launcher-search.png");
     s.d.key_enter();
     s.settle();

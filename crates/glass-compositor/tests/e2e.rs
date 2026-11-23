@@ -257,6 +257,68 @@ fn real_terminal_kitty_accepts_typing() {
     drop(cl);
 }
 
+#[test]
+fn launcher_starts_installed_apps() {
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let fx = std::env::temp_dir().join(format!("glass-apps-fixture-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&fx);
+    std::fs::create_dir_all(&fx).unwrap();
+    let entry = |name: &str, extra: &str, exec: &str| format!("[Desktop Entry]\nType=Application\nName={name}\nExec={exec}\n{extra}");
+    std::fs::write(fx.join("testclient.desktop"), entry("Glass Test Client", "Comment=fixture\n", &format!("\"{bin}\" %U"))).unwrap();
+    std::fs::write(fx.join("hidden.desktop"), entry("Hidden App", "NoDisplay=true\n", "true")).unwrap();
+    std::fs::write(fx.join("gnome-only.desktop"), entry("Gnome Only", "OnlyShowIn=GNOME;\n", "true")).unwrap();
+    std::fs::write(fx.join("terminal.desktop"), entry("Terminal App", "Terminal=true\n", "true")).unwrap();
+    std::fs::write(fx.join("gone.desktop"), entry("Uninstalled", "TryExec=/definitely/not/installed\n", "true")).unwrap();
+    unsafe { std::env::set_var("GLASS_APPS_DIRS", &fx) };
+
+    let mut c = setup("launch");
+    c.desktop.toggle_launcher();
+    frames(&mut c, 8);
+    let names: Vec<String> = c.desktop.launcher_entries().into_iter().map(|e| e.name).collect();
+    assert_eq!(names, ["Settings", "Notes", "Files", "Glass Test Client"], "hidden/unlaunchable entries must be excluded");
+    log_line(&format!("[PASS] launcher lists built-in apps plus installed ones, excluding NoDisplay/OnlyShowIn/Terminal/missing-TryExec entries: {names:?}"));
+    for ch in "glass t".chars() {
+        c.desktop.key_text(&ch.to_string());
+        frames(&mut c, 1);
+    }
+    let found = c.desktop.launcher_entries();
+    assert_eq!(found.len(), 1);
+    log_line("[PASS] typing 'glass t' narrows the launcher to the installed app");
+    frames(&mut c, 20);
+    save(&c, "26-launcher-installed-app.png");
+    c.desktop.key_enter();
+    assert!(run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some())), "launched app never appeared; log={:?}", c.state.log);
+    assert!(!c.desktop.launcher_open);
+    assert!(c.state.log.iter().any(|l| l.starts_with("launched")));
+    assert_eq!(c.desktop.externals.values().next().unwrap().title, "External Test Client");
+    log_line("[PASS] Enter in the launcher started the application, which connected to the compositor and mapped a window");
+    // tidy: ask the app to close
+    let id = *c.desktop.externals.keys().next().unwrap();
+    c.desktop.events.push(glass_shell::desktop::ShellEvent::Close { id });
+    assert!(run_until(&mut c, 10, |c| c.desktop.externals.is_empty()), "launched app should close on request");
+
+    // real system applications: scrolling/selection through a long list
+    unsafe { std::env::remove_var("GLASS_APPS_DIRS") };
+    c.desktop.toggle_launcher();
+    c.desktop.toggle_launcher();
+    c.desktop.toggle_launcher();
+    frames(&mut c, 10);
+    let total = c.desktop.launcher_entries().len();
+    log_line(&format!("[INFO] real system scan found {total} launcher entries (3 built-in)"));
+    assert!(total > 3, "expected installed applications on this machine");
+    if total > 15 {
+        for _ in 0..4 {
+            c.desktop.key_down();
+            frames(&mut c, 1);
+        }
+        assert!(c.desktop.launcher_sel >= 20.min(total - 1) - 5 && c.desktop.launcher_row0 >= 1, "selection should scroll the grid: sel={} row0={}", c.desktop.launcher_sel, c.desktop.launcher_row0);
+        log_line(&format!("[PASS] arrow keys move the selection and scroll the grid (sel={}, first visible row={})", c.desktop.launcher_sel, c.desktop.launcher_row0));
+    }
+    frames(&mut c, 20);
+    save(&c, "27-launcher-system-apps.png");
+    let _ = std::fs::remove_dir_all(&fx);
+}
+
 fn which(name: &str) -> Result<String, ()> {
     std::env::var("PATH").unwrap_or_default().split(':').map(|d| format!("{d}/{name}")).find(|p| std::path::Path::new(p).is_file()).ok_or(())
 }

@@ -281,7 +281,9 @@ impl Compositor {
             log: vec![],
         };
         let _ = (&state.output_manager_state, &state.tablet_state);
-        Ok(Compositor { display, state, listener, socket_name, desktop: Desktop::new(w, h, settings), canvas: Canvas::new(w, h) })
+        let mut desktop = Desktop::new(w, h, settings);
+        desktop.external_launch = true;
+        Ok(Compositor { display, state, listener, socket_name, desktop, canvas: Canvas::new(w, h) })
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -320,6 +322,29 @@ impl Compositor {
                         e.toplevel.with_pending_state(|s| s.size = Some((w as i32, h as i32).into()));
                         e.toplevel.send_configure();
                         self.state.log.push(format!("configure id={id} {w}x{h}"));
+                    }
+                }
+                ShellEvent::Launch { argv } => {
+                    let Some((prog, args)) = argv.split_first() else { continue };
+                    match std::process::Command::new(prog)
+                        .args(args)
+                        .env("WAYLAND_DISPLAY", &self.socket_name)
+                        .env_remove("DISPLAY")
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn()
+                    {
+                        Ok(mut child) => {
+                            self.state.log.push(format!("launched {argv:?}"));
+                            std::thread::spawn(move || {
+                                let _ = child.wait(); // reap
+                            });
+                        }
+                        Err(e) => {
+                            self.state.log.push(format!("launch failed {argv:?}: {e}"));
+                            self.desktop.notify("Can't start application", &format!("{prog}: {e}"));
+                        }
                     }
                 }
                 ShellEvent::Close { id } => {

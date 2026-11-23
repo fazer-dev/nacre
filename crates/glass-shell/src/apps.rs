@@ -1,0 +1,208 @@
+//! Discovery of installed applications from XDG desktop entries (`*.desktop`).
+//! Read-only: this module never writes anything.
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DesktopApp {
+    pub name: String,
+    pub argv: Vec<String>,
+    pub comment: String,
+}
+
+/// Directories searched, highest precedence first. `GLASS_APPS_DIRS` (colon separated) overrides (used by tests).
+pub fn app_dirs() -> Vec<PathBuf> {
+    if let Ok(v) = std::env::var("GLASS_APPS_DIRS") {
+        return v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect();
+    }
+    let mut dirs = vec![];
+    let home_data = std::env::var("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/share"));
+    dirs.push(home_data.join("applications"));
+    let sys = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+    for d in sys.split(':').filter(|s| !s.is_empty()) {
+        dirs.push(PathBuf::from(d).join("applications"));
+    }
+    dirs
+}
+
+/// Scan directories; the first entry for a given desktop-file id wins; sorted by name.
+pub fn scan(dirs: &[PathBuf]) -> Vec<DesktopApp> {
+    let mut seen_ids = std::collections::HashSet::new();
+    let mut out: Vec<DesktopApp> = vec![];
+    for dir in dirs {
+        walk(dir, dir, &mut seen_ids, &mut out);
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.name.cmp(&b.name)));
+    out.dedup_by(|a, b| a.name == b.name && a.argv == b.argv);
+    out
+}
+
+fn walk(root: &Path, dir: &Path, seen: &mut std::collections::HashSet<String>, out: &mut Vec<DesktopApp>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut entries: Vec<_> = rd.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let p = e.path();
+        if p.is_dir() {
+            walk(root, &p, seen, out);
+        } else if p.extension().is_some_and(|x| x == "desktop") {
+            // desktop-file id: path relative to the applications dir with '/' -> '-'
+            let id = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('/', "-");
+            if !seen.insert(id) {
+                continue;
+            }
+            if let Ok(text) = std::fs::read_to_string(&p) {
+                if let Some(app) = parse_desktop(&text) {
+                    out.push(app);
+                }
+            }
+        }
+    }
+}
+
+fn in_path(prog: &str) -> bool {
+    if prog.contains('/') {
+        return Path::new(prog).exists();
+    }
+    std::env::var("PATH").unwrap_or_default().split(':').any(|d| Path::new(d).join(prog).exists())
+}
+
+/// Parse one desktop entry. Returns None for entries that must not be shown or cannot be launched here.
+pub fn parse_desktop(text: &str) -> Option<DesktopApp> {
+    let mut in_entry = false;
+    let (mut name, mut exec, mut comment) = (None, None, String::new());
+    let (mut typ, mut hidden, mut terminal, mut try_exec, mut only_show_in, mut not_show_in) = (None, false, false, None, false, false);
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_entry = line == "[Desktop Entry]";
+            continue;
+        }
+        if !in_entry || line.starts_with('#') {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else { continue };
+        let (k, v) = (k.trim(), v.trim());
+        match k {
+            "Type" => typ = Some(v.to_string()),
+            "Name" => name = Some(v.to_string()),
+            "Comment" => comment = v.to_string(),
+            "Exec" => exec = Some(v.to_string()),
+            "TryExec" => try_exec = Some(v.to_string()),
+            "NoDisplay" | "Hidden" => hidden |= v.eq_ignore_ascii_case("true"),
+            "Terminal" => terminal = v.eq_ignore_ascii_case("true"),
+            "OnlyShowIn" => only_show_in = v.split(';').any(|s| !s.is_empty() && s != "Glass"),
+            "NotShowIn" => not_show_in = v.split(';').any(|s| s == "Glass"),
+            _ => {}
+        }
+    }
+    if typ.as_deref() != Some("Application") || hidden || terminal || only_show_in || not_show_in {
+        return None;
+    }
+    if let Some(t) = try_exec {
+        if !in_path(&t) {
+            return None;
+        }
+    }
+    let argv = split_exec(&exec?);
+    if argv.is_empty() {
+        return None;
+    }
+    Some(DesktopApp { name: name.filter(|n| !n.is_empty())?, argv, comment })
+}
+
+/// Split an Exec line into argv: honours double quotes and backslash escapes, drops field codes (%f %U ...), `%%` -> `%`.
+pub fn split_exec(s: &str) -> Vec<String> {
+    let mut args: Vec<String> = vec![];
+    let mut cur = String::new();
+    let mut in_arg = false;
+    let mut quoted = false;
+    let mut chars = s.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => {
+                quoted = !quoted;
+                in_arg = true;
+            }
+            '\\' if quoted => {
+                if let Some(n) = chars.next() {
+                    cur.push(n);
+                }
+            }
+            '%' => match chars.next() {
+                Some('%') => {
+                    cur.push('%');
+                    in_arg = true;
+                }
+                Some(_) => {} // field code: dropped
+                None => {}
+            },
+            c if c.is_whitespace() && !quoted => {
+                if in_arg {
+                    args.push(std::mem::take(&mut cur));
+                    in_arg = false;
+                }
+            }
+            c => {
+                cur.push(c);
+                in_arg = true;
+            }
+        }
+    }
+    if in_arg {
+        args.push(cur);
+    }
+    args.into_iter().filter(|a| !a.is_empty()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exec_splitting() {
+        assert_eq!(split_exec("firefox %u"), ["firefox"]);
+        assert_eq!(split_exec(r#""/opt/my app/run" --flag "a b" %F"#), ["/opt/my app/run", "--flag", "a b"]);
+        assert_eq!(split_exec("env FOO=1 prog --open=%f 100%%"), ["env", "FOO=1", "prog", "--open=", "100%"]);
+        assert_eq!(split_exec("  spaced   out  "), ["spaced", "out"]);
+    }
+
+    #[test]
+    fn entry_filtering() {
+        let ok = "[Desktop Entry]\nType=Application\nName=Calc\nExec=calc %U\nComment=Do sums\n";
+        let a = parse_desktop(ok).unwrap();
+        assert_eq!((a.name.as_str(), a.argv.as_slice(), a.comment.as_str()), ("Calc", &["calc".to_string()][..], "Do sums"));
+        for bad in [
+            "[Desktop Entry]\nType=Application\nName=X\nExec=x\nNoDisplay=true\n",
+            "[Desktop Entry]\nType=Application\nName=X\nExec=x\nHidden=true\n",
+            "[Desktop Entry]\nType=Application\nName=X\nExec=x\nTerminal=true\n",
+            "[Desktop Entry]\nType=Application\nName=X\nExec=x\nOnlyShowIn=GNOME;\n",
+            "[Desktop Entry]\nType=Application\nName=X\nExec=x\nNotShowIn=Glass;\n",
+            "[Desktop Entry]\nType=Application\nName=X\nExec=x\nTryExec=/definitely/not/here\n",
+            "[Desktop Entry]\nType=Link\nName=X\nExec=x\n",
+            "[Desktop Entry]\nType=Application\nExec=x\n",
+            "[Desktop Entry]\nType=Application\nName=X\n",
+            "[Desktop Action new]\nType=Application\nName=X\nExec=x\n",
+        ] {
+            assert!(parse_desktop(bad).is_none(), "should be rejected: {bad:?}");
+        }
+        assert!(parse_desktop("[Desktop Entry]\nType=Application\nName=X\nExec=x\nOnlyShowIn=Glass;\n").is_some());
+    }
+
+    #[test]
+    fn scan_precedence_and_sorting() {
+        let base = std::env::temp_dir().join(format!("glass-apps-test-{}", std::process::id()));
+        let (a, b) = (base.join("a"), base.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let entry = |n: &str, e: &str| format!("[Desktop Entry]\nType=Application\nName={n}\nExec={e}\n");
+        std::fs::write(a.join("zed.desktop"), entry("Zed", "zed-user")).unwrap();
+        std::fs::write(b.join("zed.desktop"), entry("Zed", "zed-system")).unwrap(); // shadowed by dir a
+        std::fs::write(b.join("alpha.desktop"), entry("alpha", "alpha")).unwrap();
+        let apps = scan(&[a, b]);
+        assert_eq!(apps.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["alpha", "Zed"]);
+        assert_eq!(apps[1].argv, ["zed-user"], "higher-precedence dir wins");
+        let _ = std::fs::remove_dir_all(base);
+    }
+}

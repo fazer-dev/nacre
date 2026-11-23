@@ -120,7 +120,23 @@ pub struct ExtSurface {
 pub enum ShellEvent {
     Configure { id: u32, w: u32, h: u32 },
     Close { id: u32 },
+    /// Start an installed application (argv from its desktop entry).
+    Launch { argv: Vec<String> },
 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LaunchTarget {
+    Builtin(AppKind),
+    Installed(Vec<String>),
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct LauncherEntry {
+    pub name: String,
+    pub icon: Icon,
+    pub target: LaunchTarget,
+}
+pub const LAUNCHER_COLS: usize = 5;
+pub const LAUNCHER_ROWS: usize = 3;
 
 pub struct Window {
     pub id: u32,
@@ -162,6 +178,11 @@ pub struct Desktop {
     pub h: f32,
     pub launcher_open: bool,
     pub launcher_anim: Spring,
+    /// Installed applications (from desktop entries); only offered when a compositor can run them.
+    pub installed: Vec<crate::apps::DesktopApp>,
+    pub external_launch: bool,
+    pub launcher_sel: usize,
+    pub launcher_row0: usize,
     pub query: String,
     pub dock_hover: [Spring; DOCK_N],
     pub files_root: std::path::PathBuf,
@@ -270,6 +291,10 @@ impl Desktop {
             h: h as f32,
             launcher_open: false,
             launcher_anim: Spring::new(0.0, SPRING_SMOOTH),
+            installed: vec![],
+            external_launch: false,
+            launcher_sel: 0,
+            launcher_row0: 0,
             query: String::new(),
             dock_hover: [Spring::new(0.0, SPRING_HOVER); DOCK_N],
             files_root: std::env::var("GLASS_FILES_ROOT").or_else(|_| std::env::var("HOME")).map(std::path::PathBuf::from).unwrap_or_else(|_| "/".into()),
@@ -502,6 +527,11 @@ impl Desktop {
     pub fn toggle_launcher(&mut self) {
         self.launcher_open = !self.launcher_open;
         self.query.clear();
+        self.launcher_sel = 0;
+        self.launcher_row0 = 0;
+        if self.launcher_open && self.external_launch {
+            self.installed = crate::apps::scan(&crate::apps::app_dirs());
+        }
     }
 
     // ---- layout ----
@@ -517,15 +547,52 @@ impl Desktop {
         Rect::new(d.x + 14.0 + i as f32 * (s + 14.0), d.y + 14.0, s, s)
     }
     pub fn launcher_rect(&self) -> Rect {
-        Rect::new((self.w - 560.0) / 2.0, self.h * 0.16, 560.0, 300.0)
+        Rect::new((self.w - 640.0) / 2.0, (self.h * 0.10).max(TOPBAR_H + 8.0), 640.0, 440.0)
     }
-    pub fn launcher_matches(&self) -> Vec<&'static AppDef> {
+    /// Built-in apps first, then installed applications, filtered by the search query (case-insensitive substring).
+    pub fn launcher_entries(&self) -> Vec<LauncherEntry> {
         let q = self.query.to_lowercase();
-        APPS.iter().filter(|a| a.name.to_lowercase().contains(&q)).collect()
+        let mut v: Vec<LauncherEntry> = APPS
+            .iter()
+            .filter(|a| a.name.to_lowercase().contains(&q))
+            .map(|a| LauncherEntry { name: a.name.to_string(), icon: a.icon, target: LaunchTarget::Builtin(a.kind) })
+            .collect();
+        if self.external_launch {
+            v.extend(
+                self.installed
+                    .iter()
+                    .filter(|a| a.name.to_lowercase().contains(&q))
+                    .map(|a| LauncherEntry { name: a.name.clone(), icon: Icon::Generic, target: LaunchTarget::Installed(a.argv.clone()) }),
+            );
+        }
+        v
     }
-    pub fn launcher_tile(&self, i: usize) -> Rect {
+    /// Screen rect of the tile at visible slot `slot` (0-based within the visible grid).
+    pub fn launcher_tile(&self, slot: usize) -> Rect {
         let r = self.launcher_rect();
-        Rect::new(r.x + 32.0 + i as f32 * 120.0, r.y + 96.0, 96.0, 120.0)
+        let (col, row) = (slot % LAUNCHER_COLS, slot / LAUNCHER_COLS);
+        Rect::new(r.x + 30.0 + col as f32 * 116.0, r.y + 84.0 + row as f32 * 104.0, 108.0, 100.0)
+    }
+    /// Indices (into `launcher_entries`) currently visible in the grid.
+    fn launcher_visible(&self, n: usize) -> std::ops::Range<usize> {
+        let start = self.launcher_row0 * LAUNCHER_COLS;
+        start.min(n)..(start + LAUNCHER_COLS * LAUNCHER_ROWS).min(n)
+    }
+    fn launcher_clamp(&mut self, n: usize) {
+        self.launcher_sel = self.launcher_sel.min(n.saturating_sub(1));
+        let row = self.launcher_sel / LAUNCHER_COLS;
+        if row < self.launcher_row0 {
+            self.launcher_row0 = row;
+        } else if row >= self.launcher_row0 + LAUNCHER_ROWS {
+            self.launcher_row0 = row + 1 - LAUNCHER_ROWS;
+        }
+    }
+    pub fn activate_entry(&mut self, e: LauncherEntry) {
+        self.launcher_open = false;
+        match e.target {
+            LaunchTarget::Builtin(k) => self.open_app(k),
+            LaunchTarget::Installed(argv) => self.events.push(ShellEvent::Launch { argv }),
+        }
     }
 
     pub fn open_app(&mut self, kind: AppKind) {
@@ -585,12 +652,10 @@ impl Desktop {
         if self.launcher_open {
             let lr = self.launcher_rect();
             if lr.contains(mx, my) {
-                for (i, a) in self.launcher_matches().into_iter().enumerate() {
-                    if self.launcher_tile(i).contains(mx, my) {
-                        self.launcher_open = false;
-                        self.open_app(a.kind);
-                        break;
-                    }
+                let entries = self.launcher_entries();
+                let vis = self.launcher_visible(entries.len());
+                if let Some(slot) = (0..vis.len()).find(|&s| self.launcher_tile(s).contains(mx, my)) {
+                    self.activate_entry(entries[vis.start + slot].clone());
                 }
             } else {
                 self.launcher_open = false;
@@ -651,15 +716,36 @@ impl Desktop {
         self.toasts.retain(|t| t.age < TOAST_MS);
         // keyboard routing for launcher
         if self.launcher_open {
+            let before = self.query.clone();
             self.query.push_str(&self.ui.typed.replace('\n', ""));
             if self.ui.backspace {
                 self.query.pop();
             }
+            if self.query != before {
+                self.launcher_sel = 0;
+                self.launcher_row0 = 0;
+            }
+            let n = self.launcher_entries().len();
+            let sel = self.launcher_sel;
+            if self.ui.nav_left {
+                self.launcher_sel = sel.saturating_sub(1);
+            }
+            if self.ui.nav_right {
+                self.launcher_sel = sel + 1;
+            }
+            if self.ui.nav_up && sel >= LAUNCHER_COLS {
+                self.launcher_sel = sel - LAUNCHER_COLS;
+            }
+            if self.ui.nav_down {
+                self.launcher_sel = sel + LAUNCHER_COLS;
+            }
+            if self.ui.nav_down && sel + LAUNCHER_COLS >= n {
+                self.launcher_sel = n.saturating_sub(1).max(sel); // stay on the last row's last item
+            }
+            self.launcher_clamp(n);
             if self.ui.activate {
-                if let Some(a) = self.launcher_matches().first() {
-                    let k = a.kind;
-                    self.launcher_open = false;
-                    self.open_app(k);
+                if let Some(e) = self.launcher_entries().get(self.launcher_sel).cloned() {
+                    self.activate_entry(e);
                 }
             }
             self.ui.typed.clear();
@@ -815,22 +901,67 @@ impl Desktop {
             let w = c.text(sf.x + 16.0, sf.y + 28.0, &self.query, 16.0, false, t.text);
             c.fill_rrect(Rect::new(sf.x + 18.0 + w, sf.y + 11.0, 2.0, 22.0), 1.0, t.accent);
         }
-        let matches = self.launcher_matches();
-        for (i, a) in matches.iter().enumerate() {
-            let tile = Rect::new(r.x + 32.0 + i as f32 * 120.0, r.y + (96.0 - (1.0 - e) * 16.0) - 0.0 + 0.0, 96.0, 120.0);
-            let tile = Rect::new(tile.x, r.y + 96.0, tile.w, tile.h);
-            let hov = tile.contains(self.ui.mx, self.ui.my) || (i == 0 && !self.query.is_empty());
-            if hov {
-                c.fill_rrect(tile, 14.0, [255, 255, 255, 36]);
+        let entries = self.launcher_entries();
+        let vis = self.launcher_visible(entries.len());
+        for (slot, idx) in vis.clone().enumerate() {
+            let en = &entries[idx];
+            let mut tile = self.launcher_tile(slot);
+            tile.y -= (1.0 - e) * 16.0 * 0.0; // tiles ride with the panel; panel offset is applied via snapshot blend
+            let hov = tile.contains(self.ui.mx, self.ui.my);
+            if idx == self.launcher_sel {
+                c.fill_rrect(tile, 14.0, [t.accent[0], t.accent[1], t.accent[2], 60]);
+                c.stroke_rrect(tile.inset(0.5), 14.0, 1.5, [t.accent[0], t.accent[1], t.accent[2], 200]);
+            } else if hov {
+                c.fill_rrect(tile, 14.0, [255, 255, 255, 30]);
             }
-            app_icon(c, Rect::new(tile.x + 14.0, tile.y + 10.0, 68.0, 68.0), a.icon);
-            let w = c.text_width(a.name, 14.0, true);
-            c.text(tile.x + (tile.w - w) / 2.0, tile.y + 104.0, a.name, 14.0, true, t.text);
+            let ir = Rect::new(tile.x + 22.0, tile.y + 8.0, 64.0, 64.0);
+            match &en.target {
+                LaunchTarget::Builtin(_) => app_icon(c, ir, en.icon),
+                LaunchTarget::Installed(_) => {
+                    // no icon-theme loading yet: a gradient tile with the app's initial
+                    let hue = en.name.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 6;
+                    let (top, bot) = [
+                        ([255, 140, 120, 255], [214, 70, 100, 255]),
+                        ([150, 130, 255, 255], [90, 70, 200, 255]),
+                        ([90, 210, 190, 255], [30, 140, 150, 255]),
+                        ([255, 200, 100, 255], [230, 130, 50, 255]),
+                        ([110, 190, 255, 255], [50, 110, 220, 255]),
+                        ([170, 220, 120, 255], [90, 160, 80, 255]),
+                    ][hue as usize];
+                    c.vgradient_rrect(ir, 16.0, top, bot);
+                    c.stroke_rrect(ir.inset(0.5), 16.0, 1.0, [255, 255, 255, 70]);
+                    let letter: String = en.name.chars().next().map(|ch| ch.to_uppercase().collect()).unwrap_or_default();
+                    let lw = c.text_width(&letter, 30.0, true);
+                    c.text(ir.x + (ir.w - lw) / 2.0, ir.y + 44.0, &letter, 30.0, true, [255, 255, 255, 240]);
+                }
+            }
+            // name, ellipsized to the tile
+            let mut label = en.name.clone();
+            let max_w = tile.w - 8.0;
+            if c.text_width(&label, 13.0, true) > max_w {
+                while label.pop().is_some() {
+                    if c.text_width(&format!("{label}…"), 13.0, true) <= max_w {
+                        break;
+                    }
+                }
+                label.push('…');
+            }
+            let lw = c.text_width(&label, 13.0, true);
+            c.text(tile.x + (tile.w - lw) / 2.0, tile.y + 90.0, &label, 13.0, true, t.text);
         }
-        if matches.is_empty() {
+        if entries.is_empty() {
             c.text(r.x + 32.0, r.y + 130.0, "No matching applications", 15.0, false, t.text_dim);
         }
-        c.text(r.x + 24.0, r.bottom() - 18.0, "Enter to open  ·  Esc to close", 12.0, false, t.text_dim);
+        if entries.len() > LAUNCHER_COLS * LAUNCHER_ROWS {
+            let total_rows = entries.len().div_ceil(LAUNCHER_COLS);
+            let track = Rect::new(r.right() - 16.0, r.y + 84.0, 4.0, LAUNCHER_ROWS as f32 * 104.0);
+            c.fill_rrect(track, 2.0, [255, 255, 255, 30]);
+            let th = (track.h * LAUNCHER_ROWS as f32 / total_rows as f32).max(18.0);
+            let ty = track.y + (track.h - th) * self.launcher_row0 as f32 / (total_rows - LAUNCHER_ROWS).max(1) as f32;
+            c.fill_rrect(Rect::new(track.x, ty, 4.0, th), 2.0, [255, 255, 255, 120]);
+        }
+        let hint = format!("{} application{}  ·  arrows to browse  ·  Enter to open  ·  Esc to close", entries.len(), if entries.len() == 1 { "" } else { "s" });
+        c.text(r.x + 24.0, r.bottom() - 16.0, &hint, 12.0, false, t.text_dim);
         if let Some(s) = snap {
             blend_back(c, &s, Rect::new(0.0, 0.0, self.w, self.h), e);
         }
