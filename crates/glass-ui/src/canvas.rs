@@ -211,7 +211,7 @@ impl Canvas {
 
     /// Liquid-glass refraction: inside a bezel band along the edge, show the backdrop bent along the
     /// inward normal (lens distortion). R/G/B are displaced by different amounts (chromatic aberration).
-    fn refract_band(&mut self, mut g: Grab, r: Rect, rad: f32, t: &Tokens) {
+    fn refract_band(&mut self, g: Grab, r: Rect, rad: f32, t: &Tokens) {
         if g.w < 4 || g.h < 4 {
             return;
         }

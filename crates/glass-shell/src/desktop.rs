@@ -1,5 +1,5 @@
 //! Desktop state machine: windows, dock, launcher, top bar. Input-driven, time supplied by caller.
-use glass_ui::anim::{lerp, Tween};
+use glass_ui::anim::{lerp, Spring, SPRING_HOVER, SPRING_POP, SPRING_SMOOTH};
 use glass_ui::canvas::Canvas;
 use glass_ui::icons::{app_icon, Icon};
 use glass_ui::tokens::{Tokens, ACCENTS};
@@ -29,7 +29,7 @@ pub struct Window {
     pub id: u32,
     pub app: AppKind,
     pub rect: Rect,
-    pub open: Tween,
+    pub open: Spring,
     pub closing: bool,
     pub text: String,
     /// Settings page index (Appearance, Notifications, Accessibility).
@@ -59,9 +59,9 @@ pub struct Desktop {
     pub w: f32,
     pub h: f32,
     pub launcher_open: bool,
-    pub launcher_anim: Tween,
+    pub launcher_anim: Spring,
     pub query: String,
-    pub dock_hover: [f32; 3],
+    pub dock_hover: [Spring; 3],
     next_id: u32,
     drag: Option<Drag>,
     settings_dirty: bool,
@@ -74,6 +74,7 @@ pub struct Toast {
     pub title: String,
     pub body: String,
     pub age: f32,
+    pub pos: Spring,
 }
 pub const TOAST_MS: f32 = 5000.0;
 pub const TOAST_W: f32 = 320.0;
@@ -154,9 +155,9 @@ impl Desktop {
             w: w as f32,
             h: h as f32,
             launcher_open: false,
-            launcher_anim: Tween::new(160.0),
+            launcher_anim: Spring::new(0.0, SPRING_SMOOTH),
             query: String::new(),
-            dock_hover: [0.0; 3],
+            dock_hover: [Spring::new(0.0, SPRING_HOVER); 3],
             next_id: 1,
             drag: None,
             settings_dirty: false,
@@ -214,7 +215,7 @@ impl Desktop {
         if self.settings.dnd {
             return false;
         }
-        self.toasts.push(Toast { title: title.into(), body: body.into(), age: 0.0 });
+        self.toasts.push(Toast { title: title.into(), body: body.into(), age: 0.0, pos: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) } });
         while self.toasts.len() > MAX_TOASTS {
             self.toasts.remove(0);
         }
@@ -262,7 +263,7 @@ impl Desktop {
         let d = def(kind);
         let n = self.windows.len() as f32;
         let rect = Rect::new(150.0 + n * 56.0, TOPBAR_H + 40.0 + n * 40.0, d.size.0, d.size.1);
-        self.windows.push(Window { id: self.next_id, app: kind, rect, open: Tween::new(self.tokens.anim_ms), closing: false, text: String::new(), page: 0 });
+        self.windows.push(Window { id: self.next_id, app: kind, rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0 });
         self.next_id += 1;
     }
 
@@ -356,6 +357,7 @@ impl Desktop {
         c.text_scale = [0.9, 1.0, 1.15][self.settings.text_scale.min(2)];
         for t in self.toasts.iter_mut() {
             t.age += dt_ms;
+            t.pos.step(dt_ms, instant);
         }
         self.toasts.retain(|t| t.age < TOAST_MS);
         // keyboard routing for launcher
@@ -384,12 +386,17 @@ impl Desktop {
         let hover_win = if self.launcher_open || self.dock_rect().contains(self.ui.mx, self.ui.my) { None } else { self.topmost_at(self.ui.mx, self.ui.my) };
         let top_id = self.windows.last().map(|w| w.id);
         for i in 0..self.windows.len() {
-            let target = if self.windows[i].closing { 0.0 } else { 1.0 };
             let mut tw = self.windows[i].open;
-            tw.step(dt_ms, target, instant);
+            if self.windows[i].closing {
+                // closing must never bounce past zero: switch to the critically damped spring
+                tw.target = 0.0;
+                (tw.omega, tw.zeta) = SPRING_SMOOTH;
+            }
+            tw.step(dt_ms, instant);
             self.windows[i].open = tw;
-            animating |= tw.animating(target);
-            let e = tw.eased();
+            animating |= tw.animating();
+            let e = tw.x; // may overshoot 1.0 slightly (lively pop)
+            let eu = tw.unit();
             let wid = self.windows[i].id;
             let is_top = Some(wid) == top_id;
             let (smx, smy, sclk) = (self.ui.mx, self.ui.my, self.ui.clicked);
@@ -399,10 +406,10 @@ impl Desktop {
                 self.ui.clicked = false;
             }
             self.ui.ids.clear();
-            let snapshot = if e < 1.0 { Some(c.pm.clone()) } else { None };
+            let snapshot = if eu < 1.0 { Some(c.pm.clone()) } else { None };
             self.draw_window(c, i, is_top, e);
             if let Some(snap) = snapshot {
-                blend_back(c, &snap, self.windows[i].rect, e);
+                blend_back(c, &snap, self.windows[i].rect, eu);
             }
             if is_top && self.ui.tab {
                 let ids = self.ui.ids.clone();
@@ -415,23 +422,24 @@ impl Desktop {
             self.ui.my = smy;
             self.ui.clicked = sclk;
         }
-        self.windows.retain(|w| !(w.closing && w.open.t <= 0.0));
+        self.windows.retain(|w| !(w.closing && w.open.x <= 0.004));
 
         // dock
         self.draw_dock(c, dt_ms, instant);
         // launcher
         let lt = if self.launcher_open { 1.0 } else { 0.0 };
         let mut la = self.launcher_anim;
-        la.step(dt_ms, lt, instant);
+        la.target = lt;
+        la.step(dt_ms, instant);
         self.launcher_anim = la;
-        animating |= la.animating(lt);
-        if la.t > 0.0 {
-            self.draw_launcher(c, la.eased());
+        animating |= la.animating();
+        if la.x > 0.002 {
+            self.draw_launcher(c, la.unit());
         }
         self.draw_toasts(c, instant);
         animating |= !self.toasts.is_empty();
         for h in self.dock_hover.iter() {
-            animating |= *h > 0.001 && *h < 0.999;
+            animating |= h.animating();
         }
 
         // persist settings once the pointer is released
@@ -476,9 +484,9 @@ impl Desktop {
             let base = self.dock_item(i);
             let hov = !self.launcher_open && base.contains(self.ui.mx, self.ui.my);
             let tgt = if hov { 1.0 } else { 0.0 };
-            let cur = self.dock_hover[i];
-            self.dock_hover[i] = if instant { tgt } else if cur < tgt { (cur + dt / 120.0).min(tgt) } else { (cur - dt / 120.0).max(tgt) };
-            let s = 1.0 + 0.12 * self.dock_hover[i];
+            self.dock_hover[i].target = tgt;
+            self.dock_hover[i].step(dt, instant);
+            let s = 1.0 + 0.14 * self.dock_hover[i].x;
             let cx = base.x + base.w / 2.0;
             let r = Rect::new(cx - base.w * s / 2.0, base.y + base.h - base.h * s, base.w * s, base.h * s);
             let icon = if i == 0 { Icon::Launcher } else { APPS[i - 1].icon };
@@ -566,7 +574,7 @@ impl Desktop {
     fn draw_toasts(&mut self, c: &mut Canvas, instant: bool) {
         let t = self.tokens.clone();
         for k in 0..self.toasts.len() {
-            let e = if instant { 1.0 } else { glass_ui::anim::ease_out_cubic(self.toasts[k].age / 200.0) };
+            let e = if instant { 1.0 } else { self.toasts[k].pos.x };
             let mut r = self.toast_rect(k);
             r.x += (1.0 - e) * 40.0;
             let hov = r.contains(self.ui.mx, self.ui.my);

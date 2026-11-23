@@ -222,7 +222,6 @@ pub fn render_once(gpu: &Gpu, renderer: &GlassRenderer, w: u32, h: u32, backdrop
     slice.map_async(wgpu::MapMode::Read, |r| r.expect("map readback"));
     gpu.device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
     let data = slice.get_mapped_range().expect("mapped range").to_vec();
-    drop(slice);
     readback.unmap();
     data
 }

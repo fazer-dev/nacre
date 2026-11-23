@@ -256,6 +256,9 @@ pub fn run(w: u32, h: u32, shots: Option<&Path>) -> Harness {
     // --- 8a/8b: notifications + settings pages ---
     section_8ab(&mut s, shots);
 
+    // --- 11: fluid motion ---
+    section_11(&mut s, w, h, shots);
+
     // --- performance ---
     let c = center(s.d.dock_item(1));
     s.click(c.0, c.1);
@@ -279,6 +282,104 @@ pub fn run(w: u32, h: u32, shots: Option<&Path>) -> Harness {
     s.d.toggle_launcher();
     s.settle();
     s
+}
+
+/// Render a scripted motion sequence (window opens, launcher in/out) frame by frame to PNGs in `dir`.
+/// Frames use a fixed 60 Hz virtual clock, so the clip shows the animation timing, not render speed.
+pub fn record_motion(w: u32, h: u32, dir: &Path) -> usize {
+    std::fs::create_dir_all(dir).ok();
+    let mut m = Harness::new(w, h);
+    m.d.settings.reduced_motion = false;
+    m.settle();
+    let total = 170;
+    for f in 0..total {
+        match f {
+            8 => m.d.open_app(AppKind::Notes),
+            34 => m.d.open_app(AppKind::Settings),
+            80 => m.d.toggle_launcher(),
+            125 => m.d.toggle_launcher(),
+            130 => {
+                let it = center(m.d.dock_item(2));
+                m.d.pointer_move(it.0, it.1);
+            }
+            150 => {
+                m.d.notify("Notes saved", "Your note was written to disk.");
+            }
+            _ => {}
+        }
+        m.frame();
+        let _ = m.c.save_png(&dir.join(format!("{f:04}.png")));
+    }
+    total
+}
+
+fn section_11(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
+    // open: lively spring overshoots slightly, settles exactly, never jumps between frames
+    let mut m = Harness::new(w, h);
+    m.d.settings.reduced_motion = false;
+    m.d.open_app(AppKind::Notes);
+    let mut xs = vec![];
+    for i in 0..60 {
+        m.frame();
+        xs.push(m.d.windows.last().unwrap().open.x);
+        if i == 3 {
+            if let Some(dir) = shots {
+                let _ = m.c.save_png(&dir.join("13-window-open-mid-animation.png"));
+            }
+        }
+    }
+    let peak = xs.iter().cloned().fold(0.0, f32::max);
+    let max_step = xs.windows(2).map(|p| (p[1] - p[0]).abs()).fold(0.0, f32::max);
+    s.check("window open spring overshoots slightly then settles", peak > 1.005 && peak < 1.15 && (xs[59] - 1.0).abs() < 1e-3, format!("peak={peak:.3} final={:.4}", xs[59]));
+    s.check("window open has no per-frame jumps", max_step < 0.3, format!("max per-frame step={max_step:.3} (frames at 16.7 ms)"));
+    s.check("mid-animation frame is partially visible", xs[3] > 0.05 && xs[3] < 1.0, format!("x at frame 4 = {:.3}", xs[3]));
+
+    // interruption: close while opening keeps velocity (no snap), then removes the window
+    let mut m = Harness::new(w, h);
+    m.d.settings.reduced_motion = false;
+    m.d.open_app(AppKind::Settings);
+    for _ in 0..4 {
+        m.frame();
+    }
+    let (x0, v0) = { let o = m.d.windows[0].open; (o.x, o.v) };
+    m.d.windows[0].closing = true;
+    m.frame();
+    let x1 = m.d.windows[0].open.x;
+    let mut gone = false;
+    for _ in 0..120 {
+        m.frame();
+        if m.d.windows.is_empty() {
+            gone = true;
+            break;
+        }
+    }
+    s.check("interrupting open->close keeps motion continuous", v0 > 0.5 && (x1 - x0).abs() < 0.3 && gone, format!("x {x0:.3}->{x1:.3}, v0={v0:.2}, removed={gone}"));
+
+    // dock hover magnification springs up (with a little overshoot) and back
+    let mut m = Harness::new(w, h);
+    m.d.settings.reduced_motion = false;
+    m.settle();
+    let it = center(m.d.dock_item(1));
+    m.d.pointer_move(it.0, it.1);
+    let mut peak = 0.0f32;
+    for _ in 0..40 {
+        m.frame();
+        peak = peak.max(m.d.dock_hover[1].x);
+    }
+    let up = m.d.dock_hover[1].x;
+    m.d.pointer_move(5.0, 400.0);
+    for _ in 0..60 {
+        m.frame();
+    }
+    let down = m.d.dock_hover[1].x;
+    s.check("dock hover spring magnifies and returns", peak > 1.0 && (up - 1.0).abs() < 0.01 && down.abs() < 0.01, format!("peak={peak:.3} up={up:.3} down={down:.3}"));
+
+    // reduced motion snaps
+    let mut m = Harness::new(w, h);
+    m.d.settings.reduced_motion = true;
+    m.d.open_app(AppKind::Notes);
+    m.frame();
+    s.check("reduced motion snaps springs", m.d.windows[0].open.x == 1.0 && !m.d.windows[0].open.animating(), format!("x={}", m.d.windows[0].open.x));
 }
 
 fn section_8ab(s: &mut Harness, shots: Option<&Path>) {

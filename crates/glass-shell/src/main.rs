@@ -127,6 +127,21 @@ fn main() {
         let _ = std::fs::remove_dir_all(&cfg);
         unsafe { std::env::set_var("GLASS_CONFIG_DIR", &cfg) };
         let s = glass_shell::scenario::run(1280, 800, Some(&out));
+        // motion clip from the shell's own framebuffer (fixed 60 Hz virtual clock)
+        let frames = out.join("frames-tmp");
+        let n = glass_shell::scenario::record_motion(1280, 800, &frames);
+        let clip = out.join("motion-window-launcher-toast.mp4");
+        let ff = std::process::Command::new("ffmpeg")
+            .args(["-y", "-loglevel", "error", "-framerate", "60", "-i"])
+            .arg(frames.join("%04d.png"))
+            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20"])
+            .arg(&clip)
+            .status();
+        match ff {
+            Ok(st) if st.success() => println!("[CLIP] {} ({n} frames @ 60 fps virtual clock)", clip.display()),
+            other => println!("[CLIP] ffmpeg unavailable or failed ({other:?}); no clip written"),
+        }
+        let _ = std::fs::remove_dir_all(&frames);
         let _ = std::fs::remove_dir_all(&cfg);
         std::fs::write(out.join("scenario.log"), s.log.join("\n") + "\n").ok();
         println!("{} checks logged, {} failed", s.log.iter().filter(|l| l.starts_with("[PASS]") || l.starts_with("[FAIL]")).count(), s.failures);

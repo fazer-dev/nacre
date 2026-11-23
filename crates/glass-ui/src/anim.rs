@@ -39,3 +39,119 @@ pub fn ease_out_cubic(t: f32) -> f32 {
 pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
+
+/// Damped spring. Changing `target` mid-flight keeps position AND velocity, so interrupted
+/// animations (open then immediately close, hover in/out) stay smooth instead of jumping.
+#[derive(Clone, Copy, Debug)]
+pub struct Spring {
+    pub x: f32,
+    pub v: f32,
+    pub target: f32,
+    /// Natural frequency in rad/s (higher = faster).
+    pub omega: f32,
+    /// Damping ratio: <1 overshoots slightly (lively), 1 = critically damped (no overshoot).
+    pub zeta: f32,
+}
+
+/// Lively but controlled: ~1 overshoot of about 3%, settles in roughly 0.35 s.
+pub const SPRING_POP: (f32, f32) = (26.0, 0.72);
+/// No overshoot, for things that must not bounce past their end (closing, fades).
+pub const SPRING_SMOOTH: (f32, f32) = (30.0, 1.0);
+/// Quick and playful, for hover magnification.
+pub const SPRING_HOVER: (f32, f32) = (38.0, 0.6);
+
+impl Spring {
+    pub fn new(x: f32, (omega, zeta): (f32, f32)) -> Self {
+        Self { x, v: 0.0, target: x, omega, zeta }
+    }
+    /// Advance by `dt_ms`. `instant` snaps to the target (reduced motion).
+    pub fn step(&mut self, dt_ms: f32, instant: bool) {
+        if instant {
+            self.x = self.target;
+            self.v = 0.0;
+            return;
+        }
+        // Fixed 4 ms substeps keep the semi-implicit Euler integration stable at any frame time.
+        let mut left = (dt_ms / 1000.0).clamp(0.0, 2.0);
+        let (k, c) = (self.omega * self.omega, 2.0 * self.zeta * self.omega);
+        while left > 0.0 {
+            let h = left.min(0.004);
+            let a = -k * (self.x - self.target) - c * self.v;
+            self.v += a * h;
+            self.x += self.v * h;
+            left -= h;
+        }
+        if !self.animating() {
+            self.x = self.target;
+            self.v = 0.0;
+        }
+    }
+    pub fn animating(&self) -> bool {
+        (self.x - self.target).abs() > 1e-3 || self.v.abs() > 1e-2
+    }
+    /// Position clamped to 0..=1 (for alpha/blend factors that must not overshoot).
+    pub fn unit(&self) -> f32 {
+        self.x.clamp(0.0, 1.0)
+    }
+}
+
+#[cfg(test)]
+mod spring_tests {
+    use super::*;
+
+    fn run(s: &mut Spring, ms: f32) -> f32 {
+        let mut peak = s.x;
+        let mut t = 0.0;
+        while t < ms {
+            s.step(16.667, false);
+            peak = peak.max(s.x);
+            t += 16.667;
+        }
+        peak
+    }
+
+    #[test]
+    fn converges_and_settles() {
+        let mut s = Spring::new(0.0, SPRING_POP);
+        s.target = 1.0;
+        run(&mut s, 1500.0);
+        assert!(!s.animating() && s.x == 1.0 && s.v == 0.0);
+    }
+
+    #[test]
+    fn underdamped_overshoots_critical_does_not() {
+        let mut pop = Spring::new(0.0, SPRING_POP);
+        pop.target = 1.0;
+        assert!(run(&mut pop, 1000.0) > 1.005, "SPRING_POP should overshoot slightly");
+        let mut smooth = Spring::new(0.0, SPRING_SMOOTH);
+        smooth.target = 1.0;
+        assert!(run(&mut smooth, 1000.0) <= 1.001, "critically damped must not overshoot");
+    }
+
+    #[test]
+    fn retargeting_keeps_position_and_velocity() {
+        let mut s = Spring::new(0.0, SPRING_POP);
+        s.target = 1.0;
+        run(&mut s, 100.0);
+        let (x, v) = (s.x, s.v);
+        assert!(v > 0.5, "should be moving fast mid-flight, v={v}");
+        s.target = 0.0; // interrupt
+        assert_eq!((s.x, s.v), (x, v), "retargeting must not reset state");
+        s.step(16.667, false);
+        assert!((s.x - x).abs() < 0.2, "no position jump after retarget");
+        run(&mut s, 1500.0);
+        assert!(s.x == 0.0);
+    }
+
+    #[test]
+    fn stable_at_huge_frame_times_and_instant_snaps() {
+        let mut s = Spring::new(0.0, SPRING_HOVER);
+        s.target = 1.0;
+        s.step(5000.0, false);
+        assert!(s.x.is_finite() && (s.x - 1.0).abs() < 1e-3);
+        let mut r = Spring::new(0.0, SPRING_POP);
+        r.target = 1.0;
+        r.step(16.0, true);
+        assert!(r.x == 1.0 && !r.animating());
+    }
+}
