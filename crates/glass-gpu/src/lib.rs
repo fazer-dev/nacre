@@ -247,7 +247,7 @@ mod tests {
         v
     }
     fn tokens(refraction: f32, chromatic: f32) -> Tokens {
-        Tokens::from_settings(&Settings { refraction, chromatic, blur: 0.0, ..Default::default() })
+        Tokens::from_settings(&Settings { refraction, chromatic, blur: 0.0, legibility: false, ..Default::default() })
     }
     fn px(v: &[u8], x: u32, y: u32) -> [u8; 4] {
         let i = ((y * W + x) * 4) as usize;

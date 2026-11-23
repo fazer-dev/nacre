@@ -25,6 +25,8 @@ struct App {
     selftest: Option<(u32, PathBuf)>,
     shot_n: u32,
     ctrl: bool,
+    alt: bool,
+    shift: bool,
     frame_ms: Vec<f32>,
 }
 
@@ -88,15 +90,27 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::RedrawRequested => self.redraw(el),
             WindowEvent::Resized(_) => {}
-            WindowEvent::ModifiersChanged(m) => self.ctrl = m.state().control_key(),
+            WindowEvent::ModifiersChanged(m) => {
+                self.ctrl = m.state().control_key();
+                self.alt = m.state().alt_key();
+                self.shift = m.state().shift_key();
+            }
             WindowEvent::CursorMoved { position, .. } => self.desktop.pointer_move(position.x as f32, position.y as f32),
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => self.desktop.pointer_button(state == ElementState::Pressed),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => match &event.logical_key {
                 Key::Named(NamedKey::Backspace) => self.desktop.key_backspace(),
-                Key::Named(NamedKey::Tab) => self.desktop.key_tab(),
+                Key::Named(NamedKey::Tab) if !self.alt => self.desktop.key_tab(),
                 Key::Named(NamedKey::Enter) => self.desktop.key_enter(),
                 Key::Named(NamedKey::Escape) => self.desktop.key_escape(),
                 Key::Named(NamedKey::F1) => self.desktop.toggle_launcher(),
+                Key::Named(NamedKey::F2) => self.desktop.key_dock_focus(),
+                Key::Named(NamedKey::F3) => self.desktop.key_cycle_window(),
+                Key::Named(NamedKey::Tab) if self.alt => self.desktop.key_cycle_window(),
+                Key::Character(c) if self.ctrl && c.as_str().eq_ignore_ascii_case("w") => self.desktop.key_close_window(),
+                Key::Named(NamedKey::ArrowLeft) if self.alt => if self.shift { self.desktop.key_resize_window(-24.0, 0.0) } else { self.desktop.key_move_window(-24.0, 0.0) },
+                Key::Named(NamedKey::ArrowRight) if self.alt => if self.shift { self.desktop.key_resize_window(24.0, 0.0) } else { self.desktop.key_move_window(24.0, 0.0) },
+                Key::Named(NamedKey::ArrowUp) if self.alt => if self.shift { self.desktop.key_resize_window(0.0, -24.0) } else { self.desktop.key_move_window(0.0, -24.0) },
+                Key::Named(NamedKey::ArrowDown) if self.alt => if self.shift { self.desktop.key_resize_window(0.0, 24.0) } else { self.desktop.key_move_window(0.0, 24.0) },
                 Key::Named(NamedKey::F12) => {
                     self.shot_n += 1;
                     let p = PathBuf::from(format!("glass-screenshot-{}.png", self.shot_n));
@@ -201,6 +215,8 @@ fn main() {
         selftest,
         shot_n: 0,
         ctrl: false,
+        alt: false,
+        shift: false,
         frame_ms: vec![],
     };
     if let Some(n) = loaded.notice {

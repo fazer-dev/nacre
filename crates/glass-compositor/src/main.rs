@@ -5,7 +5,8 @@
 //!   glass-session --headless              no window (CI / testing); runs until --seconds elapse
 //! Options: --reset-settings (back up and reset the settings file)   --socket NAME   --seconds N   --screenshot OUT.png (written on exit)   --spawn PROGRAM [ARGS...]
 //!          (--spawn must be last; the program is started with WAYLAND_DISPLAY pointing at this compositor)
-//! Keys (nested): F1 launcher, F12 screenshot, everything else goes to the focused window.
+//! Keys (nested): F1 launcher, F2 dock, F3/Alt+Tab switch window, Ctrl+W close, Alt+arrows move, Alt+Shift+arrows resize,
+//!                F12 screenshot; everything else goes to the focused window.
 use glass_compositor::Compositor;
 use glass_ui::Settings;
 use std::path::PathBuf;
@@ -98,7 +99,7 @@ fn main() {
     let el = EventLoop::new().expect("event loop (needs a Wayland/X11 display; use --headless otherwise)");
     el.set_control_flow(ControlFlow::Poll);
     let child = spawn_client(&comp, &o.spawn);
-    let mut app = App { comp, window: None, ctx: None, surface: None, last: Instant::now(), ctrl: false, started: Instant::now(), opts: o, shot_n: 0, child };
+    let mut app = App { comp, window: None, ctx: None, surface: None, last: Instant::now(), ctrl: false, alt: false, shift: false, started: Instant::now(), opts: o, shot_n: 0, child };
     el.run_app(&mut app).expect("run");
 }
 
@@ -109,6 +110,8 @@ struct App {
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
     last: Instant,
     ctrl: bool,
+    alt: bool,
+    shift: bool,
     started: Instant,
     opts: Opts,
     shot_n: u32,
@@ -178,7 +181,11 @@ impl ApplicationHandler for App {
                 el.exit()
             }
             WindowEvent::RedrawRequested => self.redraw(el),
-            WindowEvent::ModifiersChanged(m) => self.ctrl = m.state().control_key(),
+            WindowEvent::ModifiersChanged(m) => {
+                self.ctrl = m.state().control_key();
+                self.alt = m.state().alt_key();
+                self.shift = m.state().shift_key();
+            }
             WindowEvent::CursorMoved { position, .. } => self.comp.pointer_move(position.x as f32, position.y as f32),
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => self.comp.pointer_button(state == ElementState::Pressed),
             WindowEvent::KeyboardInput { event, .. } => {
@@ -187,6 +194,19 @@ impl ApplicationHandler for App {
                 if pressed {
                     match &event.logical_key {
                         Key::Named(NamedKey::F1) => return self.comp.desktop.toggle_launcher(),
+                        Key::Named(NamedKey::F2) => return self.comp.desktop.key_dock_focus(),
+                        Key::Named(NamedKey::F3) => return self.comp.desktop.key_cycle_window(),
+                        Key::Named(NamedKey::Tab) if self.alt => return self.comp.desktop.key_cycle_window(),
+                        Key::Character(c) if self.ctrl && c.as_str().eq_ignore_ascii_case("w") => return self.comp.desktop.key_close_window(),
+                        Key::Named(k @ (NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::ArrowUp | NamedKey::ArrowDown)) if self.alt => {
+                            let (dx, dy) = match k {
+                                NamedKey::ArrowLeft => (-24.0, 0.0),
+                                NamedKey::ArrowRight => (24.0, 0.0),
+                                NamedKey::ArrowUp => (0.0, -24.0),
+                                _ => (0.0, 24.0),
+                            };
+                            return if self.shift { self.comp.desktop.key_resize_window(dx, dy) } else { self.comp.desktop.key_move_window(dx, dy) };
+                        }
                         Key::Named(NamedKey::F12) => {
                             self.shot_n += 1;
                             let p = PathBuf::from(format!("glass-session-{}.png", self.shot_n));
@@ -196,7 +216,7 @@ impl ApplicationHandler for App {
                         _ => {}
                     }
                 }
-                if self.comp.keyboard_goes_to_client() {
+                if self.comp.keyboard_goes_to_client() && self.comp.desktop.dock_focus.is_none() {
                     if let (PhysicalKey::Code(_), Some(sc)) = (event.physical_key, event.physical_key.to_scancode()) {
                         self.comp.key(sc, pressed);
                     }

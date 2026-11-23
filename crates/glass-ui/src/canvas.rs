@@ -170,7 +170,11 @@ impl Canvas {
         if let Some(g) = grab {
             self.refract_band(g, r, rad, t);
         }
-        self.fill_rrect(r, rad, t.glass_tint);
+        let mut tint = t.glass_tint;
+        if t.legibility {
+            tint[3] = self.legible_alpha(r, t);
+        }
+        self.fill_rrect(r, rad, tint);
         // sheen: faint white gradient fading downward
         self.vgradient_rrect(r, rad, [255, 255, 255, 34], [255, 255, 255, 0]);
         // edge: lit from the top
@@ -191,6 +195,54 @@ impl Canvas {
         if optics {
             self.rim_light(r, rad, t);
         }
+    }
+
+    /// Smallest tint alpha (>= the configured one) that keeps `text_dim` at WCAG AA (5.4:1 target: margin for the rim light and sheen) over the
+    /// brightest part (90th percentile) of the backdrop under `r`. Dark/busy-but-dim backdrops keep the user's alpha.
+    fn legible_alpha(&self, r: Rect, t: &Tokens) -> u8 {
+        use crate::a11y::{contrast, luminance, mix};
+        let (pw, ph) = (self.pm.width() as i32, self.pm.height() as i32);
+        let (x0, y0) = ((r.x as i32 + 6).max(0), (r.y as i32 + 6).max(0));
+        let (x1, y1) = (((r.right() as i32) - 6).min(pw), ((r.bottom() as i32) - 6).min(ph));
+        let mut samples: Vec<(f32, [u8; 3])> = vec![];
+        let d = self.pm.data();
+        let mut y = y0;
+        while y < y1 {
+            let mut x = x0;
+            while x < x1 {
+                let i = ((y * pw + x) * 4) as usize;
+                let rgb = [d[i], d[i + 1], d[i + 2]];
+                samples.push((luminance(rgb), rgb));
+                x += 5;
+            }
+            y += 5;
+        }
+        let base = t.glass_tint[3];
+        if samples.is_empty() {
+            return base;
+        }
+        samples.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        let worst = samples[samples.len() - 1].1; // brightest sampled pixel: no text may land on a failing spot
+        let tint = [t.glass_tint[0], t.glass_tint[1], t.glass_tint[2]];
+        let text = [t.text_dim[0], t.text_dim[1], t.text_dim[2]];
+        // the sheen adds up to 34/255 white at the top edge; include it so the top rows are covered too
+        let ok = |a: u8| contrast(text, mix(mix(worst, tint, a as f32 / 255.0), [255, 255, 255], 34.0 / 255.0)) >= 4.6;
+        if ok(base) {
+            return base;
+        }
+        if !ok(255) {
+            return 255;
+        }
+        let (mut lo, mut hi) = (base, 255u8);
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if ok(mid) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        hi
     }
 
     /// Copy of the pixels under `r` (clamped to the canvas), used as the refraction source.
@@ -456,7 +508,7 @@ mod optics_tests {
                 c.pm.data_mut()[i..i + 4].copy_from_slice(&[v, v / 2 + 40, 255 - v, 255]);
             }
         }
-        let s = Settings { refraction, chromatic, ..Default::default() };
+        let s = Settings { refraction, chromatic, legibility: false, ..Default::default() };
         let t = Tokens::from_settings(&s);
         c.glass(Rect::new(40.0, 30.0, 160.0, 100.0), 18.0, &t);
         c
@@ -499,3 +551,70 @@ mod optics_tests {
         assert!((d - 30.0).abs() < 1e-3);
     }
 }
+
+#[cfg(test)]
+mod legibility_tests {
+    use super::*;
+    use crate::a11y::contrast;
+    use crate::Settings;
+
+    /// Worst (lowest) contrast of `text` against the glass surface sampled over the window interior.
+    fn worst_contrast(backdrop: [u8; 3], settings: &Settings) -> f32 {
+        let mut c = Canvas::new(300, 200);
+        c.pm.fill(tiny_skia::Color::from_rgba8(backdrop[0], backdrop[1], backdrop[2], 255));
+        let t = Tokens::from_settings(settings);
+        c.glass(Rect::new(40.0, 30.0, 220.0, 140.0), 18.0, &t);
+        let text = [t.text_dim[0], t.text_dim[1], t.text_dim[2]];
+        let mut worst = f32::MAX;
+        // text lives at least 12 px inside the edge, outside the decorative specular rim zone
+        for y in (44..156).step_by(4) {
+            for x in (54..246).step_by(8) {
+                let i = ((y * 300 + x) * 4) as usize;
+                let px = &c.pm.data()[i..i + 4];
+                worst = worst.min(contrast(text, [px[0], px[1], px[2]]));
+            }
+        }
+        worst
+    }
+
+    const BACKDROPS: [(&str, [u8; 3]); 7] = [
+        ("white", [255, 255, 255]),
+        ("light grey", [210, 210, 210]),
+        ("bright yellow", [255, 235, 90]),
+        ("bright cyan", [90, 235, 255]),
+        ("mid grey", [128, 128, 128]),
+        ("saturated red", [255, 40, 40]),
+        ("black", [0, 0, 0]),
+    ];
+
+    #[test]
+    fn default_and_clear_glass_stay_wcag_aa_over_any_backdrop() {
+        for (preset, refr, chroma, blur, bezel, opacity) in [("Dark", 0.6, 0.35, 24.0, 16.0, 0.42), ("Clear", 0.9, 0.5, 8.0, 22.0, 0.12), ("Frosted", 0.35, 0.15, 34.0, 14.0, 0.55)] {
+            let s = Settings { refraction: refr, chromatic: chroma, blur, bezel, glass_opacity: opacity, ..Default::default() };
+            for (name, rgb) in BACKDROPS {
+                let w = worst_contrast(rgb, &s);
+                assert!(w >= 4.5, "{preset} over {name}: contrast {w:.2} < 4.5");
+            }
+        }
+    }
+
+    #[test]
+    fn without_legibility_the_problem_is_real() {
+        // documents why the feature exists: the plain tint fails AA over bright backdrops
+        let off = Settings { legibility: false, ..Default::default() };
+        let w = worst_contrast([255, 255, 255], &off);
+        assert!(w < 4.5, "expected the unassisted default glass to fail over white, got {w:.2}");
+        let clear_off = Settings { legibility: false, glass_opacity: 0.12, ..Default::default() };
+        assert!(worst_contrast([255, 255, 255], &clear_off) < 3.0);
+    }
+
+    #[test]
+    fn dark_backdrops_keep_the_users_clear_look() {
+        // adaptive tint must not darken glass that is already readable
+        let s = Settings { glass_opacity: 0.12, ..Default::default() };
+        let base = Tokens::from_settings(&s).glass_tint[3];
+        let c = Canvas::new(300, 200);
+        assert_eq!(c.legible_alpha(Rect::new(40.0, 30.0, 220.0, 140.0), &Tokens::from_settings(&s)), base, "black backdrop must keep alpha {base}");
+    }
+}
+

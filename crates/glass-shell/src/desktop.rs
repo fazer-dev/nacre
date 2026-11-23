@@ -182,6 +182,8 @@ pub struct Desktop {
     pub installed: Vec<crate::apps::DesktopApp>,
     pub external_launch: bool,
     pub launcher_sel: usize,
+    /// Keyboard focus inside the dock (F2): index of the focused slot.
+    pub dock_focus: Option<usize>,
     pub launcher_row0: usize,
     pub query: String,
     pub dock_hover: [Spring; DOCK_N],
@@ -314,6 +316,7 @@ impl Desktop {
             installed: vec![],
             external_launch: false,
             launcher_sel: 0,
+            dock_focus: None,
             launcher_row0: 0,
             query: String::new(),
             dock_hover: [Spring::new(0.0, SPRING_HOVER); DOCK_N],
@@ -368,7 +371,9 @@ impl Desktop {
         self.ui.typed.push('\n');
     }
     pub fn key_escape(&mut self) {
-        if self.launcher_open {
+        if self.dock_focus.is_some() {
+            self.dock_focus = None;
+        } else if self.launcher_open {
             self.launcher_open = false;
         } else {
             self.ui.focus = None;
@@ -405,6 +410,55 @@ impl Desktop {
     }
     pub fn key_end(&mut self) {
         self.ui.nav_end = true;
+    }
+    /// F2: move keyboard focus into the dock (arrows choose, Enter opens, Esc leaves).
+    pub fn key_dock_focus(&mut self) {
+        self.launcher_open = false;
+        self.dock_focus = if self.dock_focus.is_some() { None } else { Some(0) };
+    }
+    fn top_index(&self) -> Option<usize> {
+        self.windows.iter().rposition(|w| !w.closing)
+    }
+    /// Ctrl+W: close the top window (external clients are asked to close).
+    pub fn key_close_window(&mut self) {
+        let Some(i) = self.top_index() else { return };
+        match self.windows[i].app {
+            AppKind::External(id) => self.events.push(ShellEvent::Close { id }),
+            _ => self.windows[i].closing = true,
+        }
+    }
+    /// Alt+Tab / F3: bring the bottom-most window to the front.
+    pub fn key_cycle_window(&mut self) {
+        if let Some(i) = self.windows.iter().position(|w| !w.closing) {
+            if self.windows.iter().filter(|w| !w.closing).count() > 1 {
+                let w = self.windows.remove(i);
+                self.windows.push(w);
+            }
+        }
+    }
+    /// Alt+arrows: move the top window.
+    pub fn key_move_window(&mut self, dx: f32, dy: f32) {
+        if let Some(i) = self.top_index() {
+            let r = &mut self.windows[i].rect;
+            r.x += dx;
+            r.y = (r.y + dy).max(TOPBAR_H);
+        }
+    }
+    /// Alt+Shift+arrows: resize the top window (clamped to the minimum size).
+    pub fn key_resize_window(&mut self, dw: f32, dh: f32) {
+        let Some(i) = self.top_index() else { return };
+        let w = &mut self.windows[i];
+        w.rect.w = (w.rect.w + dw).max(MIN_W);
+        w.rect.h = (w.rect.h + dh).max(MIN_H);
+        if let AppKind::External(id) = w.app {
+            let size = ext_size(w.rect);
+            if let Some(ext) = self.externals.get_mut(&id) {
+                if ext.configured != size {
+                    ext.configured = size;
+                    self.events.push(ShellEvent::Configure { id, w: size.0, h: size.1 });
+                }
+            }
+        }
     }
     /// Ctrl+S: save the focused Notes window.
     pub fn key_save(&mut self) {
@@ -480,6 +534,14 @@ impl Desktop {
         w.path = Some(path.to_path_buf());
         w.dirty = false;
         Ok(())
+    }
+
+    /// Screenshot helper: fill the Notes window with sample text.
+    pub fn type_notes_for_screenshot(&mut self) {
+        if let Some(w) = self.windows.iter_mut().find(|w| w.app == AppKind::Notes) {
+            w.text = "Readable text on glass\nThe tint only strengthens where the\nbackdrop would make this hard to read.".into();
+            w.caret = w.text.chars().count();
+        }
     }
 
     // ---- external (Wayland client) windows ----
@@ -783,6 +845,35 @@ impl Desktop {
             self.ui.backspace = false;
             self.ui.activate = false;
         }
+        if let Some(i) = self.dock_focus {
+            let left = self.dock_left();
+            let (prev, next) = (self.ui.nav_left || (left && self.ui.nav_up), self.ui.nav_right || (left && self.ui.nav_down) || (!left && self.ui.nav_down));
+            let prev = prev || (!left && self.ui.nav_up);
+            let mut j = i;
+            if prev {
+                j = i.saturating_sub(1);
+            }
+            if next {
+                j = (i + 1).min(DOCK_N - 1);
+            }
+            self.dock_focus = Some(j);
+            if self.ui.activate {
+                self.dock_focus = None;
+                if j == 0 {
+                    self.toggle_launcher();
+                } else {
+                    self.open_app(APPS[j - 1].kind);
+                }
+            }
+            // the dock owns the keyboard while focused
+            self.ui.typed.clear();
+            self.ui.activate = false;
+            self.ui.backspace = false;
+            self.ui.nav_left = false;
+            self.ui.nav_right = false;
+            self.ui.nav_up = false;
+            self.ui.nav_down = false;
+        }
         self.handle_pointer();
         let mut animating = false;
 
@@ -913,6 +1004,9 @@ impl Desktop {
             };
             let icon = if i == 0 { Icon::Launcher } else { APPS[i - 1].icon };
             app_icon(c, r, icon);
+            if self.dock_focus == Some(i) {
+                c.stroke_rrect(base.inset(-4.0), t.radius_control + 6.0, 2.5, t.accent);
+            }
             if i > 0 && self.windows.iter().any(|w| w.app == APPS[i - 1].kind && !w.closing) {
                 if self.dock_left() {
                     c.fill_circle(d.x + 7.0, cy, 2.5, t.text);
@@ -1160,6 +1254,9 @@ impl Desktop {
         }
         setting_row(c, &t, x, l.motion, "High contrast", "Stronger borders and text");
         self.settings.high_contrast = self.ui.toggle(c, &t, base + 16, l.motion, self.settings.high_contrast);
+        setting_row(c, &t, x, l.blur, "Readable text", "Darkens glass only where the backdrop would hide text");
+        let tr = Rect::new(l.motion.x, l.blur.y, 44.0, 26.0);
+        self.settings.legibility = self.ui.toggle(c, &t, base + 34, tr, self.settings.legibility);
     }
 
     fn settings_appearance(&mut self, c: &mut Canvas, content: Rect, base: u32) {
@@ -1459,7 +1556,7 @@ fn blend_back(c: &mut Canvas, snap: &Pixmap, r: Rect, e: f32) {
     }
 }
 
-fn make_wallpaper(w: u32, h: u32) -> Pixmap {
+pub fn make_wallpaper(w: u32, h: u32) -> Pixmap {
     let mut pm = Pixmap::new(w, h).unwrap();
     let (wf, hf) = (w as f32, h as f32);
     let mut p = Paint::default();

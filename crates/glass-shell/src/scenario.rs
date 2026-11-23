@@ -297,6 +297,9 @@ pub fn run(w: u32, h: u32, shots: Option<&Path>) -> Harness {
 
     // --- 8c/8d: Files app + Notes save/open ---
     section_8cd(&mut s, shots);
+
+    // --- 9b: keyboard reach, reduced motion, legibility ---
+    section_9b(&mut s, w, h, shots);
     s
 }
 
@@ -635,6 +638,117 @@ fn section_12(s: &mut Harness, shots: Option<&Path>) {
     s.check("dock returns to the bottom", s.d.settings.dock_pos == 0 && d.w > d.h && d.bottom() > 700.0, format!("dock={:?}", (d.x as i32, d.y as i32, d.w as i32, d.h as i32)));
 }
 
+fn section_9b(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
+    s.d.windows.clear();
+    s.d.toasts.clear();
+    s.d.settings.reduced_motion = false;
+    s.settle();
+    // dock by keyboard: F2, arrows, Enter
+    s.d.key_dock_focus();
+    s.frame();
+    s.check("F2 puts keyboard focus in the dock", s.d.dock_focus == Some(0), format!("{:?}", s.d.dock_focus));
+    s.d.key_right();
+    s.frame();
+    s.d.key_right();
+    s.frame();
+    s.d.key_left();
+    s.frame();
+    s.check("arrows move the dock focus", s.d.dock_focus == Some(1), format!("{:?}", s.d.dock_focus));
+    s.shot(shots, "28-dock-keyboard-focus.png");
+    s.d.key_enter();
+    s.settle();
+    s.check("Enter opens the focused dock item and leaves dock mode", s.d.dock_focus.is_none() && s.d.windows.last().map(|x| x.app) == Some(AppKind::Settings), format!("top={:?}", s.d.windows.last().map(|x| x.app)));
+    s.d.key_dock_focus();
+    s.frame();
+    s.d.key_escape();
+    s.frame();
+    s.check("Esc leaves dock mode", s.d.dock_focus.is_none(), "ok".into());
+    // second window via keyboard only
+    s.d.key_dock_focus();
+    s.frame();
+    s.d.key_right();
+    s.frame();
+    s.d.key_right();
+    s.frame();
+    s.d.key_enter();
+    s.settle();
+    s.check("Notes opened by keyboard only", s.d.windows.len() == 2 && s.d.windows.last().unwrap().app == AppKind::Notes, format!("windows={}", s.d.windows.len()));
+    s.d.key_cycle_window();
+    s.settle();
+    let after1 = s.d.windows.last().unwrap().app;
+    s.d.key_cycle_window();
+    s.settle();
+    s.check("Alt+Tab cycles windows", after1 == AppKind::Settings && s.d.windows.last().unwrap().app == AppKind::Notes, format!("{after1:?} then {:?}", s.d.windows.last().unwrap().app));
+    let r0 = s.d.windows.last().unwrap().rect;
+    s.d.key_move_window(24.0, 0.0);
+    s.d.key_move_window(24.0, 24.0);
+    let r1 = s.d.windows.last().unwrap().rect;
+    s.check("Alt+arrows move the window", (r1.x - r0.x - 48.0).abs() < 0.1 && (r1.y - r0.y - 24.0).abs() < 0.1, format!("({:.0},{:.0}) -> ({:.0},{:.0})", r0.x, r0.y, r1.x, r1.y));
+    s.d.key_resize_window(48.0, 24.0);
+    let r2 = s.d.windows.last().unwrap().rect;
+    s.d.key_resize_window(-5000.0, -5000.0);
+    let r3 = s.d.windows.last().unwrap().rect;
+    s.check("Alt+Shift+arrows resize, clamped to the minimum", (r2.w - r1.w - 48.0).abs() < 0.1 && r3.w >= 319.9 && r3.h >= 199.9, format!("{:.0}x{:.0} -> {:.0}x{:.0} -> {:.0}x{:.0}", r1.w, r1.h, r2.w, r2.h, r3.w, r3.h));
+    s.d.key_close_window();
+    s.settle();
+    s.check("Ctrl+W closes the top window", s.d.windows.len() == 1 && s.d.windows[0].app == AppKind::Settings, format!("windows={}", s.d.windows.len()));
+
+    // Tab reaches every control on every Settings page
+    let expect = [14usize, 6, 9, 11];
+    for (page, want) in expect.iter().enumerate() {
+        s.d.windows.last_mut().unwrap().page = page;
+        s.d.ui.focus = None;
+        s.settle();
+        let mut seen: Vec<u32> = vec![];
+        for _ in 0..40 {
+            s.d.key_tab();
+            s.frame();
+            let f = s.d.ui.focus;
+            match f {
+                Some(id) if !seen.contains(&id) => seen.push(id),
+                _ => break,
+            }
+        }
+        s.check(&format!("Tab reaches all {want} controls on Settings page {page}"), seen.len() == *want, format!("reached {} distinct controls", seen.len()));
+    }
+    s.d.windows.last_mut().unwrap().page = 0;
+    s.d.ui.focus = None;
+
+    // reduced motion: every spring snaps in a single frame
+    let mut m = Harness::new(w, h);
+    m.d.settings.reduced_motion = true;
+    m.d.toggle_launcher();
+    m.frame();
+    let la = m.d.launcher_anim.x;
+    m.d.toggle_launcher();
+    m.frame();
+    m.d.notify("t", "b");
+    m.frame();
+    let toast = m.d.toasts[0].pos.x;
+    let it = center(m.d.dock_item(1));
+    m.d.pointer_move(it.0, it.1);
+    m.frame();
+    let hover = m.d.dock_hover[1].x;
+    m.d.open_app(AppKind::Files);
+    m.frame();
+    let win = m.d.windows[0].open.x;
+    s.check("reduced motion snaps launcher, toast, dock hover and window springs in one frame", la == 1.0 && toast == 1.0 && hover == 1.0 && win == 1.0, format!("launcher={la} toast={toast} hover={hover} window={win}"));
+
+    // legibility on/off over a bright part of the wallpaper (screenshots)
+    let mut m = Harness::new(w, h);
+    m.d.settings.reduced_motion = true;
+    m.d.settings.glass_opacity = 0.12;
+    m.d.settings.refraction = 0.9;
+    m.d.open_app(AppKind::Notes);
+    m.d.type_notes_for_screenshot();
+    m.d.windows[0].rect = Rect::new(780.0, 70.0, 460.0, 300.0);
+    m.d.settings.legibility = false;
+    m.shot(shots, "29-clear-glass-legibility-off.png");
+    m.d.settings.legibility = true;
+    m.shot(shots, "30-clear-glass-legibility-on.png");
+    s.d.windows.clear();
+}
+
 fn section_8ab(s: &mut Harness, shots: Option<&Path>) {
     let c = center(s.d.dock_item(1));
     s.click(c.0, c.1);
@@ -721,6 +835,45 @@ fn section_8ab(s: &mut Harness, shots: Option<&Path>) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use glass_ui::a11y::contrast;
+    use glass_ui::tokens::Tokens;
+
+    /// Text must meet WCAG AA over the REAL wallpaper wherever a window is placed, for each style preset.
+    #[test]
+    fn glass_text_contrast_over_the_wallpaper() {
+        let mut canvas = Canvas::new(1280, 800);
+        let wp = crate::desktop::make_wallpaper(1280, 800);
+        let mut worst = (f32::MAX, String::new());
+        for (name, v) in PRESETS {
+            let st = Settings { refraction: v[0], chromatic: v[1], blur: v[2], bezel: v[3], glass_opacity: v[4], ..Default::default() };
+            let t = Tokens::from_settings(&st);
+            let text = [t.text_dim[0], t.text_dim[1], t.text_dim[2]];
+            for gy in 0..4 {
+                for gx in 0..5 {
+                    canvas.pm.draw_pixmap(0, 0, wp.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
+                    let r = Rect::new(20.0 + gx as f32 * 240.0, 50.0 + gy as f32 * 180.0, 300.0, 200.0);
+                    canvas.glass(r, 18.0, &t);
+                    for y in ((r.y as i32 + 12)..(r.bottom() as i32 - 12)).step_by(6) {
+                        for x in ((r.x as i32 + 12)..(r.right() as i32 - 12)).step_by(10) {
+                            if x >= 1280 || y >= 800 {
+                                continue;
+                            }
+                            let i = ((y as u32 * 1280 + x as u32) * 4) as usize;
+                            let p = &canvas.pm.data()[i..i + 4];
+                            let c = contrast(text, [p[0], p[1], p[2]]);
+                            if c < worst.0 {
+                                worst = (c, format!("{name} at window ({},{}) pixel ({x},{y})", r.x, r.y));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        println!("worst text contrast over the wallpaper: {:.2}:1 ({})", worst.0, worst.1);
+        assert!(worst.0 >= 4.5, "AA violated: {:.2}:1 at {}", worst.0, worst.1);
+    }
+
     use super::*;
 
     #[test]

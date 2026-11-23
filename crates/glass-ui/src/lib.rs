@@ -1,4 +1,5 @@
 //! glass-ui: shared tokens, glass material, text, icons, widgets, animation and settings.
+pub mod a11y;
 pub mod anim;
 pub mod canvas;
 pub mod icons;
