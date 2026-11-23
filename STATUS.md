@@ -1,9 +1,10 @@
 # Status
-Objective in progress: milestone 1 – wire shell entry points (headless scenario + windowed winit mode), tests, evidence.
-Completed: project instructions; machine inspection; docs/ARCHITECTURE.md; glass-ui crate (tokens, canvas/glass, icons, widgets, anim, settings); desktop.rs state machine (dock, launcher, windows, Settings + Notes apps). `cargo build --release` succeeds.
-Verified: build only. No tests/screenshots yet. Nothing is claimed as working yet.
-Next: crates/glass-shell lib.rs + scenario harness + main.rs (headless/windowed), `cargo test`, then capture to artifacts/releases/.
-Resume: `cd ~/Projects/glass-desktop && cat STATUS.md docs/ARCHITECTURE.md && cargo test`
-Blockers: none. Notes: NVIDIA driver mismatch on host (CPU rendering chosen); grim cannot capture Mutter; no sudo available (password required) – no system packages installed.
-Model note: this session was started on Opus 5.5 then switched to Sonnet 5.5; no teammates used.
+Milestone 1 (nested desktop demonstration): COMPLETE with one documented shortfall (performance).
+Completed: shared glass tokens/controls; launcher + dock; windows open/move/resize/close; Settings page persisting values; Notes app on shared components; build/run docs (README.md); 18 scenario checks + unit test passing; 8 real screenshots inspected; windowed mode run on host display.
+Evidence: artifacts/releases/20261123T001153Z-milestone1/ (release-notes.md, logs, PNGs); indexed in artifacts/INDEX.md.
+Known issues: ~30 ms/frame CPU (~33 fps) vs 60 fps target; real input in windowed mode not driven by automation; no animation clip; stage-1 apps are in-process, not Wayland clients.
+Next: roadmap 7 (bounded supervisor, optional) or profile/optimise rendering (dirty rects, cache blur). Suggested first task: profile `glass-shell headless` frame time.
+Resume: `cd ~/Projects/glass-desktop && cat STATUS.md && cargo test --release`
+Blockers: none. Host notes: NVIDIA driver mismatch (CPU rendering); grim cannot capture Mutter; sudo needs a password, no system packages installed.
+Model note: session began on Opus 5.5 (could not self-switch), continued on Sonnet 5.5; no teammates used.
 Quota: no supported usage/reset information has been reported to this session.
