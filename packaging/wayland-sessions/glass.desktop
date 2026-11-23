@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Glass
+Comment=Glass Desktop: a liquid-glass Wayland desktop
+Exec=@BINDIR@/glass-start
+TryExec=@BINDIR@/glass-start
+Type=Application
+X-Glass-Managed=true

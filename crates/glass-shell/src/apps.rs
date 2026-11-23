@@ -2,7 +2,14 @@
 //! Read-only: this module never writes anything.
 use std::path::{Path, PathBuf};
 
+/// A desktop-entry action ("New Window", "New Private Window", ...).
 #[derive(Clone, Debug, PartialEq)]
+pub struct AppAction {
+    pub name: String,
+    pub argv: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct DesktopApp {
     /// Desktop-file id, e.g. "glass-files.desktop".
     pub id: String,
@@ -13,6 +20,13 @@ pub struct DesktopApp {
     pub comment: String,
     /// Handles http(s) links (MimeType x-scheme-handler/http or Categories WebBrowser).
     pub browser: bool,
+    /// `Icon=` value: an icon-theme name or an absolute path.
+    pub icon: String,
+    /// `Terminal=true`: a console program, started inside a terminal emulator.
+    pub terminal: bool,
+    pub actions: Vec<AppAction>,
+    /// DBusActivatable without an Exec line: started with `gio launch <file>`.
+    pub dbus_only: bool,
 }
 
 /// Directories searched, highest precedence first. `GLASS_APPS_DIRS` (colon separated) overrides (used by tests).
@@ -69,6 +83,9 @@ fn walk(root: &Path, dir: &Path, bindir: &str, seen: &mut std::collections::Hash
             if let Ok(text) = std::fs::read_to_string(&p) {
                 // packaging entries use @BINDIR@ for the directory our own binaries live in
                 if let Some(mut app) = parse_desktop(&text.replace("@BINDIR@", bindir)) {
+                    if app.dbus_only {
+                        app.argv = vec!["gio".into(), "launch".into(), p.to_string_lossy().to_string()];
+                    }
                     app.id = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('/', "-");
                     out.push(app);
                 }
@@ -86,38 +103,67 @@ fn in_path(prog: &str) -> bool {
 
 /// Parse one desktop entry. Returns None for entries that must not be shown or cannot be launched here.
 pub fn parse_desktop(text: &str) -> Option<DesktopApp> {
-    let mut in_entry = false;
+    #[derive(PartialEq)]
+    enum Sec {
+        Entry,
+        Action(String),
+        Other,
+    }
+    let mut sec = Sec::Other;
     let (mut name, mut exec, mut comment, mut wm_class) = (None, None, String::new(), String::new());
     let mut browser = false;
+    let (mut icon, mut action_ids, mut dbus) = (String::new(), Vec::<String>::new(), false);
+    let mut action_data: std::collections::HashMap<String, (String, String)> = Default::default();
     let (mut typ, mut hidden, mut terminal, mut try_exec, mut only_show_in, mut not_show_in) = (None, false, false, None, false, false);
     for line in text.lines() {
         let line = line.trim();
         if line.starts_with('[') {
-            in_entry = line == "[Desktop Entry]";
+            sec = if line == "[Desktop Entry]" {
+                Sec::Entry
+            } else if let Some(id) = line.strip_prefix("[Desktop Action ").and_then(|r| r.strip_suffix(']')) {
+                Sec::Action(id.to_string())
+            } else {
+                Sec::Other
+            };
             continue;
         }
-        if !in_entry || line.starts_with('#') {
+        if line.starts_with('#') {
             continue;
         }
         let Some((k, v)) = line.split_once('=') else { continue };
         let (k, v) = (k.trim(), v.trim());
+        if let Sec::Action(id) = &sec {
+            let e = action_data.entry(id.clone()).or_default();
+            match k {
+                "Name" => e.0 = v.to_string(),
+                "Exec" => e.1 = v.to_string(),
+                _ => {}
+            }
+            continue;
+        }
+        if sec != Sec::Entry {
+            continue;
+        }
         match k {
             "Type" => typ = Some(v.to_string()),
             "Name" => name = Some(v.to_string()),
             "Comment" => comment = v.to_string(),
             "StartupWMClass" => wm_class = v.to_string(),
             "Exec" => exec = Some(v.to_string()),
+            "Icon" => icon = v.to_string(),
+            "Actions" => action_ids = v.split(';').filter(|a| !a.is_empty()).map(|a| a.to_string()).collect(),
+            "DBusActivatable" => dbus = v.eq_ignore_ascii_case("true"),
             "TryExec" => try_exec = Some(v.to_string()),
             "NoDisplay" | "Hidden" => hidden |= v.eq_ignore_ascii_case("true"),
+            "Terminal" => terminal = v.eq_ignore_ascii_case("true"),
             "MimeType" => browser |= v.split(';').any(|m| m == "x-scheme-handler/http" || m == "x-scheme-handler/https"),
             "Categories" => browser |= v.split(';').any(|m| m == "WebBrowser"),
-            "Terminal" => terminal = v.eq_ignore_ascii_case("true"),
             "OnlyShowIn" => only_show_in = v.split(';').any(|s| !s.is_empty() && s != "Glass"),
             "NotShowIn" => not_show_in = v.split(';').any(|s| s == "Glass"),
             _ => {}
         }
     }
-    if typ.as_deref() != Some("Application") || hidden || terminal || only_show_in || not_show_in {
+    if typ.as_deref() != Some("Application") || hidden || only_show_in || not_show_in {
         return None;
     }
     if let Some(t) = try_exec {
@@ -125,11 +171,50 @@ pub fn parse_desktop(text: &str) -> Option<DesktopApp> {
             return None;
         }
     }
-    let argv = split_exec(&exec?);
-    if argv.is_empty() {
+    let argv = exec.map(|e| split_exec(&e)).unwrap_or_default();
+    let dbus_only = argv.is_empty() && dbus;
+    if argv.is_empty() && !dbus_only {
         return None;
     }
-    Some(DesktopApp { id: String::new(), name: name.filter(|n| !n.is_empty())?, wm_class, argv, comment, browser })
+    let actions = action_ids
+        .iter()
+        .filter_map(|id| action_data.get(id))
+        .filter(|(n, e)| !n.is_empty() && !e.is_empty())
+        .map(|(n, e)| AppAction { name: n.clone(), argv: split_exec(e) })
+        .filter(|a| !a.argv.is_empty())
+        .collect();
+    Some(DesktopApp { id: String::new(), name: name.filter(|n| !n.is_empty())?, wm_class, argv, comment, browser, icon, terminal, actions, dbus_only })
+}
+
+/// Terminal emulators we know how to run a command in: (program, arguments placed before the command).
+const TERMINALS: [(&str, &[&str]); 9] = [("kitty", &[]), ("foot", &[]), ("alacritty", &["-e"]), ("wezterm", &["start", "--"]), ("konsole", &["-e"]), ("gnome-terminal", &["--"]), ("kgx", &["--"]), ("xfce4-terminal", &["-x"]), ("xterm", &["-e"])];
+
+/// The command line that starts `argv` inside a terminal emulator ($TERMINAL first, then whatever is installed).
+pub fn terminal_wrap(argv: &[String], exists: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let env_term = std::env::var("TERMINAL").ok().filter(|t| !t.is_empty());
+    let mut candidates: Vec<String> = env_term.into_iter().collect();
+    candidates.extend(TERMINALS.iter().map(|(t, _)| t.to_string()));
+    for t in candidates {
+        if !exists(&t) {
+            continue;
+        }
+        let base = Path::new(&t).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or(t.clone());
+        let pre: &[&str] = TERMINALS.iter().find(|(n, _)| *n == base).map(|(_, p)| *p).unwrap_or(&["-e"]);
+        let mut out = vec![t.clone()];
+        out.extend(pre.iter().map(|s| s.to_string()));
+        out.extend(argv.iter().cloned());
+        return out;
+    }
+    argv.to_vec()
+}
+
+/// What to run to start an application (console programs go through a terminal emulator).
+pub fn launch_argv(a: &DesktopApp) -> Vec<String> {
+    if a.terminal {
+        terminal_wrap(&a.argv, &|p| in_path(p))
+    } else {
+        a.argv.clone()
+    }
 }
 
 /// Split an Exec line into argv: honours double quotes and backslash escapes, drops field codes (%f %U ...), `%%` -> `%`.
@@ -198,7 +283,6 @@ mod tests {
         for bad in [
             "[Desktop Entry]\nType=Application\nName=X\nExec=x\nNoDisplay=true\n",
             "[Desktop Entry]\nType=Application\nName=X\nExec=x\nHidden=true\n",
-            "[Desktop Entry]\nType=Application\nName=X\nExec=x\nTerminal=true\n",
             "[Desktop Entry]\nType=Application\nName=X\nExec=x\nOnlyShowIn=GNOME;\n",
             "[Desktop Entry]\nType=Application\nName=X\nExec=x\nNotShowIn=Glass;\n",
             "[Desktop Entry]\nType=Application\nName=X\nExec=x\nTryExec=/definitely/not/here\n",
@@ -210,6 +294,22 @@ mod tests {
             assert!(parse_desktop(bad).is_none(), "should be rejected: {bad:?}");
         }
         assert!(parse_desktop("[Desktop Entry]\nType=Application\nName=X\nExec=x\nOnlyShowIn=Glass;\n").is_some());
+    }
+
+    #[test]
+    fn console_apps_actions_and_dbus_apps_are_launchable() {
+        let t = parse_desktop("[Desktop Entry]\nType=Application\nName=Htop\nExec=htop\nTerminal=true\nIcon=htop\n").expect("terminal apps are listed");
+        assert!(t.terminal && t.icon == "htop");
+        let exists = |p: &str| p == "foot" || p == "xterm";
+        assert_eq!(terminal_wrap(&["htop".into(), "-d".into(), "5".into()], &exists), ["foot", "htop", "-d", "5"]);
+        assert_eq!(terminal_wrap(&["btm".into()], &|p| p == "alacritty"), ["alacritty", "-e", "btm"]);
+        assert_eq!(terminal_wrap(&["x".into()], &|p| p == "gnome-terminal"), ["gnome-terminal", "--", "x"]);
+        assert_eq!(terminal_wrap(&["x".into()], &|_| false), ["x"], "no terminal installed: unchanged (the launch then reports the problem)");
+        let a = parse_desktop("[Desktop Entry]\nType=Application\nName=Browser\nExec=br %U\nActions=new-window;private;\n\n[Desktop Action new-window]\nName=New Window\nExec=br --new-window\n\n[Desktop Action private]\nName=New Private Window\nExec=br --private-window %U\n").unwrap();
+        assert_eq!(a.actions.iter().map(|x| (x.name.as_str(), x.argv.join(" "))).collect::<Vec<_>>(), [("New Window", "br --new-window".to_string()), ("New Private Window", "br --private-window".to_string())]);
+        let d = parse_desktop("[Desktop Entry]\nType=Application\nName=Dbus\nDBusActivatable=true\n").expect("D-Bus activatable apps need no Exec");
+        assert!(d.dbus_only && d.argv.is_empty());
+        assert!(parse_desktop("[Desktop Entry]\nType=Application\nName=NoExec\n").is_none());
     }
 
     #[test]

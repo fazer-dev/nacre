@@ -110,6 +110,11 @@ impl Desktop {
         let y = self.h / 2.0 - ch / 2.0;
         Rect::new(x0 + k as f32 * (cw + gap), y, cw, ch)
     }
+    /// The installed application a hosted window belongs to (by app id / class), if any.
+    pub(super) fn installed_idx_of_window(&self, wi: usize) -> Option<usize> {
+        let AppKind::External(eid) = self.windows.get(wi)?.app else { return None };
+        (0..self.installed.len()).find(|&i| self.app_matches(i, eid))
+    }
     pub(super) fn window_icon(&self, i: usize) -> Icon {
         match self.windows[i].app {
             AppKind::External(id) if self.externals.get(&id).map(|e| e.app_id.starts_with("glass-files")).unwrap_or(false) => Icon::Files,
@@ -143,7 +148,10 @@ impl Desktop {
                 c.fill_rrect(card, 16.0, t.wash(24));
             }
             let ic = Rect::new(card.x + (card.w - 56.0) / 2.0, card.y + 16.0, 56.0, 56.0);
-            app_icon(c, ic, self.window_icon(wi));
+            match self.installed_idx_of_window(wi).and_then(|i| self.installed_icon(i)) {
+                Some(pm) => c.draw_image_fit(ic, &pm),
+                None => app_icon(c, ic, self.window_icon(wi)),
+            }
             if self.windows[wi].minimized {
                 c.fill_rrect(ic, 14.0, [10, 14, 28, 110]);
             }
@@ -479,6 +487,7 @@ impl Desktop {
             (mode.to_string(), CtxAct::ToggleTheme),
             ("Taskbar settings…".to_string(), CtxAct::Page(P_TASKBAR)),
             ("Settings".to_string(), CtxAct::Page(P_NETWORK)),
+            ("Log out".to_string(), CtxAct::Logout),
         ];
         self.open_ctx_at(items, x, y);
     }

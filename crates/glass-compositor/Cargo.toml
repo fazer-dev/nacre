@@ -16,10 +16,10 @@ glass-gpu = { version = "0.1.0", path = "../glass-gpu" }
 glass-shell = { version = "0.1.0", path = "../glass-shell" }
 glass-ui = { version = "0.1.0", path = "../glass-ui" }
 memmap2 = "0.9.12"
-smithay = { version = "0.7.0", default-features = false, features = ["wayland_frontend"] }
+smithay = { version = "0.7.0", default-features = false, features = ["wayland_frontend", "desktop", "xwayland", "backend_drm", "backend_session_libseat", "backend_libinput", "backend_udev"] }
 softbuffer = "0.4.8"
 tiny-skia = "0.12.0"
 wayland-client = "0.31.15"
-wayland-protocols = { version = "0.32.13", features = ["client"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "unstable"] }
 wgpu = "30.0.2"
 winit = "0.30.13"

@@ -76,6 +76,7 @@ pub struct Renderer {
     quarter2: Tex,
     wallpaper: Option<Tex>,
     wallpaper_fp: u64,
+    force_upload: bool,
     layers: Vec<Option<Tex>>,
     pub stats: Stats,
 }
@@ -142,7 +143,7 @@ impl Renderer {
         });
         let dummy = make_tex(d, 1, 1, wgpu::TextureUsages::TEXTURE_BINDING);
         let (fb, backdrop, half, half2, quarter, quarter2) = Self::targets(d, size);
-        Renderer { gpu, bgl, layout, module, pipes, sampler, dummy, size, fb, backdrop, half, half2, quarter, quarter2, wallpaper: None, wallpaper_fp: 0, layers: vec![], stats: Stats::default() }
+        Renderer { gpu, bgl, layout, module, pipes, sampler, dummy, size, fb, backdrop, half, half2, quarter, quarter2, wallpaper: None, wallpaper_fp: 0, force_upload: false, layers: vec![], stats: Stats::default() }
     }
 
     fn targets(d: &wgpu::Device, (w, h): (u32, u32)) -> (Tex, Tex, Tex, Tex, Tex, Tex) {
@@ -323,6 +324,11 @@ impl Renderer {
         self.pass(enc, PipeId::Glass, DstId::Fb, false, &ug, t0, TexId::Half, 6);
     }
 
+    /// Present a client's pixels as the whole frame (fullscreen fast path): upload and blit, no glass or blur passes.
+    pub fn render_direct(&mut self, pm: &Pixmap, present_to: Option<(&wgpu::TextureView, wgpu::TextureFormat)>) {
+        self.force_upload = true;
+        self.render(pm, &[], present_to);
+    }
     /// Composite a frame into the internal framebuffer; if `present_to` is given, also draw it to that view and submit.
     pub fn render(&mut self, wallpaper: &Pixmap, layers: &[Layer], present_to: Option<(&wgpu::TextureView, wgpu::TextureFormat)>) {
         self.stats = Stats::default();
@@ -339,7 +345,7 @@ impl Renderer {
             }
             h
         };
-        if self.wallpaper_fp != fp {
+        if self.wallpaper_fp != fp || std::mem::take(&mut self.force_upload) {
             self.wallpaper = None;
             self.wallpaper_fp = fp;
         }

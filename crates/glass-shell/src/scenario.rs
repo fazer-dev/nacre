@@ -1301,8 +1301,8 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
     // ---- pin / unpin through the taskbar context menu and the Software page
     // fixture application list (never the host's real applications)
     s.d.installed = vec![
-        crate::apps::DesktopApp { id: "glass-files.desktop".into(), name: "Files".into(), wm_class: "glass-files".into(), argv: vec!["glass-files".into()], comment: "Browse files and folders".into(), browser: false },
-        crate::apps::DesktopApp { id: "sample-editor.desktop".into(), name: "Sample Editor".into(), wm_class: String::new(), argv: vec!["sample-editor".into()], comment: "A text editor".into(), browser: false },
+        crate::apps::DesktopApp { id: "glass-files.desktop".into(), name: "Files".into(), wm_class: "glass-files".into(), argv: vec!["glass-files".into()], comment: "Browse files and folders".into(), browser: false, ..Default::default() },
+        crate::apps::DesktopApp { id: "sample-editor.desktop".into(), name: "Sample Editor".into(), wm_class: String::new(), argv: vec!["sample-editor".into()], comment: "A text editor".into(), browser: false, ..Default::default() },
     ];
     s.d.windows.clear();
     s.d.settings.theme = 1;
@@ -1477,8 +1477,8 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
     s.d.open_app(AppKind::Settings);
     s.settle();
     goto_page(s, P_GENERAL);
-    s.d.installed.push(crate::apps::DesktopApp { id: "testfox.desktop".into(), name: "Testfox".into(), wm_class: String::new(), argv: vec!["testfox".into(), "--new-window".into()], comment: String::new(), browser: true });
-    s.d.installed.push(crate::apps::DesktopApp { id: "otherfox.desktop".into(), name: "Otherfox".into(), wm_class: String::new(), argv: vec!["otherfox".into()], comment: String::new(), browser: true });
+    s.d.installed.push(crate::apps::DesktopApp { id: "testfox.desktop".into(), name: "Testfox".into(), wm_class: String::new(), argv: vec!["testfox".into(), "--new-window".into()], comment: String::new(), browser: true, ..Default::default() });
+    s.d.installed.push(crate::apps::DesktopApp { id: "otherfox.desktop".into(), name: "Otherfox".into(), wm_class: String::new(), argv: vec!["otherfox".into()], comment: String::new(), browser: true, ..Default::default() });
     s.settle();
     sclick(s, "browser:Otherfox");
     s.check("choosing a default browser saves it", s.d.settings.default_browser == "otherfox.desktop" && Settings::load().default_browser == "otherfox.desktop", format!("{}", s.d.settings.default_browser));
@@ -1514,7 +1514,7 @@ fn section_17(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
     m.d.settings.reduced_motion = true;
     m.d.attach_services(Services::start(Box::new(FakeBackend::new(log.clone()))));
     svc_wait(&mut m, 0);
-    let d_installed = vec![crate::apps::DesktopApp { id: "glass-files.desktop".into(), name: "Files".into(), wm_class: "glass-files".into(), argv: vec!["glass-files".into()], comment: String::new(), browser: false }];
+    let d_installed = vec![crate::apps::DesktopApp { id: "glass-files.desktop".into(), name: "Files".into(), wm_class: "glass-files".into(), argv: vec!["glass-files".into()], comment: String::new(), browser: false, ..Default::default() }];
     m.d.installed = d_installed;
 
     // ---- calendar + notification centre
@@ -1805,7 +1805,7 @@ fn section_17(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
     m.type_str("example.org/docs");
     let e = m.d.launcher_entries();
     s.check("typing a web address offers to open it", e.first().map(|x| matches!(&x.target, LaunchTarget::Url(u) if u == "https://example.org/docs")).unwrap_or(false), format!("{:?}", e.first().map(|x| x.name.clone())));
-    m.d.installed.push(crate::apps::DesktopApp { id: "fox.desktop".into(), name: "Fox".into(), wm_class: String::new(), argv: vec!["fox".into()], comment: String::new(), browser: true });
+    m.d.installed.push(crate::apps::DesktopApp { id: "fox.desktop".into(), name: "Fox".into(), wm_class: String::new(), argv: vec!["fox".into()], comment: String::new(), browser: true, ..Default::default() });
     m.d.events.clear();
     m.d.key_enter();
     m.settle();

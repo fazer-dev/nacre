@@ -1,6 +1,7 @@
 //! glass-shell: the desktop shell library (state machine + scripted scenario harness).
 pub mod apps;
 pub mod desktop;
+pub use desktop::iconload;
 pub mod scenario;
 pub mod services;
 pub mod links;

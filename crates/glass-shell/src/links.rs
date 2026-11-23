@@ -88,6 +88,16 @@ pub fn install_helpers(s: &Settings, apps: &[DesktopApp]) -> std::io::Result<()>
 }
 /// Environment for applications started by the session: link handling goes through the helpers.
 pub fn apply_env(cmd: &mut std::process::Command) {
+    // identify the session and steer toolkits to Wayland (falling back to X11 through Xwayland)
+    cmd.env("XDG_SESSION_TYPE", "wayland")
+        .env("XDG_CURRENT_DESKTOP", "Glass")
+        .env("XDG_SESSION_DESKTOP", "glass")
+        .env("GDK_BACKEND", "wayland,x11")
+        .env("QT_QPA_PLATFORM", "wayland;xcb")
+        .env("MOZ_ENABLE_WAYLAND", "1")
+        .env("ELECTRON_OZONE_PLATFORM_HINT", "auto")
+        .env("SDL_VIDEODRIVER", "wayland,x11")
+        .env("_JAVA_AWT_WM_NONREPARENTING", "1");
     let dir = helper_dir();
     if !dir.join("xdg-open").exists() {
         return;

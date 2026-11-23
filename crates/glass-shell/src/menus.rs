@@ -16,6 +16,9 @@ pub enum CtxAct {
     ToggleMax(u32),
     Minimize(u32),
     Snap(u32, usize, usize),
+    Logout,
+    /// Start a desktop-entry action ("New Window", ...).
+    Launch(Vec<String>),
 }
 #[derive(Clone, Debug)]
 pub struct CtxMenu {
@@ -93,10 +96,11 @@ impl Desktop {
             let vis = self.launcher_visible(entries.len());
             if let Some(slot) = (0..vis.len()).find(|&s| self.launcher_tile(s).contains(mx, my)) {
                 if let LaunchTarget::Installed(argv) = &entries[vis.start + slot].target {
-                    if let Some(idx) = self.installed.iter().position(|a| &a.argv == argv) {
+                    if let Some(idx) = self.installed.iter().position(|a| &crate::apps::launch_argv(a) == argv) {
                         let anchor = Rect::new(mx - 4.0, my - 4.0, 8.0, 8.0);
-                        let item = self.pin_item(idx);
-                        self.open_ctx(vec![item], Rect::new(anchor.x, anchor.y - 12.0, anchor.w, anchor.h));
+                        let mut items: Vec<(String, CtxAct)> = self.installed[idx].actions.iter().map(|a| (a.name.clone(), CtxAct::Launch(a.argv.clone()))).collect();
+                        items.push(self.pin_item(idx));
+                        self.open_ctx(items, Rect::new(anchor.x, anchor.y - 12.0, anchor.w, anchor.h));
                         if let Some(m) = self.ctx.as_mut() {
                             m.rect.y = (my + 6.0).min(self.h - m.rect.h - 8.0);
                             m.rect.x = (mx + 6.0).min(self.w - m.rect.w - 8.0);
@@ -133,6 +137,8 @@ impl Desktop {
                 DockSlot::Launcher => vec![],
                 DockSlot::App(a) => (0..self.windows.len()).filter(|&k| self.windows[k].app == APPS[*a].kind && !self.windows[k].closing).collect(),
                 DockSlot::Pinned(p) => {
+                    // the app's own actions first (New Window, ...), then pin/unpin
+                    items.extend(self.installed[*p].actions.iter().map(|a| (a.name.clone(), CtxAct::Launch(a.argv.clone()))));
                     items.push(self.pin_item(*p));
                     self.windows_of(*p)
                 }
@@ -177,6 +183,8 @@ impl Desktop {
                     }
                 }
             }
+            CtxAct::Logout => self.events.push(ShellEvent::Quit),
+            CtxAct::Launch(argv) => self.events.push(ShellEvent::Launch { argv }),
             CtxAct::Page(p) => self.open_settings_page(p),
             CtxAct::OpenApp(k) => self.open_app(k),
             CtxAct::ToggleTheme => {
@@ -279,7 +287,7 @@ impl Desktop {
     pub(super) fn update_snap(&mut self, dt: f32, instant: bool) -> bool {
         let (mx, my) = (self.ui.mx, self.ui.my);
         let blocked = self.launcher_open || self.qs_open || self.ctx.is_some() || self.drag.is_some();
-        let hovered = if blocked { None } else { self.topmost_at(mx, my).filter(|&i| my < self.windows[i].rect.y + TITLE_H && maximize_rect(self.windows[i].rect).contains(mx, my)) };
+        let hovered = if blocked { None } else { self.topmost_at(mx, my).filter(|&i| self.windows[i].fs_restore.is_none() && my < self.windows[i].rect.y + TITLE_H && maximize_rect(self.windows[i].rect).contains(mx, my)) };
         match (hovered, self.snap_win) {
             (Some(i), _) => {
                 let id = self.windows[i].id;

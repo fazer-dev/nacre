@@ -5,8 +5,9 @@
 # Safety: only files listed in <prefix>/share/glass-desktop/install-manifest.txt are ever removed; existing files that
 # are not ours are never overwritten; user settings/data (~/.config/glass-desktop, ~/.local/share/glass-desktop) are never touched.
 # System prefixes (/usr, /opt, /etc, /) are refused unless --allow-system is given (and need root anyway).
-# NOTE: this installs the nested session + shell + a launcher entry. It does NOT install a login-manager session
-# (/usr/share/wayland-sessions): the standalone DRM/KMS backend does not exist yet (see docs/ACCEPTANCE.md 13c).
+# NOTE: this installs the shell, the compositor (nested or bare-metal), glass-start and the session entry TEMPLATE under
+# <prefix>/share/wayland-sessions. Registering Glass with the login manager (a file in /usr/share/wayland-sessions) is a
+# separate, privileged step: tools/install-session.sh --system (it tells you the exact sudo command).
 set -euo pipefail
 
 PREFIX="${HOME}/.local"
@@ -58,7 +59,7 @@ fi
 # ---- install
 for b in $BINS; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - build first: cargo build --release"; done
 DOCS_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-declare -a FILES=("bin/glass-shell" "bin/glass-session" "bin/glass-files" "share/applications/glass-desktop.desktop" "share/applications/glass-files.desktop" "share/doc/glass-desktop/README.md" "share/doc/glass-desktop/UX.md")
+declare -a FILES=("bin/glass-shell" "bin/glass-session" "bin/glass-files" "share/applications/glass-desktop.desktop" "share/applications/glass-files.desktop" "share/doc/glass-desktop/README.md" "share/doc/glass-desktop/UX.md" "bin/glass-start" "share/wayland-sessions/glass.desktop")
 
 # refuse to overwrite anything that is not ours
 for rel in "${FILES[@]}"; do
@@ -75,10 +76,13 @@ mk() { # mkdir -p, remembering each directory we actually create
 # keep directories recorded by an earlier install so upgrades do not forget them
 if [ -f "$MANIFEST" ]; then while IFS= read -r l; do case "$l" in D\ *) CREATED_DIRS+=("${l#D }") ;; esac; done < "$MANIFEST"; fi
 
-mk "$PREFIX/bin"; mk "$PREFIX/share/applications"; mk "$PREFIX/share/doc/glass-desktop"; mk "$PREFIX/share/glass-desktop"
+mk "$PREFIX/bin"; mk "$PREFIX/share/wayland-sessions"; mk "$PREFIX/share/applications"; mk "$PREFIX/share/doc/glass-desktop"; mk "$PREFIX/share/glass-desktop"
 install -m 0755 "$SRC/glass-shell" "$PREFIX/bin/glass-shell"
 install -m 0755 "$SRC/glass-session" "$PREFIX/bin/glass-session"
 install -m 0755 "$SRC/glass-files" "$PREFIX/bin/glass-files"
+install -m 0755 "$DOCS_SRC/tools/glass-start" "$PREFIX/bin/glass-start"
+sed "s|@BINDIR@|$PREFIX/bin|g" "$DOCS_SRC/packaging/wayland-sessions/glass.desktop" > "$PREFIX/share/wayland-sessions/glass.desktop"
+chmod 0644 "$PREFIX/share/wayland-sessions/glass.desktop"
 # Files is a separate package: its desktop entry comes from packaging/ with the real binary path filled in
 sed "s|@BINDIR@|$PREFIX/bin|" "$DOCS_SRC/packaging/applications/glass-files.desktop" > "$PREFIX/share/applications/glass-files.desktop"
 chmod 0644 "$PREFIX/share/applications/glass-files.desktop"

@@ -25,3 +25,7 @@ Model/budget: this session started on Opus 5.5 (could not self-switch), later So
 ## Round 17 (polish + Mac/Windows conveniences)
 - Done: clipping/alignment fixes (rounded clip stack, ellipsis, taskbar end), Alt+Tab switcher, Super shortcuts, edge/corner snapping with preview and drag-to-unmaximize, calendar + notification centre, volume/brightness pop-ups and media keys, tooltips, battery alert, desktop/title/taskbar menus, calculator and URL results in the launcher, Quick Settings dark switch, Mac/Windows window buttons, auto-hide taskbar. Evidence: artifacts/releases/20261123T144004Z-17-polish-mac-win-features.
 - Next: login-session backend (13c), HiDPI, screen reader, clipboard/popups for hosted apps, virtual desktops, GPU layer caching.
+
+## Round 18 (session, X11, fullscreen, compatibility)
+- Done: KMS session backend + session entry/installer (system step is the user's), Xwayland, popups/subsurfaces/clipboard/cursors/decoration, fullscreen + borderless + direct path, pointer lock/relative pointer/idle inhibit, game mode, theme icons, terminal apps, desktop actions, docs/FEATURES.md matrix. Evidence: artifacts/releases/20261123T153459Z-18-session-xwayland-fullscreen.
+- Next: run the KMS session on a real console (needs the user), linux-dmabuf + direct scanout (games/Blender GL on Wayland), X11 clipboard bridge, DnD between real apps, lock screen, multi-monitor, HiDPI, virtual desktops.

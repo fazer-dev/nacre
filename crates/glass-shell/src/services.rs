@@ -99,9 +99,17 @@ pub trait Backend: Send {
 pub struct Services {
     tx: Sender<Cmd>,
     state: Arc<Mutex<SysState>>,
+    paused: Arc<std::sync::atomic::AtomicBool>,
 }
 impl Services {
-    pub fn start(mut backend: Box<dyn Backend>) -> Services {
+    pub fn start(backend: Box<dyn Backend>) -> Services {
+        Self::start_with_interval(backend, Duration::from_secs(5))
+    }
+    /// Background polling happens every `interval`; while paused (a fullscreen game) it does not, so no helper
+    /// processes (nmcli, pactl, ...) wake the CPU in the middle of a frame.
+    pub fn start_with_interval(mut backend: Box<dyn Backend>, interval: Duration) -> Services {
+        let paused = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let pz = paused.clone();
         let (tx, rx) = channel::<Cmd>();
         let state = Arc::new(Mutex::new(SysState::default()));
         let st = state.clone();
@@ -118,7 +126,7 @@ impl Services {
             };
             publish(&mut backend, &mut epoch, None, None);
             loop {
-                match rx.recv_timeout(Duration::from_secs(5)) {
+                match rx.recv_timeout(interval) {
                     Ok(cmd) => {
                         let label = match &cmd {
                             Cmd::WifiConnect { ssid, .. } => Some(format!("Connecting to {ssid}…")),
@@ -133,6 +141,9 @@ impl Services {
                         publish(&mut backend, &mut epoch, err, None);
                     }
                     Err(RecvTimeoutError::Timeout) => {
+                        if pz.load(std::sync::atomic::Ordering::Relaxed) {
+                            continue;
+                        }
                         let keep = st.lock().unwrap().error.clone();
                         publish(&mut backend, &mut epoch, keep, None);
                     }
@@ -140,7 +151,13 @@ impl Services {
                 }
             }
         });
-        Services { tx, state }
+        Services { tx, state, paused }
+    }
+    /// Pause or resume background polling (resuming refreshes right away).
+    pub fn set_paused(&self, paused: bool) {
+        if self.paused.swap(paused, std::sync::atomic::Ordering::Relaxed) && !paused {
+            let _ = self.tx.send(Cmd::Refresh);
+        }
     }
     pub fn state(&self) -> SysState {
         self.state.lock().unwrap().clone()
@@ -484,6 +501,34 @@ impl Backend for FakeBackend {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn background_polling_pauses_for_games_and_resumes_with_a_refresh() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct Counting(Arc<AtomicUsize>);
+        impl Backend for Counting {
+            fn read(&mut self) -> SysState {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                SysState::default()
+            }
+            fn exec(&mut self, _: &Cmd) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        let n = Arc::new(AtomicUsize::new(0));
+        let sv = Services::start_with_interval(Box::new(Counting(n.clone())), Duration::from_millis(30));
+        std::thread::sleep(Duration::from_millis(250));
+        let running = n.load(Ordering::SeqCst);
+        assert!(running >= 4, "polls regularly: {running}");
+        sv.set_paused(true);
+        std::thread::sleep(Duration::from_millis(80)); // let an in-flight poll finish
+        let frozen = n.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(n.load(Ordering::SeqCst), frozen, "no polling at all while paused");
+        sv.set_paused(false);
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(n.load(Ordering::SeqCst) > frozen, "resumes (with an immediate refresh)");
+    }
+
     use super::*;
 
     #[test]

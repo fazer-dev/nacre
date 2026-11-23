@@ -202,6 +202,21 @@ impl Canvas {
         self.pm.draw_pixmap(x - ox, y - oy, img.as_ref(), &PixmapPaint::default(), Transform::identity(), self.mask.as_ref());
     }
 
+    /// Draw `img` scaled to fit inside `r` (aspect preserved, centred, smooth filtering).
+    pub fn draw_image_fit(&mut self, r: Rect, img: &Pixmap) {
+        let s = (r.w / img.width() as f32).min(r.h / img.height() as f32);
+        if !(s.is_finite() && s > 0.0) {
+            return;
+        }
+        let (w, h) = (img.width() as f32 * s, img.height() as f32 * s);
+        let (x, y) = (r.x + (r.w - w) / 2.0, r.y + (r.h - h) / 2.0);
+        let mut paint = Paint::default();
+        paint.shader = tiny_skia::Pattern::new(img.as_ref(), SpreadMode::Pad, tiny_skia::FilterQuality::Bicubic, 1.0, Transform::from_translate(x, y).pre_scale(s, s));
+        paint.anti_alias = true;
+        if let Some(rect) = tiny_skia::Rect::from_xywh(x, y, w, h) {
+            self.pm.fill_rect(rect, &paint, self.xf(), self.mask.as_ref());
+        }
+    }
     /// Like `draw_image`, but clipped to a rounded rectangle the size of the image (anti-aliased corners).
     pub fn draw_image_rounded(&mut self, x: i32, y: i32, img: &Pixmap, rad: f32) {
         let (ox, oy) = (self.origin.0 as i32, self.origin.1 as i32);

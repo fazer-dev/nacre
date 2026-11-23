@@ -12,6 +12,11 @@ pub use taskbar::{clock_strings, clock_text, BAR_MARGIN};
 #[path = "settings_ui.rs"]
 mod settings_ui;
 pub use settings_ui::{preset_matches, sidebar_pos, GROUPS, N_PAGES, PAGE_TITLES, PRESETS, P_ACCESSIBILITY, P_APPEARANCE, P_BLUETOOTH, P_GENERAL, P_GLASS, P_NETWORK, P_NOTIFICATIONS, P_POWER, P_SOFTWARE, P_SOUND, P_TASKBAR, ROW_H as SETTINGS_ROW_H, SET_SIDEBAR_W};
+#[path = "iconload.rs"]
+pub mod iconload;
+#[path = "fullscreen.rs"]
+mod fullscreen;
+pub use fullscreen::{ExtPopup, PopupImg};
 #[path = "extras.rs"]
 mod extras;
 pub use extras::{month_at, month_grid, HistItem, Osd, OsdKind};
@@ -76,6 +81,12 @@ pub struct ExtSurface {
     pub pm: Option<Pixmap>,
     /// `pm` with the glass key colour made transparent (glass-aware apps only), and a flag for whether to use it.
     pub keyed: Option<Pixmap>,
+    pub popups: Vec<ExtPopup>,
+    /// Entered fullscreen by itself (a screen-sized buffer), not by request.
+    pub auto_fs: bool,
+    /// An X11 (Xwayland) client: the shell reports its screen position to the compositor.
+    pub x11: bool,
+    pub placed: (i32, i32, u32, u32),
     /// Content size last sent to the client as a configure.
     pub configured: (u32, u32),
 }
@@ -84,6 +95,12 @@ pub struct ExtSurface {
 pub enum ShellEvent {
     Configure { id: u32, w: u32, h: u32 },
     Close { id: u32 },
+    /// Log out: end the session.
+    Quit,
+    /// Enter or leave fullscreen (w, h: the size the client should use).
+    Fullscreen { id: u32, on: bool, w: u32, h: u32 },
+    /// Where an X11 window's content sits on screen (and how large it is).
+    Place { id: u32, x: i32, y: i32, w: u32, h: u32 },
     /// Start an installed application (argv from its desktop entry).
     Launch { argv: Vec<String> },
 }
@@ -102,6 +119,8 @@ pub struct LauncherEntry {
     pub name: String,
     pub icon: Icon,
     pub target: LaunchTarget,
+    /// Index into `Desktop::installed` for installed applications.
+    pub app: Option<usize>,
 }
 pub const LAUNCHER_COLS: usize = 5;
 pub const LAUNCHER_ROWS: usize = 3;
@@ -122,6 +141,8 @@ pub struct Window {
     pub minimized: bool,
     /// Some(previous rect) while maximized.
     pub restore: Option<Rect>,
+    /// Some(previous rect) while fullscreen.
+    pub fs_restore: Option<Rect>,
 }
 
 #[derive(Clone, Copy)]
@@ -158,6 +179,11 @@ pub struct Desktop {
     desktop_shown: Vec<u32>,
     drag_stretch: Spring,
     pub dock_reveal: Spring,
+    pub or_windows: Vec<ExtPopup>,
+    icon_cache: std::collections::HashMap<String, Option<std::sync::Arc<Pixmap>>>,
+    icon_roots: Option<Vec<std::path::PathBuf>>,
+    icon_budget: u8,
+    direct_ok: bool,
     dock_hide_ms: f32,
     pub calendar_open: bool,
     pub cal_month: i32,
@@ -289,6 +315,11 @@ impl Desktop {
             desktop_shown: vec![],
             drag_stretch: Spring::new(1.0, SPRING_HOVER),
             dock_reveal: Spring::new(1.0, SPRING_SMOOTH),
+            or_windows: vec![],
+            icon_cache: Default::default(),
+            icon_roots: None,
+            icon_budget: 8,
+            direct_ok: false,
             dock_hide_ms: 0.0,
             calendar_open: false,
             cal_month: 0,
@@ -514,6 +545,24 @@ impl Desktop {
         self.set_external_app_id(id, app_id);
         id
     }
+    /// The themed icon of an installed application (loaded lazily, a few per frame; None until it is ready or if absent).
+    pub fn installed_icon(&mut self, idx: usize) -> Option<std::sync::Arc<Pixmap>> {
+        let name = self.installed.get(idx)?.icon.clone();
+        if name.is_empty() {
+            return None;
+        }
+        if let Some(hit) = self.icon_cache.get(&name) {
+            return hit.clone();
+        }
+        if self.icon_budget == 0 {
+            return None; // later frames
+        }
+        self.icon_budget -= 1;
+        let roots = self.icon_roots.get_or_insert_with(|| iconload::theme_roots(&iconload::icon_dirs())).clone();
+        let pm = iconload::find(&name, &roots).and_then(|p| iconload::load(&p, 128)).map(std::sync::Arc::new);
+        self.icon_cache.insert(name, pm.clone());
+        pm
+    }
     pub fn refresh_installed(&mut self) {
         self.installed = crate::apps::scan(&crate::apps::app_dirs());
     }
@@ -553,7 +602,7 @@ impl Desktop {
                 let ws = self.windows_of(i);
                 // prefer the visible-and-top window if any, else the topmost one
                 let idx = ws.iter().rev().copied().find(|&k| self.is_active(k)).or_else(|| ws.last().copied());
-                let argv = self.installed.get(i).map(|a| a.argv.clone());
+                let argv = self.installed.get(i).map(crate::apps::launch_argv);
                 self.focus_or_toggle(idx, |d| {
                     if let Some(a) = argv {
                         d.events.push(ShellEvent::Launch { argv: a });
@@ -758,8 +807,8 @@ impl Desktop {
     pub fn add_external(&mut self, id: u32, title: &str) {
         let n = self.windows.len() as f32;
         let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, self.work_bounds().y + 40.0 + n * 40.0, 480.0 + 2.0 * ext_pad(), 320.0 + TITLE_H + ext_pad()));
-        self.externals.insert(id, ExtSurface { title: title.into(), app_id: String::new(), pm: None, keyed: None, configured: ext_size(rect) });
-        self.windows.push(Window { id: self.next_id, app: AppKind::External(id), rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, minimized: false, restore: None });
+        self.externals.insert(id, ExtSurface { title: title.into(), app_id: String::new(), pm: None, keyed: None, popups: vec![], auto_fs: false, x11: false, placed: (i32::MIN, 0, 0, 0), configured: ext_size(rect) });
+        self.windows.push(Window { id: self.next_id, app: AppKind::External(id), rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, minimized: false, restore: None, fs_restore: None });
         self.next_id += 1;
     }
     /// The content size to configure a new client with.
@@ -773,7 +822,9 @@ impl Desktop {
         let first = ext.pm.is_none();
         ext.pm = tiny_skia::IntSize::from_wh(w, h).and_then(|sz| Pixmap::from_vec(rgba, sz));
         ext.keyed = if ext.app_id.starts_with("glass-") { ext.pm.as_ref().map(key_out) } else { None };
-        if first {
+        let is_fs = self.windows.iter().any(|x| x.app == AppKind::External(id) && x.fs_restore.is_some());
+        let screen_sized = w as f32 >= self.w && h as f32 >= self.h;
+        if first && !is_fs && !screen_sized {
             // the window takes the size of the client's first frame (kept on screen)
             if let Some(i) = self.windows.iter().position(|x| x.app == AppKind::External(id)) {
                 let r = self.windows[i].rect;
@@ -788,6 +839,24 @@ impl Desktop {
                 }
             }
         }
+        // an app that resized itself (not in answer to a configure): the window follows its new size
+        if !first {
+            if let Some(i) = self.windows.iter().position(|x| x.app == AppKind::External(id)) {
+                let configured = self.externals.get(&id).map(|e| e.configured).unwrap_or((w, h));
+                let busy = matches!(&self.drag, Some(d) if d.id == self.windows[i].id);
+                if (w, h) != configured && !busy && self.windows[i].restore.is_none() && self.windows[i].fs_restore.is_none() && !screen_sized {
+                    let r = self.windows[i].rect;
+                    let want = Rect::new(r.x, r.y, w as f32 + 2.0 * ext_pad(), h as f32 + TITLE_H + ext_pad());
+                    self.windows[i].rect = self.fit_rect(want);
+                    let size = ext_size(self.windows[i].rect);
+                    if let Some(e) = self.externals.get_mut(&id) {
+                        e.configured = size;
+                    }
+                }
+            }
+        }
+        // a screen-sized buffer means borderless fullscreen; a smaller one after that leaves it again
+        self.auto_borderless(id, w, h);
     }
     pub fn set_external_title(&mut self, id: u32, title: &str) {
         if let Some(e) = self.externals.get_mut(&id) {
@@ -802,8 +871,18 @@ impl Desktop {
     }
     /// If the pointer is over an external window's content: (client id, surface-local x, y).
     pub fn external_under(&self, x: f32, y: f32) -> Option<(u32, f32, f32)> {
-        if self.launcher_open || self.dock_rect().contains(x, y) {
+        if self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.switcher.is_some() || self.dock_rect().contains(x, y) {
             return None;
+        }
+        if let Some(p) = self.or_under(x, y).or_else(|| self.popup_under(x, y)) {
+            return Some(p);
+        }
+        if let Some(i) = self.fullscreen_top() {
+            let w = &self.windows[i];
+            if let AppKind::External(id) = w.app {
+                let (ox, oy) = self.ext_origin(w);
+                return Some((id, x - ox, y - oy));
+            }
         }
         let w = &self.windows[self.topmost_at(x, y)?];
         match w.app {
@@ -877,20 +956,21 @@ impl Desktop {
         let mut v: Vec<LauncherEntry> = vec![];
         // like Spotlight / the Start menu: typed maths and web addresses get their own result first
         if let Some(r) = extras::eval_expr(&self.query) {
-            v.push(LauncherEntry { name: format!("{} = {}", self.query.trim(), extras::format_number(r)), icon: Icon::Generic, target: LaunchTarget::Calc(extras::format_number(r)) });
+            v.push(LauncherEntry { name: format!("{} = {}", self.query.trim(), extras::format_number(r)), icon: Icon::Generic, target: LaunchTarget::Calc(extras::format_number(r)), app: None });
         } else if let Some(url) = extras::as_web_address(&self.query) {
-            v.push(LauncherEntry { name: format!("Open {}", self.query.trim()), icon: Icon::Generic, target: LaunchTarget::Url(url) });
+            v.push(LauncherEntry { name: format!("Open {}", self.query.trim()), icon: Icon::Generic, target: LaunchTarget::Url(url), app: None });
         }
         v.extend(APPS
             .iter()
             .filter(|a| a.name.to_lowercase().contains(&q))
-            .map(|a| LauncherEntry { name: a.name.to_string(), icon: a.icon, target: LaunchTarget::Builtin(a.kind) }));
+            .map(|a| LauncherEntry { name: a.name.to_string(), icon: a.icon, target: LaunchTarget::Builtin(a.kind), app: None }));
         if self.external_launch {
             v.extend(
                 self.installed
                     .iter()
-                    .filter(|a| a.name.to_lowercase().contains(&q))
-                    .map(|a| LauncherEntry { name: a.name.clone(), icon: Icon::Generic, target: LaunchTarget::Installed(a.argv.clone()) }),
+                    .enumerate()
+                    .filter(|(_, a)| a.name.to_lowercase().contains(&q))
+                    .map(|(i, a)| LauncherEntry { name: a.name.clone(), icon: Icon::Generic, target: LaunchTarget::Installed(crate::apps::launch_argv(a)), app: Some(i) }),
             );
         }
         v
@@ -940,7 +1020,7 @@ impl Desktop {
         let d = def(kind);
         let n = self.windows.len() as f32;
         let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, self.work_bounds().y + 40.0 + n * 40.0, d.size.0, d.size.1));
-        self.windows.push(Window { id: self.next_id, app: kind, rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: self.default_settings_page, path: None, dirty: false, caret: 0, minimized: false, restore: None });
+        self.windows.push(Window { id: self.next_id, app: kind, rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: self.default_settings_page, path: None, dirty: false, caret: 0, minimized: false, restore: None, fs_restore: None });
         self.next_id += 1;
     }
 
@@ -1074,9 +1154,12 @@ impl Desktop {
             let win = self.windows.remove(i);
             let r = win.rect;
             let id = win.id;
+            let is_fs = win.fs_restore.is_some();
             self.windows.push(win);
             let top = self.windows.len() - 1;
-            if minimize_rect(r).contains(mx, my) && my < r.y + TITLE_H {
+            if is_fs {
+                // fullscreen: no title bar, buttons or grips; the click belongs to the app
+            } else if minimize_rect(r).contains(mx, my) && my < r.y + TITLE_H {
                 self.minimize_at(top);
                 self.ui.clicked = false;
             } else if maximize_rect(r).contains(mx, my) && my < r.y + TITLE_H {
@@ -1126,6 +1209,7 @@ impl Desktop {
             }
         }
         BUTTONS_LEFT.store(self.settings.win_buttons_left, std::sync::atomic::Ordering::Relaxed);
+        self.icon_budget = 8;
         let want_pad = self.tokens.win_pad.round();
         if (ext_pad() - want_pad).abs() > 0.01 {
             EXT_PAD_BITS.store(want_pad.to_bits(), std::sync::atomic::Ordering::Relaxed);
@@ -1239,7 +1323,14 @@ impl Desktop {
         self.drag_stretch.step(dt_ms, instant);
         animating |= self.drag_stretch.animating();
 
-        self.draw_wallpaper(c);
+        let fs = self.fullscreen_top();
+        if let Some(sv) = &self.services {
+            sv.set_paused(fs.is_some()); // game mode: no background polling while a window is fullscreen
+        }
+        self.direct_ok = self.compute_direct();
+        if fs.is_none() {
+            self.draw_wallpaper(c);
+        }
 
         // Keyboard focus belongs to a window: switching the active window clears it.
         let active = self.windows.iter().rev().find(|w| !w.closing && !w.minimized).map(|w| w.id);
@@ -1268,6 +1359,13 @@ impl Desktop {
             let eu = tw.unit();
             if self.windows[i].minimized && tw.x <= 0.004 {
                 continue; // fully minimized: nothing to draw
+            }
+            if let Some(f) = fs {
+                // a fullscreen window owns the screen: nothing else is drawn (and nothing at all on the direct path)
+                if i == f && !self.direct_ok {
+                    self.draw_fullscreen(c, i);
+                }
+                continue;
             }
             let wid = self.windows[i].id;
             let is_top = Some(wid) == top_id;
@@ -1310,7 +1408,14 @@ impl Desktop {
         self.windows.retain(|w| !(w.closing && w.open.x <= 0.004));
 
         // dock
-        self.draw_taskbar(c, dt_ms, instant);
+        if fs.is_none() {
+            self.draw_taskbar(c, dt_ms, instant);
+        }
+        if fs.is_none() || !self.direct_ok {
+            self.draw_popups(c);
+            self.draw_override_redirect(c);
+        }
+        self.sync_x11_places();
         // launcher
         let lt = if self.launcher_open { 1.0 } else { 0.0 };
         let mut la = self.launcher_anim;
@@ -1365,7 +1470,10 @@ impl Desktop {
         self.draw_switcher(c);
         animating |= self.draw_osd(c, dt_ms);
         self.check_battery();
-        self.draw_toasts(c, instant);
+        // game mode: no pop-ups over a fullscreen window (they wait in the notification centre)
+        if fs.is_none() {
+            self.draw_toasts(c, instant);
+        }
         animating |= !self.toasts.is_empty();
         for h in self.dock_hover.iter() {
             animating |= h.animating();
@@ -1472,8 +1580,12 @@ impl Desktop {
                         c.line(ir.x + 32.0, ir.y + 16.0, ir.x + 32.0, ir.y + 48.0, 2.0, [255, 255, 255, 240]);
                     }
                 }
+                LaunchTarget::Installed(_) if en.app.and_then(|i| self.installed_icon(i)).is_some() => {
+                    let pm = en.app.and_then(|i| self.installed_icon(i)).unwrap();
+                    c.draw_image_fit(ir, &pm);
+                }
                 LaunchTarget::Installed(_) => {
-                    // no icon-theme loading yet: a gradient tile with the app's initial
+                    // no icon found in the theme: a gradient tile with the app's initial
                     let hue = en.name.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 6;
                     let (top, bot) = [
                         ([255, 140, 120, 255], [214, 70, 100, 255]),
@@ -1760,6 +1872,11 @@ fn key_out(pm: &Pixmap) -> Pixmap {
         }
     }
     out
+}
+
+/// ~/Pictures (or $XDG_PICTURES_DIR): where screenshots go.
+pub fn pictures_dir() -> std::path::PathBuf {
+    std::env::var("XDG_PICTURES_DIR").map(std::path::PathBuf::from).unwrap_or_else(|_| std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join("Pictures"))
 }
 
 pub fn make_wallpaper(w: u32, h: u32) -> Pixmap {

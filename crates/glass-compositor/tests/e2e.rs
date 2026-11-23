@@ -411,8 +411,8 @@ fn launcher_starts_installed_apps() {
     c.desktop.toggle_launcher();
     frames(&mut c, 8);
     let names: Vec<String> = c.desktop.launcher_entries().into_iter().map(|e| e.name).collect();
-    assert_eq!(names, ["Settings", "Notes", "Glass Test Client"], "hidden/unlaunchable entries must be excluded");
-    log_line(&format!("[PASS] launcher lists built-in apps plus installed ones, excluding NoDisplay/OnlyShowIn/Terminal/missing-TryExec entries: {names:?}"));
+    assert_eq!(names, ["Settings", "Notes", "Glass Test Client", "Terminal App"], "hidden/unlaunchable entries must be excluded, console apps are listed");
+    log_line(&format!("[PASS] launcher lists built-in apps plus installed ones (console apps included), excluding NoDisplay/OnlyShowIn/missing-TryExec entries: {names:?}"));
     for ch in "glass t".chars() {
         c.desktop.key_text(&ch.to_string());
         frames(&mut c, 1);
@@ -457,4 +457,411 @@ fn launcher_starts_installed_apps() {
 
 fn which(name: &str) -> Result<String, ()> {
     std::env::var("PATH").unwrap_or_default().split(':').map(|d| format!("{d}/{name}")).find(|p| std::path::Path::new(p).is_file()).ok_or(())
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// Protocol coverage for real apps and games: surface trees, popups, fullscreen, pointer lock, idle inhibit, clipboard.
+
+#[test]
+fn subsurfaces_and_popups_are_composited_and_get_input() {
+    let mut c = setup("sub");
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let mut cmd = Command::new(bin);
+    cmd.args(["--subsurface", "--popup"]);
+    let mut cl = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some() && !e.popups.is_empty())), "no popup arrived; client={:?} log={:?}", cl.lines, c.state.log);
+    frames(&mut c, 8);
+    let r = ext_rect(&c);
+    let (ox, oy) = (r.x as i32 + ext_pad() as i32, r.y as i32 + TITLE_H as i32);
+    // the root surface is still red/blue, the subsurface (50x50 magenta at 220,120) sits on top of it
+    assert_eq!(px(&c, ox + 20, oy + 150), [220, 40, 40, 255]);
+    assert_eq!(px(&c, ox + 245, oy + 145), [200, 0, 200, 255], "subsurface pixels must be composited at their offset");
+    log_line("[PASS] a subsurface (magenta, 50x50 at 220,120) is composited into the window at its offset");
+    // the popup (orange, 120x80) is anchored at (50,50) of the parent; it may extend past the window
+    assert_eq!(px(&c, ox + 50 + 60, oy + 50 + 40), [255, 160, 20, 255], "popup pixels must be drawn at their anchor");
+    assert!(cl.has("POPUP_CONFIGURE 50 50 120 80"), "client lines {:?}", cl.lines);
+    log_line("[PASS] an xdg_popup is positioned by its positioner (50,50 120x80), configured and drawn over the window");
+    save(&c, "popup-and-subsurface.png");
+    // pointer focus follows the deepest surface: popup first, then the subsurface, then the root
+    c.pointer_move((ox + 50 + 60) as f32, (oy + 50 + 40) as f32);
+    frames(&mut c, 3);
+    assert!(run_until(&mut c, 5, |_| cl.has("POINTER_ENTER 60.0 40.0")), "popup focus; lines {:?}", cl.lines);
+    log_line("[PASS] the pointer over the popup is delivered to the popup surface with popup-local coordinates (60,40)");
+    c.pointer_move((ox + 220 + 10) as f32, (oy + 120 + 10) as f32);
+    frames(&mut c, 3);
+    assert!(run_until(&mut c, 5, |_| cl.has("POINTER_ENTER 10.0 10.0")), "subsurface focus; lines {:?}", cl.lines);
+    log_line("[PASS] the pointer over the subsurface is delivered to the subsurface with its own local coordinates (10,10)");
+    c.pointer_move((ox + 20) as f32, (oy + 150) as f32);
+    frames(&mut c, 3);
+    assert!(run_until(&mut c, 5, |_| cl.has("POINTER_ENTER 20.0 150.0")), "root focus; lines {:?}", cl.lines);
+    log_line("[PASS] leaving the popup returns pointer focus to the root surface");
+}
+
+#[test]
+fn fullscreen_request_takes_the_whole_screen_and_uses_the_direct_path() {
+    let mut c = setup("fs");
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let mut cmd = Command::new(bin);
+    cmd.arg("--fullscreen");
+    let mut cl = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 20, |c| c.desktop.fullscreen_top().is_some() && c.desktop.externals.values().any(|e| e.pm.as_ref().map(|p| p.width() == 1280).unwrap_or(false))), "fullscreen never happened; client={:?} log={:?}", cl.lines, c.state.log);
+    frames(&mut c, 6);
+    assert!(cl.has("CONFIGURE 1280 800 fullscreen"), "the client must be told it is fullscreen at the output size: {:?}", cl.lines);
+    log_line("[PASS] set_fullscreen: the client is configured 1280x800 with the fullscreen state");
+    let i = c.desktop.fullscreen_top().unwrap();
+    let w = &c.desktop.windows[i];
+    assert_eq!((w.rect.x, w.rect.y, w.rect.w, w.rect.h), (0.0, 0.0, 1280.0, 800.0));
+    let bar = c.desktop.dock_rect();
+    assert!(bar.y >= 800.0 || bar.right() <= 0.0 || bar.x >= 1280.0 || bar.bottom() <= 0.0, "the taskbar must be out of the way: {bar:?}");
+    log_line("[PASS] the window covers the output exactly and the taskbar is out of reach");
+    // fast path: no composition at all, the client's pixels are what gets presented
+    let pm = c.desktop.fullscreen_direct().expect("direct presentation path");
+    assert_eq!((pm.width(), pm.height()), (1280, 800));
+    let d = pm.data();
+    assert_eq!(&d[(100 * 1280 + 300) * 4..(100 * 1280 + 300) * 4 + 4], &[220, 40, 40, 255]);
+    assert_eq!(&d[(100 * 1280 + 900) * 4..(100 * 1280 + 900) * 4 + 4], &[40, 80, 220, 255]);
+    log_line("[PASS] fullscreen fast path: the screen is presented straight from the client's pixels (no wallpaper/glass/taskbar passes)");
+    // notifications must not pop up over a fullscreen game (they wait in the notification centre)
+    c.desktop.notify("Update", "should not cover the game");
+    frames(&mut c, 3);
+    assert!(c.desktop.fullscreen_direct().is_some(), "a notification must not break the direct path");
+    assert_eq!(c.desktop.history.len(), 1);
+    log_line("[PASS] game mode: notifications are held back during fullscreen and kept in the notification centre");
+    // chrome is inert: a click in the old title-bar area belongs to the app
+    c.pointer_move(1200.0, 10.0);
+    frames(&mut c, 2);
+    c.pointer_button(true);
+    frames(&mut c, 2);
+    c.pointer_button(false);
+    frames(&mut c, 4);
+    assert!(c.desktop.fullscreen_top().is_some(), "clicking near the top-right must not hit window buttons while fullscreen");
+    assert!(run_until(&mut c, 5, |_| cl.has("BUTTON 272 pressed at 1200.0 10.0")), "the click reaches the app with screen coordinates; {:?}", cl.lines);
+    log_line("[PASS] fullscreen windows have no title bar or buttons: clicks go to the app at screen coordinates");
+    // F11 leaves fullscreen and the client is told its old size
+    c.desktop.key_toggle_fullscreen();
+    assert!(run_until(&mut c, 5, |c| c.desktop.fullscreen_top().is_none() && cl.has("CONFIGURE 480 320")), "leave fullscreen; {:?}", cl.lines);
+    frames(&mut c, 6);
+    let bar = c.desktop.dock_rect();
+    assert!(bar.y < 800.0 && bar.bottom() > 0.0 && bar.x < 1280.0, "taskbar returns: {bar:?}");
+    log_line("[PASS] leaving fullscreen restores the window size, the frame and the taskbar");
+}
+
+#[test]
+fn a_screen_sized_window_is_treated_as_borderless_fullscreen() {
+    let mut c = setup("bfs");
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let mut cmd = Command::new(bin);
+    cmd.arg("--size=1280x800");
+    let mut cl = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some())), "no buffer; {:?} {:?}", cl.lines, c.state.log);
+    frames(&mut c, 8);
+    assert!(c.desktop.fullscreen_top().is_some(), "a 1280x800 buffer on a 1280x800 output is borderless fullscreen; log={:?}", c.state.log);
+    assert!(c.desktop.fullscreen_direct().is_some(), "and uses the direct path");
+    log_line("[PASS] a window that draws exactly the screen size becomes borderless fullscreen automatically (no request needed)");
+    assert!(run_until(&mut c, 5, |_| cl.has("fullscreen")), "the app is told: {:?}", cl.lines);
+    log_line("[PASS] ...and is informed through the fullscreen state so it can adapt");
+}
+
+#[test]
+fn pointer_lock_and_relative_motion_reach_a_client() {
+    let mut c = setup("lock");
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let mut cmd = Command::new(bin);
+    cmd.arg("--lock");
+    let mut cl = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some())), "no buffer; {:?}", cl.lines);
+    frames(&mut c, 6);
+    let r = ext_rect(&c);
+    let (ox, oy) = (r.x as i32 + ext_pad() as i32, r.y as i32 + TITLE_H as i32);
+    // the lock activates once the pointer is over the surface
+    c.pointer_move((ox + 100) as f32, (oy + 100) as f32);
+    assert!(run_until(&mut c, 8, |c| c.pointer_locked() && cl.has("LOCKED")), "never locked; {:?}", cl.lines);
+    log_line("[PASS] zwp_locked_pointer: the lock activates when the pointer is over the client and the client is told (LOCKED)");
+    let before = cl.lines.iter().filter(|l| l.starts_with("POINTER ")).count();
+    c.pointer_motion_relative(7.0, -3.0);
+    c.pointer_motion_relative(2.0, 5.0);
+    frames(&mut c, 4);
+    assert!(run_until(&mut c, 5, |_| cl.has("RELATIVE 7.0 -3.0") && cl.has("RELATIVE 2.0 5.0")), "relative motion; {:?}", cl.lines);
+    cl.drain();
+    let after = cl.lines.iter().filter(|l| l.starts_with("POINTER ")).count();
+    assert_eq!(before, after, "a locked pointer does not move: no absolute motion events");
+    log_line("[PASS] zwp_relative_pointer: raw deltas (7,-3) and (2,5) arrive; the locked pointer itself does not move");
+}
+
+#[test]
+fn idle_inhibit_is_tracked_while_a_client_holds_it() {
+    let mut c = setup("idle");
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let mut cmd = Command::new(bin);
+    cmd.arg("--inhibit");
+    let mut cl = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 20, |c| c.idle_inhibited()), "no inhibitor; {:?}", cl.lines);
+    log_line("[PASS] zwp_idle_inhibitor_v1: the compositor knows a client prevents idling (video/game)");
+    let _ = cl.child.kill();
+    let _ = cl.child.wait();
+    assert!(run_until(&mut c, 8, |c| !c.idle_inhibited()), "inhibitor must disappear with the client");
+    log_line("[PASS] ...and forgets it when the client goes away");
+}
+
+#[test]
+fn clipboard_text_and_primary_selection_travel_between_clients() {
+    let (Ok(copy), Ok(paste)) = (which("wl-copy"), which("wl-paste")) else {
+        eprintln!("skipping: wl-clipboard not installed");
+        return;
+    };
+    let mut c = setup("clip");
+    let sock = c.socket_name.clone();
+    let mut run_clip = |c: &mut Compositor, args: &[&str], paste_args: &[&str], text: &str| -> String {
+        let mut cp = Command::new(&copy);
+        cp.args(args).arg(text).env("WAYLAND_DISPLAY", &sock).env_remove("DISPLAY").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        let mut copier = cp.spawn().expect("wl-copy");
+        frames(c, 30);
+        let mut ps = Command::new(&paste);
+        ps.args(paste_args).env("WAYLAND_DISPLAY", &sock).env_remove("DISPLAY").stdout(Stdio::piped()).stderr(Stdio::null());
+        let mut pasting = ps.spawn().expect("wl-paste");
+        let t = Instant::now();
+        while pasting.try_wait().unwrap().is_none() && t.elapsed() < Duration::from_secs(8) {
+            c.pump();
+            c.render_frame(DT);
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        let mut out = String::new();
+        if let Some(mut o) = pasting.stdout.take() {
+            use std::io::Read;
+            let _ = o.read_to_string(&mut out);
+        }
+        let _ = pasting.kill();
+        let _ = pasting.wait();
+        let _ = copier.kill();
+        let _ = copier.wait();
+        out
+    };
+    let got = run_clip(&mut c, &["--foreground"], &["--no-newline"], "copied through glass");
+    assert_eq!(got, "copied through glass", "log={:?}", c.state.log);
+    log_line("[PASS] clipboard: text copied by one client (wl-copy) is pasted by another (wl-paste) through the compositor");
+    let got = run_clip(&mut c, &["--foreground", "--primary"], &["--primary", "--no-newline"], "selected text");
+    assert_eq!(got, "selected text");
+    log_line("[PASS] primary selection (select to copy, middle-click to paste) works between clients too");
+}
+
+
+#[test]
+fn x11_apps_run_through_xwayland() {
+    if which("Xwayland").is_err() || Command::new("python3").args(["-c", "import tkinter"]).status().map(|s| !s.success()).unwrap_or(true) {
+        eprintln!("skipping: Xwayland or python3-tk missing");
+        return;
+    }
+    let mut c = setup("x11");
+    let display = c.enable_xwayland().expect("Xwayland starts");
+    // wait for the X window manager (it starts once Xwayland reports ready)
+    assert!(run_until(&mut c, 20, |c| c.state.log.iter().any(|l| l.contains("window manager started"))), "Xwayland never became ready: {:?}", c.state.log);
+    log_line(&format!("[PASS] Xwayland started on :{display} and the glass X window manager attached"));
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/x11_client.py");
+    let mut cmd = Command::new("python3");
+    cmd.arg(script).arg("--menu").env("DISPLAY", format!(":{display}")).env_remove("WAYLAND_DISPLAY").stdout(Stdio::piped()).stderr(Stdio::inherit());
+    let mut child = cmd.spawn().expect("python3");
+    let out = child.stdout.take().unwrap();
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        for l in BufReader::new(out).lines().map_while(Result::ok) {
+            let _ = tx.send(l);
+        }
+    });
+    let mut lines: Vec<String> = vec![];
+    let mut drain = |lines: &mut Vec<String>| {
+        while let Ok(l) = rx.try_recv() {
+            lines.push(l);
+        }
+    };
+    assert!(run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some() && e.x11)), "no X11 window arrived; log={:?}", c.state.log);
+    frames(&mut c, 10);
+    let w = c.desktop.windows.iter().rev().find(|w| matches!(w.app, AppKind::External(_))).unwrap();
+    let AppKind::External(id) = w.app else { unreachable!() };
+    let e = &c.desktop.externals[&id];
+    assert_eq!(e.title, "X11 Test Window");
+    assert!(e.x11);
+    log_line("[PASS] an X11 window (Tk) is mapped into the glass shell with its title, in a normal glass frame");
+    save(&c, "x11-window-early.png");
+    let r = ext_rect(&c);
+    let (ox, oy) = (r.x as i32 + ext_pad() as i32, r.y as i32 + TITLE_H as i32);
+    assert_eq!(px(&c, ox + 200, oy + 200), [220, 40, 40, 255], "X11 pixels must be composited (window {:?}, pm {:?})", r, c.desktop.externals[&id].pm.as_ref().map(|p| (p.width(), p.height(), p.data()[(100 * p.width() as usize + 100) * 4..(100 * p.width() as usize + 100) * 4 + 4].to_vec())));
+    assert_eq!(px(&c, ox + 10, oy + 10), [40, 220, 80, 255]);
+    log_line("[PASS] X11 client pixels reach the screen (red canvas, green square sampled from the framebuffer)");
+    save(&c, "x11-window.png");
+    // pointer translation: the click arrives at the same position inside the app
+    c.pointer_move((ox + 150) as f32, (oy + 120) as f32);
+    frames(&mut c, 4);
+    c.pointer_button(true);
+    frames(&mut c, 3);
+    c.pointer_button(false);
+    let t = Instant::now();
+    while !lines.iter().any(|l| l.starts_with("CLICK")) && t.elapsed() < Duration::from_secs(8) {
+        frames(&mut c, 2);
+        drain(&mut lines);
+    }
+    let click = lines.iter().find(|l| l.starts_with("CLICK")).cloned().unwrap_or_default();
+    let nums: Vec<i32> = click.split_whitespace().skip(1).filter_map(|v| v.parse().ok()).collect();
+    assert!(nums.len() == 2 && (nums[0] - 150).abs() <= 2 && (nums[1] - 120).abs() <= 2, "click translated wrongly: {click:?} lines={lines:?} log={:?}", c.state.log);
+    log_line(&format!("[PASS] a click at (150,120) of the window arrives in the X11 app at {click}"));
+    // the pop-up menu is an override-redirect window drawn at its own screen position
+    let t = Instant::now();
+    while c.desktop.or_windows.is_empty() && t.elapsed() < Duration::from_secs(10) {
+        frames(&mut c, 3);
+        drain(&mut lines);
+    }
+    assert!(!c.desktop.or_windows.is_empty(), "no override-redirect window (menu); lines={lines:?} log={:?}", c.state.log);
+    frames(&mut c, 6);
+    let m = &c.desktop.or_windows[0];
+    assert!((m.x - (ox + 120)).abs() <= 3 && (m.y - (oy + 100)).abs() <= 3, "menu at {:?} expected near {:?}", (m.x, m.y), (ox + 120, oy + 100));
+    save(&c, "x11-menu.png");
+    log_line(&format!("[PASS] an X11 pop-up menu (override-redirect) appears at its own position ({},{}) over the window", m.x, m.y));
+    // moving the window moves the X coordinates too (the compositor is told through Place)
+    let before = c.desktop.externals[&id].placed;
+    c.desktop.windows.iter_mut().rev().find(|w| matches!(w.app, AppKind::External(_))).unwrap().rect.x += 77.0;
+    frames(&mut c, 6);
+    let after = c.desktop.externals[&id].placed;
+    assert_eq!(after.0, before.0 + 77, "placed: {before:?} -> {after:?}");
+    log_line("[PASS] moving the window re-places the X11 window (X coordinates follow the shell)");
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[test]
+fn raw_evdev_keys_drive_the_shell_like_the_nested_window_does() {
+    let mut c = setup("keys");
+    let tap = |c: &mut Compositor, code: u32| {
+        c.key_event(code, true);
+        c.key_event(code, false);
+    };
+    // F1 = launcher, typed letters reach the search box through the xkb keymap, Esc closes it
+    tap(&mut c, 59);
+    frames(&mut c, 2);
+    assert!(c.desktop.launcher_open);
+    tap(&mut c, 31); // KEY_S
+    tap(&mut c, 18); // KEY_E
+    frames(&mut c, 2);
+    assert_eq!(c.desktop.query, "se", "typed text comes from the keymap, not the key code");
+    tap(&mut c, 1); // KEY_ESC
+    frames(&mut c, 2);
+    assert!(!c.desktop.launcher_open);
+    log_line("[PASS] raw key events: F1 opens the launcher, letters are typed through the xkb keymap, Esc closes it");
+    // tapping Super alone opens the launcher; Super+key does not
+    tap(&mut c, 125);
+    assert!(c.desktop.launcher_open);
+    tap(&mut c, 125);
+    assert!(!c.desktop.launcher_open);
+    c.key_event(125, true);
+    tap(&mut c, 32); // Super+D
+    c.key_event(125, false);
+    assert!(!c.desktop.launcher_open, "Super used as a modifier must not also open the launcher");
+    log_line("[PASS] tapping Super opens the launcher; using it as a modifier does not");
+    // Super+Left snaps, Alt+Tab switches
+    c.desktop.open_app(AppKind::Notes);
+    c.desktop.open_app(AppKind::Settings);
+    frames(&mut c, 3);
+    let before = c.desktop.windows.last().unwrap().id;
+    c.key_event(125, true);
+    tap(&mut c, 105); // Left
+    c.key_event(125, false);
+    let wa = c.desktop.work_area();
+    let r = c.desktop.windows.last().unwrap().rect;
+    assert!((r.w - wa.w / 2.0).abs() < 12.0, "Super+Left snaps to the left half: {r:?}");
+    c.key_event(56, true); // Alt
+    tap(&mut c, 15); // Tab
+    assert!(c.desktop.switcher.is_some(), "Alt+Tab opens the switcher");
+    c.key_event(56, false);
+    assert!(c.desktop.switcher.is_none() && c.desktop.windows.last().unwrap().id != before, "releasing Alt switches windows");
+    log_line("[PASS] raw key events: Super+Left snaps, Alt+Tab opens the switcher and releasing Alt switches");
+    // F11 in a hosted fullscreen-capable window, Alt+F4 closes
+    c.key_event(56, true);
+    tap(&mut c, 62); // F4
+    c.key_event(56, false);
+    frames(&mut c, 10);
+    assert!(c.desktop.windows.iter().filter(|w| !w.closing).count() < 2, "Alt+F4 closes the top window");
+    log_line("[PASS] raw key events: Alt+F4 closes the top window");
+}
+
+
+#[test]
+fn launcher_shows_theme_icons_and_runs_console_apps_in_a_terminal() {
+    let fx = std::env::temp_dir().join(format!("glass-icon-fixture-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&fx);
+    let apps = fx.join("apps");
+    let icons = fx.join("icons/hicolor/48x48/apps");
+    std::fs::create_dir_all(&apps).unwrap();
+    std::fs::create_dir_all(&icons).unwrap();
+    let mut pm = tiny_skia::Pixmap::new(48, 48).unwrap();
+    pm.fill(tiny_skia::Color::from_rgba8(10, 200, 120, 255));
+    pm.save_png(icons.join("testicon.png")).unwrap();
+    let marker = fx.join("console-ran.txt");
+    std::fs::write(apps.join("iconapp.desktop"), "[Desktop Entry]\nType=Application\nName=Icon App\nExec=true\nIcon=testicon\n").unwrap();
+    std::fs::write(apps.join("console.desktop"), format!("[Desktop Entry]\nType=Application\nName=Console App\nExec=sh -c \"echo ran > {}\"\nTerminal=true\n", marker.display())).unwrap();
+    // a stand-in terminal emulator: `term -e cmd args...` runs the command
+    let term = fx.join("fake-term");
+    std::fs::write(&term, "#!/bin/sh\n[ \"$1\" = \"-e\" ] && shift\nexec \"$@\"\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&term, std::fs::Permissions::from_mode(0o755)).unwrap();
+    unsafe {
+        std::env::set_var("GLASS_APPS_DIRS", &apps);
+        std::env::set_var("GLASS_ICON_DIRS", fx.join("icons"));
+        std::env::set_var("TERMINAL", &term);
+    }
+    let mut c = setup("icons");
+    c.desktop.toggle_launcher();
+    frames(&mut c, 14);
+    let entries = c.desktop.launcher_entries();
+    let k = entries.iter().position(|e| e.name == "Icon App").expect("Icon App listed");
+    let vis = 0..entries.len();
+    assert!(vis.contains(&k));
+    let tile = c.desktop.launcher_tile(k);
+    let (cx, cy) = ((tile.x + 22.0 + 32.0) as i32, (tile.y + 8.0 + 32.0) as i32);
+    assert_eq!(px(&c, cx, cy), [10, 200, 120, 255], "the tile shows the app's theme icon, not a letter tile");
+    save(&c, "launcher-theme-icons.png");
+    log_line("[PASS] the launcher draws an application's real icon from the icon theme (hicolor PNG)");
+    // Enter on the console app starts it inside the terminal emulator
+    for ch in "console".chars() {
+        c.desktop.key_text(&ch.to_string());
+        frames(&mut c, 1);
+    }
+    c.desktop.key_enter();
+    let t = Instant::now();
+    while !marker.exists() && t.elapsed() < Duration::from_secs(10) {
+        frames(&mut c, 3);
+    }
+    assert!(marker.exists(), "console app never ran; log={:?}", c.state.log);
+    assert!(c.state.log.iter().any(|l| l.contains("fake-term") && l.contains("-e")), "{:?}", c.state.log);
+    log_line("[PASS] a Terminal=true application starts inside the terminal emulator ($TERMINAL -e command)");
+    unsafe {
+        std::env::remove_var("GLASS_APPS_DIRS");
+        std::env::remove_var("GLASS_ICON_DIRS");
+        std::env::remove_var("TERMINAL");
+    }
+}
+
+#[test]
+fn fullscreen_fast_path_is_much_cheaper_than_composing_the_desktop() {
+    let mut c = setup("perf");
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let mut cmd = Command::new(bin);
+    cmd.arg("--fullscreen");
+    let mut cl = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 20, |c| c.desktop.fullscreen_direct().is_some()), "no fullscreen; {:?}", cl.lines);
+    let measure = |c: &mut Compositor, n: usize| -> f64 {
+        c.invalidate();
+        let t = Instant::now();
+        for _ in 0..n {
+            c.invalidate();
+            c.render_frame(DT);
+        }
+        t.elapsed().as_secs_f64() * 1000.0 / n as f64
+    };
+    let direct = measure(&mut c, 120);
+    // leave fullscreen: the same client is now a normal glass window over the wallpaper, taskbar, shadows, blur
+    c.desktop.key_toggle_fullscreen();
+    frames(&mut c, 12);
+    assert!(c.desktop.fullscreen_direct().is_none());
+    let composed = measure(&mut c, 40);
+    log_line(&format!("[PERF] 1280x800 CPU frame: fullscreen direct path {direct:.3} ms vs composed desktop {composed:.2} ms ({:.0}x cheaper)", composed / direct.max(0.001)));
+    assert!(direct * 5.0 < composed, "direct {direct:.3} ms vs composed {composed:.2} ms");
 }

@@ -21,7 +21,9 @@ echo "keep me" > "$P/bin/unrelated"; echo "[Desktop Entry]" > "$P/share/applicat
 check "binaries installed and executable" test -x "$P/bin/glass-shell" -a -x "$P/bin/glass-session" -a -x "$P/bin/glass-files"
 check "desktop entry points at the installed binary" grep -qx "Exec=$P/bin/glass-session" "$P/share/applications/glass-desktop.desktop"
 check "docs installed" test -f "$P/share/doc/glass-desktop/UX.md"
-check "manifest lists 7 files" test "$(grep -c '^F ' "$P/share/glass-desktop/install-manifest.txt")" -eq 7
+check "manifest lists 9 files" test "$(grep -c '^F ' "$P/share/glass-desktop/install-manifest.txt")" -eq 9
+check "session starter installed and executable" test -x "$P/bin/glass-start"
+check "session entry template points at the installed starter" grep -qx "Exec=$P/bin/glass-start" "$P/share/wayland-sessions/glass.desktop"
 check "Files has its own desktop entry pointing at its binary" grep -qx "Exec=$P/bin/glass-files %U" "$P/share/applications/glass-files.desktop"
 check "Files declares its window class for dock matching" grep -qx "StartupWMClass=glass-files" "$P/share/applications/glass-files.desktop"
 "$P/bin/glass-files" --help >"$T/fhelp" 2>&1 && grep -q "glass-files" "$T/fhelp" && ok "installed glass-files --help works" || bad "glass-files --help failed"
@@ -34,11 +36,11 @@ echo "$out" | grep -q "^WAYLAND_DISPLAY=glass-inst-$$" && ok "installed glass-se
 
 # upgrade in place
 "$INSTALL" --prefix "$P" >"$T/out2" 2>&1 && ok "re-install (upgrade) succeeds" || bad "upgrade failed: $(cat "$T/out2")"
-check "upgrade keeps the manifest at 7 files" test "$(grep -c '^F ' "$P/share/glass-desktop/install-manifest.txt")" -eq 7
+check "upgrade keeps the manifest at 9 files" test "$(grep -c '^F ' "$P/share/glass-desktop/install-manifest.txt")" -eq 9
 
 # uninstall removes exactly ours
 "$INSTALL" --prefix "$P" --uninstall >"$T/out3" 2>&1 && ok "uninstall succeeds" || bad "uninstall failed: $(cat "$T/out3")"
-check "our binaries and entries are gone" test ! -e "$P/bin/glass-shell" -a ! -e "$P/bin/glass-session" -a ! -e "$P/bin/glass-files" -a ! -e "$P/share/applications/glass-desktop.desktop" -a ! -e "$P/share/applications/glass-files.desktop"
+check "our binaries and entries are gone" test ! -e "$P/bin/glass-shell" -a ! -e "$P/bin/glass-session" -a ! -e "$P/bin/glass-files" -a ! -e "$P/share/applications/glass-desktop.desktop" -a ! -e "$P/share/applications/glass-files.desktop" -a ! -e "$P/bin/glass-start" -a ! -e "$P/share/wayland-sessions"
 check "unrelated files untouched" test "$(cat "$P/bin/unrelated")" = "keep me" -a -f "$P/share/applications/other.desktop"
 check "directories we created are removed" test ! -e "$P/share/doc" -a ! -e "$P/share/glass-desktop"
 check "directories that pre-existed are kept" test -d "$P/bin" -a -d "$P/share/applications"

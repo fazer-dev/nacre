@@ -1,0 +1,140 @@
+//! Surface trees: turning client buffers (root surfaces, subsurfaces, popups, cursors) into pixels for the shell.
+use smithay::{
+    reexports::wayland_server::{
+        protocol::{wl_buffer::WlBuffer, wl_shm, wl_surface::WlSurface},
+    },
+    wayland::{
+        compositor::{get_parent, with_surface_tree_downward, SubsurfaceCachedState, TraversalAction},
+        shm::with_buffer_contents,
+    },
+};
+
+/// Premultiplied RGBA pixels of one surface.
+#[derive(Clone, Debug)]
+pub struct Pix {
+    pub w: u32,
+    pub h: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Copy a wl_shm buffer into premultiplied RGBA (Argb8888 / Xrgb8888 and the 8-bit-per-channel variants).
+pub fn read_shm(buf: &WlBuffer) -> Option<Pix> {
+    with_buffer_contents(buf, |ptr, len, d| {
+        let (w, h, stride, off) = (d.width.max(0) as usize, d.height.max(0) as usize, d.stride.max(0) as usize, d.offset.max(0) as usize);
+        if w == 0 || h == 0 || off + stride * (h - 1) + w * 4 > len {
+            return None;
+        }
+        // (byte index of R, G, B, A within a pixel) for the formats we accept; X formats have no alpha
+        let (r, g, b, a, opaque) = match d.format {
+            wl_shm::Format::Argb8888 => (2, 1, 0, 3, false),
+            wl_shm::Format::Xrgb8888 => (2, 1, 0, 3, true),
+            wl_shm::Format::Abgr8888 => (0, 1, 2, 3, false),
+            wl_shm::Format::Xbgr8888 => (0, 1, 2, 3, true),
+            _ => return None,
+        };
+        let src = unsafe { std::slice::from_raw_parts(ptr, len) };
+        let mut out = vec![0u8; w * h * 4];
+        for y in 0..h {
+            let row = &src[off + y * stride..off + y * stride + w * 4];
+            let dst = &mut out[y * w * 4..(y + 1) * w * 4];
+            for x in 0..w {
+                let (s, o) = (x * 4, x * 4);
+                dst[o] = row[s + r];
+                dst[o + 1] = row[s + g];
+                dst[o + 2] = row[s + b];
+                dst[o + 3] = if opaque { 255 } else { row[s + a] };
+            }
+        }
+        Some(Pix { w: w as u32, h: h as u32, rgba: out })
+    })
+    .ok()
+    .flatten()
+}
+
+/// The root of the subsurface tree containing `s`.
+pub fn root_of(s: &WlSurface) -> WlSurface {
+    let mut cur = s.clone();
+    while let Some(p) = get_parent(&cur) {
+        cur = p;
+    }
+    cur
+}
+
+/// Every surface of a tree with its offset from the root, bottom-most first (painter's order).
+pub fn tree_bottom_up(root: &WlSurface) -> Vec<(WlSurface, (i32, i32))> {
+    let mut v: Vec<(WlSurface, (i32, i32))> = vec![];
+    let own = |s: &WlSurface, states: &smithay::wayland::compositor::SurfaceData| -> (i32, i32) {
+        if s == root {
+            (0, 0)
+        } else {
+            let mut g = states.cached_state.get::<SubsurfaceCachedState>();
+            let l = g.current().location;
+            (l.x, l.y)
+        }
+    };
+    with_surface_tree_downward(
+        root,
+        (0i32, 0i32),
+        |s, st, parent| {
+            let o = own(s, st);
+            TraversalAction::DoChildren((parent.0 + o.0, parent.1 + o.1))
+        },
+        |s, st, parent| {
+            let o = own(s, st);
+            v.push((s.clone(), (parent.0 + o.0, parent.1 + o.1)));
+        },
+        |_, _, _| true,
+    );
+    v.reverse(); // the traversal visits top-most first
+    v
+}
+
+/// Source-over `src` (premultiplied) onto `dst` at (ox, oy), clipped to dst.
+pub fn blit_over(dst: &mut Pix, src: &Pix, ox: i32, oy: i32) {
+    for sy in 0..src.h as i32 {
+        let dy = oy + sy;
+        if dy < 0 || dy >= dst.h as i32 {
+            continue;
+        }
+        for sx in 0..src.w as i32 {
+            let dx = ox + sx;
+            if dx < 0 || dx >= dst.w as i32 {
+                continue;
+            }
+            let si = ((sy as u32 * src.w + sx as u32) * 4) as usize;
+            let di = ((dy as u32 * dst.w + dx as u32) * 4) as usize;
+            let sa = src.rgba[si + 3] as u32;
+            if sa == 0 {
+                continue;
+            }
+            if sa == 255 {
+                dst.rgba[di..di + 4].copy_from_slice(&src.rgba[si..si + 4]);
+                continue;
+            }
+            let inv = 255 - sa;
+            for k in 0..4 {
+                dst.rgba[di + k] = (src.rgba[si + k] as u32 + dst.rgba[di + k] as u32 * inv / 255).min(255) as u8;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blit_composites_premultiplied_pixels() {
+        let mut dst = Pix { w: 2, h: 1, rgba: vec![0, 0, 100, 255, 0, 0, 100, 255] };
+        // half-transparent premultiplied red over blue
+        let src = Pix { w: 1, h: 1, rgba: vec![128, 0, 0, 128] };
+        blit_over(&mut dst, &src, 0, 0);
+        assert_eq!(&dst.rgba[0..4], &[128, 0, 49, 255][..], "red 128 + blue 100*127/255=49");
+        assert_eq!(&dst.rgba[4..8], &[0, 0, 100, 255], "second pixel untouched");
+        // fully opaque replaces, off-canvas is clipped
+        blit_over(&mut dst, &Pix { w: 2, h: 1, rgba: vec![9, 9, 9, 255, 9, 9, 9, 255] }, 1, 0);
+        assert_eq!(&dst.rgba[4..8], &[9, 9, 9, 255]);
+        blit_over(&mut dst, &src, -5, -5);
+        blit_over(&mut dst, &src, 10, 10);
+    }
+}

@@ -6,37 +6,61 @@
 //!
 //! Frontends (nested winit window, headless tests) drive `pump`, `render_frame` and the input methods.
 //! Limits (see docs): wl_shm only (no dmabuf/GL clients), no popups, no clipboard, one output.
-use glass_shell::desktop::{Desktop, ShellEvent};
+mod keys;
+pub mod kms;
+mod surfaces;
+mod xwayland;
+use smithay::{reexports::calloop::EventLoop, wayland::xwayland_shell::XWaylandShellState, xwayland::X11Wm};
+use smithay::delegate_xwayland_shell;
+use glass_shell::desktop::{Desktop, PopupImg, ShellEvent};
+pub use surfaces::Pix;
+use surfaces::{blit_over, read_shm, root_of, tree_bottom_up};
+use std::collections::HashMap;
 use glass_ui::{Canvas, Settings};
+use smithay::utils::IsAlive;
 use smithay::{
     backend::input::{Axis, AxisSource, ButtonState, KeyState},
-    delegate_compositor, delegate_data_device, delegate_output, delegate_seat, delegate_shm, delegate_tablet_manager, delegate_xdg_shell,
+    delegate_compositor, delegate_cursor_shape, delegate_data_device, delegate_idle_inhibit, delegate_output, delegate_pointer_constraints, delegate_primary_selection,
+    delegate_relative_pointer, delegate_seat, delegate_shm, delegate_tablet_manager, delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell,
+    delegate_data_control,
+    desktop::{PopupKind, PopupManager},
     input::{
         keyboard::{FilterResult, Keycode, XkbConfig},
-        pointer::{AxisFrame, ButtonEvent, MotionEvent},
+        pointer::{AxisFrame, ButtonEvent, CursorImageStatus, CursorImageSurfaceData, MotionEvent, RelativeMotionEvent},
         Seat, SeatHandler, SeatState,
     },
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel,
+        wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecoMode,
         wayland_server::{
-            backend::{ClientData, ClientId, DisconnectReason},
-            protocol::{wl_buffer, wl_callback::WlCallback, wl_seat, wl_shm, wl_surface::WlSurface},
-            Client, Display, DisplayHandle, ListeningSocket,
+            backend::{ClientData, ClientId, DisconnectReason, ObjectId},
+            protocol::{wl_buffer, wl_callback::WlCallback, wl_seat, wl_surface::WlSurface},
+            Client, Display, DisplayHandle, ListeningSocket, Resource,
         },
     },
     utils::{Serial, Transform, SERIAL_COUNTER},
     wayland::{
         buffer::BufferHandler,
         compositor::{with_states, BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, SurfaceAttributes},
+        cursor_shape::CursorShapeManagerState,
+        idle_inhibit::{IdleInhibitHandler, IdleInhibitManagerState},
         output::{OutputHandler, OutputManagerState},
-        shell::xdg::{PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData},
+        pointer_constraints::{with_pointer_constraint, PointerConstraintsHandler, PointerConstraintsState},
+        relative_pointer::RelativePointerManagerState,
+        shell::xdg::{
+            decoration::{XdgDecorationHandler, XdgDecorationState},
+            PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
+        },
         selection::{
-            data_device::{ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler},
+            data_device::{set_data_device_focus, ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler},
+            primary_selection::{set_primary_focus, PrimarySelectionHandler, PrimarySelectionState},
+            wlr_data_control::{DataControlHandler, DataControlState},
             SelectionHandler,
         },
-        shm::{with_buffer_contents, ShmHandler, ShmState},
+        shm::{ShmHandler, ShmState},
         tablet_manager::{TabletManagerState, TabletSeatHandler},
+        xdg_activation::{XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData},
     },
 };
 use std::sync::Arc;
@@ -51,6 +75,16 @@ enum ClientEvent {
     AppId { id: u32, app_id: String },
     Buffer { id: u32, w: u32, h: u32, rgba: Vec<u8> },
     Gone { id: u32 },
+    Fullscreen { id: u32, on: bool },
+    Maximize { id: u32, on: bool },
+    Minimize { id: u32 },
+    Activate { id: u32 },
+    Popups { parent: u32, list: Vec<PopupImg> },
+    /// The window is an X11 client (Xwayland).
+    X11 { id: u32 },
+    OrWindow { id: u32, x: i32, y: i32, w: u32, h: u32, rgba: Vec<u8> },
+    OrMove { id: u32, x: i32, y: i32 },
+    OrGone { id: u32 },
 }
 
 struct Ext {
@@ -67,18 +101,52 @@ impl ClientData for ClientState {
     fn disconnected(&self, _: ClientId, _: DisconnectReason) {}
 }
 
+/// What the pointer should look like (clients choose via wl_pointer.set_cursor or the cursor-shape protocol).
+#[derive(Clone, Debug, PartialEq)]
+pub enum CursorView {
+    /// The shell's default arrow (or the named shape).
+    Default(Option<String>),
+    Hidden,
+    /// A client-provided image with its hotspot.
+    Image { w: u32, h: u32, rgba: Vec<u8>, hot: (i32, i32) },
+}
+
 pub struct State {
     dh: DisplayHandle,
     compositor_state: CompositorState,
     xdg_shell_state: XdgShellState,
+    xdg_decoration_state: XdgDecorationState,
     shm_state: ShmState,
     output_manager_state: OutputManagerState,
     data_device_state: DataDeviceState,
+    primary_selection_state: PrimarySelectionState,
+    data_control_state: DataControlState,
     tablet_state: TabletManagerState,
+    relative_pointer_state: RelativePointerManagerState,
+    constraints_state: PointerConstraintsState,
+    idle_inhibit_state: IdleInhibitManagerState,
+    activation_state: XdgActivationState,
+    cursor_shape_state: CursorShapeManagerState,
     seat_state: SeatState<State>,
     seat: Seat<State>,
     _output: Output,
+    out_size: (i32, i32),
     toplevels: Vec<Ext>,
+    popups: PopupManager,
+    /// Popup surface -> shell id, and the popups that took a grab (dismissed by an outside click).
+    popup_ids: HashMap<ObjectId, u32>,
+    popup_list: Vec<(u32, PopupSurface)>,
+    grabbed_popups: Vec<u32>,
+    /// Pixels of every surface that has a buffer (root surfaces, subsurfaces, popups, cursor images).
+    pix: HashMap<ObjectId, Pix>,
+    cursor: CursorImageStatus,
+    xwm: Option<X11Wm>,
+    xwayland_shell_state: XWaylandShellState,
+    x_wins: Vec<xwayland::XWin>,
+    /// wl_surface of an X11 window -> its X11 window id (set when Xwayland associates them)
+    x_surface_win: HashMap<ObjectId, u32>,
+    xdisplay: Option<u32>,
+    inhibitors: Vec<WlSurface>,
     next_id: u32,
     events: Vec<ClientEvent>,
     frame_callbacks: Vec<WlCallback>,
@@ -96,13 +164,101 @@ impl State {
         self.toplevels.iter().find(|e| e.toplevel.wl_surface() == s).map(|e| e.id)
     }
     fn surface_of(&self, id: u32) -> Option<WlSurface> {
-        self.toplevels.iter().find(|e| e.id == id).map(|e| e.toplevel.wl_surface().clone())
+        self.toplevels.iter().find(|e| e.id == id).map(|e| e.toplevel.wl_surface().clone()).or_else(|| self.x_by_id(id).and_then(|x| x.win.wl_surface())).or_else(|| self.popup_list.iter().find(|(pid, _)| *pid == id).map(|(_, p)| p.wl_surface().clone()))
     }
     fn app_id_of(s: &WlSurface) -> String {
         with_states(s, |st| st.data_map.get::<XdgToplevelSurfaceData>().and_then(|d| d.lock().unwrap().app_id.clone())).unwrap_or_default()
     }
     fn title_of(s: &WlSurface) -> String {
         with_states(s, |st| st.data_map.get::<XdgToplevelSurfaceData>().and_then(|d| d.lock().unwrap().title.clone())).unwrap_or_default()
+    }
+    /// Take the pending buffer of one surface into the pixel store (and release it: we keep a copy).
+    fn ingest(&mut self, surface: &WlSurface) {
+        let (assign, callbacks) = with_states(surface, |st| {
+            let mut guard = st.cached_state.get::<SurfaceAttributes>();
+            let cur = guard.current();
+            (cur.buffer.take(), std::mem::take(&mut cur.frame_callbacks))
+        });
+        self.frame_callbacks.extend(callbacks);
+        match assign {
+            Some(BufferAssignment::NewBuffer(buf)) => {
+                let pix = read_shm(&buf);
+                buf.release();
+                match pix {
+                    Some(p) => {
+                        self.pix.insert(surface.id(), p);
+                    }
+                    None => self.log.push("unsupported or invalid buffer (only wl_shm RGB(A)8888 is supported)".to_string()),
+                }
+            }
+            Some(BufferAssignment::Removed) => {
+                self.pix.remove(&surface.id());
+            }
+            None => {}
+        }
+    }
+    /// Composite a surface and its subsurfaces into one image the size of the root buffer.
+    fn composite(&self, root: &WlSurface) -> Option<Pix> {
+        let base = self.pix.get(&root.id())?;
+        let list = tree_bottom_up(root);
+        if list.len() <= 1 {
+            return Some(base.clone());
+        }
+        let mut out = Pix { w: base.w, h: base.h, rgba: vec![0; base.rgba.len()] };
+        for (s, (ox, oy)) in list {
+            if let Some(p) = self.pix.get(&s.id()) {
+                blit_over(&mut out, p, ox, oy);
+            }
+        }
+        Some(out)
+    }
+    /// After any commit below `toplevel`: send its image and the images of its popups to the shell.
+    fn publish(&mut self, id: u32, root: &WlSurface) {
+        // subsurfaces are ingested first (their state may have been applied by the parent's commit)
+        for (s, _) in tree_bottom_up(root) {
+            self.ingest(&s);
+        }
+        if let Some(img) = self.composite(root) {
+            self.events.push(ClientEvent::Buffer { id, w: img.w, h: img.h, rgba: img.rgba });
+        }
+        let mut list = vec![];
+        for (kind, off) in PopupManager::popups_for_surface(root) {
+            let psurf = kind.wl_surface().clone();
+            for (s, _) in tree_bottom_up(&psurf) {
+                self.ingest(&s);
+            }
+            let Some(pid) = self.popup_ids.get(&psurf.id()).copied() else { continue };
+            let Some(img) = self.composite(&psurf) else { continue };
+            let geo = kind.geometry().loc;
+            list.push(PopupImg { id: pid, x: off.x - geo.x, y: off.y - geo.y, w: img.w, h: img.h, rgba: img.rgba });
+        }
+        self.events.push(ClientEvent::Popups { parent: id, list });
+    }
+    /// Pointer focus for a point inside window `id` (local coordinates): the deepest surface there, with its origin
+    /// in the same coordinate space (window content origin = (gx - lx, gy - ly)).
+    fn focus_at(&self, id: u32, lx: f32, ly: f32, gx: f32, gy: f32) -> Option<(WlSurface, smithay::utils::Point<f64, smithay::utils::Logical>)> {
+        let root = self.surface_of(id)?;
+        let origin = (gx - lx, gy - ly);
+        // topmost surface of the tree whose pixels (and input region) contain the point
+        let (px, py) = (lx as i32, ly as i32);
+        for (surf, (ox, oy)) in tree_bottom_up(&root).into_iter().rev() {
+            let Some(p) = self.pix.get(&surf.id()) else { continue };
+            let (x, y) = (px - ox, py - oy);
+            if x < 0 || y < 0 || x >= p.w as i32 || y >= p.h as i32 {
+                continue;
+            }
+            let in_region = with_states(&surf, |st| {
+                let mut g = st.cached_state.get::<SurfaceAttributes>();
+                g.current().input_region.as_ref().map(|r| r.contains((x, y))).unwrap_or(true)
+            });
+            if in_region {
+                return Some((surf, (origin.0 as f64 + ox as f64, origin.1 as f64 + oy as f64).into()));
+            }
+        }
+        Some((root, (origin.0 as f64, origin.1 as f64).into()))
+    }
+    fn client_of(&self, s: &WlSurface) -> Option<Client> {
+        self.dh.get_client(s.id()).ok()
     }
 }
 
@@ -111,54 +267,59 @@ impl CompositorHandler for State {
         &mut self.compositor_state
     }
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
+        // Xwayland is a client with its own client data
+        if let Some(x) = client.get_data::<smithay::xwayland::XWaylandClientData>() {
+            return &x.compositor_state;
+        }
         &client.get_data::<ClientState>().unwrap().compositor_state
     }
     fn commit(&mut self, surface: &WlSurface) {
-        let Some(id) = self.id_of(surface) else { return };
-        // initial configure is mandatory before the client may attach a buffer
-        if let Some(e) = self.toplevels.iter().find(|e| e.id == id) {
-            let sent = with_states(surface, |st| st.data_map.get::<XdgToplevelSurfaceData>().map(|d| d.lock().unwrap().initial_configure_sent).unwrap_or(true));
-            if !sent {
-                e.toplevel.send_configure();
+        self.popups.commit(surface);
+        let root = root_of(surface);
+        if let Some(&win) = self.x_surface_win.get(&root.id()) {
+            self.publish_x(&root, win);
+            return;
+        }
+        // cursor images are plain surfaces: keep their pixels
+        if !matches!(self.cursor, CursorImageStatus::Hidden | CursorImageStatus::Named(_)) {
+            if let CursorImageStatus::Surface(cs) = &self.cursor {
+                if cs == surface {
+                    self.ingest(surface);
+                    return;
+                }
             }
         }
-        // take the pending buffer + frame callbacks
-        let (assign, callbacks) = with_states(surface, |st| {
-            let mut guard = st.cached_state.get::<SurfaceAttributes>();
-            let cur = guard.current();
-            (cur.buffer.take(), std::mem::take(&mut cur.frame_callbacks))
-        });
-        self.frame_callbacks.extend(callbacks);
-        if let Some(BufferAssignment::NewBuffer(buf)) = assign {
-            let copied = with_buffer_contents(&buf, |ptr, len, d| {
-                let (w, h, stride, off) = (d.width.max(0) as usize, d.height.max(0) as usize, d.stride.max(0) as usize, d.offset.max(0) as usize);
-                if w == 0 || h == 0 || off + stride * (h - 1) + w * 4 > len {
-                    return None;
+        if let Some(id) = self.id_of(&root) {
+            // initial configure is mandatory before the client may attach a buffer
+            let sent = with_states(&root, |st| st.data_map.get::<XdgToplevelSurfaceData>().map(|d| d.lock().unwrap().initial_configure_sent).unwrap_or(true));
+            if !sent {
+                if let Some(e) = self.toplevels.iter().find(|e| e.id == id) {
+                    e.toplevel.send_configure();
                 }
-                let opaque = matches!(d.format, wl_shm::Format::Xrgb8888);
-                if !matches!(d.format, wl_shm::Format::Argb8888 | wl_shm::Format::Xrgb8888) {
-                    return None;
+            }
+            self.publish(id, &root);
+        } else if let Some(&pid) = self.popup_ids.get(&root.id()) {
+            // the first commit of a popup must be answered with its initial configure
+            if let Some(PopupKind::Xdg(x)) = self.popups.find_popup(&root) {
+                if !x.is_initial_configure_sent() {
+                    let _ = x.send_configure();
                 }
-                let src = unsafe { std::slice::from_raw_parts(ptr, len) };
-                let mut out = vec![0u8; w * h * 4];
-                for y in 0..h {
-                    for x in 0..w {
-                        let s = off + y * stride + x * 4; // little-endian ARGB: B G R A
-                        let o = (y * w + x) * 4;
-                        out[o] = src[s + 2];
-                        out[o + 1] = src[s + 1];
-                        out[o + 2] = src[s];
-                        out[o + 3] = if opaque { 255 } else { src[s + 3] };
+            }
+            // a popup (or one of its subsurfaces) changed: republish the toplevel it belongs to
+            if let Some((_, popup)) = self.popup_list.iter().find(|(i, _)| *i == pid) {
+                if let Ok(top) = smithay::desktop::find_popup_root_surface(&PopupKind::Xdg(popup.clone())) {
+                    if let Some(tid) = self.id_of(&top) {
+                        self.publish(tid, &top);
                     }
                 }
-                Some((w as u32, h as u32, out))
-            });
-            buf.release();
-            match copied {
-                Ok(Some((w, h, rgba))) => self.events.push(ClientEvent::Buffer { id, w, h, rgba }),
-                other => self.log.push(format!("unsupported or invalid buffer for window {id}: {:?}", other.map(|o| o.map(|_| ())))),
             }
+        } else {
+            // unknown role (drag icon, not-yet-assigned surface): just keep its buffer state consistent
+            self.ingest(surface);
         }
+    }
+    fn destroyed(&mut self, surface: &WlSurface) {
+        self.pix.remove(&surface.id());
     }
 }
 
@@ -177,6 +338,15 @@ impl SeatHandler for State {
     type TouchFocus = WlSurface;
     fn seat_state(&mut self) -> &mut SeatState<State> {
         &mut self.seat_state
+    }
+    fn focus_changed(&mut self, seat: &Seat<State>, focused: Option<&WlSurface>) {
+        // the clipboard follows keyboard focus
+        let client = focused.and_then(|s| self.client_of(s));
+        set_data_device_focus(&self.dh, seat, client.clone());
+        set_primary_focus(&self.dh, seat, client);
+    }
+    fn cursor_image(&mut self, _seat: &Seat<State>, image: CursorImageStatus) {
+        self.cursor = image;
     }
 }
 impl XdgShellHandler for State {
@@ -213,6 +383,7 @@ impl XdgShellHandler for State {
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         if let Some(id) = self.id_of(surface.wl_surface()) {
             self.log.push(format!("toplevel destroyed id={id}"));
+            self.pix.remove(&surface.wl_surface().id());
             self.toplevels.retain(|e| e.id != id);
             if self.kbd_focus == Some(id) {
                 self.kbd_focus = None;
@@ -220,13 +391,96 @@ impl XdgShellHandler for State {
             self.events.push(ClientEvent::Gone { id });
         }
     }
-    fn new_popup(&mut self, _surface: PopupSurface, _positioner: PositionerState) {
-        self.log.push("popup requested (unsupported, ignored)".into());
+    fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>) {
+        if let Some(id) = self.id_of(surface.wl_surface()) {
+            let (w, h) = self.out_size;
+            surface.with_pending_state(|s| {
+                s.states.set(xdg_toplevel::State::Fullscreen);
+                s.size = Some((w, h).into());
+            });
+            surface.send_pending_configure();
+            self.events.push(ClientEvent::Fullscreen { id, on: true });
+        }
     }
-    fn grab(&mut self, _surface: PopupSurface, _seat: wl_seat::WlSeat, _serial: Serial) {}
-    fn reposition_request(&mut self, _surface: PopupSurface, _positioner: PositionerState, _token: u32) {}
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        if let Some(id) = self.id_of(surface.wl_surface()) {
+            surface.with_pending_state(|s| {
+                s.states.unset(xdg_toplevel::State::Fullscreen);
+            });
+            // the shell sends the restored size right away (ShellEvent::Configure)
+            self.events.push(ClientEvent::Fullscreen { id, on: false });
+        }
+    }
+    fn maximize_request(&mut self, surface: ToplevelSurface) {
+        if let Some(id) = self.id_of(surface.wl_surface()) {
+            self.events.push(ClientEvent::Maximize { id, on: true });
+        }
+        surface.send_pending_configure();
+    }
+    fn unmaximize_request(&mut self, surface: ToplevelSurface) {
+        if let Some(id) = self.id_of(surface.wl_surface()) {
+            self.events.push(ClientEvent::Maximize { id, on: false });
+        }
+        surface.send_pending_configure();
+    }
+    fn minimize_request(&mut self, surface: ToplevelSurface) {
+        if let Some(id) = self.id_of(surface.wl_surface()) {
+            self.events.push(ClientEvent::Minimize { id });
+        }
+    }
+    fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
+        let id = self.next_id;
+        self.next_id += 1;
+        surface.with_pending_state(|s| s.geometry = positioner.get_geometry());
+        self.popup_ids.insert(surface.wl_surface().id(), id);
+        self.popup_list.push((id, surface.clone()));
+        if let Err(e) = self.popups.track_popup(PopupKind::Xdg(surface)) {
+            self.log.push(format!("popup tracking failed: {e:?}"));
+        }
+        self.log.push(format!("popup id={id}"));
+    }
+    fn grab(&mut self, surface: PopupSurface, _seat: wl_seat::WlSeat, _serial: Serial) {
+        if let Some(&id) = self.popup_ids.get(&surface.wl_surface().id()) {
+            self.grabbed_popups.push(id);
+        }
+    }
+    fn reposition_request(&mut self, surface: PopupSurface, positioner: PositionerState, token: u32) {
+        surface.with_pending_state(|s| {
+            s.geometry = positioner.get_geometry();
+            s.positioner = positioner;
+        });
+        surface.send_repositioned(token);
+    }
+    fn popup_destroyed(&mut self, surface: PopupSurface) {
+        if let Some(id) = self.popup_ids.remove(&surface.wl_surface().id()) {
+            self.popup_list.retain(|(i, _)| *i != id);
+            self.grabbed_popups.retain(|i| *i != id);
+            self.pix.remove(&surface.wl_surface().id());
+            // republish the parent so the popup disappears
+            if let Ok(top) = smithay::desktop::find_popup_root_surface(&PopupKind::Xdg(surface)) {
+                if let Some(tid) = self.id_of(&top) {
+                    self.events.push(ClientEvent::Popups { parent: tid, list: vec![] });
+                    self.publish(tid, &top);
+                }
+            }
+        }
+    }
 }
-// Clipboard/drag-and-drop globals exist so clients that require them start; they are not wired to the shell yet.
+impl XdgDecorationHandler for State {
+    /// Glass draws the window frame, so clients are asked to leave theirs out.
+    fn new_decoration(&mut self, toplevel: ToplevelSurface) {
+        toplevel.with_pending_state(|s| s.decoration_mode = Some(DecoMode::ServerSide));
+    }
+    fn request_mode(&mut self, toplevel: ToplevelSurface, _mode: DecoMode) {
+        toplevel.with_pending_state(|s| s.decoration_mode = Some(DecoMode::ServerSide));
+        toplevel.send_pending_configure();
+    }
+    fn unset_mode(&mut self, toplevel: ToplevelSurface) {
+        toplevel.with_pending_state(|s| s.decoration_mode = Some(DecoMode::ServerSide));
+        toplevel.send_pending_configure();
+    }
+}
+// Clipboard, primary selection and drag-and-drop follow keyboard focus (see SeatHandler::focus_changed).
 impl SelectionHandler for State {
     type SelectionUserData = ();
 }
@@ -235,16 +489,66 @@ impl DataDeviceHandler for State {
         &self.data_device_state
     }
 }
+impl PrimarySelectionHandler for State {
+    fn primary_selection_state(&self) -> &PrimarySelectionState {
+        &self.primary_selection_state
+    }
+}
+impl DataControlHandler for State {
+    fn data_control_state(&self) -> &DataControlState {
+        &self.data_control_state
+    }
+}
 impl ClientDndGrabHandler for State {}
 impl ServerDndGrabHandler for State {}
 impl TabletSeatHandler for State {}
+impl PointerConstraintsHandler for State {
+    fn new_constraint(&mut self, surface: &WlSurface, pointer: &smithay::input::pointer::PointerHandle<State>) {
+        // a lock/confine is only effective while the pointer is over the surface that asked for it
+        if pointer.current_focus().as_ref() == Some(surface) {
+            with_pointer_constraint(surface, pointer, |c| {
+                if let Some(c) = c {
+                    c.activate();
+                }
+            });
+        }
+    }
+    fn cursor_position_hint(&mut self, _surface: &WlSurface, _pointer: &smithay::input::pointer::PointerHandle<State>, _location: smithay::utils::Point<f64, smithay::utils::Logical>) {}
+}
+impl IdleInhibitHandler for State {
+    fn inhibit(&mut self, surface: WlSurface) {
+        self.inhibitors.push(surface);
+    }
+    fn uninhibit(&mut self, surface: WlSurface) {
+        self.inhibitors.retain(|s| s != &surface);
+    }
+}
+impl XdgActivationHandler for State {
+    fn activation_state(&mut self) -> &mut XdgActivationState {
+        &mut self.activation_state
+    }
+    fn request_activation(&mut self, _token: XdgActivationToken, _data: XdgActivationTokenData, surface: WlSurface) {
+        if let Some(id) = self.id_of(&surface) {
+            self.events.push(ClientEvent::Activate { id });
+        }
+    }
+}
 delegate_data_device!(State);
+delegate_primary_selection!(State);
+delegate_data_control!(State);
 delegate_tablet_manager!(State);
 delegate_compositor!(State);
 delegate_shm!(State);
 delegate_xdg_shell!(State);
+delegate_xdg_decoration!(State);
 delegate_seat!(State);
 delegate_output!(State);
+delegate_relative_pointer!(State);
+delegate_pointer_constraints!(State);
+delegate_idle_inhibit!(State);
+delegate_xdg_activation!(State);
+delegate_cursor_shape!(State);
+delegate_xwayland_shell!(State);
 
 pub struct Compositor {
     display: Display<State>,
@@ -252,6 +556,7 @@ pub struct Compositor {
     listener: ListeningSocket,
     pub socket_name: String,
     pub desktop: Desktop,
+    event_loop: EventLoop<'static, State>,
     pub canvas: Canvas,
     /// Something changed since the last drawn frame (input, client commit, shell event, resize).
     dirty: bool,
@@ -259,6 +564,10 @@ pub struct Compositor {
     /// Frames actually drawn (idle frames are skipped).
     pub frames_drawn: u64,
     last_ptr: (f32, f32),
+    logo_down: bool,
+    logo_used: bool,
+    screenshot_requested: bool,
+    quit: bool,
 }
 
 impl Compositor {
@@ -284,13 +593,34 @@ impl Compositor {
         let state = State {
             compositor_state: CompositorState::new::<State>(&dh),
             xdg_shell_state: XdgShellState::new::<State>(&dh),
+            xdg_decoration_state: XdgDecorationState::new::<State>(&dh),
             shm_state: ShmState::new::<State>(&dh, vec![]),
             output_manager_state: OutputManagerState::new_with_xdg_output::<State>(&dh),
             data_device_state: DataDeviceState::new::<State>(&dh),
+            primary_selection_state: PrimarySelectionState::new::<State>(&dh),
+            data_control_state: DataControlState::new::<State, _>(&dh, Some(&PrimarySelectionState::new::<State>(&dh)), |_| true),
             tablet_state: TabletManagerState::new::<State>(&dh),
+            relative_pointer_state: RelativePointerManagerState::new::<State>(&dh),
+            constraints_state: PointerConstraintsState::new::<State>(&dh),
+            idle_inhibit_state: IdleInhibitManagerState::new::<State>(&dh),
+            activation_state: XdgActivationState::new::<State>(&dh),
+            cursor_shape_state: CursorShapeManagerState::new::<State>(&dh),
             seat_state,
             seat,
             _output: output,
+            out_size: (w as i32, h as i32),
+            popups: PopupManager::default(),
+            popup_ids: HashMap::new(),
+            popup_list: vec![],
+            grabbed_popups: vec![],
+            pix: HashMap::new(),
+            cursor: CursorImageStatus::default_named(),
+            xwm: None,
+            xwayland_shell_state: XWaylandShellState::new::<State>(&dh),
+            x_wins: vec![],
+            x_surface_win: HashMap::new(),
+            xdisplay: None,
+            inhibitors: vec![],
             dh,
             toplevels: vec![],
             next_id: 1,
@@ -300,7 +630,7 @@ impl Compositor {
             kbd_focus: None,
             log: vec![],
         };
-        let _ = (&state.output_manager_state, &state.tablet_state);
+        let _ = (&state.output_manager_state, &state.tablet_state, &state.xdg_decoration_state, &state.relative_pointer_state, &state.constraints_state, &state.idle_inhibit_state, &state.cursor_shape_state);
         let mut desktop = Desktop::new(w, h, settings);
         desktop.external_launch = true;
         desktop.refresh_installed();
@@ -311,7 +641,7 @@ impl Compositor {
             Box::new(glass_shell::services::SystemBackend::new())
         };
         desktop.attach_services(glass_shell::services::Services::start(backend));
-        Ok(Compositor { display, state, listener, socket_name, desktop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, frames_drawn: 0, last_ptr: (-1.0, -1.0) })
+        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop: EventLoop::try_new().map_err(|e| format!("event loop: {e}"))?, canvas: Canvas::new(w, h), dirty: true, was_animating: false, frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false })
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -320,6 +650,7 @@ impl Compositor {
         }
         self.canvas.resize(w, h);
         self.desktop.resize(w, h);
+        self.state.out_size = (w as i32, h as i32);
     }
     /// Request a redraw on the next `render_frame` (call after changing `desktop` directly).
     pub fn invalidate(&mut self) {
@@ -334,6 +665,7 @@ impl Compositor {
             }
         }
         let _ = self.display.dispatch_clients(&mut self.state);
+        let _ = self.event_loop.dispatch(Some(std::time::Duration::ZERO), &mut self.state);
         self.dirty |= self.desktop.poll_services();
         let events: Vec<ClientEvent> = self.state.events.drain(..).collect();
         self.dirty |= !events.is_empty();
@@ -347,13 +679,30 @@ impl Compositor {
                 ClientEvent::AppId { id, app_id } => self.desktop.set_external_app_id(id, &app_id),
                 ClientEvent::Buffer { id, w, h, rgba } => self.desktop.update_external(id, w, h, rgba),
                 ClientEvent::Gone { id } => self.desktop.remove_external(id),
+                ClientEvent::Fullscreen { id, on } => self.desktop.set_external_fullscreen(id, on),
+                ClientEvent::Maximize { id, on } => self.desktop.set_external_maximized(id, on),
+                ClientEvent::Minimize { id } => self.desktop.minimize_external(id),
+                ClientEvent::Activate { id } => self.desktop.activate_external(id),
+                ClientEvent::Popups { parent, list } => self.desktop.set_popups(parent, list),
+                ClientEvent::X11 { id } => self.desktop.set_external_x11(id),
+                ClientEvent::OrWindow { id, x, y, w, h, rgba } => self.desktop.set_override_redirect(id, x, y, w, h, rgba),
+                ClientEvent::OrMove { id, x, y } => self.desktop.move_override_redirect(id, x, y),
+                ClientEvent::OrGone { id } => self.desktop.remove_override_redirect(id),
             }
         }
         let shell_events: Vec<ShellEvent> = self.desktop.events.drain(..).collect();
         self.dirty |= !shell_events.is_empty();
         for ev in shell_events {
             match ev {
+                ShellEvent::Place { id, x, y, w, h } => {
+                    if let Some(xw) = self.state.x_by_id(id) {
+                        let _ = xw.win.configure(smithay::utils::Rectangle::<i32, smithay::utils::Logical>::new((x, y).into(), (w as i32, h as i32).into()));
+                    }
+                }
                 ShellEvent::Configure { id, w, h } => {
+                    if self.state.x_by_id(id).is_some() {
+                        continue; // X11 windows are sized through Place
+                    }
                     if let Some(e) = self.state.toplevels.iter().find(|e| e.id == id) {
                         e.toplevel.with_pending_state(|s| s.size = Some((w as i32, h as i32).into()));
                         e.toplevel.send_configure();
@@ -368,6 +717,7 @@ impl Compositor {
                         .args(args)
                         .env("WAYLAND_DISPLAY", &self.socket_name)
                         .env_remove("DISPLAY")
+                        .envs(self.state.xdisplay.map(|n| ("DISPLAY", format!(":{n}"))))
                         .stdin(std::process::Stdio::null())
                         .stdout(std::process::Stdio::null())
                         .stderr(std::process::Stdio::null())
@@ -385,7 +735,33 @@ impl Compositor {
                         }
                     }
                 }
+                ShellEvent::Fullscreen { id, on, w, h } => {
+                    if let Some(xw) = self.state.x_by_id(id) {
+                        let _ = xw.win.set_fullscreen(on);
+                        if on {
+                            let _ = xw.win.configure(smithay::utils::Rectangle::<i32, smithay::utils::Logical>::new((0, 0).into(), (w as i32, h as i32).into()));
+                        }
+                        continue;
+                    }
+                    if let Some(e) = self.state.toplevels.iter().find(|e| e.id == id) {
+                        e.toplevel.with_pending_state(|s| {
+                            if on {
+                                s.states.set(xdg_toplevel::State::Fullscreen);
+                            } else {
+                                s.states.unset(xdg_toplevel::State::Fullscreen);
+                            }
+                            s.size = Some((w as i32, h as i32).into());
+                        });
+                        e.toplevel.send_configure();
+                        self.state.log.push(format!("fullscreen id={id} on={on} {w}x{h}"));
+                    }
+                }
+                ShellEvent::Quit => self.quit = true,
                 ShellEvent::Close { id } => {
+                    if let Some(xw) = self.state.x_by_id(id) {
+                        let _ = xw.win.close();
+                        continue;
+                    }
                     if let Some(e) = self.state.toplevels.iter().find(|e| e.id == id) {
                         e.toplevel.send_close();
                         self.state.log.push(format!("close requested id={id}"));
@@ -430,9 +806,16 @@ impl Compositor {
             self.canvas.end_layer();
         }
         self.was_animating = animating;
-        let want = if self.desktop.launcher_open { None } else { self.desktop.top_external() };
+        let want = if self.desktop.launcher_open { None } else { self.state.grabbed_popups.last().copied().or_else(|| self.desktop.top_external()) };
         if want != self.state.kbd_focus {
             let surface = want.and_then(|id| self.state.surface_of(id));
+            // X11 windows also need to be told they are active
+            if let Some(prev) = self.state.kbd_focus.and_then(|i| self.state.x_by_id(i)) {
+                let _ = prev.win.set_activated(false);
+            }
+            if let Some(next) = want.and_then(|i| self.state.x_by_id(i)) {
+                let _ = next.win.set_activated(true);
+            }
             if let Some(kbd) = self.state.seat.get_keyboard() {
                 kbd.set_focus(&mut self.state, surface, SERIAL_COUNTER.next_serial());
             }
@@ -453,13 +836,21 @@ impl Compositor {
             self.last_ptr = (x, y);
         }
         self.desktop.pointer_move(x, y);
-        let focus = self.desktop.external_under(x, y).and_then(|(id, lx, ly)| {
-            self.state.surface_of(id).map(|s| (s, smithay::utils::Point::from(((x - lx) as f64, (y - ly) as f64))))
-        });
+        let focus = self.desktop.external_under(x, y).and_then(|(id, lx, ly)| self.state.focus_at(id, lx, ly, x, y));
         let t = self.state.time_ms();
         if let Some(ptr) = self.state.seat.get_pointer() {
-            ptr.motion(&mut self.state, focus, &MotionEvent { location: (x as f64, y as f64).into(), serial: SERIAL_COUNTER.next_serial(), time: t });
+            ptr.motion(&mut self.state, focus.clone(), &MotionEvent { location: (x as f64, y as f64).into(), serial: SERIAL_COUNTER.next_serial(), time: t });
             ptr.frame(&mut self.state);
+            // a pointer lock / confinement requested by the surface under the pointer becomes active
+            if let Some((surface, _)) = focus {
+                with_pointer_constraint(&surface, &ptr, |c| {
+                    if let Some(c) = c {
+                        if !c.is_active() {
+                            c.activate();
+                        }
+                    }
+                });
+            }
         }
     }
     /// Mouse wheel / touchpad scroll: `lines` > 0 scrolls content down. Shell pages scroll themselves; hosted apps
@@ -479,8 +870,29 @@ impl Compositor {
             }
         }
     }
+    /// A mouse button other than left/right (middle = 0x112, side = 0x113, extra = 0x114): goes to the client under the pointer.
+    pub fn pointer_button_code(&mut self, code: u32, down: bool) {
+        self.dirty = true;
+        let t = self.state.time_ms();
+        if let Some(ptr) = self.state.seat.get_pointer() {
+            let state = if down { ButtonState::Pressed } else { ButtonState::Released };
+            ptr.button(&mut self.state, &ButtonEvent { button: code, state, serial: SERIAL_COUNTER.next_serial(), time: t });
+            ptr.frame(&mut self.state);
+        }
+    }
     pub fn pointer_button(&mut self, down: bool) {
         self.dirty = true;
+        if down && !self.state.grabbed_popups.is_empty() {
+            // a click outside every popup dismisses the popups that grabbed the pointer
+            let on_popup = self.desktop.external_under(self.last_ptr.0, self.last_ptr.1).map(|(id, _, _)| self.state.popup_ids.values().any(|p| *p == id)).unwrap_or(false);
+            if !on_popup {
+                for pid in std::mem::take(&mut self.state.grabbed_popups) {
+                    if let Some((_, p)) = self.state.popup_list.iter().find(|(i, _)| *i == pid) {
+                        p.send_popup_done();
+                    }
+                }
+            }
+        }
         self.desktop.pointer_button(down);
         let t = self.state.time_ms();
         if let Some(ptr) = self.state.seat.get_pointer() {
@@ -488,6 +900,53 @@ impl Compositor {
             ptr.button(&mut self.state, &ButtonEvent { button: BTN_LEFT, state, serial: SERIAL_COUNTER.next_serial(), time: t });
             ptr.frame(&mut self.state);
         }
+    }
+    // ---- games / pro apps: pointer lock, relative motion, idle inhibit, cursor ----
+    /// True while a client holds a pointer lock (the frontend should hide the cursor, grab the pointer and send raw
+    /// motion through `pointer_motion_relative`).
+    pub fn pointer_locked(&self) -> bool {
+        let Some(ptr) = self.state.seat.get_pointer() else { return false };
+        let Some(focus) = ptr.current_focus() else { return false };
+        with_pointer_constraint(&focus, &ptr, |c| c.map(|c| c.is_active() && matches!(&*c, smithay::wayland::pointer_constraints::PointerConstraint::Locked(_))).unwrap_or(false))
+    }
+    /// Raw device motion in pixels. While the pointer is locked it only reaches the client (relative-pointer); otherwise
+    /// it moves the pointer like absolute motion.
+    pub fn pointer_motion_relative(&mut self, dx: f64, dy: f64) {
+        self.dirty = true;
+        let t = self.state.start.elapsed().as_micros() as u64;
+        if let Some(ptr) = self.state.seat.get_pointer() {
+            let focus = ptr.current_focus().map(|s| (s, smithay::utils::Point::<f64, smithay::utils::Logical>::from((0.0, 0.0))));
+            ptr.relative_motion(&mut self.state, focus, &RelativeMotionEvent { delta: (dx, dy).into(), delta_unaccel: (dx, dy).into(), utime: t });
+            ptr.frame(&mut self.state);
+        }
+        if !self.pointer_locked() {
+            let (x, y) = (self.last_ptr.0 as f64 + dx, self.last_ptr.1 as f64 + dy);
+            let (x, y) = (x.clamp(0.0, self.canvas.width() as f64 - 1.0), y.clamp(0.0, self.canvas.height() as f64 - 1.0));
+            self.pointer_move(x as f32, y as f32);
+        }
+    }
+    /// True while any client holds an idle inhibitor (video players, games): screen blanking must not start.
+    pub fn idle_inhibited(&mut self) -> bool {
+        self.state.inhibitors.retain(|s| s.alive());
+        !self.state.inhibitors.is_empty()
+    }
+    /// What the pointer should look like right now.
+    pub fn cursor_view(&self) -> CursorView {
+        match &self.state.cursor {
+            CursorImageStatus::Hidden => CursorView::Hidden,
+            CursorImageStatus::Named(icon) => CursorView::Default(Some(icon.name().to_string())),
+            CursorImageStatus::Surface(s) => {
+                let hot = with_states(s, |st| st.data_map.get::<CursorImageSurfaceData>().map(|d| d.lock().unwrap().hotspot).unwrap_or_default());
+                match self.state.pix.get(&s.id()) {
+                    Some(p) => CursorView::Image { w: p.w, h: p.h, rgba: p.rgba.clone(), hot: (hot.x, hot.y) },
+                    None => CursorView::Default(None),
+                }
+            }
+        }
+    }
+    /// Log out was chosen (desktop menu): the frontend should end the session.
+    pub fn quit_requested(&self) -> bool {
+        self.quit
     }
     /// Force the next frame to be drawn (used when the shell state changed outside a normal input path).
     pub fn mark_dirty(&mut self) {

@@ -1,0 +1,130 @@
+# Feature matrix: KDE Plasma, macOS, Windows → Glass
+
+Status: ✅ done and tested · 🟡 partial (what is missing is in the note) · ⬜ not started.
+Source column: **K** = KDE Plasma, **M** = macOS, **W** = Windows (a feature in several is listed once with all letters).
+Rows marked ▶ are the working queue; the list is ordered roughly by how much it matters to daily use.
+
+## 1. Session and boot
+| # | Feature | Src | Status | Note |
+|---|---|---|---|---|
+| 1.1 | Selectable from the login manager (wayland-sessions entry) | K M W | 🟡 | `tools/install-session.sh` registers `glass.desktop`; the entry + `glass-start` are tested; the single `sudo` step is yours and a real login has not been tried |
+| 1.2 | Runs on bare KMS (no host compositor) | K | 🟡 | `glass-session --drm`: libseat + libinput + KMS dumb buffers, vsynced page flips, VT switching, software cursor; `--probe` lists displays. Refuses cleanly inside another desktop; not yet run on a bare console |
+| 1.3 | Session start script (env, D-Bus, logging, crash fallback) | K | ✅ | `tools/glass-start` (env, session bus, log + previous log, args override, tested) |
+| 1.4 | Log out / restart / shut down | K M W | ✅ | Quick Settings power menu (logind) and desktop-menu Log out / Ctrl+Alt+Backspace |
+| 1.5 | Lock screen | K M W | ⬜ | ▶ `ext-session-lock` + our own unlock UI (PAM needs a helper) |
+| 1.6 | Autostart apps | K W | ⬜ | ▶ XDG autostart entries |
+| 1.7 | Multi-monitor | K M W | ⬜ | one output today |
+| 1.8 | HiDPI / fractional scaling | K M W | ⬜ | |
+| 1.9 | Suspend/idle management, screen blanking | K M W | 🟡 | idle-inhibit tracked; no blanking yet |
+
+## 2. Windows
+| # | Feature | Src | Status | Note |
+|---|---|---|---|---|
+| 2.1 | Move / resize / minimize / maximize / close | K M W | ✅ | |
+| 2.2 | Fullscreen (client request, F11) | K M W | ✅ | xdg_toplevel.set_fullscreen, X11 fullscreen, F11 / Super+F; no frame, no taskbar, inert chrome |
+| 2.3 | Borderless-fullscreen games detected automatically | W | ✅ | a buffer exactly the size of the output becomes borderless fullscreen and the app is told |
+| 2.4 | Snap layouts flyout, edge/corner snapping, Super+arrows | W K | ✅ | |
+| 2.5 | Alt+Tab switcher | K M W | ✅ | |
+| 2.6 | Task view / Mission Control / Overview | K M W | ⬜ | ▶ |
+| 2.7 | Virtual desktops / Spaces | K M W | ⬜ | ▶ |
+| 2.8 | Always on top, keep-above/below | K W | ⬜ | ▶ |
+| 2.9 | Window menu (title-bar right-click) | K W | ✅ | |
+| 2.10 | Traffic-light or right-side buttons | M W | ✅ | |
+| 2.11 | Tiling (KWin tiles) | K | 🟡 | halves/thirds/quarters via flyout; no custom tile editor |
+| 2.12 | Popups, menus and drop-downs of apps | K M W | ✅ | xdg_popup with positioner, grab dismissal, input routing |
+| 2.13 | Subsurface content (video, web views) | K M W | ✅ | subsurfaces composited at their offsets; pointer focus goes to the deepest surface |
+| 2.14 | Server-side decorations negotiation | K | ✅ | xdg-decoration: clients are asked for server-side decoration |
+| 2.15 | Window rules (per-app size/position/desktop) | K | ⬜ | |
+| 2.16 | Focus follows mouse option | K | ⬜ | |
+| 2.17 | Window thumbnails (taskbar hover, switcher) | W M | ⬜ | |
+| 2.18 | Dim/animate minimize to dock (genie) | M | 🟡 | scale-from-icon on the GPU path |
+
+## 3. Taskbar / Dock / Panel
+| # | Feature | Src | Status | Note |
+|---|---|---|---|---|
+| 3.1 | Pinned + running apps, indicators | K M W | ✅ | |
+| 3.2 | Position (4 edges), auto-hide, icon size | K M W | ✅ | |
+| 3.3 | Pin / unpin, context menu, tooltips | K M W | ✅ | |
+| 3.4 | Show desktop | W K | ✅ | |
+| 3.5 | System tray (Wi-Fi, sound, battery, clock) | K M W | ✅ | |
+| 3.6 | StatusNotifier tray icons from apps | K | ⬜ | ▶ |
+| 3.7 | Badges / progress on icons | M W | ⬜ | |
+| 3.8 | Jump lists / app actions (desktop-entry Actions) | W K | 🟡 | desktop-entry Actions in right-click menus of pinned apps and launcher tiles; no per-window jump list |
+| 3.9 | Widgets / Plasmoids | K W | ⬜ | |
+| 3.10 | Reorder icons by dragging | M W | ⬜ | |
+
+## 4. Launcher and search
+| # | Feature | Src | Status | Note |
+|---|---|---|---|---|
+| 4.1 | App grid with search | K M W | ✅ | |
+| 4.2 | Calculator and web address in the search box | M W K | ✅ | |
+| 4.3 | Real application icons (icon themes, SVG) | K M W | ✅ | icon themes (hicolor, KDE layout, pixmaps), PNG and SVG; letter tile when an app has no icon |
+| 4.4 | Terminal apps launch in a terminal | K | ✅ | Terminal=true apps run in $TERMINAL or the first installed emulator |
+| 4.5 | File search, recent files | M W K | ⬜ | |
+| 4.6 | Unit/currency conversion, definitions | M | ⬜ | |
+| 4.7 | App categories / folders | K M W | ⬜ | |
+| 4.8 | Launch feedback (bounce / spinner) | M K | ⬜ | |
+
+## 5. Notifications and quick controls
+| # | Feature | Src | Status | Note |
+|---|---|---|---|---|
+| 5.1 | Toasts, Do not disturb, history, calendar | K M W | ✅ | |
+| 5.2 | Notifications from other apps (freedesktop.Notifications) | K M W | ▶ | D-Bus service |
+| 5.3 | Quick settings (Wi-Fi, Bluetooth, volume, brightness, dark mode) | M W K | ✅ | |
+| 5.4 | Volume/brightness pop-ups and media keys | M W K | ✅ | |
+| 5.5 | Night light / colour temperature | K M W | ⬜ | |
+| 5.6 | Focus modes / schedules | M W | ⬜ | |
+| 5.7 | Media controls (MPRIS) | K M W | ⬜ | |
+
+## 6. Settings
+| # | Feature | Src | Status | Note |
+|---|---|---|---|---|
+| 6.1 | Categorised settings with search | M K W | 🟡 | categories done; no search box |
+| 6.2 | Appearance: light/dark/auto, palettes, wallpaper, accent | M K W | ✅ | |
+| 6.3 | Network, Bluetooth, Sound, Power | M K W | ✅ | |
+| 6.4 | Default apps (browser ✅, mail, files, terminal) | W K | 🟡 | browser only |
+| 6.5 | Display: resolution, refresh rate, scale, arrangement | M K W | ⬜ | ▶ (after KMS) |
+| 6.6 | Keyboard layouts, repeat rate, shortcuts editor | M K W | ⬜ | |
+| 6.7 | Mouse/touchpad: speed, natural scroll, tap | M K W | ⬜ | |
+| 6.8 | Users, language, time zone, date format | M K W | ⬜ | |
+| 6.9 | Privacy: camera/mic/location indicators | M W | ⬜ | |
+| 6.10 | Gaming: game mode, VRR, tearing | W K | ▶ | |
+
+## 7. Files and apps
+| # | Feature | Src | Status | Note |
+|---|---|---|---|---|
+| 7.1 | File manager (places, breadcrumbs, history, filter) | K M W | ✅ | read-only |
+| 7.2 | Copy/move/delete/rename, trash | K M W | ⬜ | ▶ |
+| 7.3 | Drag and drop between apps | K M W | 🟡 | data-device DnD globals + grabs enabled; not exercised between real apps yet |
+| 7.4 | Clipboard between apps | K M W | ✅ | clipboard and primary selection between Wayland clients (wl-clipboard round trip tested); wlr-data-control for clipboard tools |
+| 7.5 | Clipboard history | W K | ⬜ | |
+| 7.6 | Screenshots / screen recording tool | M W K | 🟡 | full-frame PNG; no region tool |
+| 7.7 | Text editor (Notes) | K M W | ✅ | basic |
+| 7.8 | Terminal, image viewer, media player | K M W | ⬜ | uses installed apps |
+| 7.9 | Emoji picker | M W | ⬜ | |
+
+## 8. Compatibility and performance
+| # | Feature | Src | Status | Note |
+|---|---|---|---|---|
+| 8.1 | Open any installed Wayland app | K | 🟡 | wl_shm Wayland apps (kitty, dolphin, foot-class, Qt/GTK with shm) and X11 apps work; GL/Vulkan Wayland clients need dmabuf (8.3) |
+| 8.2 | X11 apps through Xwayland | K W | ✅ | Xwayland with a glass X window manager: windows, pixels, click translation, override-redirect menus, re-placement on move (Tk end-to-end test; glxgears runs) |
+| 8.3 | linux-dmabuf zero-copy + direct scanout | K W | ⬜ | needs the KMS backend + GBM import |
+| 8.4 | Pointer lock + relative motion (games, Blender viewport) | K W | ✅ | zwp_pointer_constraints (lock) + zwp_relative_pointer, raw device motion in the nested window and KMS backends |
+| 8.5 | Unredirected fullscreen fast path | K W | ✅ | fullscreen window presented straight from its pixels: no wallpaper/glass/taskbar passes (CPU and GPU) |
+| 8.6 | Idle inhibit (video, games) | K W | ✅ | zwp_idle_inhibit tracked (video/games); nothing blanks the screen yet |
+| 8.7 | Presentation timing, frame pacing | K | ⬜ | |
+| 8.8 | Adaptive sync / tearing | K W | ⬜ | needs KMS |
+| 8.9 | Damage tracking, idle-frame skipping | K | ✅ | |
+| 8.10 | GPU compositing with live glass | — | ✅ | |
+| 8.11 | Game mode: suppress overlays and background work while fullscreen | W | ✅ | fullscreen: notifications held back, background polling paused, nothing composed |
+| 8.12 | Hybrid GPU / render offload hints for launched apps | W K | ⬜ | |
+
+## 9. Accessibility
+| # | Feature | Src | Status | Note |
+|---|---|---|---|---|
+| 9.1 | Text size, high contrast, reduce motion, readable text | M W K | ✅ | |
+| 9.2 | Screen reader | M W K | ⬜ | |
+| 9.3 | Magnifier / zoom | M W K | ⬜ | |
+| 9.4 | Sticky/slow/bounce keys, on-screen keyboard | M W K | ⬜ | |
+| 9.5 | Colour filters / colour-blind modes | W M | ⬜ | |
+| 9.6 | Captions, dictation | M W | ⬜ | |

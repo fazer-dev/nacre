@@ -104,6 +104,16 @@ impl Desktop {
             3 => Rect::new(self.w - m - t, m, t, self.h - 2.0 * m),
             _ => Rect::new(m, self.h - m - t, self.w - 2.0 * m, t),
         };
+        if self.fullscreen_top().is_some() {
+            // a fullscreen window owns the whole screen: the bar is out of reach
+            match self.bar_pos() {
+                1 => r.x = -r.w - 40.0,
+                2 => r.y = -r.h - 40.0,
+                3 => r.x = self.w + 40.0,
+                _ => r.y = self.h + 40.0,
+            }
+            return r;
+        }
         if self.settings.dock_autohide {
             // slide off the screen edge as the reveal spring goes 1 -> 0
             let hide = (1.0 - self.dock_reveal.x.clamp(0.0, 1.0)) * (t + m + 6.0);
@@ -288,7 +298,15 @@ impl Desktop {
             if matches!(slot, DockSlot::Window(_)) && separator_after.is_none() {
                 separator_after = Some(i);
             }
-            app_icon(c, r, icon);
+            let themed = match slot {
+                DockSlot::Pinned(p) => self.installed_icon(*p),
+                DockSlot::Window(id) => self.windows.iter().position(|w| w.id == *id).and_then(|wi| self.installed_idx_of_window(wi)).and_then(|i| self.installed_icon(i)),
+                _ => None,
+            };
+            match themed {
+                Some(pm) => c.draw_image_fit(r, &pm),
+                None => app_icon(c, r, icon),
+            }
             let all_minimized = !wins.is_empty() && wins.iter().all(|&k| self.windows[k].minimized);
             if all_minimized {
                 c.fill_rrect(r, r.w * 0.26, [10, 14, 28, 110]); // minimized apps look parked

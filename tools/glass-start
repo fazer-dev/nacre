@@ -1,0 +1,40 @@
+#!/bin/sh
+# Glass Desktop session starter. The login manager runs this as the session command; you can also run it from a text
+# console (Ctrl+Alt+F3, log in, `glass-start`). It starts the compositor on the display (DRM/KMS) with a session bus.
+#   GLASS_SESSION_ARGS="--cpu"        extra/different glass-session options (default: --drm)
+#   GLASS_SESSION_ARGS="--drm --cpu"  force the software renderer (safe mode)
+# Log: ${XDG_STATE_HOME:-~/.local/state}/glass-desktop/session.log (the previous one is kept as session.log.1)
+export XDG_SESSION_TYPE=wayland
+export XDG_SESSION_DESKTOP=glass
+export XDG_CURRENT_DESKTOP=Glass
+export MOZ_ENABLE_WAYLAND=1
+export QT_QPA_PLATFORM="wayland;xcb"
+export GDK_BACKEND="wayland,x11"
+export ELECTRON_OZONE_PLATFORM_HINT=auto
+export SDL_VIDEODRIVER="wayland,x11"
+export _JAVA_AWT_WM_NONREPARENTING=1
+
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/glass-desktop"
+mkdir -p "$STATE" 2>/dev/null
+LOG="$STATE/session.log"
+[ -f "$LOG" ] && mv -f "$LOG" "$LOG.1" 2>/dev/null
+
+here="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
+SESSION="$here/glass-session"
+[ -x "$SESSION" ] || SESSION="$(command -v glass-session)"
+if [ -z "$SESSION" ] || [ ! -x "$SESSION" ]; then
+  echo "glass-start: glass-session not found next to this script or in PATH" >&2
+  exit 127
+fi
+ARGS="${GLASS_SESSION_ARGS:---drm}"
+{
+  echo "glass-start $(date '+%F %T') user=$(id -un) seat=${XDG_SEAT:-?} vt=${XDG_VTNR:-?} args=$ARGS"
+} >> "$LOG" 2>/dev/null
+
+# a session bus for the desktop and everything it starts (unless the login manager already provides one)
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
+  # shellcheck disable=SC2086
+  exec dbus-run-session -- "$SESSION" $ARGS >> "$LOG" 2>&1
+fi
+# shellcheck disable=SC2086
+exec "$SESSION" $ARGS >> "$LOG" 2>&1

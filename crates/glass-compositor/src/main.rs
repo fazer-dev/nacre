@@ -37,17 +37,32 @@ struct Opts {
     seconds: Option<f64>,
     screenshot: Option<PathBuf>,
     spawn: Vec<String>,
+    /// Run on bare DRM/KMS (a real seat), no host compositor.
+    drm: bool,
+    /// List displays and exit.
+    probe: bool,
+    mode: Option<(u32, u32, Option<u32>)>,
 }
 
 fn parse() -> Opts {
-    let mut o = Opts { gfx: GfxChoice::Auto, headless: false, socket: None, seconds: None, screenshot: None, spawn: vec![] };
+    let mut o = Opts { gfx: GfxChoice::Auto, headless: false, socket: None, seconds: None, screenshot: None, spawn: vec![], drm: false, probe: false, mode: None };
     let mut a = std::env::args().skip(1);
     while let Some(x) = a.next() {
         match x.as_str() {
             "--headless" => o.headless = true,
             "--gpu" => o.gfx = GfxChoice::Gpu,
             "--cpu" => o.gfx = GfxChoice::Cpu,
-            "--reset-settings" => {}
+            "--reset-settings" | "--no-xwayland" => {}
+            "--drm" => o.drm = true,
+            "--probe" => o.probe = true,
+            "--mode" => {
+                // WxH or WxH@R
+                o.mode = a.next().and_then(|m| {
+                    let (wh, r) = m.split_once('@').map(|(a, b)| (a.to_string(), b.parse().ok())).unwrap_or((m.clone(), None));
+                    let (w, h) = wh.split_once('x')?;
+                    Some((w.parse().ok()?, h.parse().ok()?, r))
+                });
+            }
             "--socket" => o.socket = a.next(),
             "--seconds" => o.seconds = a.next().and_then(|s| s.parse().ok()),
             "--screenshot" => o.screenshot = a.next().map(PathBuf::from),
@@ -69,7 +84,9 @@ fn parse() -> Opts {
 
 fn spawn_client(comp: &Compositor, argv: &[String]) -> Option<Child> {
     let (prog, args) = argv.split_first()?;
-    Command::new(prog).args(args).env("WAYLAND_DISPLAY", &comp.socket_name).env_remove("DISPLAY").spawn().map_err(|e| eprintln!("spawn {prog}: {e}")).ok()
+    let mut cmd = Command::new(prog);
+    glass_shell::links::apply_env(&mut cmd);
+    cmd.args(args).env("WAYLAND_DISPLAY", &comp.socket_name).env_remove("DISPLAY").envs(comp.x_display().map(|n| ("DISPLAY", format!(":{n}")))).spawn().map_err(|e| eprintln!("spawn {prog}: {e}")).ok()
 }
 
 fn main() {
@@ -83,6 +100,12 @@ fn main() {
     }
     let loaded = Settings::load_checked();
     let settings = loaded.settings;
+    if o.probe {
+        for l in glass_compositor::kms::probe() {
+            println!("{l}");
+        }
+        return;
+    }
     let mut comp = Compositor::new(1280, 800, settings, o.socket.as_deref()).unwrap_or_else(|e| {
         eprintln!("glass-session: {e}");
         std::process::exit(1);
@@ -91,6 +114,44 @@ fn main() {
     if let Some(n) = loaded.notice {
         eprintln!("{n}");
         comp.desktop.notify("Settings reset", "Your old settings file was kept as a backup.");
+    }
+    // X11 applications run through Xwayland (when installed)
+    if std::env::var("GLASS_XWAYLAND").map(|v| v != "0").unwrap_or(true) && !std::env::args().any(|a| a == "--no-xwayland") {
+        match comp.enable_xwayland() {
+            Ok(n) => println!("Xwayland: X11 apps use DISPLAY=:{n}"),
+            Err(e) => eprintln!("Xwayland unavailable ({e}); X11 apps will not run"),
+        }
+    }
+    if o.drm {
+        let opts = glass_compositor::kms::KmsOpts { seconds: o.seconds, screenshot: o.screenshot.clone(), spawn: o.spawn.clone(), mode: o.mode };
+        // GPU composition (read back into the scanout buffer) unless --cpu; falls back to the CPU renderer
+        let gpu: Option<glass_compositor::kms::GpuFrame> = if o.gfx == GfxChoice::Cpu {
+            None
+        } else {
+            headless_gpu(o.gfx == GfxChoice::Gpu, (1280, 800)).map(|mut r| {
+                println!("renderer: GPU ({})", r.gpu.describe());
+                Box::new(move |comp: &mut Compositor, dt: f32| -> Option<Vec<u8>> {
+                    let (w, h) = (comp.canvas.width() as u32, comp.canvas.height() as u32);
+                    if r.size() != (w, h) {
+                        r.resize((w, h));
+                        comp.invalidate();
+                    }
+                    comp.render_scene(dt)?;
+                    let layers = comp.take_layers();
+                    if let Some(pm) = comp.desktop.fullscreen_direct() {
+                        return Some(pm.data().to_vec());
+                    }
+                    r.render(comp.desktop.wallpaper_image(), &layers, None);
+                    Some(r.read_fb())
+                }) as glass_compositor::kms::GpuFrame
+            })
+        };
+        comp.desktop.renderer_info = if gpu.is_some() { "GPU compositing, KMS scanout".into() } else { "CPU (software rasterizer), KMS scanout".into() };
+        if let Err(e) = glass_compositor::kms::run(opts, comp, gpu) {
+            eprintln!("glass-session: {e}");
+            std::process::exit(1);
+        }
+        return;
     }
     if o.headless {
         let mut child = spawn_client(&comp, &o.spawn);
@@ -120,6 +181,14 @@ fn main() {
                 None => println!("screenshot {} -> {:?}", p.display(), comp.canvas.save_png(p)),
             }
         }
+        if std::env::var("GLASS_LOG").is_ok() {
+            for l in &comp.state.log {
+                println!("log: {l}");
+            }
+            for w in &comp.desktop.windows {
+                println!("window {:?} rect {:?} fullscreen={}", w.app, w.rect, w.fs_restore.is_some());
+            }
+        }
         if let Some(c) = child.as_mut() {
             let _ = c.kill();
         }
@@ -128,7 +197,7 @@ fn main() {
     let el = EventLoop::new().expect("event loop (needs a Wayland/X11 display; use --headless otherwise)");
     el.set_control_flow(ControlFlow::Poll);
     let child = spawn_client(&comp, &o.spawn);
-    let mut app = App { comp, window: None, gfx: None, last: Instant::now(), ctrl: false, alt: false, logo: false, logo_used: false, shift: false, started: Instant::now(), opts: o, shot_n: 0, child };
+    let mut app = App { comp, window: None, gfx: None, last: Instant::now(), ctrl: false, alt: false, logo: false, logo_used: false, shift: false, started: Instant::now(), opts: o, shot_n: 0, child, locked: false, cursor_applied: glass_compositor::CursorView::Default(None) };
     el.run_app(&mut app).expect("run");
 }
 
@@ -199,9 +268,66 @@ struct App {
     opts: Opts,
     shot_n: u32,
     child: Option<Child>,
+    locked: bool,
+    cursor_applied: glass_compositor::CursorView,
 }
 
 impl App {
+    /// Host cursor follows what the focused client asked for; a pointer lock grabs and hides it.
+    fn sync_cursor(&mut self, win: &Window, el: &ActiveEventLoop) {
+        use winit::window::{CursorGrabMode, CursorIcon};
+        let locked = self.comp.pointer_locked();
+        if locked != self.locked {
+            self.locked = locked;
+            let _ = win.set_cursor_grab(if locked { CursorGrabMode::Locked } else { CursorGrabMode::None }).or_else(|_| win.set_cursor_grab(if locked { CursorGrabMode::Confined } else { CursorGrabMode::None }));
+        }
+        let view = if locked { glass_compositor::CursorView::Hidden } else { self.comp.cursor_view() };
+        if view == self.cursor_applied {
+            return;
+        }
+        match &view {
+            glass_compositor::CursorView::Hidden => win.set_cursor_visible(false),
+            glass_compositor::CursorView::Default(name) => {
+                win.set_cursor_visible(true);
+                let icon = match name.as_deref() {
+                    Some("text") => CursorIcon::Text,
+                    Some("pointer") => CursorIcon::Pointer,
+                    Some("grab") => CursorIcon::Grab,
+                    Some("grabbing") => CursorIcon::Grabbing,
+                    Some("crosshair") => CursorIcon::Crosshair,
+                    Some("wait") => CursorIcon::Wait,
+                    Some("progress") => CursorIcon::Progress,
+                    Some("move") => CursorIcon::Move,
+                    Some("not-allowed") => CursorIcon::NotAllowed,
+                    Some("ew-resize") | Some("e-resize") | Some("w-resize") => CursorIcon::EwResize,
+                    Some("ns-resize") | Some("n-resize") | Some("s-resize") => CursorIcon::NsResize,
+                    Some("nwse-resize") | Some("nw-resize") | Some("se-resize") => CursorIcon::NwseResize,
+                    Some("nesw-resize") | Some("ne-resize") | Some("sw-resize") => CursorIcon::NeswResize,
+                    _ => CursorIcon::Default,
+                };
+                win.set_cursor(icon);
+            }
+            glass_compositor::CursorView::Image { w, h, rgba, hot } => {
+                win.set_cursor_visible(true);
+                if *w <= 256 && *h <= 256 {
+                    // winit wants straight alpha
+                    let mut px = rgba.clone();
+                    for p in px.chunks_exact_mut(4) {
+                        let a = p[3] as u32;
+                        if a > 0 && a < 255 {
+                            for c in p.iter_mut().take(3) {
+                                *c = ((*c as u32 * 255) / a).min(255) as u8;
+                            }
+                        }
+                    }
+                    if let Ok(src) = winit::window::CustomCursor::from_rgba(px, *w as u16, *h as u16, hot.0.clamp(0, *w as i32 - 1) as u16, hot.1.clamp(0, *h as i32 - 1) as u16) {
+                        win.set_cursor(el.create_custom_cursor(src));
+                    }
+                }
+            }
+        }
+        self.cursor_applied = view;
+    }
     fn redraw(&mut self, el: &ActiveEventLoop) {
         let Some(win) = self.window.clone() else { return };
         let size = win.inner_size();
@@ -216,7 +342,12 @@ impl App {
                 self.comp.render_frame(dt.min(50.0));
                 surface.resize(w, h).ok();
                 if let Ok(mut buf) = surface.buffer_mut() {
-                    for (dst, px) in buf.iter_mut().zip(self.comp.canvas.pm.data().chunks_exact(4)) {
+                    // fullscreen fast path: present the client's own pixels, skip the composed canvas
+                    let src = match self.comp.desktop.fullscreen_direct() {
+                        Some(pm) => pm.data(),
+                        None => self.comp.canvas.pm.data(),
+                    };
+                    for (dst, px) in buf.iter_mut().zip(src.chunks_exact(4)) {
                         *dst = (px[0] as u32) << 16 | (px[1] as u32) << 8 | px[2] as u32;
                     }
                     buf.present().ok();
@@ -235,7 +366,11 @@ impl App {
                     match surface.get_current_texture() {
                         wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
                             let view = frame.texture.create_view(&Default::default());
-                            renderer.render(self.comp.desktop.wallpaper_image(), &layers, Some((&view, config.format)));
+                            if let Some(pm) = self.comp.desktop.fullscreen_direct() {
+                                renderer.render_direct(pm, Some((&view, config.format)));
+                            } else {
+                                renderer.render(self.comp.desktop.wallpaper_image(), &layers, Some((&view, config.format)));
+                            }
                             renderer.gpu.queue.present(frame);
                         }
                         wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
@@ -248,6 +383,7 @@ impl App {
             }
             None => {}
         }
+        self.sync_cursor(&win, el);
         if let Some(s) = self.opts.seconds {
             if self.started.elapsed().as_secs_f64() >= s {
                 if let Some(p) = &self.opts.screenshot {
@@ -266,6 +402,17 @@ impl App {
 }
 
 impl ApplicationHandler for App {
+    /// Raw mouse motion (relative pointer for games and 3D viewports while a client holds a pointer lock).
+    fn device_event(&mut self, _el: &ActiveEventLoop, _id: winit::event::DeviceId, event: winit::event::DeviceEvent) {
+        if let winit::event::DeviceEvent::MouseMotion { delta } = event {
+            if self.comp.pointer_locked() {
+                self.comp.pointer_motion_relative(delta.0, delta.1);
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
+        }
+    }
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
@@ -346,6 +493,9 @@ impl ApplicationHandler for App {
                 };
                 self.comp.wheel(lines);
             }
+            WindowEvent::MouseInput { state, button: MouseButton::Middle, .. } => self.comp.pointer_button_code(0x112, state == ElementState::Pressed),
+            WindowEvent::MouseInput { state, button: MouseButton::Back, .. } => self.comp.pointer_button_code(0x113, state == ElementState::Pressed),
+            WindowEvent::MouseInput { state, button: MouseButton::Forward, .. } => self.comp.pointer_button_code(0x114, state == ElementState::Pressed),
             WindowEvent::MouseInput { state, button: MouseButton::Right, .. } => self.comp.pointer_button_right(state == ElementState::Pressed),
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => self.comp.pointer_button(state == ElementState::Pressed),
             WindowEvent::KeyboardInput { event, .. } => {
@@ -361,6 +511,7 @@ impl ApplicationHandler for App {
                             Key::Named(NamedKey::ArrowUp) => return d.key_snap_arrow('u'),
                             Key::Named(NamedKey::ArrowDown) => return d.key_snap_arrow('d'),
                             Key::Named(NamedKey::Space) => return d.toggle_launcher(),
+                            Key::Character(c) if c.as_str().eq_ignore_ascii_case("f") => return d.key_toggle_fullscreen(),
                             Key::Character(c) if d.super_shortcut(c.as_str()) => return,
                             _ => {}
                         }
@@ -374,6 +525,7 @@ impl ApplicationHandler for App {
                         Key::Named(NamedKey::F4) if self.alt => {
                             return self.comp.desktop.key_close_window();
                         }
+                        Key::Named(NamedKey::F11) => return self.comp.desktop.key_toggle_fullscreen(),
                         Key::Named(NamedKey::F1) => return self.comp.desktop.toggle_launcher(),
                         Key::Named(NamedKey::F10) if self.alt => return self.comp.desktop.key_toggle_maximize(),
                         Key::Named(NamedKey::F9) if self.alt => return self.comp.desktop.key_minimize_window(),

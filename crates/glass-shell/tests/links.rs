@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
 fn app(id: &str, argv: &[&str], browser: bool) -> DesktopApp {
-    DesktopApp { id: id.into(), name: id.trim_end_matches(".desktop").into(), wm_class: String::new(), argv: argv.iter().map(|s| s.to_string()).collect(), comment: String::new(), browser }
+    DesktopApp { id: id.into(), name: id.trim_end_matches(".desktop").into(), wm_class: String::new(), argv: argv.iter().map(|s| s.to_string()).collect(), comment: String::new(), browser, ..Default::default() }
 }
 fn script(path: &std::path::Path, body: &str) {
     std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
