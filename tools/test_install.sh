@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Tests tools/install.sh against throw-away prefixes and a throw-away HOME. Never touches the real system.
+# Needs: cargo build --release (binaries in target/release).
+set -uo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+INSTALL="$ROOT/tools/install.sh"
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+export HOME="$T/home"; mkdir -p "$HOME/.config/glass-desktop" "$HOME/.local/share/glass-desktop"
+echo '{"accent":2}' > "$HOME/.config/glass-desktop/settings.json"; echo "my note" > "$HOME/.local/share/glass-desktop/n.txt"
+SETTINGS_SUM="$(sha256sum "$HOME/.config/glass-desktop/settings.json" | cut -d' ' -f1)"
+fail=0
+ok()   { echo "[PASS] $*"; }
+bad()  { echo "[FAIL] $*"; fail=1; }
+check() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$name"; else bad "$name"; fi; }
+
+P="$T/prefix"; mkdir -p "$P/bin" "$P/share/applications"
+echo "keep me" > "$P/bin/unrelated"; echo "[Desktop Entry]" > "$P/share/applications/other.desktop"
+
+"$INSTALL" --prefix "$P" >"$T/out" 2>&1; rc=$?
+[ $rc -eq 0 ] && ok "install into a temp prefix succeeds" || { bad "install failed: $(cat "$T/out")"; }
+check "binaries installed and executable" test -x "$P/bin/glass-shell" -a -x "$P/bin/glass-session"
+check "desktop entry points at the installed binary" grep -qx "Exec=$P/bin/glass-session" "$P/share/applications/glass-desktop.desktop"
+check "docs installed" test -f "$P/share/doc/glass-desktop/UX.md"
+check "manifest lists 5 files" test "$(grep -c '^F ' "$P/share/glass-desktop/install-manifest.txt")" -eq 5
+if command -v desktop-file-validate >/dev/null; then check "desktop entry validates" desktop-file-validate "$P/share/applications/glass-desktop.desktop"; else echo "[SKIP] desktop-file-validate not installed"; fi
+
+# the installed binary really starts (headless compositor, 1 second)
+out="$("$P/bin/glass-session" --headless --seconds 1 --socket "glass-inst-$$" 2>&1)"; 
+echo "$out" | grep -q "^WAYLAND_DISPLAY=glass-inst-$$" && ok "installed glass-session starts and listens: $(echo "$out" | head -1)" || bad "installed glass-session did not start: $out"
+"$P/bin/glass-shell" --help >"$T/help" 2>&1 && grep -q "glass-shell:" "$T/help" && ok "installed glass-shell --help prints usage and exits" || bad "glass-shell --help misbehaved"
+
+# upgrade in place
+"$INSTALL" --prefix "$P" >"$T/out2" 2>&1 && ok "re-install (upgrade) succeeds" || bad "upgrade failed: $(cat "$T/out2")"
+check "upgrade keeps the manifest at 5 files" test "$(grep -c '^F ' "$P/share/glass-desktop/install-manifest.txt")" -eq 5
+
+# uninstall removes exactly ours
+"$INSTALL" --prefix "$P" --uninstall >"$T/out3" 2>&1 && ok "uninstall succeeds" || bad "uninstall failed: $(cat "$T/out3")"
+check "our binaries are gone" test ! -e "$P/bin/glass-shell" -a ! -e "$P/bin/glass-session" -a ! -e "$P/share/applications/glass-desktop.desktop"
+check "unrelated files untouched" test "$(cat "$P/bin/unrelated")" = "keep me" -a -f "$P/share/applications/other.desktop"
+check "directories we created are removed" test ! -e "$P/share/doc" -a ! -e "$P/share/glass-desktop"
+check "directories that pre-existed are kept" test -d "$P/bin" -a -d "$P/share/applications"
+"$INSTALL" --prefix "$P" --uninstall >"$T/out4" 2>&1 && grep -q "nothing to uninstall" "$T/out4" && ok "second uninstall is a harmless no-op" || bad "second uninstall: $(cat "$T/out4")"
+
+# never overwrite foreign files
+P2="$T/prefix2"; mkdir -p "$P2/bin"; echo "not yours" > "$P2/bin/glass-shell"
+"$INSTALL" --prefix "$P2" >"$T/out5" 2>&1 && bad "install overwrote a foreign file" || ok "refuses to overwrite a file it does not own"
+check "foreign file intact and nothing else created" test "$(cat "$P2/bin/glass-shell")" = "not yours" -a ! -e "$P2/share"
+
+# guards
+"$INSTALL" --prefix /usr >"$T/out6" 2>&1 && bad "accepted /usr" || { grep -q "refusing system prefix" "$T/out6" && ok "refuses /usr without --allow-system"; }
+"$INSTALL" --prefix / >"$T/out7" 2>&1 && bad "accepted /" || ok "refuses /"
+"$INSTALL" --prefix relative/dir >"$T/out8" 2>&1 && bad "accepted a relative prefix" || ok "refuses a relative prefix"
+"$INSTALL" --prefix "$T/p3" --src "$T/empty" >"$T/out9" 2>&1 && bad "installed without binaries" || { grep -q "build first" "$T/out9" && ok "tells you to build first when binaries are missing"; }
+
+# user data never touched
+echo "settings now: $(cat "$HOME/.config/glass-desktop/settings.json" | head -c 200)"; check "settings file untouched" test "$(sha256sum "$HOME/.config/glass-desktop/settings.json" | cut -d' ' -f1)" = "$SETTINGS_SUM"
+check "notes untouched" test "$(cat "$HOME/.local/share/glass-desktop/n.txt")" = "my note"
+exit $fail

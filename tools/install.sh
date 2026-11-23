@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Install or uninstall Glass Desktop into a prefix. Default prefix: ~/.local (no root needed).
+#   tools/install.sh [--prefix DIR] [--src target/release]           install (also upgrades in place)
+#   tools/install.sh [--prefix DIR] --uninstall                       remove exactly what was installed
+# Safety: only files listed in <prefix>/share/glass-desktop/install-manifest.txt are ever removed; existing files that
+# are not ours are never overwritten; user settings/data (~/.config/glass-desktop, ~/.local/share/glass-desktop) are never touched.
+# System prefixes (/usr, /opt, /etc, /) are refused unless --allow-system is given (and need root anyway).
+# NOTE: this installs the nested session + shell + a launcher entry. It does NOT install a login-manager session
+# (/usr/share/wayland-sessions): the standalone DRM/KMS backend does not exist yet (see docs/ACCEPTANCE.md 13c).
+set -euo pipefail
+
+PREFIX="${HOME}/.local"
+SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/target/release"
+ACTION=install
+ALLOW_SYSTEM=0
+die() { echo "install.sh: $*" >&2; exit 1; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --prefix) PREFIX="${2:?--prefix needs a directory}"; shift 2 ;;
+    --src) SRC="${2:?--src needs a directory}"; shift 2 ;;
+    --uninstall) ACTION=uninstall; shift ;;
+    --allow-system) ALLOW_SYSTEM=1; shift ;;
+    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+    *) die "unknown option: $1" ;;
+  esac
+done
+
+case "$PREFIX" in /*) ;; *) die "--prefix must be an absolute path (got '$PREFIX')" ;; esac
+PREFIX="${PREFIX%/}"; [ -n "$PREFIX" ] || PREFIX="/"
+if [ "$ALLOW_SYSTEM" -eq 0 ]; then
+  case "$PREFIX" in
+    /|/usr|/usr/*|/opt|/opt/*|/etc|/etc/*|/bin|/sbin|/lib|/lib64|/boot|/var|/var/*|/root|/sys|/proc|/dev)
+      die "refusing system prefix '$PREFIX' without --allow-system (this script is meant for a user prefix; nothing was changed)" ;;
+  esac
+fi
+
+MANIFEST="$PREFIX/share/glass-desktop/install-manifest.txt"
+BINS="glass-shell glass-session"
+
+owned_by_manifest() { [ -f "$MANIFEST" ] && grep -qxF "F $1" "$MANIFEST"; }
+
+if [ "$ACTION" = uninstall ]; then
+  [ -f "$MANIFEST" ] || { echo "nothing to uninstall: no manifest at $MANIFEST"; exit 0; }
+  while IFS= read -r line; do
+    case "$line" in F\ *) f="${line#F }"; case "$f" in "$PREFIX"/*) rm -f -- "$f" ;; *) echo "skipping unexpected path $f" >&2 ;; esac ;; esac
+  done < "$MANIFEST"
+  # remove directories we created, deepest first, only if empty
+  grep '^D ' "$MANIFEST" | sed 's/^D //' | awk '{print length($0) " " $0}' | sort -rn | cut -d' ' -f2- | while IFS= read -r d; do
+    case "$d" in "$PREFIX"/*) rmdir -- "$d" 2>/dev/null || true ;; esac
+  done
+  rm -f -- "$MANIFEST"
+  rmdir -- "$PREFIX/share/glass-desktop" 2>/dev/null || true
+  echo "uninstalled from $PREFIX (settings and notes were not touched)"
+  exit 0
+fi
+
+# ---- install
+for b in $BINS; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - build first: cargo build --release"; done
+DOCS_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+declare -a FILES=("bin/glass-shell" "bin/glass-session" "share/applications/glass-desktop.desktop" "share/doc/glass-desktop/README.md" "share/doc/glass-desktop/UX.md")
+
+# refuse to overwrite anything that is not ours
+for rel in "${FILES[@]}"; do
+  t="$PREFIX/$rel"
+  if [ -e "$t" ] && ! owned_by_manifest "$t"; then die "$t already exists and was not installed by Glass; not overwriting (nothing was changed)"; fi
+done
+
+declare -a CREATED_DIRS=()
+mk() { # mkdir -p, remembering each directory we actually create
+  local d="$1" parts=() cur
+  while [ ! -d "$d" ] && [ "$d" != "/" ]; do parts=("$d" "${parts[@]}"); d="$(dirname "$d")"; done
+  for cur in "${parts[@]}"; do mkdir -- "$cur"; CREATED_DIRS+=("$cur"); done
+}
+# keep directories recorded by an earlier install so upgrades do not forget them
+if [ -f "$MANIFEST" ]; then while IFS= read -r l; do case "$l" in D\ *) CREATED_DIRS+=("${l#D }") ;; esac; done < "$MANIFEST"; fi
+
+mk "$PREFIX/bin"; mk "$PREFIX/share/applications"; mk "$PREFIX/share/doc/glass-desktop"; mk "$PREFIX/share/glass-desktop"
+install -m 0755 "$SRC/glass-shell" "$PREFIX/bin/glass-shell"
+install -m 0755 "$SRC/glass-session" "$PREFIX/bin/glass-session"
+install -m 0644 "$DOCS_SRC/README.md" "$PREFIX/share/doc/glass-desktop/README.md"
+install -m 0644 "$DOCS_SRC/docs/UX.md" "$PREFIX/share/doc/glass-desktop/UX.md"
+cat > "$PREFIX/share/applications/glass-desktop.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Glass Desktop (nested session)
+Comment=Run the Glass desktop in a window; applications connect to it as Wayland clients
+Exec=$PREFIX/bin/glass-session
+Terminal=false
+Categories=System;
+DESKTOP
+
+tmp="$(mktemp "$PREFIX/share/glass-desktop/.manifest.XXXXXX")"
+{ for rel in "${FILES[@]}"; do echo "F $PREFIX/$rel"; done
+  printf '%s\n' "${CREATED_DIRS[@]}" | awk 'NF && !seen[$0]++ {print "D " $0}'
+} > "$tmp"
+mv -- "$tmp" "$MANIFEST"
+echo "installed to $PREFIX: run '$PREFIX/bin/glass-session' (nested) - your settings in ~/.config/glass-desktop are preserved"

@@ -109,6 +109,18 @@ impl Harness {
 pub fn run(w: u32, h: u32, shots: Option<&Path>) -> Harness {
     let mut s = Harness::new(w, h);
     s.settle();
+    // looking at settings must never rewrite the settings file by itself
+    {
+        let mut m = Harness::new(w, h);
+        m.d.open_app(AppKind::Settings);
+        for page in 0..4 {
+            m.d.windows.last_mut().unwrap().page = page;
+            for _ in 0..6 {
+                m.frame();
+            }
+        }
+        s.check("visiting every settings page without input writes nothing", m.d.saves == 0 && !Settings::path().exists(), format!("saves={} file_exists={}", m.d.saves, Settings::path().exists()));
+    }
     s.shot(shots, "01-desktop.png");
 
     // --- launcher via dock ---

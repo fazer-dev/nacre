@@ -126,8 +126,23 @@ impl ApplicationHandler for App {
     }
 }
 
+const USAGE: &str = "glass-shell: the Glass desktop shell in one window (no external Wayland clients; see glass-session for those)
+  glass-shell                      run windowed (F1 launcher, F12 screenshot)
+  glass-shell --selftest N OUT.png run N frames windowed, save a PNG, exit
+  glass-shell headless OUT_DIR     run the scripted scenario, write screenshots + checks
+  glass-shell --reset-settings     back up the settings file and start from defaults
+  glass-shell --help               this text";
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return;
+    }
+    if let Some(bad) = args.first().filter(|a| a.starts_with('-') && !matches!(a.as_str(), "--selftest" | "--reset-settings")) {
+        eprintln!("unknown option {bad}\n{USAGE}");
+        std::process::exit(2);
+    }
     if args.first().map(String::as_str) == Some("headless") {
         let out = PathBuf::from(args.get(1).expect("usage: glass-shell headless OUT_DIR"));
         std::fs::create_dir_all(&out).expect("create output dir");
@@ -164,7 +179,15 @@ fn main() {
     } else {
         None
     };
-    let settings = Settings::load();
+    if args.iter().any(|a| a == "--reset-settings") {
+        match Settings::reset_with_backup() {
+            Ok(Some(p)) => println!("settings reset; previous file kept as {}", p.display()),
+            Ok(None) => println!("no settings file to reset"),
+            Err(e) => eprintln!("could not reset settings: {e}"),
+        }
+    }
+    let loaded = Settings::load_checked();
+    let settings = loaded.settings;
     let el = EventLoop::new().expect("event loop (needs a Wayland/X11 display)");
     el.set_control_flow(ControlFlow::Wait);
     let mut app = App {
@@ -180,5 +203,9 @@ fn main() {
         ctrl: false,
         frame_ms: vec![],
     };
+    if let Some(n) = loaded.notice {
+        eprintln!("{n}");
+        app.desktop.notify("Settings reset", "Your old settings file was kept as a backup.");
+    }
     el.run_app(&mut app).expect("run");
 }

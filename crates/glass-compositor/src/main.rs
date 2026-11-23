@@ -3,7 +3,7 @@
 //!   glass-session                         nested: a window on the host desktop; Wayland clients connect to the
 //!                                         printed WAYLAND_DISPLAY socket and appear as glass windows
 //!   glass-session --headless              no window (CI / testing); runs until --seconds elapse
-//! Options: --socket NAME   --seconds N   --screenshot OUT.png (written on exit)   --spawn PROGRAM [ARGS...]
+//! Options: --reset-settings (back up and reset the settings file)   --socket NAME   --seconds N   --screenshot OUT.png (written on exit)   --spawn PROGRAM [ARGS...]
 //!          (--spawn must be last; the program is started with WAYLAND_DISPLAY pointing at this compositor)
 //! Keys (nested): F1 launcher, F12 screenshot, everything else goes to the focused window.
 use glass_compositor::Compositor;
@@ -34,6 +34,7 @@ fn parse() -> Opts {
     while let Some(x) = a.next() {
         match x.as_str() {
             "--headless" => o.headless = true,
+            "--reset-settings" => {}
             "--socket" => o.socket = a.next(),
             "--seconds" => o.seconds = a.next().and_then(|s| s.parse().ok()),
             "--screenshot" => o.screenshot = a.next().map(PathBuf::from),
@@ -60,12 +61,24 @@ fn spawn_client(comp: &Compositor, argv: &[String]) -> Option<Child> {
 
 fn main() {
     let o = parse();
-    let settings = Settings::load();
+    if std::env::args().any(|a| a == "--reset-settings") {
+        match Settings::reset_with_backup() {
+            Ok(Some(p)) => println!("settings reset; previous file kept as {}", p.display()),
+            Ok(None) => println!("no settings file to reset"),
+            Err(e) => eprintln!("could not reset settings: {e}"),
+        }
+    }
+    let loaded = Settings::load_checked();
+    let settings = loaded.settings;
     let mut comp = Compositor::new(1280, 800, settings, o.socket.as_deref()).unwrap_or_else(|e| {
         eprintln!("glass-session: {e}");
         std::process::exit(1);
     });
     println!("WAYLAND_DISPLAY={}", comp.socket_name);
+    if let Some(n) = loaded.notice {
+        eprintln!("{n}");
+        comp.desktop.notify("Settings reset", "Your old settings file was kept as a backup.");
+    }
     if o.headless {
         let mut child = spawn_client(&comp, &o.spawn);
         let end = Instant::now() + Duration::from_secs_f64(o.seconds.unwrap_or(10.0));
