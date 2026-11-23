@@ -24,6 +24,7 @@ struct App {
     frames: u32,
     selftest: Option<(u32, PathBuf)>,
     shot_n: u32,
+    ctrl: bool,
     frame_ms: Vec<f32>,
 }
 
@@ -87,6 +88,7 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::RedrawRequested => self.redraw(el),
             WindowEvent::Resized(_) => {}
+            WindowEvent::ModifiersChanged(m) => self.ctrl = m.state().control_key(),
             WindowEvent::CursorMoved { position, .. } => self.desktop.pointer_move(position.x as f32, position.y as f32),
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => self.desktop.pointer_button(state == ElementState::Pressed),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => match &event.logical_key {
@@ -100,6 +102,13 @@ impl ApplicationHandler for App {
                     let p = PathBuf::from(format!("glass-screenshot-{}.png", self.shot_n));
                     println!("screenshot: {} ({:?})", p.display(), self.canvas.save_png(&p));
                 }
+                Key::Named(NamedKey::ArrowUp) => self.desktop.key_up(),
+                Key::Named(NamedKey::ArrowDown) => self.desktop.key_down(),
+                Key::Named(NamedKey::ArrowLeft) => self.desktop.key_left(),
+                Key::Named(NamedKey::ArrowRight) => self.desktop.key_right(),
+                Key::Named(NamedKey::Home) => self.desktop.key_home(),
+                Key::Named(NamedKey::End) => self.desktop.key_end(),
+                Key::Character(c) if self.ctrl && c.as_str().eq_ignore_ascii_case("s") => self.desktop.key_save(),
                 Key::Named(NamedKey::Space) => self.desktop.key_text(" "),
                 _ => {
                     if let Some(t) = &event.text {
@@ -168,6 +177,7 @@ fn main() {
         frames: 0,
         selftest,
         shot_n: 0,
+        ctrl: false,
         frame_ms: vec![],
     };
     el.run_app(&mut app).expect("run");

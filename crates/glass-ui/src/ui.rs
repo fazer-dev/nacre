@@ -13,6 +13,12 @@ pub struct Ui {
     pub backspace: bool,
     pub focus: Option<u32>, // keyboard-focused widget id
     pub tab: bool,
+    pub nav_up: bool,
+    pub nav_down: bool,
+    pub nav_left: bool,
+    pub nav_right: bool,
+    pub nav_home: bool,
+    pub nav_end: bool,
     pub activate: bool, // Enter/Space
     /// Widget id currently being dragged (slider).
     pub active: Option<u32>,
@@ -30,6 +36,12 @@ impl Ui {
         self.typed.clear();
         self.backspace = false;
         self.tab = false;
+        self.nav_up = false;
+        self.nav_down = false;
+        self.nav_left = false;
+        self.nav_right = false;
+        self.nav_home = false;
+        self.nav_end = false;
         self.activate = false;
     }
 

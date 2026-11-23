@@ -35,6 +35,17 @@ pub fn config_dir() -> PathBuf {
     base.join("glass-desktop")
 }
 
+/// User data (notes etc.). Override with GLASS_DATA_DIR; defaults to $XDG_DATA_HOME or ~/.local/share.
+pub fn data_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("GLASS_DATA_DIR") {
+        return PathBuf::from(d);
+    }
+    let base = std::env::var("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|_| {
+        PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".local/share")
+    });
+    base.join("glass-desktop")
+}
+
 impl Settings {
     pub fn path() -> PathBuf {
         config_dir().join("settings.json")

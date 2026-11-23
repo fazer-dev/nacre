@@ -10,6 +10,7 @@ use tiny_skia::*;
 pub enum AppKind {
     Settings,
     Notes,
+    Files,
 }
 pub struct AppDef {
     pub kind: AppKind,
@@ -17,10 +18,87 @@ pub struct AppDef {
     pub icon: Icon,
     pub size: (f32, f32),
 }
-pub const APPS: [AppDef; 2] = [
+pub const APPS: [AppDef; 3] = [
     AppDef { kind: AppKind::Settings, name: "Settings", icon: Icon::Settings, size: (660.0, 440.0) },
     AppDef { kind: AppKind::Notes, name: "Notes", icon: Icon::Notes, size: (480.0, 360.0) },
+    AppDef { kind: AppKind::Files, name: "Files", icon: Icon::Files, size: (560.0, 420.0) },
 ];
+/// Launcher button + one dock slot per app.
+pub const DOCK_N: usize = APPS.len() + 1;
+pub const ROW_H: f32 = 30.0;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
+}
+
+/// Read-only directory listing: hidden files skipped, folders first, then case-insensitive name order.
+pub fn list_dir(dir: &std::path::Path) -> Result<Vec<Entry>, String> {
+    let rd = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
+    let mut v = vec![];
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(md) = std::fs::metadata(e.path()) else { continue }; // follows symlinks; broken links skipped
+        let is_dir = md.is_dir();
+        v.push(Entry { name, is_dir, size: if is_dir { 0 } else { md.len() } });
+    }
+    v.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    Ok(v)
+}
+
+pub struct FilesState {
+    pub dir: std::path::PathBuf,
+    pub entries: Vec<Entry>,
+    pub sel: usize,
+    pub scroll: usize,
+    pub err: Option<String>,
+    last_click: (usize, f32),
+}
+impl FilesState {
+    pub fn open(dir: std::path::PathBuf) -> FilesState {
+        let mut f = FilesState { dir, entries: vec![], sel: 0, scroll: 0, err: None, last_click: (usize::MAX, -1e9) };
+        f.refresh();
+        f
+    }
+    pub fn refresh(&mut self) {
+        match list_dir(&self.dir) {
+            Ok(e) => {
+                self.entries = e;
+                self.err = None;
+            }
+            Err(e) => {
+                self.entries.clear();
+                self.err = Some(e);
+            }
+        }
+        self.sel = 0;
+        self.scroll = 0;
+    }
+}
+fn human_size(n: u64) -> String {
+    match n {
+        0..=999 => format!("{n} B"),
+        1000..=999_999 => format!("{:.1} KB", n as f64 / 1000.0),
+        _ => format!("{:.1} MB", n as f64 / 1e6),
+    }
+}
+enum FilesAction {
+    Open(usize),
+    Up,
+}
+fn atomic_write(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_file_name(format!(".{}.glass-tmp", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()));
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path)
+}
+fn byte_at(s: &str, char_idx: usize) -> usize {
+    s.char_indices().nth(char_idx).map(|(b, _)| b).unwrap_or(s.len())
+}
 fn def(k: AppKind) -> &'static AppDef {
     APPS.iter().find(|a| a.kind == k).unwrap()
 }
@@ -34,6 +112,11 @@ pub struct Window {
     pub text: String,
     /// Settings page index (Appearance, Notifications, Accessibility).
     pub page: usize,
+    /// Notes: file on disk, unsaved-changes flag, caret as a char index.
+    pub path: Option<std::path::PathBuf>,
+    pub dirty: bool,
+    pub caret: usize,
+    pub files: Option<FilesState>,
 }
 
 #[derive(Clone, Copy)]
@@ -61,7 +144,10 @@ pub struct Desktop {
     pub launcher_open: bool,
     pub launcher_anim: Spring,
     pub query: String,
-    pub dock_hover: [Spring; 3],
+    pub dock_hover: [Spring; DOCK_N],
+    pub files_root: std::path::PathBuf,
+    pub clock_ms: f32,
+    last_top: Option<u32>,
     next_id: u32,
     drag: Option<Drag>,
     settings_dirty: bool,
@@ -157,7 +243,10 @@ impl Desktop {
             launcher_open: false,
             launcher_anim: Spring::new(0.0, SPRING_SMOOTH),
             query: String::new(),
-            dock_hover: [Spring::new(0.0, SPRING_HOVER); 3],
+            dock_hover: [Spring::new(0.0, SPRING_HOVER); DOCK_N],
+            files_root: std::env::var("GLASS_FILES_ROOT").or_else(|_| std::env::var("HOME")).map(std::path::PathBuf::from).unwrap_or_else(|_| "/".into()),
+            clock_ms: 0.0,
+            last_top: None,
             next_id: 1,
             drag: None,
             settings_dirty: false,
@@ -224,6 +313,99 @@ impl Desktop {
     pub fn toast_rect(&self, k: usize) -> Rect {
         Rect::new(self.w - 16.0 - TOAST_W, TOPBAR_H + 12.0 + k as f32 * (TOAST_H + 10.0), TOAST_W, TOAST_H)
     }
+    pub fn key_up(&mut self) {
+        self.ui.nav_up = true;
+    }
+    pub fn key_down(&mut self) {
+        self.ui.nav_down = true;
+    }
+    pub fn key_left(&mut self) {
+        self.ui.nav_left = true;
+    }
+    pub fn key_right(&mut self) {
+        self.ui.nav_right = true;
+    }
+    pub fn key_home(&mut self) {
+        self.ui.nav_home = true;
+    }
+    pub fn key_end(&mut self) {
+        self.ui.nav_end = true;
+    }
+    /// Ctrl+S: save the focused Notes window.
+    pub fn key_save(&mut self) {
+        if let Some(i) = self.windows.iter().rposition(|w| !w.closing) {
+            if self.windows[i].app == AppKind::Notes {
+                let _ = self.save_notes(i);
+            }
+        }
+    }
+
+    fn window_title(&self, i: usize) -> String {
+        let w = &self.windows[i];
+        match w.app {
+            AppKind::Notes => {
+                let name = w.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Untitled".into());
+                format!("Notes — {}{}", name, if w.dirty { " •" } else { "" })
+            }
+            _ => def(w.app).name.to_string(),
+        }
+    }
+
+    /// Write a Notes window to disk atomically. Untitled notes go to <data dir>/notes/Untitled[ N].txt.
+    pub fn save_notes(&mut self, i: usize) -> Result<std::path::PathBuf, String> {
+        let path = match self.windows[i].path.clone() {
+            Some(p) => p,
+            None => {
+                let dir = glass_ui::settings::data_dir().join("notes");
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                let mut p = dir.join("Untitled.txt");
+                let mut n = 2;
+                while p.exists() {
+                    p = dir.join(format!("Untitled {n}.txt"));
+                    n += 1;
+                }
+                p
+            }
+        };
+        if let Err(e) = atomic_write(&path, self.windows[i].text.as_bytes()) {
+            let msg = format!("Could not save: {e}");
+            self.notify("Save failed", &msg);
+            return Err(msg);
+        }
+        self.windows[i].path = Some(path.clone());
+        self.windows[i].dirty = false;
+        self.notify("Saved", &path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+        Ok(path)
+    }
+
+    /// Load a text file into the Notes window. Refuses (never clobbers) when Notes has unsaved edits.
+    pub fn open_file_in_notes(&mut self, path: &std::path::Path) -> Result<(), String> {
+        if self.windows.iter().any(|w| w.app == AppKind::Notes && !w.closing && w.dirty) {
+            let m = "Notes has unsaved changes. Save first.".to_string();
+            self.notify("Can't open file", &m);
+            return Err(m);
+        }
+        let md = std::fs::metadata(path).map_err(|e| e.to_string())?;
+        if md.len() > 1_000_000 {
+            let m = "File is larger than 1 MB.".to_string();
+            self.notify("Can't open file", &m);
+            return Err(m);
+        }
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        let Ok(text) = String::from_utf8(bytes) else {
+            let m = "Not a UTF-8 text file.".to_string();
+            self.notify("Can't open file", &m);
+            return Err(m);
+        };
+        self.open_app(AppKind::Notes);
+        let w = self.windows.iter_mut().rev().find(|w| w.app == AppKind::Notes && !w.closing).unwrap();
+        w.caret = text.chars().count();
+        w.text = text;
+        w.path = Some(path.to_path_buf());
+        w.dirty = false;
+        Ok(())
+    }
+
     pub fn toggle_launcher(&mut self) {
         self.launcher_open = !self.launcher_open;
         self.query.clear();
@@ -232,7 +414,7 @@ impl Desktop {
     // ---- layout ----
     pub fn dock_rect(&self) -> Rect {
         let s = self.settings.dock_icon;
-        let n = 3.0;
+        let n = DOCK_N as f32;
         let w = n * s + (n - 1.0) * 14.0 + 28.0;
         Rect::new((self.w - w) / 2.0, self.h - s - 28.0 - 10.0, w, s + 28.0)
     }
@@ -263,7 +445,7 @@ impl Desktop {
         let d = def(kind);
         let n = self.windows.len() as f32;
         let rect = Rect::new(150.0 + n * 56.0, TOPBAR_H + 40.0 + n * 40.0, d.size.0, d.size.1);
-        self.windows.push(Window { id: self.next_id, app: kind, rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0 });
+        self.windows.push(Window { id: self.next_id, app: kind, rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, files: None });
         self.next_id += 1;
     }
 
@@ -315,7 +497,7 @@ impl Desktop {
             return;
         }
         if self.dock_rect().contains(mx, my) {
-            for i in 0..3 {
+            for i in 0..DOCK_N {
                 if self.dock_item(i).contains(mx, my) {
                     if i == 0 {
                         self.toggle_launcher();
@@ -354,6 +536,7 @@ impl Desktop {
         self.tokens = Tokens::from_settings(&self.settings);
         let instant = self.tokens.reduced_motion;
         self.tokens.anim_ms = if instant { 0.0 } else { 180.0 };
+        self.clock_ms += dt_ms;
         c.text_scale = [0.9, 1.0, 1.15][self.settings.text_scale.min(2)];
         for t in self.toasts.iter_mut() {
             t.age += dt_ms;
@@ -383,6 +566,12 @@ impl Desktop {
         self.draw_wallpaper(c);
         self.draw_topbar(c);
 
+        // Keyboard focus belongs to a window: switching the active window clears it.
+        let active = self.windows.iter().rev().find(|w| !w.closing).map(|w| w.id);
+        if active != self.last_top {
+            self.ui.focus = None;
+            self.last_top = active;
+        }
         let hover_win = if self.launcher_open || self.dock_rect().contains(self.ui.mx, self.ui.my) { None } else { self.topmost_at(self.ui.mx, self.ui.my) };
         let top_id = self.windows.last().map(|w| w.id);
         for i in 0..self.windows.len() {
@@ -480,7 +669,7 @@ impl Desktop {
         let d = self.dock_rect();
         c.soft_shadow(d, 22.0, 18.0, 0.6);
         c.glass(d, 22.0, &t);
-        for i in 0..3 {
+        for i in 0..DOCK_N {
             let base = self.dock_item(i);
             let hov = !self.launcher_open && base.contains(self.ui.mx, self.ui.my);
             let tgt = if hov { 1.0 } else { 0.0 };
@@ -547,7 +736,8 @@ impl Desktop {
         let tc = if is_top { t.text } else { t.text_dim };
         let icon_r = Rect::new(r.x + 14.0, r.y + 10.0, 22.0, 22.0);
         app_icon(c, icon_r, def(app).icon);
-        c.text(r.x + 46.0, r.y + 27.0, def(app).name, 15.0, true, tc);
+        let title = self.window_title(i);
+        c.text(r.x + 46.0, r.y + 27.0, &title, 15.0, true, tc);
         let cr = close_rect(r);
         let hov = cr.contains(self.ui.mx, self.ui.my);
         c.fill_circle(cr.x + 12.0, cr.y + 12.0, 10.0, if hov { t.danger } else { [255, 255, 255, 40] });
@@ -561,6 +751,7 @@ impl Desktop {
         match app {
             AppKind::Settings => self.draw_settings(c, i, content, ownid),
             AppKind::Notes => self.draw_notes(c, i, content, ownid, is_top),
+            AppKind::Files => self.draw_files(c, i, content, ownid, is_top),
         }
         c.pop_clip();
         // resize grip
@@ -716,31 +907,78 @@ impl Desktop {
         let pad = Rect::new(content.x + 20.0, content.y + 12.0, content.w - 40.0, content.h - 76.0);
         c.fill_rrect(pad, 12.0, [0, 0, 0, if t.opaque { 60 } else { 46 }]);
         c.stroke_rrect(pad.inset(0.5), 12.0, 1.0, [255, 255, 255, 30]);
-        // typing goes to the text area when this window is on top and no button has focus
+        // editing goes to the text area when this window is on top and no button has focus
         if is_top && self.ui.focus.is_none() {
-            self.windows[i].text.push_str(&self.ui.typed);
-            if self.ui.backspace {
-                self.windows[i].text.pop();
+            let typed = self.ui.typed.clone();
+            let (bs, left, right, home, end) = (self.ui.backspace, self.ui.nav_left, self.ui.nav_right, self.ui.nav_home, self.ui.nav_end);
+            let w = &mut self.windows[i];
+            for ch in typed.chars().filter(|&ch| ch != '\r') {
+                let b = byte_at(&w.text, w.caret);
+                w.text.insert(b, ch);
+                w.caret += 1;
+                w.dirty = true;
+            }
+            if bs && w.caret > 0 {
+                let b = byte_at(&w.text, w.caret - 1);
+                w.text.remove(b);
+                w.caret -= 1;
+                w.dirty = true;
+            }
+            let len = w.text.chars().count();
+            if left {
+                w.caret = w.caret.saturating_sub(1);
+            }
+            if right {
+                w.caret = (w.caret + 1).min(len);
+            }
+            if home || end {
+                let chars: Vec<char> = w.text.chars().collect();
+                if home {
+                    while w.caret > 0 && chars[w.caret - 1] != '\n' {
+                        w.caret -= 1;
+                    }
+                } else {
+                    while w.caret < len && chars[w.caret] != '\n' {
+                        w.caret += 1;
+                    }
+                }
             }
         }
         let text = self.windows[i].text.clone();
+        let caret = self.windows[i].caret;
         c.push_clip(pad.inset(2.0));
         let (mut x, mut y) = (pad.x + 14.0, pad.y + 30.0);
         let maxx = pad.right() - 14.0;
+        let mut caret_xy: Option<(f32, f32)> = None;
         if text.is_empty() {
             c.text(x, y, "Start typing…", 16.0, false, t.text_dim);
+            caret_xy = Some((x, y));
         }
+        let mut idx = 0usize; // char index of the start of the current word
         for line_part in text.split('\n') {
             for word in line_part.split_inclusive(' ') {
+                let wlen = word.chars().count();
                 let w = c.text_width(word, 16.0, false);
                 if x + w > maxx && x > pad.x + 14.0 {
                     x = pad.x + 14.0;
                     y += 24.0;
                 }
+                if caret_xy.is_none() && caret >= idx && caret <= idx + wlen {
+                    let prefix: String = word.chars().take(caret - idx).collect();
+                    caret_xy = Some((x + c.text_width(&prefix, 16.0, false), y));
+                }
                 x += c.text(x, y, word, 16.0, false, t.text);
+                idx += wlen;
+            }
+            if line_part.is_empty() && caret_xy.is_none() && caret == idx {
+                caret_xy = Some((pad.x + 14.0, y));
             }
             x = pad.x + 14.0;
             y += 24.0;
+            idx += 1; // the newline
+        }
+        if let (true, Some((cx, cy))) = (is_top, caret_xy) {
+            c.fill_rrect(Rect::new(cx, cy - 15.0, 2.0, 20.0), 1.0, t.accent);
         }
         c.pop_clip();
         let words = text.split_whitespace().count();
@@ -748,7 +986,145 @@ impl Desktop {
         c.text(pad.x, by + 17.0, &format!("{} words · {} characters", words, text.chars().count()), 12.0, false, t.text_dim);
         let br = Rect::new(pad.right() - 80.0, by, 80.0, 28.0);
         if self.ui.button(c, &t, base + 1, br, "Clear", false) {
-            self.windows[i].text.clear();
+            let w = &mut self.windows[i];
+            if !w.text.is_empty() {
+                w.dirty = true;
+            }
+            w.text.clear();
+            w.caret = 0;
+        }
+        let sr = Rect::new(br.x - 88.0, by, 80.0, 28.0);
+        if self.ui.button(c, &t, base + 2, sr, "Save", self.windows[i].dirty) {
+            let _ = self.save_notes(i);
+        }
+    }
+
+    fn draw_files(&mut self, c: &mut Canvas, i: usize, content: Rect, base: u32, is_top: bool) {
+        let t = self.tokens.clone();
+        if self.windows[i].files.is_none() {
+            self.windows[i].files = Some(FilesState::open(self.files_root.clone()));
+        }
+        let list_top = content.y + 48.0;
+        let rows_vis = (((content.h - 48.0 - 34.0) / ROW_H).floor() as usize).max(1);
+        let mut action: Option<FilesAction> = None;
+        // keyboard
+        if is_top && self.ui.focus.is_none() {
+            let (up, down, home, end, enter, bs) = (self.ui.nav_up, self.ui.nav_down, self.ui.nav_home, self.ui.nav_end, self.ui.activate, self.ui.backspace);
+            let f = self.windows[i].files.as_mut().unwrap();
+            let n = f.entries.len();
+            if down && f.sel + 1 < n {
+                f.sel += 1;
+            }
+            if up && f.sel > 0 {
+                f.sel -= 1;
+            }
+            if home {
+                f.sel = 0;
+            }
+            if end && n > 0 {
+                f.sel = n - 1;
+            }
+            if enter && n > 0 {
+                action = Some(FilesAction::Open(f.sel));
+            }
+            if bs {
+                action = Some(FilesAction::Up);
+            }
+        }
+        // toolbar
+        if self.ui.button(c, &t, base + 1, Rect::new(content.x + 16.0, content.y + 10.0, 56.0, 28.0), "Up", false) {
+            action = Some(FilesAction::Up);
+        }
+        let dir_text = {
+            let d = self.windows[i].files.as_ref().unwrap().dir.to_string_lossy().to_string();
+            match std::env::var("HOME") {
+                Ok(h) if !h.is_empty() && d.starts_with(&h) => format!("~{}", &d[h.len()..]),
+                _ => d,
+            }
+        };
+        c.push_clip(Rect::new(content.x + 84.0, content.y + 8.0, content.w - 100.0, 32.0));
+        c.text(content.x + 84.0, content.y + 29.0, &dir_text, 13.0, false, t.text_dim);
+        c.pop_clip();
+        c.fill_rrect(Rect::new(content.x + 14.0, content.y + 44.0, content.w - 28.0, 1.0), 0.0, [255, 255, 255, 28]);
+        // list
+        let (mx, my, clicked) = (self.ui.mx, self.ui.my, self.ui.clicked);
+        let clock = self.clock_ms;
+        let f = self.windows[i].files.as_mut().unwrap();
+        if f.sel < f.scroll {
+            f.scroll = f.sel;
+        } else if f.sel >= f.scroll + rows_vis {
+            f.scroll = f.sel + 1 - rows_vis;
+        }
+        let n = f.entries.len();
+        c.push_clip(Rect::new(content.x, list_top, content.w, rows_vis as f32 * ROW_H));
+        for k in 0..rows_vis.min(n.saturating_sub(f.scroll)) {
+            let idx = f.scroll + k;
+            let e = &f.entries[idx];
+            let r = Rect::new(content.x + 12.0, list_top + k as f32 * ROW_H, content.w - 28.0, ROW_H - 2.0);
+            let hov = r.contains(mx, my);
+            if idx == f.sel {
+                c.fill_rrect(r, 8.0, [t.accent[0], t.accent[1], t.accent[2], 70]);
+                c.stroke_rrect(r.inset(0.5), 8.0, 1.0, [t.accent[0], t.accent[1], t.accent[2], 160]);
+            } else if hov {
+                c.fill_rrect(r, 8.0, [255, 255, 255, 26]);
+            }
+            let ic = Rect::new(r.x + 10.0, r.y + 6.0, 18.0, 15.0);
+            if e.is_dir {
+                c.fill_rrect(Rect::new(ic.x, ic.y - 2.0, 8.0, 5.0), 2.0, [96, 190, 255, 255]);
+                c.fill_rrect(ic, 3.0, [64, 156, 255, 255]);
+            } else {
+                c.fill_rrect(Rect::new(ic.x + 3.0, ic.y - 2.0, 12.0, 17.0), 2.5, [235, 240, 250, 255]);
+                c.line(ic.x + 6.0, ic.y + 4.0, ic.x + 12.0, ic.y + 4.0, 1.2, [120, 130, 160, 255]);
+                c.line(ic.x + 6.0, ic.y + 8.0, ic.x + 12.0, ic.y + 8.0, 1.2, [120, 130, 160, 255]);
+            }
+            c.text(r.x + 40.0, r.y + 19.0, &e.name, 14.0, false, t.text);
+            let sz = if e.is_dir { "Folder".to_string() } else { human_size(e.size) };
+            let sw = c.text_width(&sz, 12.0, false);
+            c.text(r.right() - sw - 12.0, r.y + 19.0, &sz, 12.0, false, t.text_dim);
+            if hov && clicked {
+                f.sel = idx;
+                if f.last_click.0 == idx && clock - f.last_click.1 < 400.0 {
+                    action = Some(FilesAction::Open(idx));
+                }
+                f.last_click = (idx, clock);
+            }
+        }
+        if n == 0 {
+            let msg = f.err.clone().map(|e| format!("Can't read folder: {e}")).unwrap_or_else(|| "This folder is empty".into());
+            c.text(content.x + 28.0, list_top + 26.0, &msg, 14.0, false, t.text_dim);
+        }
+        c.pop_clip();
+        if n > rows_vis {
+            let track = Rect::new(content.right() - 10.0, list_top, 4.0, rows_vis as f32 * ROW_H);
+            c.fill_rrect(track, 2.0, [255, 255, 255, 30]);
+            let th = (track.h * rows_vis as f32 / n as f32).max(16.0);
+            let ty = track.y + (track.h - th) * f.scroll as f32 / (n - rows_vis) as f32;
+            c.fill_rrect(Rect::new(track.x, ty, 4.0, th), 2.0, [255, 255, 255, 120]);
+        }
+        let status = format!("{} item{} · Enter opens · Backspace goes up", n, if n == 1 { "" } else { "s" });
+        c.text(content.x + 18.0, content.bottom() - 18.0, &status, 12.0, false, t.text_dim);
+        // act (after the borrow of the state ends)
+        match action {
+            Some(FilesAction::Up) => {
+                let f = self.windows[i].files.as_mut().unwrap();
+                if let Some(p) = f.dir.parent().map(|p| p.to_path_buf()) {
+                    f.dir = p;
+                    f.refresh();
+                }
+            }
+            Some(FilesAction::Open(idx)) => {
+                let f = self.windows[i].files.as_mut().unwrap();
+                if let Some(e) = f.entries.get(idx).cloned() {
+                    let path = f.dir.join(&e.name);
+                    if e.is_dir {
+                        f.dir = path;
+                        f.refresh();
+                    } else {
+                        let _ = self.open_file_in_notes(&path);
+                    }
+                }
+            }
+            None => {}
         }
     }
 }
