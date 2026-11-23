@@ -14,10 +14,14 @@ pub struct Settings {
     /// 0 small, 1 normal, 2 large
     pub text_scale: usize,
     pub high_contrast: bool,
+    /// Liquid-glass optics: edge refraction 0..1, chromatic aberration 0..1, bezel width in px.
+    pub refraction: f32,
+    pub chromatic: f32,
+    pub bezel: f32,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { opaque: false, reduced_motion: false, accent: 0, blur: 24.0, dock_icon: 52.0, dnd: false, text_scale: 1, high_contrast: false }
+        Self { opaque: false, reduced_motion: false, accent: 0, blur: 24.0, dock_icon: 52.0, dnd: false, text_scale: 1, high_contrast: false, refraction: 0.6, chromatic: 0.35, bezel: 16.0 }
     }
 }
 

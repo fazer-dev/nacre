@@ -340,6 +340,25 @@ fn section_8ab(s: &mut Harness, shots: Option<&Path>) {
     s.click(normal.0, normal.1);
     s.settle();
     s.check("accessibility settings revert", !s.d.settings.high_contrast && s.d.settings.text_scale == 1, "defaults".into());
+    // Glass page: sliders persist, preview shows optics
+    let b = center(sidebar_item(content, 3));
+    s.click(b.0, b.1);
+    s.settle();
+    let sl = glass_slider(pc, 0);
+    s.drag((sl.x + sl.w * 0.6, sl.y + 13.0), (sl.x + sl.w, sl.y + 13.0));
+    s.settle();
+    s.check("refraction slider persists", s.d.settings.refraction > 0.95 && (Settings::load().refraction - s.d.settings.refraction).abs() < 0.01, format!("refraction={:.2}", s.d.settings.refraction));
+    let sl = glass_slider(pc, 1);
+    s.drag((sl.x + sl.w * 0.35, sl.y + 13.0), (sl.x + sl.w * 0.9, sl.y + 13.0));
+    s.settle();
+    s.check("chromatic slider changes tokens", (s.d.tokens.chromatic - s.d.settings.chromatic).abs() < 1e-3 && s.d.settings.chromatic > 0.8, format!("chromatic={:.2}", s.d.settings.chromatic));
+    s.shot(shots, "11-settings-glass-optics.png");
+    s.d.settings.refraction = 0.0;
+    s.d.settings.chromatic = 0.0;
+    s.shot(shots, "12-settings-glass-optics-off.png");
+    s.d.settings.refraction = 0.6;
+    s.d.settings.chromatic = 0.35;
+    s.settle();
     // back to first page so later steps see Appearance
     let b = center(sidebar_item(content, 0));
     s.click(b.0, b.1);

@@ -80,7 +80,7 @@ pub const TOAST_W: f32 = 320.0;
 pub const TOAST_H: f32 = 72.0;
 pub const MAX_TOASTS: usize = 4;
 pub const SIDEBAR_W: f32 = 140.0;
-pub const PAGES: [&str; 3] = ["Appearance", "Notifications", "Accessibility"];
+pub const PAGES: [&str; 4] = ["Appearance", "Notifications", "Accessibility", "Glass"];
 pub const SCALE_NAMES: [&str; 3] = ["Small", "Normal", "Large"];
 
 pub fn page_rect(content: Rect) -> Rect {
@@ -92,6 +92,13 @@ pub fn sidebar_item(content: Rect, k: usize) -> Rect {
 pub fn notif_test_rect(pc: Rect) -> Rect {
     let l = settings_layout(pc);
     Rect::new(l.motion.right() - 120.0, l.motion.y - 2.0, 120.0, 30.0)
+}
+pub fn glass_slider(pc: Rect, k: usize) -> Rect {
+    let l = settings_layout(pc);
+    Rect::new(l.blur.x, l.opaque.y + k as f32 * 54.0, 200.0, 26.0)
+}
+pub fn glass_preview(pc: Rect) -> Rect {
+    Rect::new(pc.x + 24.0, pc.y + 58.0 + 3.0 * 54.0 + 4.0, pc.w - 48.0, 120.0)
 }
 pub fn scale_btn(pc: Rect, k: usize) -> Rect {
     let l = settings_layout(pc);
@@ -589,7 +596,8 @@ impl Desktop {
         match self.windows[i].page {
             0 => self.settings_appearance(c, pc, base),
             1 => self.settings_notifications(c, pc, base),
-            _ => self.settings_access(c, pc, base),
+            2 => self.settings_access(c, pc, base),
+            _ => self.settings_glass(c, pc, base),
         }
         if self.settings != before {
             self.settings_dirty = true;
@@ -608,6 +616,39 @@ impl Desktop {
         if self.ui.button(c, &t, base + 12, notif_test_rect(content), "Send test", false) {
             self.notify("Test notification", "Glass notifications are working.");
         }
+    }
+
+    fn settings_glass(&mut self, c: &mut Canvas, content: Rect, base: u32) {
+        let t = self.tokens.clone();
+        let x = content.x + 24.0;
+        c.text(x, content.y + 34.0, "Glass", 20.0, true, t.text);
+        let rows = [
+            ("Refraction", format!("{:.0}%", self.settings.refraction * 100.0)),
+            ("Chromatic aberration", format!("{:.0}%", self.settings.chromatic * 100.0)),
+            ("Bezel width", format!("{:.0} px", self.settings.bezel)),
+        ];
+        for (k, (name, sub)) in rows.iter().enumerate() {
+            setting_row(c, &t, x, glass_slider(content, k), name, sub);
+        }
+        let ui = &mut self.ui;
+        self.settings.refraction = ui.slider(c, &t, base + 17, glass_slider(content, 0), self.settings.refraction, 0.0, 1.0);
+        self.settings.chromatic = ui.slider(c, &t, base + 18, glass_slider(content, 1), self.settings.chromatic, 0.0, 1.0);
+        self.settings.bezel = ui.slider(c, &t, base + 19, glass_slider(content, 2), self.settings.bezel, 6.0, 28.0);
+        // live preview: a pane of glass over bright, high-detail content so the optics are easy to judge
+        let pr = glass_preview(content);
+        c.push_clip(pr);
+        c.fill_rrect(pr, 14.0, [24, 28, 70, 255]);
+        for k in 0..14 {
+            let cx = pr.x + 20.0 + k as f32 * (pr.w / 13.5);
+            c.fill_circle(cx, pr.y + 28.0 + (k % 3) as f32 * 30.0, 16.0, ACCENTS[k % 4].1);
+            c.line(cx - 22.0, pr.bottom() - 18.0, cx + 22.0, pr.y + 12.0, 3.0, [255, 255, 255, 220]);
+        }
+        c.pop_clip();
+        let lens = Rect::new(pr.x + pr.w * 0.22, pr.y + 18.0, pr.w * 0.56, pr.h - 36.0);
+        self.tokens = Tokens::from_settings(&self.settings);
+        let tk = self.tokens.clone();
+        c.glass(lens, 28.0, &tk);
+        c.text(lens.x + 20.0, lens.y + lens.h / 2.0 + 5.0, "Liquid glass preview", 15.0, true, tk.text);
     }
 
     fn settings_access(&mut self, c: &mut Canvas, content: Rect, base: u32) {

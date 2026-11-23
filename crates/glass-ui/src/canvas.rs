@@ -164,7 +164,12 @@ impl Canvas {
             self.stroke_rrect(r.inset(0.5), rad, 1.0, [255, 255, 255, 40]);
             return;
         }
+        let optics = t.refraction > 0.001 && t.bezel >= 2.0;
+        let grab = if optics { Some(self.grab(r)) } else { None };
         self.blur_backdrop(r, rad, t.blur_radius);
+        if let Some(g) = grab {
+            self.refract_band(g, r, rad, t);
+        }
         self.fill_rrect(r, rad, t.glass_tint);
         // sheen: faint white gradient fading downward
         self.vgradient_rrect(r, rad, [255, 255, 255, 34], [255, 255, 255, 0]);
@@ -182,6 +187,90 @@ impl Canvas {
             p.anti_alias = true;
             let s = Stroke { width: 1.0, ..Default::default() };
             self.pm.stroke_path(&rrect_path(r.inset(0.5), rad), &p, &s, Transform::identity(), None);
+        }
+        if optics {
+            self.rim_light(r, rad, t);
+        }
+    }
+
+    /// Copy of the pixels under `r` (clamped to the canvas), used as the refraction source.
+    fn grab(&self, r: Rect) -> Grab {
+        let x0 = r.x.floor().max(0.0) as i32;
+        let y0 = r.y.floor().max(0.0) as i32;
+        let x1 = (r.right().ceil() as i32).min(self.pm.width() as i32);
+        let y1 = (r.bottom().ceil() as i32).min(self.pm.height() as i32);
+        let (w, h) = ((x1 - x0).max(0) as usize, (y1 - y0).max(0) as usize);
+        let mut data = Vec::with_capacity(w * h * 4);
+        let pw = self.pm.width() as usize;
+        for y in 0..h {
+            let i = ((y0 as usize + y) * pw + x0 as usize) * 4;
+            data.extend_from_slice(&self.pm.data()[i..i + w * 4]);
+        }
+        Grab { x0, y0, w, h, data }
+    }
+
+    /// Liquid-glass refraction: inside a bezel band along the edge, show the backdrop bent along the
+    /// inward normal (lens distortion). R/G/B are displaced by different amounts (chromatic aberration).
+    fn refract_band(&mut self, mut g: Grab, r: Rect, rad: f32, t: &Tokens) {
+        if g.w < 4 || g.h < 4 {
+            return;
+        }
+        box_blur(&mut g.data, g.w, g.h, 2, 2); // keep distorted detail soft like thick glass
+        let b = t.bezel;
+        let skip = r.inset(b + 2.0);
+        let pw = self.pm.width() as usize;
+        let k = [1.0 + 0.8 * t.chromatic, 1.0, 1.0 - 0.8 * t.chromatic]; // R, G, B displacement scale
+        for y in 0..g.h {
+            for x in 0..g.w {
+                let (px, py) = ((g.x0 as usize + x) as f32 + 0.5, (g.y0 as usize + y) as f32 + 0.5);
+                if skip.contains(px, py) {
+                    continue;
+                }
+                let (d, nx, ny) = rrect_sdf(px, py, r, rad);
+                if d < 0.0 || d >= b {
+                    continue;
+                }
+                let w = 1.0 - d / b; // 1 at the rim, 0 at the inner edge of the bezel
+                let disp = t.refraction * b * 0.9 * w * w;
+                let mix = (w.sqrt() * (0.55 + 0.4 * t.refraction)).min(0.95);
+                let i = ((g.y0 as usize + y) * pw + g.x0 as usize + x) * 4;
+                let dst = self.pm.data_mut();
+                for ch in 0..3 {
+                    let s = sample_bilinear(&g, px - g.x0 as f32 - nx * disp * k[ch], py - g.y0 as f32 - ny * disp * k[ch], ch);
+                    dst[i + ch] = (dst[i + ch] as f32 * (1.0 - mix) + s * mix) as u8;
+                }
+            }
+        }
+    }
+
+    /// Specular rim: bright where the edge normal faces the light (top-left), faint elsewhere.
+    fn rim_light(&mut self, r: Rect, rad: f32, t: &Tokens) {
+        let b = (t.bezel * 0.5).max(2.0);
+        let skip = r.inset(b + 2.0);
+        let (x0, y0) = (r.x.floor().max(0.0) as i32, r.y.floor().max(0.0) as i32);
+        let (x1, y1) = ((r.right().ceil() as i32).min(self.pm.width() as i32), (r.bottom().ceil() as i32).min(self.pm.height() as i32));
+        let pw = self.pm.width() as usize;
+        let l = (-0.5f32, -0.85f32);
+        let ln = (l.0 * l.0 + l.1 * l.1).sqrt();
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                if skip.contains(px, py) {
+                    continue;
+                }
+                let (d, nx, ny) = rrect_sdf(px, py, r, rad);
+                if d < 0.0 || d >= b {
+                    continue;
+                }
+                let f = 1.0 - d / b;
+                let facing = ((nx * l.0 + ny * l.1) / ln).max(0.0);
+                let a = (f * f * f * (0.10 + 0.55 * facing * facing * t.refraction)).min(0.8);
+                let i = (y as usize * pw + x as usize) * 4;
+                let dst = self.pm.data_mut();
+                for ch in 0..3 {
+                    dst[i + ch] = (dst[i + ch] as f32 + (255.0 - dst[i + ch] as f32) * a) as u8;
+                }
+            }
         }
     }
 
@@ -257,6 +346,43 @@ impl Canvas {
     }
 }
 
+struct Grab {
+    x0: i32,
+    y0: i32,
+    w: usize,
+    h: usize,
+    data: Vec<u8>,
+}
+
+fn sample_bilinear(g: &Grab, x: f32, y: f32, ch: usize) -> f32 {
+    let fx = (x - 0.5).clamp(0.0, g.w as f32 - 1.001);
+    let fy = (y - 0.5).clamp(0.0, g.h as f32 - 1.001);
+    let (ix, iy) = (fx as usize, fy as usize);
+    let (tx, ty) = (fx - ix as f32, fy - iy as f32);
+    let at = |xx: usize, yy: usize| g.data[(yy * g.w + xx) * 4 + ch] as f32;
+    let top = at(ix, iy) * (1.0 - tx) + at(ix + 1, iy) * tx;
+    let bot = at(ix, iy + 1) * (1.0 - tx) + at(ix + 1, iy + 1) * tx;
+    top * (1.0 - ty) + bot * ty
+}
+
+/// Signed distance inside a rounded rect: (distance from the edge, positive inside; outward unit normal).
+pub fn rrect_sdf(px: f32, py: f32, r: Rect, rad: f32) -> (f32, f32, f32) {
+    let rad = rad.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
+    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    let (dx, dy) = (px - cx, py - cy);
+    let (qx, qy) = (dx.abs() - (r.w / 2.0 - rad), dy.abs() - (r.h / 2.0 - rad));
+    let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+    let d_out = outside + qx.max(qy).min(0.0) - rad;
+    let (nx, ny) = if qx > 0.0 && qy > 0.0 {
+        (qx / outside * dx.signum(), qy / outside * dy.signum())
+    } else if qx > qy {
+        (dx.signum(), 0.0)
+    } else {
+        (0.0, dy.signum())
+    };
+    (-d_out, nx, ny)
+}
+
 /// Separable box blur on premultiplied RGBA8, `passes` iterations (approximates a gaussian).
 fn box_blur(data: &mut [u8], w: usize, h: usize, r: usize, passes: usize) {
     let mut tmp = vec![0u8; data.len()];
@@ -283,5 +409,64 @@ fn blur_pass(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize, horiz: bo
                 sum = sum + at(i as isize + r as isize + 1) - at(i as isize - r as isize);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod optics_tests {
+    use super::*;
+    use crate::Settings;
+
+    fn render(refraction: f32, chromatic: f32) -> Canvas {
+        let mut c = Canvas::new(240, 160);
+        // high-frequency vertical stripes so any displacement shows up
+        for y in 0..160u32 {
+            for x in 0..240u32 {
+                let v = if (x / 6) % 2 == 0 { 230 } else { 30 };
+                let i = ((y * 240 + x) * 4) as usize;
+                c.pm.data_mut()[i..i + 4].copy_from_slice(&[v, v / 2 + 40, 255 - v, 255]);
+            }
+        }
+        let s = Settings { refraction, chromatic, ..Default::default() };
+        let t = Tokens::from_settings(&s);
+        c.glass(Rect::new(40.0, 30.0, 160.0, 100.0), 18.0, &t);
+        c
+    }
+    fn px(c: &Canvas, x: u32, y: u32) -> [u8; 4] {
+        let i = ((y * 240 + x) * 4) as usize;
+        c.pm.data()[i..i + 4].try_into().unwrap()
+    }
+
+    // Probe the left edge: its normal is horizontal, so displacement runs across the vertical stripes.
+    fn left_edge(c: &Canvas) -> Vec<[u8; 4]> {
+        (45..115).flat_map(|y| (41..46).map(move |x| (x, y))).map(|(x, y)| px(c, x, y)).collect()
+    }
+
+    #[test]
+    fn refraction_only_changes_the_bezel() {
+        let off = render(0.0, 0.0);
+        let on = render(0.9, 0.0);
+        assert_eq!(px(&off, 120, 80), px(&on, 120, 80), "interior must be untouched");
+        let changed = left_edge(&off).iter().zip(left_edge(&on)).filter(|(a, b)| *a != b).count();
+        assert!(changed > 100, "rim pixels should differ, changed={changed}");
+    }
+
+    #[test]
+    fn chromatic_aberration_separates_channels() {
+        let a = left_edge(&render(0.9, 0.0));
+        let b = left_edge(&render(0.9, 1.0));
+        let d = |ch: usize| -> i32 { a.iter().zip(&b).map(|(p, q)| (p[ch] as i32 - q[ch] as i32).abs()).sum() };
+        let (dr, dg, db) = (d(0), d(1), d(2));
+        assert!(dr > 1500 && db > 1500, "R and B should shift: r={dr} b={db}");
+        assert!(dg < dr / 2 && dg < db / 2, "green is the reference channel: g={dg} r={dr} b={db}");
+    }
+
+    #[test]
+    fn sdf_is_sane() {
+        let r = Rect::new(0.0, 0.0, 100.0, 60.0);
+        let (d, nx, ny) = rrect_sdf(50.0, 3.0, r, 10.0);
+        assert!((d - 3.0).abs() < 1e-3 && nx == 0.0 && ny == -1.0);
+        let (d, ..) = rrect_sdf(50.0, 30.0, r, 10.0);
+        assert!((d - 30.0).abs() < 1e-3);
     }
 }

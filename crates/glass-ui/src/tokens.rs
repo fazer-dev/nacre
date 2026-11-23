@@ -22,6 +22,9 @@ pub struct Tokens {
     pub opaque: bool,
     pub reduced_motion: bool,
     pub high_contrast: bool,
+    pub refraction: f32,
+    pub chromatic: f32,
+    pub bezel: f32,
     pub anim_ms: f32,
 }
 
@@ -55,6 +58,10 @@ impl Tokens {
             opaque: s.opaque,
             reduced_motion: s.reduced_motion,
             high_contrast: hc,
+            // Optics are bypassed in opaque and high-contrast modes (legibility first).
+            refraction: if hc || s.opaque { 0.0 } else { s.refraction.clamp(0.0, 1.0) },
+            chromatic: s.chromatic.clamp(0.0, 1.0),
+            bezel: s.bezel.clamp(4.0, 32.0),
             anim_ms: 180.0,
         }
     }
