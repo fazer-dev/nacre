@@ -1,4 +1,4 @@
-Milestone 1, 8a, 8b, 10 (CPU optics) verified. Now: 10b GPU shader (WGSL, naga-validated, run on lavapipe if possible), then 11 fluid motion, 8c, 8d, 12, 13, 7, 9. Order and criteria: docs/ACCEPTANCE.md.
+Verified: milestone 1, 8a, 8b, 10 (CPU optics), 10b (GPU shader on llvmpipe; real NVIDIA GPU blocked). Next: 11 fluid motion (springs), 8c Files, 8d Notes save/open, 12 UX+customization, 13 real compositor session, 7 supervisor, 9 install/recovery/a11y/hardware. Criteria: docs/ACCEPTANCE.md.
 Milestone 1 COMPLETE (see artifacts/INDEX.md). Now executing docs/ACCEPTANCE.md (roadmap 7–9), order 8a,8b,8c,8d,7,9a,9b,9c.
 Completed: shared glass tokens/controls; launcher + dock; windows open/move/resize/close; Settings page persisting values; Notes app on shared components; build/run docs (README.md); 18 scenario checks + unit test passing; 8 real screenshots inspected; windowed mode run on host display.
 Evidence: artifacts/releases/20261123T001153Z-milestone1/ (release-notes.md, logs, PNGs); indexed in artifacts/INDEX.md.
