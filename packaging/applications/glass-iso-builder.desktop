@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ISO Builder
+Comment=Build the Glass OS live and installer ISO
+Exec=@BINDIR@/glass-iso-builder
+Icon=media-optical
+Terminal=false
+Categories=System;Utility;
+StartupWMClass=glass-iso-builder

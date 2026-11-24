@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Build the Glass OS live + installer ISO (Arch Linux based, BIOS + UEFI).
-#   tools/iso/build-iso.sh [--out DIR] [--src target/release] [--work DIR] [--no-clean]
+#   tools/iso/build-iso.sh [--out DIR] [--src target/release] [--work DIR] [--no-clean] [--name NAME]
+#                          [--extra-packages "pkg1 pkg2"] [--serial] [--owner UID:GID]
+#   --serial   add a serial console to the boot entries (VMs, servers, automated tests)
+#   --owner    give the finished ISO to this user (when the script itself runs as root)
 # Needs: archiso (mkarchiso), a release build of Glass (cargo build --release), network access to an Arch mirror,
 #        about 6 GB of free disk space, and root for the mkarchiso step (the script calls sudo for it).
 # The ISO contains: the live Arch system, the Glass desktop (compositor, shell, Files, installer), a session that starts
@@ -12,6 +15,10 @@ SRC="$ROOT/target/release"
 OUT="$ROOT/build/iso/out"
 WORK="$ROOT/build/iso/work"
 CLEAN=1
+NAME=glass-os
+EXTRA=""
+SERIAL=0
+OWNER=""
 die() { echo "build-iso.sh: $*" >&2; exit 1; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -19,6 +26,10 @@ while [ $# -gt 0 ]; do
     --src) SRC="${2:?}"; shift 2 ;;
     --work) WORK="${2:?}"; shift 2 ;;
     --no-clean) CLEAN=0; shift ;;
+    --name) NAME="${2:?}"; shift 2 ;;
+    --extra-packages) EXTRA="${2-}"; shift 2 ;;
+    --serial) SERIAL=1; shift ;;
+    --owner) OWNER="${2:?}"; shift 2 ;;
     -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
@@ -29,17 +40,21 @@ BASELINE=/usr/share/archiso/configs/baseline
 [ -d "$BASELINE" ] || die "archiso baseline profile not found at $BASELINE"
 
 PROFILE="$WORK/profile"
-[ "$CLEAN" -eq 1 ] && { sudo rm -rf "$WORK"; }
+[[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "--name must be lowercase letters, digits and hyphens"
+for p in $EXTRA; do [[ "$p" =~ ^[a-z0-9@._+-]+$ ]] || die "invalid package name: $p"; done
+AS_ROOT=""; [ "$(id -u)" -eq 0 ] || AS_ROOT=sudo
+[ "$CLEAN" -eq 1 ] && { $AS_ROOT rm -rf "$WORK"; }
 mkdir -p "$WORK" "$OUT"
 rm -rf "$PROFILE"; cp -r "$BASELINE" "$PROFILE"
 AIR="$PROFILE/airootfs"
 
 # --- packages and profile identity
 cp "$ROOT/tools/iso/packages.x86_64" "$PROFILE/packages.x86_64"
+for p in $EXTRA; do echo "$p" >> "$PROFILE/packages.x86_64"; done
 cat > "$PROFILE/profiledef.sh" <<'PROF'
 #!/usr/bin/env bash
 # shellcheck disable=SC2034
-iso_name="glass-os"
+iso_name="@ISO_NAME@"
 iso_label="GLASS_OS_$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y%m)"
 iso_publisher="Glass Desktop"
 iso_application="Glass OS live and installer"
@@ -65,6 +80,8 @@ file_permissions=(
   ["/usr/local/bin/glass-start"]="0:0:755"
 )
 PROF
+
+sed -i "s|@ISO_NAME@|$NAME|" "$PROFILE/profiledef.sh"
 
 # --- overlay: live user, autologin, session start, motd
 cp -r "$ROOT/tools/iso/overlay/." "$AIR/"
@@ -121,12 +138,12 @@ cp "$ROOT/crates/glass-installer/packages-target.txt" "$AIR/usr/share/glass-inst
 # --- boot menus: Glass OS names and a serial console for testing/diagnostics
 for f in "$PROFILE"/grub/grub.cfg "$PROFILE"/grub/loopback.cfg "$PROFILE"/syslinux/*.cfg; do
   [ -f "$f" ] || continue
-  sed -i -e 's/Arch Linux install medium/Glass OS (live + installer)/g' -e 's/Arch Linux/Glass OS/g' \
-         -e 's|archisosearchuuid=%ARCHISO_UUID%|archisosearchuuid=%ARCHISO_UUID% console=tty0 console=ttyS0,115200|g' "$f"
+  sed -i -e 's/Arch Linux install medium/Glass OS (live + installer)/g' -e 's/Arch Linux/Glass OS/g' "$f"
+  [ "$SERIAL" -eq 1 ] && sed -i -e 's|archisosearchuuid=%ARCHISO_UUID%|archisosearchuuid=%ARCHISO_UUID% console=tty0 console=ttyS0,115200|g' "$f"
 done
 
 # --- build (root needed)
 echo "building the ISO into $OUT (this downloads packages and takes several minutes)..."
-sudo mkarchiso -v -w "$WORK/mkarchiso" -o "$OUT" "$PROFILE"
-sudo chown -R "$(id -u):$(id -g)" "$OUT" 2>/dev/null || true
+$AS_ROOT mkarchiso -v -w "$WORK/mkarchiso" -o "$OUT" "$PROFILE"
+$AS_ROOT chown -R "${OWNER:-$(id -u):$(id -g)}" "$OUT" "$WORK" 2>/dev/null || true
 ls -lh "$OUT"/*.iso

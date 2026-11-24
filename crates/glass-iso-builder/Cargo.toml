@@ -1,0 +1,18 @@
+[package]
+name = "glass-iso-builder"
+version = "0.1.0"
+edition = "2024"
+description = "Graphical tool that builds the Glass OS live + installer ISO"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "glass-iso-builder"
+path = "src/main.rs"
+
+[dependencies]
+glass-ui = { version = "0.1.0", path = "../glass-ui" }
+softbuffer = "0.4.8"
+tiny-skia = "0.12.0"
+winit = "0.30.13"
