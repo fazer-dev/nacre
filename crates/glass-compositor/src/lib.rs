@@ -685,6 +685,10 @@ impl Compositor {
         };
         let _ = (&state.output_manager_state, &state.tablet_state, &state.xdg_decoration_state, &state.relative_pointer_state, &state.constraints_state, &state.idle_inhibit_state, &state.cursor_shape_state);
         let mut desktop = Desktop::new(w, h, settings);
+        if std::env::var("GLASS_NO_WIDGETS").is_err() {
+            desktop.load_widgets();
+            desktop.run_autostart();
+        }
         desktop.external_launch = true;
         desktop.refresh_installed();
         // GLASS_SERVICES=fake gives tests/screenshots a deterministic machine (never touches the real one)

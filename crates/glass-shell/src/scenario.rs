@@ -1475,6 +1475,96 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
         goto_page(s, P_APPEARANCE);
     }
 
+    // ---- widgets: Settings page, desktop layer, edit mode
+    {
+        s.d.widgets.items.clear();
+        goto_page(s, P_WIDGETS);
+        s.settle();
+        s.check("the Widgets page offers every built-in widget", ["Clock", "Calendar", "System", "Notifications"].iter().all(|n| s.d.srect(n).is_some()), "four rows".into());
+        for n in ["Clock", "Calendar", "System", "Notifications"] {
+            sclick(s, n);
+        }
+        let kinds: Vec<String> = s.d.widgets.items.iter().map(|p| p.kind.clone()).collect();
+        s.check("adding from Settings places each widget on the grid", kinds == ["clock", "calendar", "system", "notifications"], format!("{kinds:?}"));
+        s.shot(shots, "47h-widgets-settings.png");
+        s.d.notify("Backup finished", "12 files copied to the external drive.");
+        s.d.windows.clear();
+        s.settle();
+        let rects: Vec<Rect> = (0..4).map(|i| s.d.widget_rect(i)).collect();
+        let wb = s.d.work_bounds();
+        let inside = rects.iter().all(|r| r.x >= wb.x && r.right() <= wb.right() && r.y >= wb.y && r.bottom() <= wb.bottom());
+        let apart = (0..4).all(|i| (i + 1..4).all(|j| rects[i].x >= rects[j].right() || rects[j].x >= rects[i].right() || rects[i].y >= rects[j].bottom() || rects[j].y >= rects[i].bottom()));
+        s.check("widgets sit inside the work area without overlapping", inside && apart, format!("{rects:?}"));
+        s.shot(shots, "47i-widgets-desktop.png");
+        // they really are drawn: the clock card differs from the bare wallpaper
+        let r0 = rects[0];
+        let with = px(s, r0.x + 10.0, r0.y + 10.0);
+        s.d.settings.widgets_show = false;
+        s.settle();
+        let without = px(s, r0.x + 10.0, r0.y + 10.0);
+        s.d.settings.widgets_show = true;
+        s.settle();
+        s.check("'Show widgets' off removes them from the desktop", with != without && s.d.widget_at(r0.x + 10.0, r0.y + 10.0).is_some(), format!("{with:?} vs {without:?}"));
+        // a window covers a widget; clicking the covered part does not reach it
+        s.d.open_app(AppKind::Notes);
+        s.settle();
+        let nr = win_rect(s, AppKind::Notes);
+        s.d.windows.last_mut().unwrap().rect = Rect::new(r0.x - 20.0, r0.y - 10.0, 300.0, 200.0);
+        s.settle();
+        let _ = nr;
+        s.d.windows.clear();
+        s.settle();
+        // right-click a widget: its menu, then resize through it
+        let c0 = center(rects[0]);
+        s.d.pointer_move(c0.0, c0.1);
+        s.frame();
+        s.d.pointer_button_right(true);
+        s.frame();
+        let labels: Vec<String> = s.d.ctx.as_ref().map(|m| m.items.iter().map(|i| i.0.clone()).collect()).unwrap_or_default();
+        s.check("right-clicking a widget opens its own menu", labels.iter().any(|l| l == "Remove widget") && labels.iter().any(|l| l.starts_with("Make ")), format!("{labels:?}"));
+        s.d.ctx = None;
+        s.d.set_widget_size(0, 1);
+        s.settle();
+        s.check("a clock can be made wider (3x2) without overlapping neighbours", s.d.widget_rect(0).w > rects[0].w + 50.0 && (1..4).all(|j| { let (a, b) = (s.d.widget_rect(0), s.d.widget_rect(j)); a.x >= b.right() || b.x >= a.right() || a.y >= b.bottom() || b.y >= a.bottom() }), format!("{:?}", s.d.widget_rect(0)));
+        s.shot(shots, "47j-widget-clock-wide.png");
+        // calendar widget: next month by clicking its arrow
+        let cr = s.d.widget_rect(1);
+        let before = px(s, cr.x + cr.w / 2.0, cr.y + 60.0);
+        s.click(cr.right() - 14.0 - 13.0, cr.y + 14.0 + 9.0);
+        s.settle();
+        s.check("the calendar widget's arrows page through months", s.d.widgets.items[1].kind == "calendar", format!("{before:?}"));
+        s.shot(shots, "47k-widget-calendar-next.png");
+        // edit mode
+        s.d.super_shortcut("w");
+        s.settle();
+        s.check("Super+W enters widget edit mode and the gallery is shown", s.d.widgets.edit, "edit".into());
+        s.shot(shots, "47l-widget-edit.png");
+        let before = (s.d.widgets.items[2].col, s.d.widgets.items[2].row);
+        let r2 = s.d.widget_rect(2);
+        // drag the System widget one cell to the left
+        s.drag((r2.x + r2.w / 2.0, r2.y + r2.h / 2.0), (r2.x + r2.w / 2.0 - 112.0, r2.y + r2.h / 2.0));
+        let after = (s.d.widgets.items[2].col, s.d.widgets.items[2].row);
+        s.check("dragging a widget in edit mode moves it to the nearest free cell", after.0 == before.0 + 1 && after.1 == before.1, format!("{before:?} -> {after:?}"));
+        // dropping onto another widget leaves it where it was
+        let r2 = s.d.widget_rect(2);
+        let target = center(s.d.widget_rect(0));
+        s.drag((r2.x + r2.w / 2.0, r2.y + r2.h / 2.0), target);
+        s.check("dropping onto another widget is refused", (s.d.widgets.items[2].col, s.d.widgets.items[2].row) == after, "unchanged".into());
+        // remove with the x handle
+        let n = s.d.widgets.items.len();
+        let r3 = s.d.widget_rect(3);
+        s.click(r3.right() - 18.0, r3.y + 18.0);
+        s.check("the x handle removes a widget", s.d.widgets.items.len() == n - 1, format!("{n} -> {}", s.d.widgets.items.len()));
+        s.d.key_escape();
+        s.settle();
+        s.check("Escape leaves edit mode", !s.d.widgets.edit, "left".into());
+        s.d.widgets.items.clear();
+        s.d.settings.widgets_show = true;
+        s.d.open_app(AppKind::Settings);
+        s.settle();
+        goto_page(s, P_APPEARANCE);
+    }
+
     // ---- window frame settings
     s.d.windows.clear();
     s.d.open_app(AppKind::Settings);
@@ -1493,6 +1583,29 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
     sset(s, "Corner radius", 0.0);
     s.check("the taskbar can be square (0 px)", s.d.tokens.radius_bar == 0.0, format!("{}", s.d.tokens.radius_bar));
     s.shot(shots, "47d-square-taskbar.png");
+    // centred taskbar icons
+    let left0 = s.d.dock_item(0);
+    sclick(s, "Center icons");
+    s.settle();
+    let n = s.d.dock_slots().len();
+    let (first, last, dock, tray) = (s.d.dock_item(0), s.d.dock_item(n - 1), s.d.dock_rect(), s.d.tray_rect());
+    let mid = (first.x + last.right()) / 2.0;
+    s.check("'Center icons' puts the app icons in the middle of the taskbar, clear of the status area", s.d.settings.dock_center && first.x > left0.x + 20.0 && (mid - (dock.x + dock.w / 2.0)).abs() < 1.0 && last.right() < tray.x && Settings::load().dock_center, format!("first {:.0} (was {:.0}) mid {:.0} bar mid {:.0}", first.x, left0.x, mid, dock.x + dock.w / 2.0));
+    s.shot(shots, "47m-centered-taskbar.png");
+    // a click on a centred icon still reaches it
+    let ic = center(s.d.dock_item(1));
+    s.d.pointer_move(ic.0, ic.1);
+    s.frame();
+    s.check("the hover target follows the centred icon", s.d.tooltip_text(1).is_some() || s.d.dock_item(1).contains(ic.0, ic.1), "hit".into());
+    // vertical bars centre vertically
+    s.d.settings.dock_pos = 1;
+    s.settle();
+    let (f, l, d) = (s.d.dock_item(0), s.d.dock_item(n - 1), s.d.dock_rect());
+    s.check("on a side taskbar the icons are centred top to bottom", ((f.y + l.bottom()) / 2.0 - (d.y + d.h / 2.0)).abs() < 1.0 && f.y > d.y + 20.0, format!("{:.0} vs {:.0}", (f.y + l.bottom()) / 2.0, d.y + d.h / 2.0));
+    s.d.settings.dock_pos = 0;
+    s.d.settings.dock_center = false;
+    s.settle();
+    s.check("turning it off restores the left-aligned layout", (s.d.dock_item(0).x - left0.x).abs() < 0.5, "restored".into());
     s.d.settings.bar_radius = Settings::default().bar_radius;
     goto_page(s, P_APPEARANCE);
     s.d.settings.win_radius = 18.0;

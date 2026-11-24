@@ -11,7 +11,7 @@ mod taskbar;
 pub use taskbar::{bar_margin, clock_strings, clock_text};
 #[path = "settings_ui.rs"]
 mod settings_ui;
-pub use settings_ui::{preset_matches, sidebar_pos, GROUPS, N_PAGES, PAGE_TITLES, PRESETS, P_ACCESSIBILITY, P_APPEARANCE, P_BLUETOOTH, P_DISPLAYS, P_GENERAL, P_GLASS, P_NETWORK, P_NOTIFICATIONS, P_POWER, P_SOFTWARE, P_SOUND, P_TASKBAR, row_h as settings_row_h, SET_SIDEBAR_W};
+pub use settings_ui::{preset_matches, sidebar_pos, GROUPS, N_PAGES, PAGE_TITLES, PRESETS, P_ACCESSIBILITY, P_APPEARANCE, P_BLUETOOTH, P_DISPLAYS, P_WIDGETS, P_GENERAL, P_GLASS, P_NETWORK, P_NOTIFICATIONS, P_POWER, P_SOFTWARE, P_SOUND, P_TASKBAR, row_h as settings_row_h, SET_SIDEBAR_W};
 #[path = "iconload.rs"]
 pub mod iconload;
 #[path = "fullscreen.rs"]
@@ -25,6 +25,9 @@ mod menus;
 pub use menus::{CtxAct, CtxMenu, SNAP_DELAY_MS, SNAP_LAYOUTS};
 #[path = "panels.rs"]
 mod panels;
+#[path = "widgets.rs"]
+mod widgets;
+pub use widgets::{Placed, Registry, Stats, Widget, WidgetAction, WidgetCtx, WidgetLayer};
 pub use panels::QsLayout;
 use crate::services::{PowerAction, Services, SysState};
 
@@ -203,6 +206,8 @@ pub struct Desktop {
     pub switcher: Option<usize>,
     pub osd: Option<Osd>,
     pub history: Vec<HistItem>,
+    /// Desktop widgets (clock, calendar, ...) and their edit mode.
+    pub widgets: WidgetLayer,
     pub tip: (Option<usize>, f32),
     low_batt_warned: bool,
     pub snap_preview: Option<(usize, usize)>,
@@ -343,6 +348,7 @@ impl Desktop {
             switcher: None,
             osd: None,
             history: vec![],
+            widgets: WidgetLayer::new(),
             tip: (None, 0.0),
             low_batt_warned: false,
             snap_preview: None,
@@ -468,7 +474,9 @@ impl Desktop {
         self.ui.focus = None;
     }
     pub fn key_escape(&mut self) {
-        if self.switcher.is_some() {
+        if self.widgets.edit {
+            self.toggle_widget_edit();
+        } else if self.switcher.is_some() {
             self.switcher = None;
         } else if self.ctx.is_some() {
             self.ctx = None;
@@ -579,6 +587,12 @@ impl Desktop {
         let pm = iconload::find(&name, &roots).and_then(|p| iconload::load(&p, 128)).map(std::sync::Arc::new);
         self.icon_cache.insert(name, pm.clone());
         pm
+    }
+    /// Start the login apps (XDG autostart). Called once by real sessions.
+    pub fn run_autostart(&mut self) {
+        for argv in crate::apps::autostart(&crate::apps::autostart_dirs()) {
+            self.events.push(ShellEvent::Launch { argv });
+        }
     }
     pub fn refresh_installed(&mut self) {
         self.installed = crate::apps::scan(&crate::apps::app_dirs());
@@ -1059,6 +1073,9 @@ impl Desktop {
     fn handle_pointer(&mut self) {
         let (mx, my) = (self.ui.mx, self.ui.my);
         self.handle_right_click();
+        if self.widgets.edit {
+            return; // the widget editor owns the pointer
+        }
         // continue drags
         let min_y = self.top_inset();
         if let Some(d) = &self.drag {
@@ -1374,6 +1391,7 @@ impl Desktop {
         self.direct_ok = self.compute_direct();
         if fs.is_none() {
             self.draw_wallpaper(c);
+            animating |= self.draw_widgets(c, dt_ms);
         }
 
         // Keyboard focus belongs to a window: switching the active window clears it.
@@ -1382,7 +1400,7 @@ impl Desktop {
             self.ui.focus = None;
             self.last_top = active;
         }
-        let hover_win = if self.launcher_open || self.qs_open || self.dock_rect().contains(self.ui.mx, self.ui.my) { None } else { self.topmost_at(self.ui.mx, self.ui.my) };
+        let hover_win = if self.widgets.edit || self.launcher_open || self.qs_open || self.dock_rect().contains(self.ui.mx, self.ui.my) { None } else { self.topmost_at(self.ui.mx, self.ui.my) };
         let top_id = self.windows.last().map(|w| w.id);
         for i in 0..self.windows.len() {
             let mut tw = self.windows[i].open;
@@ -1454,6 +1472,10 @@ impl Desktop {
         // dock
         if fs.is_none() {
             self.draw_taskbar(c, dt_ms, instant);
+        }
+        if fs.is_none() && self.widgets.edit {
+            self.ui.ids.clear();
+            animating |= self.draw_widget_editor(c, dt_ms);
         }
         if fs.is_none() || !self.direct_ok {
             self.draw_popups(c);

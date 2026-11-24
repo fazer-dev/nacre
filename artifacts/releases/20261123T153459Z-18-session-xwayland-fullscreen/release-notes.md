@@ -35,3 +35,13 @@
 - Tests: display math (5), canvas scale (3), e2e at 200% with real clients (3: HiDPI-aware app, legacy app, layout at 100/150/200%), scenario +12 checks (234 total, 0 failed). Full workspace suite passes.
 - Evidence: `display-scale/` (Displays page, 4K at 200%, title bar at 64 px).
 - Not verified: KMS mode switching on real hardware.
+
+## Widgets and autostart
+- **Widget system** (docs/WIDGETS.md): public `Widget` trait + `Registry`; the shell provides the glass card, grid placement (cells from the top-right, no overlaps), sizes, an edit mode (Super+W / desktop menu / Settings → Widgets) with gallery, drag, resize and remove, widget right-click menu, saved layout. Built-ins: Clock (digital + analog), Calendar (pages months), System (CPU, memory, battery, volume), Notifications. Widgets sit under windows, never steal clicks from them, and are hidden (not lost) on screens too small.
+- **Autostart**: XDG autostart entries are launched once at session start.
+- New Settings page **Widgets**; desktop menu has Edit widgets.
+- Tests: widget unit tests (4), autostart unit test, scenario +14 checks (247 total, 0 failed).
+- Evidence: `widgets/` (settings page, desktop, wide clock, calendar paging, edit mode).
+
+## Centered taskbar icons
+- Settings → Desktop & Taskbar → **Center icons**: app icons sit in the middle of the bar (horizontally, or top-to-bottom on a side bar) and never run into the status area; off by default. Scenario: 251 checks, 0 failed. Evidence: `widgets/47m-centered-taskbar.png`.

@@ -48,7 +48,7 @@ pub fn month_grid(y: i32, m: u32) -> Vec<Option<u32>> {
     }
     v
 }
-fn ago(at: chrono::DateTime<Local>) -> String {
+pub(super) fn ago(at: chrono::DateTime<Local>) -> String {
     let s = (Local::now() - at).num_seconds().max(0);
     match s {
         0..=59 => "now".into(),
@@ -461,6 +461,7 @@ impl Desktop {
             "i" => self.open_settings_page(P_NETWORK),
             "a" => self.toggle_quick_settings(),
             "n" => self.toggle_calendar(),
+            "w" => self.toggle_widget_edit(),
             " " => self.toggle_launcher(),
             "l" => self.svc(Cmd::Power(crate::services::PowerAction::Lock)),
             _ => return false,
@@ -483,12 +484,29 @@ impl Desktop {
         let mode = if self.tokens.dark { "Switch to light mode" } else { "Switch to dark mode" };
         let items = vec![
             ("New note".to_string(), CtxAct::OpenApp(AppKind::Notes)),
+            ("Edit widgets".to_string(), CtxAct::EditWidgets),
             ("Appearance…".to_string(), CtxAct::Page(P_APPEARANCE)),
             (mode.to_string(), CtxAct::ToggleTheme),
             ("Taskbar settings…".to_string(), CtxAct::Page(P_TASKBAR)),
             ("Settings".to_string(), CtxAct::Page(P_NETWORK)),
             ("Log out".to_string(), CtxAct::Logout),
         ];
+        self.open_ctx_at(items, x, y);
+    }
+    pub(super) fn widget_menu(&mut self, i: usize, x: f32, y: f32) {
+        let p = &self.widgets.items[i];
+        let names = ["Small", "Medium", "Large"];
+        let mut items: Vec<(String, CtxAct)> = vec![];
+        let n = p.w.sizes().len();
+        if n > 1 {
+            for s in 0..n {
+                if s != p.size {
+                    items.push((format!("Make {}", names[s.min(2)].to_lowercase()), CtxAct::WidgetSize(i, s)));
+                }
+            }
+        }
+        items.push(("Remove widget".to_string(), CtxAct::RemoveWidget(i)));
+        items.push(("Edit widgets".to_string(), CtxAct::EditWidgets));
         self.open_ctx_at(items, x, y);
     }
     pub(super) fn title_menu(&mut self, wid: u32, x: f32, y: f32) {

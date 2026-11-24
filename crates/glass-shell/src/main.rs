@@ -237,8 +237,12 @@ fn main() {
     let settings = loaded.settings;
     let el = EventLoop::new().expect("event loop (needs a Wayland/X11 display)");
     el.set_control_flow(ControlFlow::Wait);
+    let mut desktop = Desktop::new(1280, 800, settings);
+    if std::env::var("GLASS_NO_WIDGETS").is_err() {
+        desktop.load_widgets();
+    }
     let mut app = App {
-        desktop: Desktop::new(1280, 800, settings),
+        desktop,
         canvas: Canvas::new(1280, 800),
         window: None,
         ctx: None,

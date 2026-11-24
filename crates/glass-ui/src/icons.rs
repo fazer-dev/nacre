@@ -72,6 +72,7 @@ pub enum SettingsGlyph {
     Accessibility,
     Software,
     Displays,
+    Widgets,
 }
 
 fn arc(c: &mut Canvas, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, w: f32, col: [u8; 4]) {
@@ -101,6 +102,7 @@ pub fn settings_icon(c: &mut Canvas, r: Rect, g: SettingsGlyph) {
         Accessibility => ([80, 160, 255, 255], [20, 105, 230, 255]),
         Software => ([255, 195, 80, 255], [245, 135, 20, 255]),
         Displays => ([95, 200, 255, 255], [30, 125, 230, 255]),
+        Widgets => ([255, 150, 190, 255], [225, 70, 130, 255]),
     };
     c.vgradient_rrect(r, r.w * 0.24, top, bot);
     c.stroke_rrect(r.inset(0.5), r.w * 0.24, 1.0, [255, 255, 255, 60]);
@@ -108,6 +110,14 @@ pub fn settings_icon(c: &mut Canvas, r: Rect, g: SettingsGlyph) {
     let w = [255, 255, 255, 245];
     let lw = (u * 0.075).max(1.4);
     match g {
+        Widgets => {
+            // four cards, one of them tilted into place
+            let s = u * 0.2;
+            for (dx, dy) in [(-1.0f32, -1.0f32), (0.1, -1.0), (-1.0, 0.1)] {
+                c.stroke_rrect(Rect::new(cx + dx * s * 1.1 - if dx > 0.0 { 0.0 } else { 0.0 }, cy + dy * s * 1.1, s, s), u * 0.04, lw, w);
+            }
+            c.fill_rrect(Rect::new(cx + 0.1 * s * 1.1, cy + 0.1 * s * 1.1, s, s), u * 0.04, w);
+        }
         Displays => {
             // a monitor: screen, stand and base
             c.stroke_rrect(Rect::new(cx - u * 0.27, cy - u * 0.24, u * 0.54, u * 0.36), u * 0.04, lw, w);

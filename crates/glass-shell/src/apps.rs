@@ -59,28 +59,32 @@ pub fn scan(dirs: &[PathBuf]) -> Vec<DesktopApp> {
     let mut out: Vec<DesktopApp> = vec![];
     let bindir = std::env::var("GLASS_BINDIR").ok().or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_string_lossy().to_string()))).unwrap_or_default();
     for dir in dirs {
-        walk(dir, dir, &bindir, &mut seen_ids, &mut out);
+        walk(dir, dir, &bindir, &mut seen_ids, &mut out, false);
     }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.name.cmp(&b.name)));
     out.dedup_by(|a, b| a.name == b.name && a.argv == b.argv);
     out
 }
 
-fn walk(root: &Path, dir: &Path, bindir: &str, seen: &mut std::collections::HashSet<String>, out: &mut Vec<DesktopApp>) {
+fn walk(root: &Path, dir: &Path, bindir: &str, seen: &mut std::collections::HashSet<String>, out: &mut Vec<DesktopApp>, autostart: bool) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     let mut entries: Vec<_> = rd.flatten().collect();
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
         let p = e.path();
         if p.is_dir() {
-            walk(root, &p, bindir, seen, out);
+            walk(root, &p, bindir, seen, out, autostart);
         } else if p.extension().is_some_and(|x| x == "desktop") {
             // desktop-file id: path relative to the applications dir with '/' -> '-'
             let id = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('/', "-");
             if !seen.insert(id) {
                 continue;
             }
-            if let Ok(text) = std::fs::read_to_string(&p) {
+            if let Ok(mut text) = std::fs::read_to_string(&p) {
+                if autostart {
+                    // autostart entries are usually hidden from menus (NoDisplay) and may be switched off the GNOME way
+                    text = text.lines().filter(|l| !l.trim_start().starts_with("NoDisplay")).map(|l| if l.trim().eq_ignore_ascii_case("X-GNOME-Autostart-enabled=false") { "Hidden=true" } else { l }).collect::<Vec<_>>().join("\n");
+                }
                 // packaging entries use @BINDIR@ for the directory our own binaries live in
                 if let Some(mut app) = parse_desktop(&text.replace("@BINDIR@", bindir)) {
                     if app.dbus_only {
@@ -92,6 +96,31 @@ fn walk(root: &Path, dir: &Path, bindir: &str, seen: &mut std::collections::Hash
             }
         }
     }
+}
+
+/// Directories with autostart entries, user first (a user file of the same name overrides a system one).
+/// `GLASS_AUTOSTART_DIRS` (colon separated) overrides (used by tests).
+pub fn autostart_dirs() -> Vec<PathBuf> {
+    if let Ok(v) = std::env::var("GLASS_AUTOSTART_DIRS") {
+        return v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect();
+    }
+    let home = std::env::var("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config"));
+    let mut dirs = vec![home.join("autostart")];
+    for d in std::env::var("XDG_CONFIG_DIRS").unwrap_or_else(|_| "/etc/xdg".into()).split(':').filter(|s| !s.is_empty()) {
+        dirs.push(PathBuf::from(d).join("autostart"));
+    }
+    dirs
+}
+
+/// What to start at login: every enabled autostart entry once, in a stable order.
+pub fn autostart(dirs: &[PathBuf]) -> Vec<Vec<String>> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out: Vec<DesktopApp> = vec![];
+    for dir in dirs {
+        walk(dir, dir, "", &mut seen, &mut out, true);
+    }
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out.iter().map(launch_argv).collect()
 }
 
 fn in_path(prog: &str) -> bool {
@@ -325,6 +354,26 @@ mod tests {
         let apps = scan(&[a, b]);
         assert_eq!(apps.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["alpha", "Zed"]);
         assert_eq!(apps[1].argv, ["zed-user"], "higher-precedence dir wins");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn autostart_entries_start_once_and_the_user_can_switch_them_off() {
+        let base = std::env::temp_dir().join(format!("glass-autostart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (user, sys) = (base.join("user"), base.join("sys"));
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::create_dir_all(&sys).unwrap();
+        let entry = |extra: &str, exec: &str| format!("[Desktop Entry]\nType=Application\nName=x\nExec={exec}\n{extra}\n");
+        std::fs::write(sys.join("a-sync.desktop"), entry("NoDisplay=true", "syncd --quiet")).unwrap(); // hidden from menus, still autostarts
+        std::fs::write(sys.join("b-tray.desktop"), entry("", "trayd")).unwrap();
+        std::fs::write(user.join("b-tray.desktop"), entry("Hidden=true", "trayd")).unwrap(); // user disabled the system one
+        std::fs::write(sys.join("c-gnome.desktop"), entry("OnlyShowIn=GNOME;", "gnomed")).unwrap();
+        std::fs::write(sys.join("d-off.desktop"), entry("X-GNOME-Autostart-enabled=false", "offd")).unwrap();
+        std::fs::write(sys.join("e-missing.desktop"), entry("TryExec=/no/such/program", "missingd")).unwrap();
+        std::fs::write(user.join("f-mine.desktop"), entry("", "mine --flag %u")).unwrap();
+        let list = autostart(&[user, sys]);
+        assert_eq!(list, vec![vec!["syncd".to_string(), "--quiet".into()], vec!["mine".into(), "--flag".into()]], "{list:?}");
         let _ = std::fs::remove_dir_all(base);
     }
 }

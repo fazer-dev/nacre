@@ -25,9 +25,10 @@ pub const P_NOTIFICATIONS: usize = 8;
 pub const P_ACCESSIBILITY: usize = 9;
 pub const P_SOFTWARE: usize = 10;
 pub const P_DISPLAYS: usize = 11;
-pub const N_PAGES: usize = 12;
+pub const P_WIDGETS: usize = 12;
+pub const N_PAGES: usize = 13;
 
-pub const PAGE_TITLES: [&str; N_PAGES] = ["Wi-Fi & Network", "Bluetooth", "Sound", "Power & Battery", "General", "Appearance", "Glass", "Desktop & Taskbar", "Notifications", "Accessibility", "Software", "Displays"];
+pub const PAGE_TITLES: [&str; N_PAGES] = ["Wi-Fi & Network", "Bluetooth", "Sound", "Power & Battery", "General", "Appearance", "Glass", "Desktop & Taskbar", "Notifications", "Accessibility", "Software", "Displays", "Widgets"];
 const GLYPHS: [SettingsGlyph; N_PAGES] = [
     SettingsGlyph::Network,
     SettingsGlyph::Bluetooth,
@@ -41,9 +42,10 @@ const GLYPHS: [SettingsGlyph; N_PAGES] = [
     SettingsGlyph::Accessibility,
     SettingsGlyph::Software,
     SettingsGlyph::Displays,
+    SettingsGlyph::Widgets,
 ];
 /// Sidebar groups (like System Settings): connectivity, hardware, personalisation, system.
-pub const GROUPS: [&[usize]; 4] = [&[P_NETWORK, P_BLUETOOTH], &[P_DISPLAYS, P_SOUND, P_POWER], &[P_GENERAL, P_APPEARANCE, P_GLASS, P_TASKBAR], &[P_NOTIFICATIONS, P_ACCESSIBILITY, P_SOFTWARE]];
+pub const GROUPS: [&[usize]; 4] = [&[P_NETWORK, P_BLUETOOTH], &[P_DISPLAYS, P_SOUND, P_POWER], &[P_GENERAL, P_APPEARANCE, P_GLASS, P_TASKBAR, P_WIDGETS], &[P_NOTIFICATIONS, P_ACCESSIBILITY, P_SOFTWARE]];
 
 /// Glass style presets: refraction, dispersion, frost (blur px), bezel, tint, clarity, vibrancy, depth, edge highlight.
 /// "Clean" (the default) is a quiet modern material: hairline edge, thin bezel, almost no rim glow. "Liquid" is the
@@ -182,6 +184,7 @@ impl Desktop {
             P_NOTIFICATIONS => self.page_notifications(c),
             P_ACCESSIBILITY => self.page_accessibility(c),
             P_DISPLAYS => self.page_displays(c),
+            P_WIDGETS => self.page_widgets(c),
             _ => self.page_software(c),
         }
         self.set_content_h = self.sp.y - top + 24.0;
@@ -761,6 +764,27 @@ impl Desktop {
         self.settings.legibility = v;
     }
 
+    fn page_widgets(&mut self, c: &mut Canvas) {
+        self.caption(c, "Desktop widgets");
+        self.card(c, row_h() * 2.0);
+        let v = self.row_toggle(c, "Show widgets", "Clock, calendar and more on the desktop", self.settings.widgets_show);
+        self.settings.widgets_show = v;
+        if self.row_button(c, "Arrange widgets", "Drag, resize and add on the desktop (Super+W)", "Edit", false) {
+            self.toggle_widget_edit();
+        }
+        self.caption(c, "Add a widget");
+        let kinds = self.widgets.registry.kinds();
+        self.card(c, kinds.len() as f32 * row_h());
+        for kind in kinds {
+            let Some(w) = self.widgets.registry.create(kind) else { continue };
+            let have = self.widgets.items.iter().filter(|p| p.kind == kind).count();
+            let sub = if have == 0 { w.about().to_string() } else { format!("{} · {have} on the desktop", w.about()) };
+            if self.row_button(c, w.title(), &sub, "Add", false) {
+                self.add_widget(kind);
+            }
+        }
+    }
+
     fn page_displays(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
         let d = self.display.clone();
@@ -843,7 +867,9 @@ impl Desktop {
         self.settings.dock_icon = self.row_slider(c, "Icon size", &format!("{v:.0} px"), v, 28.0, 64.0);
         let br = self.settings.bar_radius;
         self.settings.bar_radius = self.row_slider(c, "Corner radius", &format!("{br:.0} px"), br, 0.0, 32.0);
-        self.card(c, row_h());
+        self.card(c, row_h() * 2.0);
+        let v = self.row_toggle(c, "Center icons", "Place the app icons in the middle of the taskbar", self.settings.dock_center);
+        self.settings.dock_center = v;
         let v = self.row_toggle(c, "Automatically hide", "Slides away until the pointer touches the screen edge", self.settings.dock_autohide);
         self.settings.dock_autohide = v;
         self.caption(c, "Pinned apps");

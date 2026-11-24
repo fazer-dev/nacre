@@ -179,8 +179,21 @@ impl Desktop {
         );
         v
     }
+    /// Distance from the bar's start to the first icon: `pad()`, or centred along the bar when that option is on
+    /// (never past the status area, never before `pad()`).
+    fn first_origin(&self) -> f32 {
+        if !self.settings.dock_center {
+            return pad();
+        }
+        let n = self.dock_slots().len().max(1) as f32;
+        let content = n * self.icon_size() + (n - 1.0) * item_gap();
+        let (d, tr) = (self.dock_rect(), self.tray_rect());
+        let (len, tray_start) = if self.bar_vertical() { (d.h, tr.y - d.y) } else { (d.w, tr.x - d.x) };
+        let centred = (len - content) / 2.0;
+        centred.min(tray_start - item_gap() - content).max(pad())
+    }
     fn slot_origin(&self, i: usize) -> f32 {
-        pad() + i as f32 * (self.icon_size() + item_gap())
+        self.first_origin() + i as f32 * (self.icon_size() + item_gap())
     }
     pub fn dock_item(&self, i: usize) -> Rect {
         let (d, s) = (self.dock_rect(), self.icon_size());

@@ -12,7 +12,7 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 1.3 | Session start script (env, D-Bus, logging, crash fallback) | K | ✅ | `tools/glass-start` (env, session bus, log + previous log, args override, tested) |
 | 1.4 | Log out / restart / shut down | K M W | ✅ | Quick Settings power menu (logind) and desktop-menu Log out / Ctrl+Alt+Backspace |
 | 1.5 | Lock screen | K M W | ⬜ | ▶ `ext-session-lock` + our own unlock UI (PAM needs a helper) |
-| 1.6 | Autostart apps | K W | ⬜ | ▶ XDG autostart entries |
+| 1.6 | Autostart apps | K W | ✅ | XDG autostart (user + /etc/xdg; Hidden / OnlyShowIn / TryExec / X-GNOME-Autostart-enabled honoured, user file overrides system one); started once when a session begins |
 | 1.7 | Multi-monitor | K M W | ⬜ | one output today |
 | 1.8 | HiDPI / fractional scaling | K M W | ✅ | automatic scale from the panel's pixel density (EDID size) or resolution, 25% steps; Settings > Displays: Automatic (+ adjust 70–150%) or Manual 75–300%; layout stays ≥960 units wide; outputs advertise the integer scale, HiDPI-aware apps render 1:1, other apps are enlarged; pointer/cursor scale. Fractional per-app rendering (wp-fractional-scale) not yet |
 | 1.9 | Suspend/idle management, screen blanking | K M W | 🟡 | idle-inhibit tracked; no blanking yet |
@@ -50,7 +50,7 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 3.6 | StatusNotifier tray icons from apps | K | ⬜ | ▶ |
 | 3.7 | Badges / progress on icons | M W | ⬜ | |
 | 3.8 | Jump lists / app actions (desktop-entry Actions) | W K | 🟡 | desktop-entry Actions in right-click menus of pinned apps and launcher tiles; no per-window jump list |
-| 3.9 | Widgets / Plasmoids | K W | ⬜ | |
+| 3.9 | Widgets / Plasmoids | K W | ✅ | desktop widget system: grid, edit mode + gallery, resize, Settings page, saved layout; clock, calendar, system, notifications; public `Widget` trait + registry for apps (docs/WIDGETS.md). No per-widget settings or third-party loading yet |
 | 3.10 | Reorder icons by dragging | M W | ⬜ | |
 
 ## 4. Launcher and search

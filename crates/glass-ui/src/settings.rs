@@ -58,9 +58,13 @@ pub struct Settings {
     pub win_buttons_left: bool,
     /// Hide the taskbar until the pointer touches its screen edge.
     pub dock_autohide: bool,
+    /// Centre the app icons along the taskbar (they never run into the status area).
+    pub dock_center: bool,
     /// Taskbar corner radius in px (0 = square).
     pub bar_radius: f32,
     /// UI scale: automatic from the display (times `scale_adjust`), or the fixed `ui_scale` when off.
+    /// Show the desktop widgets.
+    pub widgets_show: bool,
     pub scale_auto: bool,
     pub ui_scale: f32,
     /// Nudge for the automatic scale (0.7 = 30% smaller .. 1.5 = 50% larger).
@@ -110,12 +114,14 @@ impl Default for Settings {
             default_browser: String::new(),
             density: 1,
             title_height: 38.0,
+            widgets_show: true,
             scale_auto: true,
             ui_scale: 1.0,
             scale_adjust: 1.0,
             bar_radius: 14.0,
             win_buttons_left: false,
             dock_autohide: false,
+            dock_center: false,
             extra: BTreeMap::new(),
         }
     }

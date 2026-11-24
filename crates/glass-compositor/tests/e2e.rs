@@ -72,6 +72,7 @@ fn setup(tag: &str) -> Compositor {
     let dir = std::env::temp_dir().join(format!("glass-e2e-cfg-{}-{tag}", std::process::id()));
     unsafe { std::env::set_var("GLASS_CONFIG_DIR", &dir) };
     unsafe { std::env::set_var("GLASS_SERVICES", "fake") };
+    unsafe { std::env::set_var("GLASS_NO_WIDGETS", "1") };
     let mut s = Settings::default();
     s.reduced_motion = true; // deterministic: windows appear instantly
     Compositor::new(1280, 800, s, Some(&format!("glass-e2e-{}-{tag}", std::process::id()))).expect("compositor")
@@ -925,6 +926,7 @@ fn hidpi_compositor(tag: &str, scale: f32) -> Compositor {
     let dir = std::env::temp_dir().join(format!("glass-e2e-cfg-{}-{tag}", std::process::id()));
     unsafe { std::env::set_var("GLASS_CONFIG_DIR", &dir) };
     unsafe { std::env::set_var("GLASS_SERVICES", "fake") };
+    unsafe { std::env::set_var("GLASS_NO_WIDGETS", "1") };
     let mut s = Settings::default();
     s.reduced_motion = true;
     s.scale_auto = false;

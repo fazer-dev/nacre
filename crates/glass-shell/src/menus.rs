@@ -17,6 +17,9 @@ pub enum CtxAct {
     Minimize(u32),
     Snap(u32, usize, usize),
     Logout,
+    EditWidgets,
+    RemoveWidget(usize),
+    WidgetSize(usize, usize),
     /// Start a desktop-entry action ("New Window", ...).
     Launch(Vec<String>),
 }
@@ -122,7 +125,10 @@ impl Desktop {
                     self.title_menu(wid, mx, my);
                 }
                 Some(_) => {}
-                None => self.desktop_menu(mx, my),
+                None => match self.widget_at(mx, my) {
+                    Some(i) => self.widget_menu(i, mx, my),
+                    None => self.desktop_menu(mx, my),
+                },
             }
             return;
         }
@@ -184,6 +190,9 @@ impl Desktop {
                 }
             }
             CtxAct::Logout => self.events.push(ShellEvent::Quit),
+            CtxAct::EditWidgets => self.toggle_widget_edit(),
+            CtxAct::RemoveWidget(i) => self.remove_widget(i),
+            CtxAct::WidgetSize(i, s) => self.set_widget_size(i, s),
             CtxAct::Launch(argv) => self.events.push(ShellEvent::Launch { argv }),
             CtxAct::Page(p) => self.open_settings_page(p),
             CtxAct::OpenApp(k) => self.open_app(k),
