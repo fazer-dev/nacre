@@ -1,6 +1,6 @@
 //! End-to-end: a real compositor (in this process, headless) and real external Wayland client processes.
 use glass_compositor::Compositor;
-use glass_shell::desktop::{close_rect, grip_rect, AppKind, ext_pad, TITLE_H};
+use glass_shell::desktop::{close_rect, grip_rect, AppKind, ext_pad, title_h};
 use glass_ui::Settings;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -112,14 +112,14 @@ fn external_client_end_to_end() {
     log_line(&format!("[PASS] client connected, window mapped with title '{title}'"));
     frames(&mut c, 6);
     let r = ext_rect(&c);
-    let (ox, oy) = (r.x as i32 + ext_pad() as i32, r.y as i32 + TITLE_H as i32);
+    let (ox, oy) = (r.x as i32 + ext_pad() as i32, r.y as i32 + title_h() as i32);
     assert_eq!(px(&c, ox + 100, oy + 100), [220, 40, 40, 255], "left half should be the client's red");
     assert_eq!(px(&c, ox + 220, oy + 100), [40, 80, 220, 255], "right half should be the client's blue");
     assert_eq!(px(&c, ox + 5, oy + 5), [40, 220, 80, 255], "top-left square should be green");
     log_line("[PASS] client pixels composited on screen exactly (red / blue / green sampled from the framebuffer)");
     assert!(cl.has("CONFIGURE 0 0") && cl.has("DRAWN 300 200"), "client lines: {:?}", cl.lines);
     let r0 = ext_rect(&c);
-    assert_eq!((r0.w as i32, r0.h as i32), (300 + 12, 200 + 42 + 6), "the window takes the size of the client's first frame");
+    assert_eq!((r0.w as i32, r0.h as i32), (300 + 2 * ext_pad() as i32, 200 + title_h() as i32 + ext_pad() as i32), "the window takes the size of the client's first frame");
     log_line("[PASS] the client chose its own size (300x200) and the window followed its first frame");
 
     // 2. pointer: surface-local coordinates, enter/motion/button
@@ -215,9 +215,9 @@ fn third_party_wev_receives_input() {
     assert!(run_until(&mut c, 8, |_| cl.has("key:") ), "wev output: {:?} log={:?}", cl.lines, c.state.log);
     log_line(&format!("[PASS] wev printed key events from our injected KEY_A: {:?}", cl.lines.iter().filter(|l| l.contains("key:")).take(2).collect::<Vec<_>>()));
     if let Some(r) = c.desktop.windows.iter().find(|w| matches!(w.app, AppKind::External(_))).map(|w| w.rect) {
-        c.pointer_move(r.x + 60.0, r.y + TITLE_H + 40.0);
+        c.pointer_move(r.x + 60.0, r.y + title_h() + 40.0);
         frames(&mut c, 3);
-        c.pointer_move(r.x + 70.0, r.y + TITLE_H + 50.0);
+        c.pointer_move(r.x + 70.0, r.y + title_h() + 50.0);
         frames(&mut c, 3);
         assert!(run_until(&mut c, 8, |_| cl.has("pointer") || cl.has("motion")), "wev output: {:?}", cl.lines);
         log_line("[PASS] wev reported pointer events from our injected motion");
@@ -473,7 +473,7 @@ fn subsurfaces_and_popups_are_composited_and_get_input() {
     assert!(run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some() && !e.popups.is_empty())), "no popup arrived; client={:?} log={:?}", cl.lines, c.state.log);
     frames(&mut c, 8);
     let r = ext_rect(&c);
-    let (ox, oy) = (r.x as i32 + ext_pad() as i32, r.y as i32 + TITLE_H as i32);
+    let (ox, oy) = (r.x as i32 + ext_pad() as i32, r.y as i32 + title_h() as i32);
     // the root surface is still red/blue, the subsurface (50x50 magenta at 220,120) sits on top of it
     assert_eq!(px(&c, ox + 20, oy + 150), [220, 40, 40, 255]);
     assert_eq!(px(&c, ox + 245, oy + 145), [200, 0, 200, 255], "subsurface pixels must be composited at their offset");
@@ -573,7 +573,7 @@ fn pointer_lock_and_relative_motion_reach_a_client() {
     assert!(run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some())), "no buffer; {:?}", cl.lines);
     frames(&mut c, 6);
     let r = ext_rect(&c);
-    let (ox, oy) = (r.x as i32 + ext_pad() as i32, r.y as i32 + TITLE_H as i32);
+    let (ox, oy) = (r.x as i32 + ext_pad() as i32, r.y as i32 + title_h() as i32);
     // the lock activates once the pointer is over the surface
     c.pointer_move((ox + 100) as f32, (oy + 100) as f32);
     assert!(run_until(&mut c, 8, |c| c.pointer_locked() && cl.has("LOCKED")), "never locked; {:?}", cl.lines);
@@ -684,7 +684,7 @@ fn x11_apps_run_through_xwayland() {
     log_line("[PASS] an X11 window (Tk) is mapped into the glass shell with its title, in a normal glass frame");
     save(&c, "x11-window-early.png");
     let r = ext_rect(&c);
-    let (ox, oy) = (r.x as i32 + ext_pad() as i32, r.y as i32 + TITLE_H as i32);
+    let (ox, oy) = (r.x as i32 + ext_pad() as i32, r.y as i32 + title_h() as i32);
     assert_eq!(px(&c, ox + 200, oy + 200), [220, 40, 40, 255], "X11 pixels must be composited (window {:?}, pm {:?})", r, c.desktop.externals[&id].pm.as_ref().map(|p| (p.width(), p.height(), p.data()[(100 * p.width() as usize + 100) * 4..(100 * p.width() as usize + 100) * 4 + 4].to_vec())));
     assert_eq!(px(&c, ox + 10, oy + 10), [40, 220, 80, 255]);
     log_line("[PASS] X11 client pixels reach the screen (red canvas, green square sampled from the framebuffer)");

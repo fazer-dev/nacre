@@ -8,10 +8,10 @@ use tiny_skia::*;
 
 #[path = "taskbar.rs"]
 mod taskbar;
-pub use taskbar::{clock_strings, clock_text, BAR_MARGIN};
+pub use taskbar::{bar_margin, clock_strings, clock_text};
 #[path = "settings_ui.rs"]
 mod settings_ui;
-pub use settings_ui::{preset_matches, sidebar_pos, GROUPS, N_PAGES, PAGE_TITLES, PRESETS, P_ACCESSIBILITY, P_APPEARANCE, P_BLUETOOTH, P_GENERAL, P_GLASS, P_NETWORK, P_NOTIFICATIONS, P_POWER, P_SOFTWARE, P_SOUND, P_TASKBAR, ROW_H as SETTINGS_ROW_H, SET_SIDEBAR_W};
+pub use settings_ui::{preset_matches, sidebar_pos, GROUPS, N_PAGES, PAGE_TITLES, PRESETS, P_ACCESSIBILITY, P_APPEARANCE, P_BLUETOOTH, P_GENERAL, P_GLASS, P_NETWORK, P_NOTIFICATIONS, P_POWER, P_SOFTWARE, P_SOUND, P_TASKBAR, row_h as settings_row_h, SET_SIDEBAR_W};
 #[path = "iconload.rs"]
 pub mod iconload;
 #[path = "fullscreen.rs"]
@@ -159,7 +159,10 @@ pub(crate) struct Drag {
 
 const MIN_W: f32 = 320.0;
 const MIN_H: f32 = 200.0;
-pub const TITLE_H: f32 = 42.0;
+/// Height of a window's title bar (scales with the density setting).
+pub fn title_h() -> f32 {
+    38.0 * glass_ui::tokens::density()
+}
 
 pub struct Desktop {
     pub settings: Settings,
@@ -264,7 +267,7 @@ pub fn ext_pad() -> f32 {
 pub const GLASS_KEY: [u8; 3] = glass_ui::tokens::GLASS_KEY;
 /// Content size for a client, given the window rect.
 pub fn ext_size(r: Rect) -> (u32, u32) {
-    ((r.w - 2.0 * ext_pad()).max(1.0) as u32, (r.h - TITLE_H - ext_pad()).max(1.0) as u32)
+    ((r.w - 2.0 * ext_pad()).max(1.0) as u32, (r.h - title_h() - ext_pad()).max(1.0) as u32)
 }
 /// Sidebar display order (page indices): essentials first.
 
@@ -272,7 +275,7 @@ pub fn ext_size(r: Rect) -> (u32, u32) {
 /// Style presets: refraction, chromatic aberration, blur, bezel width, glass opacity.
 
 pub fn content_rect(win: Rect) -> Rect {
-    Rect::new(win.x, win.y + TITLE_H, win.w, win.h - TITLE_H)
+    Rect::new(win.x, win.y + title_h(), win.w, win.h - title_h())
 }
 static BUTTONS_LEFT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Window buttons on the left (macOS-style) instead of the right (Windows-style); a setting, refreshed every frame.
@@ -806,7 +809,7 @@ impl Desktop {
     /// Create a window for a new client toplevel.
     pub fn add_external(&mut self, id: u32, title: &str) {
         let n = self.windows.len() as f32;
-        let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, self.work_bounds().y + 40.0 + n * 40.0, 480.0 + 2.0 * ext_pad(), 320.0 + TITLE_H + ext_pad()));
+        let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, self.work_bounds().y + 40.0 + n * 40.0, 480.0 + 2.0 * ext_pad(), 320.0 + title_h() + ext_pad()));
         self.externals.insert(id, ExtSurface { title: title.into(), app_id: String::new(), pm: None, keyed: None, popups: vec![], auto_fs: false, x11: false, placed: (i32::MIN, 0, 0, 0), configured: ext_size(rect) });
         self.windows.push(Window { id: self.next_id, app: AppKind::External(id), rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, minimized: false, restore: None, fs_restore: None });
         self.next_id += 1;
@@ -828,7 +831,7 @@ impl Desktop {
             // the window takes the size of the client's first frame (kept on screen)
             if let Some(i) = self.windows.iter().position(|x| x.app == AppKind::External(id)) {
                 let r = self.windows[i].rect;
-                let want = Rect::new(r.x, r.y, w as f32 + 2.0 * ext_pad(), h as f32 + TITLE_H + ext_pad());
+                let want = Rect::new(r.x, r.y, w as f32 + 2.0 * ext_pad(), h as f32 + title_h() + ext_pad());
                 self.windows[i].rect = self.fit_rect(want);
                 let size = ext_size(self.windows[i].rect);
                 if let Some(ext) = self.externals.get_mut(&id) {
@@ -846,7 +849,7 @@ impl Desktop {
                 let busy = matches!(&self.drag, Some(d) if d.id == self.windows[i].id);
                 if (w, h) != configured && !busy && self.windows[i].restore.is_none() && self.windows[i].fs_restore.is_none() && !screen_sized {
                     let r = self.windows[i].rect;
-                    let want = Rect::new(r.x, r.y, w as f32 + 2.0 * ext_pad(), h as f32 + TITLE_H + ext_pad());
+                    let want = Rect::new(r.x, r.y, w as f32 + 2.0 * ext_pad(), h as f32 + title_h() + ext_pad());
                     self.windows[i].rect = self.fit_rect(want);
                     let size = ext_size(self.windows[i].rect);
                     if let Some(e) = self.externals.get_mut(&id) {
@@ -886,7 +889,7 @@ impl Desktop {
         }
         let w = &self.windows[self.topmost_at(x, y)?];
         match w.app {
-            AppKind::External(id) if y >= w.rect.y + TITLE_H => Some((id, x - (w.rect.x + ext_pad()), y - (w.rect.y + TITLE_H))),
+            AppKind::External(id) if y >= w.rect.y + title_h() => Some((id, x - (w.rect.x + ext_pad()), y - (w.rect.y + title_h()))),
             _ => None,
         }
     }
@@ -913,7 +916,7 @@ impl Desktop {
             c.fill_rrect(area, rad, if t.opaque { t.opaque_surface } else { [18, 20, 30, 255] });
         }
         let Some(pm) = (if glass_app { ext.keyed.as_ref() } else { ext.pm.as_ref() }) else { return };
-        let (cw, ch) = ext_size(Rect::new(content.x, content.y - TITLE_H, content.w, content.h + TITLE_H));
+        let (cw, ch) = ext_size(Rect::new(content.x, content.y - title_h(), content.w, content.h + title_h()));
         let (x, y) = (content.x as i32 + pad as i32, content.y as i32);
         let crop;
         let img = if pm.width() <= cw && pm.height() <= ch {
@@ -1159,10 +1162,10 @@ impl Desktop {
             let top = self.windows.len() - 1;
             if is_fs {
                 // fullscreen: no title bar, buttons or grips; the click belongs to the app
-            } else if minimize_rect(r).contains(mx, my) && my < r.y + TITLE_H {
+            } else if minimize_rect(r).contains(mx, my) && my < r.y + title_h() {
                 self.minimize_at(top);
                 self.ui.clicked = false;
-            } else if maximize_rect(r).contains(mx, my) && my < r.y + TITLE_H {
+            } else if maximize_rect(r).contains(mx, my) && my < r.y + title_h() {
                 self.toggle_maximize_at(top);
                 self.ui.clicked = false;
             } else if close_rect(r).contains(mx, my) {
@@ -1175,7 +1178,7 @@ impl Desktop {
             } else if grip_rect(r).contains(mx, my) && self.windows[top].restore.is_none() {
                 self.drag = Some(Drag { id, kind: DragKind::Resize { start_w: r.w, start_h: r.h, mx, my } });
                 self.ui.clicked = false;
-            } else if my < r.y + TITLE_H {
+            } else if my < r.y + title_h() {
                 let now = self.clock_ms;
                 if self.last_title_click.0 == id && now - self.last_title_click.1 < 400.0 {
                     self.toggle_maximize_at(top); // double-click the title bar
@@ -1199,6 +1202,7 @@ impl Desktop {
     // ---- frame ----
     /// Process pending input, advance animation by dt_ms, and draw. Returns true while animating.
     pub fn frame(&mut self, dt_ms: f32, c: &mut Canvas) -> bool {
+        glass_ui::tokens::set_density(self.settings.density);
         self.tokens = Tokens::from_settings(&self.settings);
         // keep the link helpers (xdg-open shim + browser file) in step with the chosen browser
         if self.external_launch {
@@ -1696,7 +1700,7 @@ impl Desktop {
                 _ => c.stroke_rrect(Rect::new(btn.x + 7.0, btn.y + 7.0, 10.0, 10.0), 1.5, 1.6, gl),
             }
         }
-        c.fill_rrect(Rect::new(r.x + 14.0, r.y + TITLE_H - 1.0, r.w - 28.0, 1.0), 0.0, t.wash(28));
+        c.fill_rrect(Rect::new(r.x + 14.0, r.y + title_h() - 1.0, r.w - 28.0, 1.0), 0.0, t.wash(28));
         // content
         let content = content_rect(r);
         c.push_clip_rounded(r, t.radius_window.min(r.h / 2.0));

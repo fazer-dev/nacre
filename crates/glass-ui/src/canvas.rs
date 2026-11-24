@@ -400,7 +400,7 @@ impl Canvas {
         }
         self.fill_rrect(r, rad, tint);
         // sheen: faint white gradient fading downward
-        self.vgradient_rrect(r, rad, [255, 255, 255, 34], [255, 255, 255, 0]);
+        self.vgradient_rrect(r, rad, [255, 255, 255, 14], [255, 255, 255, 0]);
         // edge: lit from the top
         let sh = LinearGradient::new(
             Point::from_xy(r.x, r.y),
@@ -455,7 +455,7 @@ impl Canvas {
         let tint = [t.glass_tint[0], t.glass_tint[1], t.glass_tint[2]];
         let text = [t.text_dim[0], t.text_dim[1], t.text_dim[2]];
         // the sheen adds up to 34/255 white at the top edge; include it so the top rows are covered too
-        let ok = |a: u8| contrast(text, mix(mix(worst, tint, a as f32 / 255.0), [255, 255, 255], 34.0 / 255.0)) >= 4.6;
+        let ok = |a: u8| contrast(text, mix(mix(worst, tint, a as f32 / 255.0), [255, 255, 255], 14.0 / 255.0)) >= 4.6;
         if ok(base) {
             return base;
         }
@@ -558,7 +558,7 @@ impl Canvas {
                 }
                 let f = 1.0 - d / b;
                 let facing = ((nx * l.0 + ny * l.1) / ln).max(0.0);
-                let a = (f * f * f * (0.10 + 1.1 * t.specular * facing * facing * t.refraction)).min(0.8);
+                let a = (f * f * f * (0.025 + 1.1 * t.specular * facing * facing * t.refraction)).min(0.8);
                 let i = (y as usize * pw + x as usize) * 4;
                 let dst = self.pm.data_mut();
                 for ch in 0..3 {

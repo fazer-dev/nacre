@@ -1,0 +1,49 @@
+# Glass OS live image. One package per line.
+# --- base system and live-boot machinery
+base
+linux
+linux-firmware
+intel-ucode
+amd-ucode
+mkinitcpio
+mkinitcpio-archiso
+syslinux
+grub
+efibootmgr
+# --- installer tools (used by glass-installer)
+arch-install-scripts
+gptfdisk
+parted
+dosfstools
+e2fsprogs
+util-linux
+sudo
+# --- desktop runtime: graphics, input, fonts, apps
+mesa
+vulkan-icd-loader
+vulkan-radeon
+vulkan-intel
+vulkan-nouveau
+libinput
+libxkbcommon
+xorg-xwayland
+wl-clipboard
+kitty
+noto-fonts
+ttf-dejavu
+xdg-utils
+dbus
+# --- network, sound, power
+networkmanager
+iw
+pipewire
+pipewire-pulse
+wireplumber
+bluez
+bluez-utils
+brightnessctl
+# --- handy
+nano
+pciutils
+usbutils
+qemu-guest-agent

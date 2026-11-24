@@ -110,10 +110,12 @@ fn gpu_glass_keeps_text_readable_over_white_per_pixel() {
     r.render(&dark, &c.layers, None);
     let img = r.read_fb();
     let i = (170 * w as usize + 240) * 4;
-    // expected: backdrop*(1-a) + tint*a, then the top-lit sheen (13.3% white fading toward the bottom; y=170 is half way down)
+    // expected: backdrop*(1-a) + tint*a, then the soft top sheen
     let a = t.glass_tint[3] as f32 / 255.0;
     let tinted = 30.0 * (1.0 - a) + 18.0 * a;
-    let exp = tinted + (255.0 - tinted) * 0.1333 * 0.5;
+    // the shader's sheen: 5.5% white at the top fading out, softened further by clarity (y=170 is half way down)
+    let sheen = 0.055 * 0.5 * (0.4 + 0.6 * (1.0 - t.clarity * 0.5));
+    let exp = tinted + (255.0 - tinted) * sheen;
     assert!((img[i] as f32 - exp).abs() < 8.0, "dark backdrop keeps the user's clear tint: got {} expected ~{exp}", img[i]);
 }
 

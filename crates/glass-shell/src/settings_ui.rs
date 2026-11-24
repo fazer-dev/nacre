@@ -6,8 +6,12 @@ use glass_ui::icons::{settings_icon, SettingsGlyph};
 use glass_ui::tokens::{DARK_STYLES, LIGHT_STYLES};
 
 pub const SET_SIDEBAR_W: f32 = 214.0;
-pub const ROW_H: f32 = 54.0;
-const LIST_ROW_H: f32 = 44.0;
+pub fn row_h() -> f32 {
+    50.0 * glass_ui::tokens::density()
+}
+fn list_row_h() -> f32 {
+    42.0 * glass_ui::tokens::density()
+}
 
 pub const P_NETWORK: usize = 0;
 pub const P_BLUETOOTH: usize = 1;
@@ -39,16 +43,19 @@ const GLYPHS: [SettingsGlyph; N_PAGES] = [
 /// Sidebar groups (like System Settings): connectivity, hardware, personalisation, system.
 pub const GROUPS: [&[usize]; 4] = [&[P_NETWORK, P_BLUETOOTH], &[P_SOUND, P_POWER], &[P_GENERAL, P_APPEARANCE, P_GLASS, P_TASKBAR], &[P_NOTIFICATIONS, P_ACCESSIBILITY, P_SOFTWARE]];
 
-/// Glass style presets: refraction, dispersion, frost (blur px), bezel, tint, clarity, vibrancy, depth.
-pub const PRESETS: [(&str, [f32; 8]); 4] = [
-    ("Liquid", [0.8, 0.5, 14.0, 26.0, 0.16, 0.6, 0.3, 0.35]),
-    ("Crystal", [1.0, 0.7, 6.0, 30.0, 0.08, 0.9, 0.4, 0.3]),
-    ("Frosted", [0.4, 0.2, 34.0, 16.0, 0.5, 0.1, 0.2, 0.25]),
-    ("Dark", [0.6, 0.3, 22.0, 18.0, 0.4, 0.25, 0.1, 0.5]),
+/// Glass style presets: refraction, dispersion, frost (blur px), bezel, tint, clarity, vibrancy, depth, edge highlight.
+/// "Clean" (the default) is a quiet modern material: hairline edge, thin bezel, almost no rim glow. "Liquid" is the
+/// showy lens look with a strong lit rim.
+pub const PRESETS: [(&str, [f32; 9]); 5] = [
+    ("Clean", [0.45, 0.2, 18.0, 14.0, 0.2, 0.55, 0.25, 0.15, 0.18]),
+    ("Liquid", [0.8, 0.5, 14.0, 26.0, 0.16, 0.6, 0.3, 0.35, 0.6]),
+    ("Crystal", [1.0, 0.7, 6.0, 30.0, 0.08, 0.9, 0.4, 0.3, 0.6]),
+    ("Frosted", [0.3, 0.1, 34.0, 12.0, 0.5, 0.1, 0.2, 0.2, 0.12]),
+    ("Dark", [0.45, 0.2, 22.0, 14.0, 0.4, 0.25, 0.1, 0.35, 0.15]),
 ];
-pub fn preset_matches(s: &Settings, v: &[f32; 8]) -> bool {
+pub fn preset_matches(s: &Settings, v: &[f32; 9]) -> bool {
     let near = |a: f32, b: f32, e: f32| (a - b).abs() < e;
-    near(s.refraction, v[0], 0.005) && near(s.chromatic, v[1], 0.005) && near(s.blur, v[2], 0.05) && near(s.bezel, v[3], 0.05) && near(s.glass_opacity, v[4], 0.005) && near(s.clarity, v[5], 0.005) && near(s.vibrancy, v[6], 0.005) && near(s.depth, v[7], 0.005)
+    near(s.specular, v[8], 0.005) && near(s.refraction, v[0], 0.005) && near(s.chromatic, v[1], 0.005) && near(s.blur, v[2], 0.05) && near(s.bezel, v[3], 0.05) && near(s.glass_opacity, v[4], 0.005) && near(s.clarity, v[5], 0.005) && near(s.vibrancy, v[6], 0.005) && near(s.depth, v[7], 0.005)
 }
 pub fn sidebar_pos(page: usize) -> usize {
     GROUPS.iter().flat_map(|g| g.iter()).position(|&p| p == page).unwrap_or(0)
@@ -239,7 +246,7 @@ impl Desktop {
     }
     fn row_toggle(&mut self, c: &mut Canvas, label: &str, sub: &str, value: bool) -> bool {
         let t = self.tokens.clone();
-        let r = self.row_begin(c, label, sub, ROW_H);
+        let r = self.row_begin(c, label, sub, row_h());
         let id = self.nid();
         let tg = Rect::new(r.right() - 16.0 - 44.0, r.y + (r.h - 26.0) / 2.0, 44.0, 26.0);
         self.reg(label, tg);
@@ -247,7 +254,7 @@ impl Desktop {
     }
     fn row_slider(&mut self, c: &mut Canvas, label: &str, sub: &str, value: f32, min: f32, max: f32) -> f32 {
         let t = self.tokens.clone();
-        let r = self.row_begin(c, label, sub, ROW_H);
+        let r = self.row_begin(c, label, sub, row_h());
         let id = self.nid();
         let sl = Rect::new(r.right() - 16.0 - 220.0, r.y + (r.h - 10.0) / 2.0, 220.0, 10.0);
         self.reg(label, sl);
@@ -255,8 +262,8 @@ impl Desktop {
     }
     fn row_segmented(&mut self, c: &mut Canvas, label: &str, sub: &str, opts: &[&str], sel: usize) -> Option<usize> {
         let t = self.tokens.clone();
-        let r = self.row_begin(c, label, sub, ROW_H);
-        let bw = if opts.len() > 3 { 76.0 } else { 78.0 };
+        let r = self.row_begin(c, label, sub, row_h());
+        let bw = if opts.len() > 4 { 84.0 } else if opts.len() > 3 { 76.0 } else { 78.0 };
         let total = opts.len() as f32 * bw + (opts.len() as f32 - 1.0) * 6.0;
         let mut out = None;
         for (k, name) in opts.iter().enumerate() {
@@ -271,7 +278,7 @@ impl Desktop {
     }
     fn row_button(&mut self, c: &mut Canvas, label: &str, sub: &str, btn: &str, primary: bool) -> bool {
         let t = self.tokens.clone();
-        let r = self.row_begin(c, label, sub, ROW_H);
+        let r = self.row_begin(c, label, sub, row_h());
         let id = self.nid();
         let b = Rect::new(r.right() - 16.0 - 120.0, r.y + (r.h - 30.0) / 2.0, 120.0, 30.0);
         self.reg(label, b);
@@ -279,7 +286,7 @@ impl Desktop {
     }
     fn row_info(&mut self, c: &mut Canvas, label: &str, value: &str) {
         let t = self.tokens.clone();
-        let r = self.row_begin(c, label, "", ROW_H - 6.0);
+        let r = self.row_begin(c, label, "", row_h() - 6.0);
         let mut v = value.to_string();
         while c.text_width(&v, 14.0, false) > r.w * 0.6 && v.pop().is_some() {}
         let w = c.text_width(&v, 14.0, false);
@@ -326,13 +333,13 @@ impl Desktop {
         let t = self.tokens.clone();
         let s = self.sys.clone();
         if !s.wifi_present {
-            self.card(c, ROW_H);
+            self.card(c, row_h());
             self.row_info(c, "Wi-Fi", "No adapter found");
             c.text(self.sp.x + 4.0, self.sp.y, "Wired connections are managed by NetworkManager.", 12.0, false, t.text_dim);
             self.sp.y += 20.0;
             return;
         }
-        self.card(c, ROW_H);
+        self.card(c, row_h());
         let v = self.row_toggle(c, "Wi-Fi", &s.busy.clone().unwrap_or_else(|| s.wifi_status()), s.wifi_on);
         if v != s.wifi_on {
             self.svc(Cmd::WifiPower(v));
@@ -342,7 +349,7 @@ impl Desktop {
         }
         self.caption(c, "Networks");
         let n = s.wifi_list.len();
-        let h = (n.max(1) as f32) * LIST_ROW_H + 8.0;
+        let h = (n.max(1) as f32) * list_row_h() + 8.0;
         let card = self.card(c, h);
         self.sp.ry = card.y + 4.0;
         if n == 0 {
@@ -350,7 +357,7 @@ impl Desktop {
         }
         for net in s.wifi_list.iter() {
             let sel = self.net_sel.as_deref() == Some(net.ssid.as_str());
-            if let Some(r) = self.list_row(c, &format!("net:{}", net.ssid), sel, LIST_ROW_H) {
+            if let Some(r) = self.list_row(c, &format!("net:{}", net.ssid), sel, list_row_h()) {
                 if self.ui_row_clicked {
                     self.net_sel = Some(net.ssid.clone());
                     self.net_input = false;
@@ -386,10 +393,10 @@ impl Desktop {
         if let Some(net) = sel {
             let needs_pw = net.secured && !net.active;
             self.caption(c, &net.ssid);
-            self.card(c, if needs_pw { ROW_H * 2.0 } else { ROW_H });
+            self.card(c, if needs_pw { row_h() * 2.0 } else { row_h() });
             let is_top = true;
             if needs_pw {
-                let r = self.row_begin(c, "Password", "", ROW_H);
+                let r = self.row_begin(c, "Password", "", row_h());
                 let f = Rect::new(r.right() - 16.0 - 250.0, r.y + 10.0, 250.0, 34.0);
                 self.ui.ids.push(self.sp.next_id + 1000);
                 self.reg("Password", f);
@@ -418,7 +425,7 @@ impl Desktop {
                 }
             }
             let label = if net.active { "Disconnect" } else { "Connect" };
-            let r = self.row_begin(c, "", "", ROW_H);
+            let r = self.row_begin(c, "", "", row_h());
             let id = self.nid();
             let b = Rect::new(r.right() - 16.0 - 110.0, r.y + 12.0, 110.0, 30.0);
             self.reg("Connect", b);
@@ -439,8 +446,8 @@ impl Desktop {
                 }
             }
         } else {
-            self.card(c, ROW_H);
-            let r = self.row_begin(c, "", "", ROW_H);
+            self.card(c, row_h());
+            let r = self.row_begin(c, "", "", row_h());
             let id = self.nid();
             let scan = Rect::new(r.right() - 16.0 - 86.0, r.y + 12.0, 86.0, 30.0);
             self.reg("Scan", scan);
@@ -456,11 +463,11 @@ impl Desktop {
         let t = self.tokens.clone();
         let s = self.sys.clone();
         if !s.bt_present {
-            self.card(c, ROW_H);
+            self.card(c, row_h());
             self.row_info(c, "Bluetooth", "No adapter found");
             return;
         }
-        self.card(c, ROW_H);
+        self.card(c, row_h());
         let v = self.row_toggle(c, "Bluetooth", if s.bt_on { "On" } else { "Off" }, s.bt_on);
         if v != s.bt_on {
             self.svc(Cmd::BtPower(v));
@@ -470,12 +477,12 @@ impl Desktop {
         }
         self.caption(c, "Devices");
         let n = s.bt_devs.len();
-        self.card(c, n.max(1) as f32 * ROW_H);
+        self.card(c, n.max(1) as f32 * row_h());
         if n == 0 {
             c.text(self.sp.x + 18.0, self.sp.ry + 32.0, "No known devices. Pair new devices with bluetoothctl for now.", 13.0, false, t.text_dim);
         }
         for d in s.bt_devs.iter() {
-            let r = self.row_begin(c, &d.name, if d.connected { "Connected" } else if d.paired { "Paired" } else { "Not paired" }, ROW_H);
+            let r = self.row_begin(c, &d.name, if d.connected { "Connected" } else if d.paired { "Paired" } else { "Not paired" }, row_h());
             let id = self.nid();
             let b = Rect::new(r.right() - 16.0 - 110.0, r.y + 12.0, 110.0, 30.0);
             self.reg(&format!("bt:{}", d.name), b);
@@ -490,13 +497,13 @@ impl Desktop {
         let t = self.tokens.clone();
         let s = self.sys.clone();
         let Some((v, muted)) = s.volume else {
-            self.card(c, ROW_H);
+            self.card(c, row_h());
             self.row_info(c, "Sound", "No audio service found");
             return;
         };
         let shown = self.pending_volume.map(|(p, _)| p).unwrap_or(v);
         self.caption(c, "Output");
-        self.card(c, ROW_H * 2.0);
+        self.card(c, row_h() * 2.0);
         let nv = self.row_slider(c, "Output volume", &format!("{shown}%"), shown as f32, 0.0, 100.0);
         self.volume_changed(nv.round() as u8, shown);
         let on = self.row_toggle(c, "Sound on", if muted { "Muted" } else { "" }, !muted);
@@ -505,10 +512,10 @@ impl Desktop {
         }
         self.caption(c, "Output device");
         let n = s.sinks.len();
-        let card = self.card(c, n.max(1) as f32 * LIST_ROW_H + 8.0);
+        let card = self.card(c, n.max(1) as f32 * list_row_h() + 8.0);
         self.sp.ry = card.y + 4.0;
         for sink in s.sinks.iter() {
-            if let Some(r) = self.list_row(c, &format!("sink:{}", sink.desc), sink.default, LIST_ROW_H) {
+            if let Some(r) = self.list_row(c, &format!("sink:{}", sink.desc), sink.default, list_row_h()) {
                 if self.ui_row_clicked {
                     self.svc(Cmd::SetSink(sink.name.clone()));
                 }
@@ -526,7 +533,7 @@ impl Desktop {
     fn page_power(&mut self, c: &mut Canvas) {
         let s = self.sys.clone();
         self.caption(c, "Battery & display");
-        self.card(c, ROW_H * 2.0 - 6.0);
+        self.card(c, row_h() * 2.0 - 6.0);
         match s.battery {
             Some((p, ch)) => self.row_info(c, "Battery", &format!("{p}%{}", if ch { " · charging" } else { "" })),
             None => self.row_info(c, "Battery", "No battery (desktop computer)"),
@@ -541,7 +548,7 @@ impl Desktop {
             None => self.row_info(c, "Screen brightness", "No built-in backlight"),
         }
         self.caption(c, "Session");
-        self.card(c, ROW_H * 4.0);
+        self.card(c, row_h() * 4.0);
         let actions = [("Lock", None, "Lock"), ("Sleep", Some(PowerAction::Suspend), "Sleep"), ("Restart", Some(PowerAction::Reboot), "Restart"), ("Shut down", Some(PowerAction::PowerOff), "Shut Down")];
         for (label, act, btn) in actions {
             let armed = matches!((act, self.power_armed), (Some(a), Some(b)) if a == b);
@@ -573,14 +580,14 @@ impl Desktop {
 
     fn page_general(&mut self, c: &mut Canvas) {
         self.caption(c, "About");
-        self.card(c, (ROW_H - 6.0) * 4.0);
+        self.card(c, (row_h() - 6.0) * 4.0);
         self.row_info(c, "Glass Desktop", "0.1 (development)");
         let r = if self.renderer_info.is_empty() { "unknown".to_string() } else { self.renderer_info.clone() };
         self.row_info(c, "Renderer", &r);
         self.row_info(c, "Display", &format!("{} × {}", self.w as u32, self.h as u32));
         self.row_info(c, "Applications", &format!("{} installed", self.installed.len()));
         self.caption(c, "Date & Time");
-        self.card(c, ROW_H * 3.0 - 6.0);
+        self.card(c, row_h() * 3.0 - 6.0);
         let v = self.row_toggle(c, "24-hour clock", "Off shows 12-hour time with AM/PM", self.settings.clock_24h);
         self.settings.clock_24h = v;
         let v = self.row_toggle(c, "Show date in taskbar", "", self.settings.clock_show_date);
@@ -589,7 +596,7 @@ impl Desktop {
         self.row_info(c, "Now", &format!("{time}  ·  {date}"));
         self.page_browser(c);
         self.caption(c, "Reset");
-        self.card(c, ROW_H);
+        self.card(c, row_h());
         let label = if self.reset_armed { "Sure?" } else { "Reset…" };
         if self.row_button(c, "Reset all settings", "Restores every setting to its default", label, self.reset_armed) {
             if self.reset_armed {
@@ -608,15 +615,15 @@ impl Desktop {
         self.caption(c, "Default web browser");
         let list: Vec<(String, String)> = crate::links::browsers(&self.installed).iter().map(|b| (b.id.clone(), b.name.clone())).collect();
         if list.is_empty() {
-            self.card(c, ROW_H);
+            self.card(c, row_h());
             self.row_info(c, "Web browser", "None installed");
             return;
         }
         let cur = crate::links::chosen(&self.settings, &self.installed).map(|b| b.id.clone()).unwrap_or_default();
-        let card = self.card(c, list.len() as f32 * LIST_ROW_H + 8.0 + ROW_H);
+        let card = self.card(c, list.len() as f32 * list_row_h() + 8.0 + row_h());
         self.sp.ry = card.y + 4.0;
         for (id, name) in list {
-            if let Some(r) = self.list_row(c, &format!("browser:{name}"), id == cur, LIST_ROW_H) {
+            if let Some(r) = self.list_row(c, &format!("browser:{name}"), id == cur, list_row_h()) {
                 if self.ui_row_clicked {
                     self.settings.default_browser = id.clone();
                 }
@@ -636,7 +643,7 @@ impl Desktop {
     fn page_appearance(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
         self.caption(c, "Mode");
-        self.card(c, ROW_H * 3.0);
+        self.card(c, row_h() * 3.0);
         let th = self.settings.theme.min(2);
         if let Some(k) = self.row_segmented(c, "Mode", ["Light", "Dark", "Auto"][th], &["Light", "Dark", "Auto"], th) {
             self.settings.theme = k;
@@ -652,14 +659,14 @@ impl Desktop {
             self.settings.theme = 0;
         }
         self.caption(c, "Wallpaper");
-        self.card(c, ROW_H);
+        self.card(c, row_h());
         let wp = self.settings.wallpaper.min(2);
         if let Some(k) = self.row_segmented(c, "Wallpaper", ["Silk follows the mode and palette", "Soft colour blobs", "A single palette colour"][wp], &["Silk", "Aurora", "Solid"], wp) {
             self.settings.wallpaper = k;
         }
         self.caption(c, "Accent colour");
-        self.card(c, ROW_H);
-        let r = self.row_begin(c, "Accent colour", ACCENTS[self.settings.accent.min(3)].0, ROW_H);
+        self.card(c, row_h());
+        let r = self.row_begin(c, "Accent colour", ACCENTS[self.settings.accent.min(3)].0, row_h());
         for (k, (name, col)) in ACCENTS.iter().enumerate() {
             let id = self.nid();
             self.ui.ids.push(id);
@@ -680,7 +687,11 @@ impl Desktop {
             }
         }
         self.caption(c, "Windows");
-        self.card(c, ROW_H * 5.0);
+        self.card(c, row_h() * 6.0);
+        let dn = self.settings.density.min(2);
+        if let Some(k) = self.row_segmented(c, "Density", ["Tighter spacing", "Balanced", "Roomier"][dn], &["Compact", "Comfortable", "Spacious"], dn) {
+            self.settings.density = k;
+        }
         let v = self.row_toggle(c, "Opaque windows", "Replace glass with solid surfaces", self.settings.opaque);
         self.settings.opaque = v;
         let st = self.settings.clone();
@@ -715,23 +726,23 @@ impl Desktop {
         self.reg("preview", lens);
 
         self.caption(c, "Style");
-        self.card(c, ROW_H);
+        self.card(c, row_h());
         let cur = PRESETS.iter().position(|(_, v)| preset_matches(&self.settings, v));
         let names: Vec<&str> = PRESETS.iter().map(|(n, _)| *n).collect();
         if let Some(k) = self.row_segmented(c, "Style", cur.map(|k| PRESETS[k].0).unwrap_or("Custom"), &names, cur.unwrap_or(99)) {
             let v = PRESETS[k].1;
             let st = &mut self.settings;
-            (st.refraction, st.chromatic, st.blur, st.bezel, st.glass_opacity, st.clarity, st.vibrancy, st.depth) = (v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+            (st.refraction, st.chromatic, st.blur, st.bezel, st.glass_opacity, st.clarity, st.vibrancy, st.depth, st.specular) = (v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8]);
         }
         self.caption(c, "Material");
-        self.card(c, ROW_H * 4.0);
+        self.card(c, row_h() * 4.0);
         let st = self.settings.clone();
         self.settings.clarity = self.row_slider(c, "Clarity", &format!("{:.0}%", st.clarity * 100.0), st.clarity, 0.0, 1.0);
         self.settings.blur = self.row_slider(c, "Frost", &format!("{:.0} px", st.blur), st.blur, 0.0, 40.0);
         self.settings.vibrancy = self.row_slider(c, "Vibrancy", &format!("{:.0}%", st.vibrancy * 100.0), st.vibrancy, 0.0, 1.0);
         self.settings.glass_opacity = self.row_slider(c, "Tint", &format!("{:.0}%", st.glass_opacity * 100.0), st.glass_opacity, 0.0, 1.0);
         self.caption(c, "Lens");
-        self.card(c, ROW_H * 6.0);
+        self.card(c, row_h() * 6.0);
         self.settings.refraction = self.row_slider(c, "Refraction", &format!("{:.0}%", st.refraction * 100.0), st.refraction, 0.0, 1.0);
         self.settings.chromatic = self.row_slider(c, "Dispersion", &format!("{:.0}%", st.chromatic * 100.0), st.chromatic, 0.0, 1.0);
         self.settings.bezel = self.row_slider(c, "Bezel width", &format!("{:.0} px", st.bezel), st.bezel, 6.0, 36.0);
@@ -739,32 +750,32 @@ impl Desktop {
         self.settings.light_angle = self.row_slider(c, "Light direction", &format!("{:.0}°", st.light_angle), st.light_angle, 0.0, 360.0);
         self.settings.depth = self.row_slider(c, "Depth", &format!("{:.0}%", st.depth * 100.0), st.depth, 0.0, 1.0);
         self.caption(c, "Legibility");
-        self.card(c, ROW_H);
+        self.card(c, row_h());
         let v = self.row_toggle(c, "Readable text", "Darkens glass only where the backdrop would hide text", self.settings.legibility);
         self.settings.legibility = v;
     }
 
     fn page_taskbar(&mut self, c: &mut Canvas) {
         self.caption(c, "Taskbar");
-        self.card(c, ROW_H * 2.0);
+        self.card(c, row_h() * 2.0);
         let pos = self.settings.dock_pos.min(3);
         if let Some(k) = self.row_segmented(c, "Position", ["Bottom", "Left", "Top", "Right"][pos], &["Bottom", "Left", "Top", "Right"], pos) {
             self.settings.dock_pos = k;
         }
         let v = self.settings.dock_icon;
         self.settings.dock_icon = self.row_slider(c, "Icon size", &format!("{v:.0} px"), v, 28.0, 64.0);
-        self.card(c, ROW_H);
+        self.card(c, row_h());
         let v = self.row_toggle(c, "Automatically hide", "Slides away until the pointer touches the screen edge", self.settings.dock_autohide);
         self.settings.dock_autohide = v;
         self.caption(c, "Pinned apps");
         let pins = self.settings.dock_pins.len();
-        self.card(c, ROW_H);
+        self.card(c, row_h());
         self.row_info(c, "Pinned to the taskbar", &format!("{pins} app{} (manage in Software)", if pins == 1 { "" } else { "s" }));
     }
 
     fn page_notifications(&mut self, c: &mut Canvas) {
         self.caption(c, "Pop-ups");
-        self.card(c, ROW_H * 2.0);
+        self.card(c, row_h() * 2.0);
         let v = self.row_toggle(c, "Do not disturb", "Hide pop-up notifications", self.settings.dnd);
         self.settings.dnd = v;
         if self.row_button(c, "Test notification", if self.settings.dnd { "Disabled while Do not disturb is on" } else { "Show a sample pop-up" }, "Send", false) {
@@ -774,7 +785,7 @@ impl Desktop {
 
     fn page_accessibility(&mut self, c: &mut Canvas) {
         self.caption(c, "Display");
-        self.card(c, ROW_H * 3.0);
+        self.card(c, row_h() * 3.0);
         let sc = self.settings.text_scale.min(2);
         if let Some(k) = self.row_segmented(c, "Text size", ["Small", "Normal", "Large"][sc], &["Small", "Normal", "Large"], sc) {
             self.settings.text_scale = k;
@@ -784,7 +795,7 @@ impl Desktop {
         let v = self.row_toggle(c, "Readable text", "Darkens glass only where the backdrop would hide text", self.settings.legibility);
         self.settings.legibility = v;
         self.caption(c, "Motion");
-        self.card(c, ROW_H);
+        self.card(c, row_h());
         let v = self.row_toggle(c, "Reduce motion", "Skip animations", self.settings.reduced_motion);
         self.settings.reduced_motion = v;
     }
@@ -794,23 +805,23 @@ impl Desktop {
         let n = self.installed.len();
         self.caption(c, &format!("Installed applications ({n})"));
         if n == 0 {
-            self.card(c, ROW_H);
+            self.card(c, row_h());
             self.row_info(c, "Applications", "Available in the Glass session");
             return;
         }
-        self.card(c, n as f32 * ROW_H);
+        self.card(c, n as f32 * row_h());
         let apps: Vec<(String, String, String)> = self.installed.iter().map(|a| (a.id.clone(), a.name.clone(), a.comment.clone())).collect();
         for (id, name, comment) in apps {
-            let r = Rect::new(self.sp.x, self.sp.ry, self.sp.w, ROW_H);
+            let r = Rect::new(self.sp.x, self.sp.ry, self.sp.w, row_h());
             if !self.visible(r) {
-                self.sp.ry += ROW_H;
+                self.sp.ry += row_h();
                 self.sp.first = false;
                 continue;
             }
             let pinned = self.settings.dock_pins.contains(&id);
             let mut sub = comment.clone();
             while c.text_width(&sub, 12.0, false) > r.w - 260.0 && sub.pop().is_some() {}
-            let row = self.row_begin(c, &name, &sub, ROW_H);
+            let row = self.row_begin(c, &name, &sub, row_h());
                         let tb = self.nid();
             let bt = Rect::new(row.right() - 16.0 - 96.0, row.y + (row.h - 30.0) / 2.0, 96.0, 30.0);
             self.reg(&name, bt);

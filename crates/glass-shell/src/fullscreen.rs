@@ -86,7 +86,7 @@ impl Desktop {
             let (cw, ch) = self.fs_content_size(w);
             (((self.w - cw) / 2.0).max(0.0).floor(), ((self.h - ch) / 2.0).max(0.0).floor())
         } else {
-            (w.rect.x + ext_pad(), w.rect.y + TITLE_H)
+            (w.rect.x + ext_pad(), w.rect.y + title_h())
         }
     }
     fn fs_content_size(&self, w: &Window) -> (f32, f32) {

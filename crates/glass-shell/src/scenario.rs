@@ -585,24 +585,24 @@ fn section_12(s: &mut Harness, shots: Option<&Path>) {
     // Glass page: style presets apply a whole look at once and persist
     goto_page(s, P_GLASS);
     s.shot(shots, "17-glass-page.png");
-    for (k, name) in [(1usize, "Crystal"), (2, "Frosted")] {
+    for (k, name) in [(2usize, "Crystal"), (3, "Frosted")] {
         sclick(s, &format!("Style:{name}"));
         let v = PRESETS[k].1;
         let l = Settings::load();
         s.check(&format!("preset '{name}' applies and persists"), preset_matches(&s.d.settings, &v) && preset_matches(&l, &v), format!("refraction={:.2} blur={:.0} tint={:.2} clarity={:.2}", l.refraction, l.blur, l.glass_opacity, l.clarity));
         let alpha = s.d.tokens.glass_tint[3];
-        s.check(&format!("'{name}' tint strength reaches the material"), if k == 1 { alpha < 70 } else { alpha > 100 }, format!("glass tint alpha={alpha}"));
-        if k == 2 {
+        s.check(&format!("'{name}' tint strength reaches the material"), if k == 2 { alpha < 70 } else { alpha > 100 }, format!("glass tint alpha={alpha}"));
+        if k == 3 {
             s.shot(shots, "18-preset-frosted.png");
         }
     }
-    sclick(s, "Style:Liquid");
-    s.check("preset 'Liquid' is the shipped default", preset_matches(&s.d.settings, &PRESETS[0].1) && preset_matches(&Settings::default(), &PRESETS[0].1), "Liquid preset == shipped defaults".into());
+    sclick(s, "Style:Clean");
+    s.check("preset 'Clean' is the shipped default", preset_matches(&s.d.settings, &PRESETS[0].1) && preset_matches(&Settings::default(), &PRESETS[0].1), "Clean preset == shipped defaults".into());
     sset(s, "Tint", 0.0);
     s.check("tint slider to 0 gives the clearest tint", s.d.settings.glass_opacity < 0.02 && s.d.tokens.glass_tint[3] <= 42, format!("tint={:.2} alpha={}", s.d.settings.glass_opacity, s.d.tokens.glass_tint[3]));
     sset(s, "Clarity", 1.0);
     s.check("clarity slider persists", s.d.settings.clarity > 0.97 && (Settings::load().clarity - s.d.settings.clarity).abs() < 0.01, format!("clarity={:.2}", s.d.settings.clarity));
-    sclick(s, "Style:Liquid");
+    sclick(s, "Style:Clean");
 
     // taskbar position: all four edges
     goto_page(s, P_TASKBAR);
@@ -1403,6 +1403,25 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
     s.click(rb.0, rb.1);
     s.settle();
     s.check("the maximize button still maximizes/restores after a snap", restore_to_before, "restore rect kept".into());
+
+    // ---- density: compact / comfortable / spacious
+    s.d.windows.clear();
+    s.d.open_app(AppKind::Settings);
+    s.settle();
+    goto_page(s, P_APPEARANCE);
+    let base = (title_h(), s.d.dock_rect().h);
+    sclick(s, "Density:Compact");
+    s.settle();
+    let compact = (title_h(), s.d.dock_rect().h);
+    sclick(s, "Density:Spacious");
+    s.settle();
+    let roomy = (title_h(), s.d.dock_rect().h);
+    s.check("Density changes title bar and taskbar sizes (compact < comfortable < spacious)", compact.0 < base.0 && base.0 < roomy.0 && compact.1 < base.1 && base.1 < roomy.1, format!("title {:.0}/{:.0}/{:.0}  bar {:.0}/{:.0}/{:.0}", compact.0, base.0, roomy.0, compact.1, base.1, roomy.1));
+    s.check("Density is saved", Settings::load().density == 2, format!("{}", Settings::load().density));
+    s.shot(shots, "47b-density-spacious.png");
+    sclick(s, "Density:Comfortable");
+    s.settle();
+    s.check("Comfortable is the default size", (title_h() - base.0).abs() < 0.01 && Settings::default().density == 1, "back to base".into());
 
     // ---- window frame settings
     s.d.windows.clear();

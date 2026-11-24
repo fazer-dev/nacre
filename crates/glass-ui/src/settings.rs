@@ -58,6 +58,8 @@ pub struct Settings {
     pub win_buttons_left: bool,
     /// Hide the taskbar until the pointer touches its screen edge.
     pub dock_autohide: bool,
+    /// Layout density: 0 compact, 1 comfortable, 2 spacious (title bars, rows, taskbar spacing).
+    pub density: usize,
     /// Default web browser as a desktop-file id ("" = first installed browser). Used for every link opened in the session.
     pub default_browser: String,
     /// Fields this version does not know (from a newer version or hand edits): preserved on save.
@@ -70,33 +72,34 @@ impl Default for Settings {
             opaque: false,
             reduced_motion: false,
             accent: 0,
-            blur: 14.0,
-            dock_icon: 40.0,
+            blur: 18.0,
+            dock_icon: 36.0,
             dnd: false,
             text_scale: 1,
             high_contrast: false,
-            refraction: 0.8,
-            chromatic: 0.5,
-            bezel: 26.0,
-            glass_opacity: 0.16,
+            refraction: 0.45,
+            chromatic: 0.2,
+            bezel: 14.0,
+            glass_opacity: 0.2,
             dock_pos: 0,
             clock_24h: false,
             clock_show_date: true,
             legibility: true,
             dock_pins: vec!["glass-files.desktop".into()],
-            specular: 0.6,
-            clarity: 0.6,
-            vibrancy: 0.3,
-            depth: 0.35,
+            specular: 0.18,
+            clarity: 0.55,
+            vibrancy: 0.25,
+            depth: 0.15,
             light_angle: 225.0,
             theme: 1,
             dark_style: 0,
             light_style: 0,
             wallpaper: 0,
-            win_radius: 18.0,
-            win_border: 0.5,
-            win_pad: 6.0,
+            win_radius: 14.0,
+            win_border: 0.3,
+            win_pad: 4.0,
             default_browser: String::new(),
+            density: 1,
             win_buttons_left: false,
             dock_autohide: false,
             extra: BTreeMap::new(),
@@ -136,6 +139,7 @@ impl Settings {
         self.depth = fix(self.depth, 0.0, 1.0, d.depth);
         self.light_angle = fix(self.light_angle, 0.0, 360.0, d.light_angle);
         self.theme = self.theme.min(2);
+        self.density = self.density.min(2);
         self.dark_style = self.dark_style.min(3);
         self.light_style = self.light_style.min(3);
         self.wallpaper = self.wallpaper.min(2);

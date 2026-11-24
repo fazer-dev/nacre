@@ -1,0 +1,4 @@
+Glass OS live system. The desktop starts on tty1; this is a plain console.
+  glass-start          start the desktop again
+  glass-installer      the installer (needs the desktop)
+  nmcli device wifi    connect to Wi-Fi

@@ -3,6 +3,16 @@ use crate::settings::Settings;
 
 pub type Rgba = [u8; 4];
 
+static DENSITY_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f800000); // 1.0
+/// Layout density factor (Compact 0.86, Comfortable 1.0, Spacious 1.18): scales title bars, rows, taskbar spacing.
+pub fn density() -> f32 {
+    f32::from_bits(DENSITY_BITS.load(std::sync::atomic::Ordering::Relaxed))
+}
+pub fn set_density(level: usize) {
+    let k = [0.86f32, 1.0, 1.18][level.min(2)];
+    DENSITY_BITS.store(k.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
 #[derive(Clone, Debug)]
 pub struct Tokens {
     pub radius_window: f32,

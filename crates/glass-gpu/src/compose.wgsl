@@ -227,7 +227,7 @@ fn fs_glass(@builtin(position) f: vec4<f32>) -> @location(0) vec4<f32> {
     }
 
     // Tint (strengthened per pixel only where text would become unreadable), then the sheen.
-    let sheen = 0.1333 * (1.0 - top_t) * (0.4 + 0.6 * (1.0 - clarity * 0.5));
+    let sheen = 0.055 * (1.0 - top_t) * (0.4 + 0.6 * (1.0 - clarity * 0.5));
     var ta = u.c.a;
     if (u.d.w > 0.5) {
         ta = legible_alpha(col, u.c.rgb, ta, u.f.rgb, sheen);
@@ -240,7 +240,7 @@ fn fs_glass(@builtin(position) f: vec4<f32>) -> @location(0) vec4<f32> {
     if (d_in >= 0.0 && d_in < band) {
         let t = 1.0 - d_in / band;
         col *= 1.0 - u.g.z * 0.42 * away * t * t;
-        col += vec3<f32>(1.0) * pow(t, 3.0) * 0.07 * (0.4 + u.f.a);
+        col += vec3<f32>(1.0) * pow(t, 3.0) * 0.02 * (0.4 + u.f.a);
     }
 
     // Edge line, brighter at the top (lit from above).
@@ -251,7 +251,7 @@ fn fs_glass(@builtin(position) f: vec4<f32>) -> @location(0) vec4<f32> {
     let rim_w = max(bezel * 0.5, 2.0);
     if (refraction > 0.001 && d_in >= 0.0 && d_in < rim_w) {
         let fw = 1.0 - d_in / rim_w;
-        let glow = fw * fw * fw * (0.08 + 0.9 * u.f.a * facing * facing * refraction);
+        let glow = fw * fw * fw * (0.02 + 0.9 * u.f.a * facing * facing * refraction);
         let line = exp(-d_in * d_in / (2.0 * 1.3 * 1.3)) * facing * facing * u.f.a * 0.85;
         col = mix(col, vec3<f32>(1.0), min(glow + line, 0.9));
     }

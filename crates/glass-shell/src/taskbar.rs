@@ -3,9 +3,15 @@
 //! clock + date, show-desktop. A child module of `desktop` so it can use the desktop's private state.
 use super::*;
 
-pub const BAR_MARGIN: f32 = 8.0;
-const ITEM_GAP: f32 = 8.0;
-const PAD: f32 = 10.0;
+pub fn bar_margin() -> f32 {
+    7.0 * glass_ui::tokens::density()
+}
+fn item_gap() -> f32 {
+    6.0 * glass_ui::tokens::density()
+}
+fn pad() -> f32 {
+    8.0 * glass_ui::tokens::density()
+}
 
 fn signal_bars(c: &mut Canvas, x: f32, y: f32, signal: u8, col: [u8; 4], dim: [u8; 4]) {
     let lit = match signal {
@@ -71,14 +77,14 @@ impl Desktop {
         self.settings.dock_icon.clamp(28.0, 64.0)
     }
     fn bar_thickness(&self) -> f32 {
-        self.icon_size() + 2.0 * PAD
+        self.icon_size() + 2.0 * pad()
     }
     /// Space the bar reserves on each screen edge: (left, top, right, bottom).
     pub fn insets(&self) -> (f32, f32, f32, f32) {
         if self.settings.dock_autohide {
             return (0.0, 0.0, 0.0, 0.0);
         }
-        let t = self.bar_thickness() + 2.0 * BAR_MARGIN;
+        let t = self.bar_thickness() + 2.0 * bar_margin();
         match self.bar_pos() {
             1 => (t, 0.0, 0.0, 0.0),
             2 => (0.0, t, 0.0, 0.0),
@@ -97,7 +103,7 @@ impl Desktop {
     /// The bar itself.
     pub fn dock_rect(&self) -> Rect {
         let t = self.bar_thickness();
-        let m = BAR_MARGIN;
+        let m = bar_margin();
         let mut r = match self.bar_pos() {
             1 => Rect::new(m, m, t, self.h - 2.0 * m),
             2 => Rect::new(m, m, self.w - 2.0 * m, t),
@@ -174,15 +180,15 @@ impl Desktop {
         v
     }
     fn slot_origin(&self, i: usize) -> f32 {
-        PAD + i as f32 * (self.icon_size() + ITEM_GAP)
+        pad() + i as f32 * (self.icon_size() + item_gap())
     }
     pub fn dock_item(&self, i: usize) -> Rect {
         let (d, s) = (self.dock_rect(), self.icon_size());
         let o = self.slot_origin(i);
         if self.bar_vertical() {
-            Rect::new(d.x + PAD, d.y + o, s, s)
+            Rect::new(d.x + pad(), d.y + o, s, s)
         } else {
-            Rect::new(d.x + o, d.y + PAD, s, s)
+            Rect::new(d.x + o, d.y + pad(), s, s)
         }
     }
     /// Length of the tray along the bar.
@@ -235,10 +241,10 @@ impl Desktop {
         let d = self.dock_rect();
         let g = 10.0;
         match self.bar_pos() {
-            1 => Rect::new(d.right() + g, (self.h - BAR_MARGIN - h).max(BAR_MARGIN), w, h),
-            2 => Rect::new((self.w - BAR_MARGIN - w).max(BAR_MARGIN), d.bottom() + g, w, h),
-            3 => Rect::new(d.x - g - w, (self.h - BAR_MARGIN - h).max(BAR_MARGIN), w, h),
-            _ => Rect::new((self.w - BAR_MARGIN - w).max(BAR_MARGIN), d.y - g - h, w, h),
+            1 => Rect::new(d.right() + g, (self.h - bar_margin() - h).max(bar_margin()), w, h),
+            2 => Rect::new((self.w - bar_margin() - w).max(bar_margin()), d.bottom() + g, w, h),
+            3 => Rect::new(d.x - g - w, (self.h - bar_margin() - h).max(bar_margin()), w, h),
+            _ => Rect::new((self.w - bar_margin() - w).max(bar_margin()), d.y - g - h, w, h),
         }
     }
 
@@ -331,9 +337,9 @@ impl Desktop {
         if let Some(i) = separator_after {
             let b = self.dock_item(i);
             if vertical {
-                c.fill_rrect(Rect::new(d.x + 14.0, b.y - ITEM_GAP / 2.0 - 0.5, d.w - 28.0, 1.0), 0.0, t.wash(50));
+                c.fill_rrect(Rect::new(d.x + 14.0, b.y - item_gap() / 2.0 - 0.5, d.w - 28.0, 1.0), 0.0, t.wash(50));
             } else {
-                c.fill_rrect(Rect::new(b.x - ITEM_GAP / 2.0 - 0.5, d.y + 14.0, 1.0, d.h - 28.0), 0.0, t.wash(50));
+                c.fill_rrect(Rect::new(b.x - item_gap() / 2.0 - 0.5, d.y + 14.0, 1.0, d.h - 28.0), 0.0, t.wash(50));
             }
         }
         let _ = s_icon;

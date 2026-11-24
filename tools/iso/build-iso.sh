@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# Build the Glass OS live + installer ISO (Arch Linux based, BIOS + UEFI).
+#   tools/iso/build-iso.sh [--out DIR] [--src target/release] [--work DIR] [--no-clean]
+# Needs: archiso (mkarchiso), a release build of Glass (cargo build --release), network access to an Arch mirror,
+#        about 6 GB of free disk space, and root for the mkarchiso step (the script calls sudo for it).
+# The ISO contains: the live Arch system, the Glass desktop (compositor, shell, Files, installer), a session that starts
+# on tty1 with the graphical installer open, and everything the installer needs to put Glass on a disk.
+# Nothing outside --work and --out is touched.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+SRC="$ROOT/target/release"
+OUT="$ROOT/build/iso/out"
+WORK="$ROOT/build/iso/work"
+CLEAN=1
+die() { echo "build-iso.sh: $*" >&2; exit 1; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out) OUT="${2:?}"; shift 2 ;;
+    --src) SRC="${2:?}"; shift 2 ;;
+    --work) WORK="${2:?}"; shift 2 ;;
+    --no-clean) CLEAN=0; shift ;;
+    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+    *) die "unknown option: $1" ;;
+  esac
+done
+command -v mkarchiso >/dev/null || die "mkarchiso not found - install archiso (sudo pacman -S archiso)"
+for b in glass-session glass-shell glass-files glass-installer; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - run: cargo build --release"; done
+BASELINE=/usr/share/archiso/configs/baseline
+[ -d "$BASELINE" ] || die "archiso baseline profile not found at $BASELINE"
+
+PROFILE="$WORK/profile"
+[ "$CLEAN" -eq 1 ] && { sudo rm -rf "$WORK"; }
+mkdir -p "$WORK" "$OUT"
+rm -rf "$PROFILE"; cp -r "$BASELINE" "$PROFILE"
+AIR="$PROFILE/airootfs"
+
+# --- packages and profile identity
+cp "$ROOT/tools/iso/packages.x86_64" "$PROFILE/packages.x86_64"
+cat > "$PROFILE/profiledef.sh" <<'PROF'
+#!/usr/bin/env bash
+# shellcheck disable=SC2034
+iso_name="glass-os"
+iso_label="GLASS_OS_$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y%m)"
+iso_publisher="Glass Desktop"
+iso_application="Glass OS live and installer"
+iso_version="$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y.%m.%d)"
+install_dir="arch"
+buildmodes=('iso')
+bootmodes=('bios.syslinux'
+           'uefi.grub')
+arch="x86_64"
+pacman_conf="pacman.conf"
+airootfs_image_type="squashfs"
+airootfs_image_tool_options=('-comp' 'zstd' '-Xcompression-level' '19' '-b' '1M')
+file_permissions=(
+  ["/etc/shadow"]="0:0:400"
+  ["/etc/gshadow"]="0:0:400"
+  ["/etc/sudoers.d/10-live"]="0:0:440"
+  ["/home/live"]="1000:1000:750"
+  ["/home/live/.bash_profile"]="1000:1000:644"
+  ["/usr/local/bin/glass-session"]="0:0:755"
+  ["/usr/local/bin/glass-shell"]="0:0:755"
+  ["/usr/local/bin/glass-files"]="0:0:755"
+  ["/usr/local/bin/glass-installer"]="0:0:755"
+  ["/usr/local/bin/glass-start"]="0:0:755"
+)
+PROF
+
+# --- overlay: live user, autologin, session start, motd
+cp -r "$ROOT/tools/iso/overlay/." "$AIR/"
+echo "glass-live" > "$AIR/etc/hostname"
+cat > "$AIR/etc/passwd" <<'EOT'
+root:x:0:0:root:/root:/usr/bin/bash
+live:x:1000:1000:Live user:/home/live:/bin/bash
+EOT
+cat > "$AIR/etc/group" <<'EOT'
+root:x:0:root
+wheel:x:998:live
+video:x:985:live
+input:x:984:live
+audio:x:995:live
+live:x:1000:
+EOT
+cat > "$AIR/etc/shadow" <<'EOT'
+root::14871::::::
+live::14871::::::
+EOT
+cat > "$AIR/etc/gshadow" <<'EOT'
+root:!*::root
+wheel:!*::live
+live:!*::
+EOT
+# services: network and time on the live system
+mkdir -p "$AIR/etc/systemd/system/multi-user.target.wants" "$AIR/etc/systemd/system/network-online.target.wants"
+ln -sf /usr/lib/systemd/system/NetworkManager.service "$AIR/etc/systemd/system/multi-user.target.wants/NetworkManager.service"
+ln -sf /usr/lib/systemd/system/systemd-timesyncd.service "$AIR/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service" 2>/dev/null || true
+rm -f "$AIR/etc/systemd/network/20-ethernet.network"   # NetworkManager manages the network
+
+# --- the Glass desktop
+install -Dm755 "$SRC/glass-session"   "$AIR/usr/local/bin/glass-session"
+install -Dm755 "$SRC/glass-shell"     "$AIR/usr/local/bin/glass-shell"
+install -Dm755 "$SRC/glass-files"     "$AIR/usr/local/bin/glass-files"
+install -Dm755 "$SRC/glass-installer" "$AIR/usr/local/bin/glass-installer"
+install -Dm755 "$ROOT/tools/glass-start" "$AIR/usr/local/bin/glass-start"
+sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/wayland-sessions/glass.desktop" | install -Dm644 /dev/stdin "$AIR/usr/share/wayland-sessions/glass.desktop"
+sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/applications/glass-files.desktop" | install -Dm644 /dev/stdin "$AIR/usr/share/applications/glass-files.desktop"
+install -Dm644 "$ROOT/README.md" "$AIR/usr/share/doc/glass-desktop/README.md"
+# what the installer copies into the new system
+mkdir -p "$AIR/usr/share/glass-installer"
+cat > "$AIR/usr/share/glass-installer/glass-files.txt" <<'LIST'
+usr/local/bin/glass-session
+usr/local/bin/glass-shell
+usr/local/bin/glass-files
+usr/local/bin/glass-start
+usr/share/wayland-sessions/glass.desktop
+usr/share/applications/glass-files.desktop
+usr/share/doc/glass-desktop/README.md
+LIST
+cp "$ROOT/crates/glass-installer/packages-target.txt" "$AIR/usr/share/glass-installer/packages-target.txt"
+
+# --- boot menus: Glass OS names and a serial console for testing/diagnostics
+for f in "$PROFILE"/grub/grub.cfg "$PROFILE"/grub/loopback.cfg "$PROFILE"/syslinux/*.cfg; do
+  [ -f "$f" ] || continue
+  sed -i -e 's/Arch Linux install medium/Glass OS (live + installer)/g' -e 's/Arch Linux/Glass OS/g' \
+         -e 's|archisosearchuuid=%ARCHISO_UUID%|archisosearchuuid=%ARCHISO_UUID% console=tty0 console=ttyS0,115200|g' "$f"
+done
+
+# --- build (root needed)
+echo "building the ISO into $OUT (this downloads packages and takes several minutes)..."
+sudo mkarchiso -v -w "$WORK/mkarchiso" -o "$OUT" "$PROFILE"
+sudo chown -R "$(id -u):$(id -g)" "$OUT" 2>/dev/null || true
+ls -lh "$OUT"/*.iso

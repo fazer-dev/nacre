@@ -800,6 +800,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "glass-installer"
+version = "0.1.0"
+dependencies = [
+ "glass-ui",
+ "serde",
+ "serde_json",
+ "softbuffer",
+ "tiny-skia 0.12.0",
+ "winit",
+]
+
+[[package]]
 name = "glass-shell"
 version = "0.1.0"
 dependencies = [
