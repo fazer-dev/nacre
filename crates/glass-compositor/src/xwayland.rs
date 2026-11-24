@@ -36,7 +36,7 @@ impl State {
         if or {
             self.events.push(ClientEvent::OrWindow { id, x: loc.x, y: loc.y, w: img.w, h: img.h, rgba: img.rgba });
         } else {
-            self.events.push(ClientEvent::Buffer { id, w: img.w, h: img.h, rgba: img.rgba });
+            self.events.push(ClientEvent::Buffer { id, w: img.w, h: img.h, rgba: img.rgba, scale: 1 });
         }
     }
 }

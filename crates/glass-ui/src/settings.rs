@@ -60,6 +60,13 @@ pub struct Settings {
     pub dock_autohide: bool,
     /// Taskbar corner radius in px (0 = square).
     pub bar_radius: f32,
+    /// UI scale: automatic from the display (times `scale_adjust`), or the fixed `ui_scale` when off.
+    pub scale_auto: bool,
+    pub ui_scale: f32,
+    /// Nudge for the automatic scale (0.7 = 30% smaller .. 1.5 = 50% larger).
+    pub scale_adjust: f32,
+    /// Title bar height in logical px (24..64).
+    pub title_height: f32,
     /// Layout density: 0 compact, 1 comfortable, 2 spacious (title bars, rows, taskbar spacing).
     pub density: usize,
     /// Default web browser as a desktop-file id ("" = first installed browser). Used for every link opened in the session.
@@ -102,6 +109,10 @@ impl Default for Settings {
             win_pad: 4.0,
             default_browser: String::new(),
             density: 1,
+            title_height: 38.0,
+            scale_auto: true,
+            ui_scale: 1.0,
+            scale_adjust: 1.0,
             bar_radius: 14.0,
             win_buttons_left: false,
             dock_autohide: false,
@@ -143,6 +154,9 @@ impl Settings {
         self.light_angle = fix(self.light_angle, 0.0, 360.0, d.light_angle);
         self.theme = self.theme.min(2);
         self.density = self.density.min(2);
+        self.ui_scale = fix(self.ui_scale, 0.75, 3.0, d.ui_scale);
+        self.scale_adjust = fix(self.scale_adjust, 0.7, 1.5, d.scale_adjust);
+        self.title_height = fix(self.title_height, 24.0, 64.0, d.title_height);
         self.dark_style = self.dark_style.min(3);
         self.light_style = self.light_style.min(3);
         self.wallpaper = self.wallpaper.min(2);

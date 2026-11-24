@@ -26,3 +26,12 @@
 
 ## Evidence
 `e2e/` real client screenshots (popup + subsurface, X11 window and menu, theme icons, glxgears), `e2e-output.log` (41 PASS lines incl. the [PERF] line), `kms-probe.txt`, `gpu/`. Full `cargo test --release` passes (shell 20, compositor 16 incl. 14 end-to-end with real clients, GPU 6, UI 20), install/session/recovery scripts pass. See docs/FEATURES.md for the KDE/macOS/Windows matrix and what is queued.
+
+## Title bar size, display management and UI scale
+- Settings > Appearance > Windows: **Title bar height** (24–64 px); icon, title and buttons stay centred.
+- New **Displays** page: display name, resolution, refresh rate, physical size and pixels per inch; resolution and refresh-rate switching (KMS backend applies it live); **Scale**: Automatic (chosen from the display's density, adjustable 70–150%) or Manual (75–300%).
+- Auto-scale: 24" 1080p → 100%, 34" 3440×1440 → 125%, 27" 4K → 175%, 14" 2.8K → 250%; nested windows use the host's scale factor. The layout always keeps at least 960 units across.
+- The whole shell draws in logical units (Canvas scale layer); client buffers honour wl_surface buffer scale, so HiDPI-aware apps are crisp and others are enlarged; pointer input maps physical→logical.
+- Tests: display math (5), canvas scale (3), e2e at 200% with real clients (3: HiDPI-aware app, legacy app, layout at 100/150/200%), scenario +12 checks (234 total, 0 failed). Full workspace suite passes.
+- Evidence: `display-scale/` (Displays page, 4K at 200%, title bar at 64 px).
+- Not verified: KMS mode switching on real hardware.

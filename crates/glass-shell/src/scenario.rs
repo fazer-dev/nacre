@@ -860,6 +860,7 @@ fn window_management(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
     m.d.activate_dock_slot(DockSlot::Window(m.d.windows[i].id));
     m.d.key_toggle_maximize();
     m.d.settings.dock_pos = 1;
+    m.c.resize(1024, 600);
     m.d.resize(1024, 600);
     m.d.frame(DT, &mut m.c);
     let wa = m.d.work_area();
@@ -1076,6 +1077,7 @@ pub fn viewport_sweep(out: Option<&Path>) -> Vec<String> {
         // left dock and a shrink from this size to the smallest one must also stay on screen
         d.settings.dock_pos = 1;
         d.toggle_launcher();
+        c.resize(1024, 600);
         d.resize(1024, 600);
         for _ in 0..2 {
             d.frame(DT, &mut c);
@@ -1091,6 +1093,7 @@ pub fn viewport_sweep(out: Option<&Path>) -> Vec<String> {
             problems.push("left dock leaves the 1024x600 screen".into());
         }
         // every pop-up panel stays on screen and clear of the bar, at every bar position, at this size
+        c.resize(w, h);
         d.resize(w, h);
         for pos in 0..4usize {
             d.settings.dock_pos = pos;
@@ -1422,6 +1425,55 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
     sclick(s, "Density:Comfortable");
     s.settle();
     s.check("Comfortable is the default size", (title_h() - base.0).abs() < 0.01 && Settings::default().density == 1, "back to base".into());
+
+    // ---- title bar height
+    let base_title = title_h();
+    sset(s, "Title bar height", 1.0);
+    s.settle();
+    let tall = title_h();
+    let wr = s.d.windows.last().unwrap().rect;
+    s.check("the title bar height slider makes the bar taller (up to 64 px) and the buttons stay centred inside it", tall > base_title + 20.0 && tall <= 64.5 && close_rect(wr).bottom() <= wr.y + tall && close_rect(wr).y >= wr.y && (close_rect(wr).y - wr.y - (tall - 24.0) / 2.0).abs() < 0.5, format!("{base_title:.0} -> {tall:.0}"));
+    s.shot(shots, "47e-title-bar-64.png");
+    sset(s, "Title bar height", 0.0);
+    s.settle();
+    s.check("and shorter (down to 24 px)", title_h() < base_title - 10.0 && title_h() >= 23.5 && Settings::load().title_height < 25.0, format!("{:.0}", title_h()));
+    s.d.settings.title_height = Settings::default().title_height;
+    s.settle();
+
+    // ---- Displays page: information, resolution switching and scale
+    {
+        use glass_ui::display::{DisplayInfo, Mode};
+        s.d.display = DisplayInfo { name: "DP-1".into(), refresh_mhz: 60_000, mm: Some((797, 334)), modes: vec![Mode { w: 1280, h: 800, hz: 60 }, Mode { w: 1280, h: 720, hz: 60 }, Mode { w: 1280, h: 720, hz: 120 }, Mode { w: 1024, h: 768, hz: 60 }], ..Default::default() };
+        goto_page(s, P_DISPLAYS);
+        s.settle();
+        s.shot(shots, "47f-displays-page.png");
+        s.check("the Displays page shows the display name, resolution and refresh rate", s.d.srect("Display").is_some() && s.d.srect("Resolution").is_some() && s.d.srect("Refresh rate").is_some(), "rows present".into());
+        s.check("every supported resolution is offered once", s.d.srect("mode:1280x800").is_some() && s.d.srect("mode:1280x720").is_some() && s.d.srect("mode:1024x768").is_some(), "three resolutions".into());
+        s.d.events.clear();
+        sclick(s, "mode:1280x720");
+        let ev = s.d.events.clone();
+        s.check("choosing a resolution asks the backend to switch (keeping the refresh rate when possible)", ev.iter().any(|e| matches!(e, ShellEvent::SetMode { w: 1280, h: 720, hz: 60 })), format!("{ev:?}"));
+        // scale
+        s.check("the scale is automatic by default", s.d.settings.scale_auto && s.d.scale == 1.0, format!("scale={}", s.d.scale));
+        sclick(s, "Scale mode:Manual");
+        s.check("Manual keeps the current scale as the starting point", !s.d.settings.scale_auto && (s.d.settings.ui_scale - 1.0).abs() < 0.06, format!("ui_scale={:.2}", s.d.settings.ui_scale));
+        sset(s, "Scale", 1.0);
+        s.settle();
+        // 1280 px wide: 300% would leave 426 layout units, so the scale is capped to keep >= 960 across
+        s.check("a manual scale never leaves less than 960 layout units across", s.d.scale <= 1280.0 / 960.0 + 0.05 && s.d.w >= 940.0, format!("scale={:.2} layout={}x{}", s.d.scale, s.d.w, s.d.h));
+        s.check("the scale choice is saved", Settings::load().ui_scale > 2.9 && !Settings::load().scale_auto, format!("{:.2}", Settings::load().ui_scale));
+        s.shot(shots, "47g-displays-scaled.png");
+        sclick(s, "Scale mode:Automatic");
+        sset(s, "Adjust automatic scale", 1.0);
+        s.settle();
+        s.check("automatic mode can be nudged: +50% on 100% is capped by the 960-unit minimum too", s.d.settings.scale_adjust > 1.45 && s.d.scale <= 1280.0 / 960.0 + 0.05, format!("adjust={:.2} scale={:.2}", s.d.settings.scale_adjust, s.d.scale));
+        s.d.settings.scale_adjust = 1.0;
+        s.d.settings.scale_auto = true;
+        s.settle();
+        s.check("back to automatic restores 100% on this display", s.d.scale == 1.0 && (s.d.w, s.d.h) == (1280.0, 800.0), format!("{} {}x{}", s.d.scale, s.d.w, s.d.h));
+        s.d.display.modes.clear();
+        goto_page(s, P_APPEARANCE);
+    }
 
     // ---- window frame settings
     s.d.windows.clear();

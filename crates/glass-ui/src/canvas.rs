@@ -94,6 +94,8 @@ pub struct Canvas {
     clip: Vec<(i32, i32, i32, i32, f32)>,
     /// Global text-size multiplier (accessibility setting).
     pub text_scale: f32,
+    /// UI scale: public drawing calls take logical units and draw `scale` physical pixels per unit.
+    scale: f32,
 }
 
 pub fn rrect_path(r: Rect, rad: f32) -> Path {
@@ -125,7 +127,7 @@ fn paint_color(c: Rgba) -> Paint<'static> {
 
 impl Canvas {
     pub fn new(w: u32, h: u32) -> Canvas {
-        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], cur: None, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), clip: vec![], text_scale: 1.0 }
+        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], cur: None, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0 }
     }
     pub fn width(&self) -> f32 {
         self.pm.width() as f32
@@ -152,7 +154,7 @@ impl Canvas {
         self.origin = (0.0, 0.0);
     }
     /// Begin a layer covering `bounds` (screen coordinates) with opacity `alpha`; drawing goes to it until `end_layer`.
-    pub fn begin_layer(&mut self, bounds: Rect, alpha: f32) {
+    fn begin_layer_p(&mut self, bounds: Rect, alpha: f32) {
         if !self.recording {
             return;
         }
@@ -176,7 +178,7 @@ impl Canvas {
         }
     }
     /// Scale the current layer about `anchor` (GPU renderer only; later glass surfaces in the layer inherit it).
-    pub fn set_layer_transform(&mut self, scale: f32, anchor: (f32, f32)) {
+    fn set_layer_transform_p(&mut self, scale: f32, anchor: (f32, f32)) {
         if let Some(l) = self.cur.as_mut() {
             l.scale = scale;
             l.anchor = anchor;
@@ -188,22 +190,22 @@ impl Canvas {
         }
     }
     /// Darken the whole screen (launcher scrim).
-    pub fn dim(&mut self, alpha: u8) {
+    fn dim_p(&mut self, alpha: u8) {
         if self.recording {
             self.push_op(Op::Dim(alpha));
         } else {
             let (w, h) = (self.pm.width() as f32, self.pm.height() as f32);
-            self.fill_rrect(Rect::new(0.0, 0.0, w, h), 0.0, [0, 0, 0, alpha]);
+            self.fill_rrect_p(Rect::new(0.0, 0.0, w, h), 0.0, [0, 0, 0, alpha]);
         }
     }
     /// Put an RGBA image at screen position (x, y) (works in both modes).
-    pub fn draw_image(&mut self, x: i32, y: i32, img: &Pixmap) {
+    fn draw_image_p(&mut self, x: i32, y: i32, img: &Pixmap) {
         let (ox, oy) = (self.origin.0 as i32, self.origin.1 as i32);
         self.pm.draw_pixmap(x - ox, y - oy, img.as_ref(), &PixmapPaint::default(), Transform::identity(), self.mask.as_ref());
     }
 
     /// Draw `img` scaled to fit inside `r` (aspect preserved, centred, smooth filtering).
-    pub fn draw_image_fit(&mut self, r: Rect, img: &Pixmap) {
+    fn draw_image_fit_p(&mut self, r: Rect, img: &Pixmap) {
         let s = (r.w / img.width() as f32).min(r.h / img.height() as f32);
         if !(s.is_finite() && s > 0.0) {
             return;
@@ -218,7 +220,7 @@ impl Canvas {
         }
     }
     /// Like `draw_image`, but clipped to a rounded rectangle the size of the image (anti-aliased corners).
-    pub fn draw_image_rounded(&mut self, x: i32, y: i32, img: &Pixmap, rad: f32) {
+    fn draw_image_rounded_p(&mut self, x: i32, y: i32, img: &Pixmap, rad: f32) {
         let (ox, oy) = (self.origin.0 as i32, self.origin.1 as i32);
         let (w, h) = (self.pm.width(), self.pm.height());
         let Some(mut m) = Mask::new(w, h) else { return };
@@ -232,15 +234,15 @@ impl Canvas {
         self.pm.draw_pixmap(x - ox, y - oy, img.as_ref(), &PixmapPaint::default(), Transform::identity(), Some(&m));
     }
 
-    pub fn fill_rrect(&mut self, r: Rect, rad: f32, c: Rgba) {
+    fn fill_rrect_p(&mut self, r: Rect, rad: f32, c: Rgba) {
         self.pm.fill_path(&rrect_path(r, rad), &paint_color(c), FillRule::Winding, self.xf(), self.mask.as_ref());
     }
-    pub fn stroke_rrect(&mut self, r: Rect, rad: f32, w: f32, c: Rgba) {
+    fn stroke_rrect_p(&mut self, r: Rect, rad: f32, w: f32, c: Rgba) {
         let s = Stroke { width: w, ..Default::default() };
         self.pm.stroke_path(&rrect_path(r, rad), &paint_color(c), &s, self.xf(), self.mask.as_ref());
     }
     /// Filled polygon (screen coordinates).
-    pub fn fill_poly(&mut self, pts: &[(f32, f32)], c: Rgba) {
+    fn fill_poly_p(&mut self, pts: &[(f32, f32)], c: Rgba) {
         let mut pb = PathBuilder::new();
         for (i, &(x, y)) in pts.iter().enumerate() {
             if i == 0 {
@@ -255,7 +257,7 @@ impl Canvas {
         }
     }
     /// Open polyline with round joins/caps.
-    pub fn polyline(&mut self, pts: &[(f32, f32)], w: f32, c: Rgba) {
+    fn polyline_p(&mut self, pts: &[(f32, f32)], w: f32, c: Rgba) {
         let mut pb = PathBuilder::new();
         for (i, &(x, y)) in pts.iter().enumerate() {
             if i == 0 {
@@ -269,12 +271,12 @@ impl Canvas {
             self.pm.stroke_path(&p, &paint_color(c), &s, self.xf(), self.mask.as_ref());
         }
     }
-    pub fn fill_circle(&mut self, cx: f32, cy: f32, r: f32, c: Rgba) {
+    fn fill_circle_p(&mut self, cx: f32, cy: f32, r: f32, c: Rgba) {
         if let Some(p) = PathBuilder::from_circle(cx, cy, r) {
             self.pm.fill_path(&p, &paint_color(c), FillRule::Winding, self.xf(), self.mask.as_ref());
         }
     }
-    pub fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, w: f32, c: Rgba) {
+    fn line_p(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, w: f32, c: Rgba) {
         let mut pb = PathBuilder::new();
         pb.move_to(x0, y0);
         pb.line_to(x1, y1);
@@ -283,7 +285,7 @@ impl Canvas {
             self.pm.stroke_path(&p, &paint_color(c), &s, self.xf(), self.mask.as_ref());
         }
     }
-    pub fn vgradient_rrect(&mut self, r: Rect, rad: f32, top: Rgba, bottom: Rgba) {
+    fn vgradient_rrect_p(&mut self, r: Rect, rad: f32, top: Rgba, bottom: Rgba) {
         let sh = LinearGradient::new(
             Point::from_xy(r.x, r.y),
             Point::from_xy(r.x, r.bottom()),
@@ -298,7 +300,7 @@ impl Canvas {
             self.pm.fill_path(&rrect_path(r, rad), &p, FillRule::Winding, self.xf(), self.mask.as_ref());
         }
     }
-    pub fn soft_shadow(&mut self, r: Rect, rad: f32, spread: f32, strength: f32) {
+    fn soft_shadow_p(&mut self, r: Rect, rad: f32, spread: f32, strength: f32) {
         if self.recording {
             self.push_op(Op::Shadow { rect: r, radius: rad, spread, strength });
             return;
@@ -308,12 +310,12 @@ impl Canvas {
             let t = i as f32 / layers as f32;
             let g = r.inset(-spread * (1.0 - t) * 1.0);
             let a = (strength * (0.35 / layers as f32) * 255.0 * (0.4 + t)) as u8;
-            self.fill_rrect(Rect::new(g.x, g.y + spread * 0.35, g.w, g.h), rad + spread * (1.0 - t), [0, 0, 0, a.max(1)]);
+            self.fill_rrect_p(Rect::new(g.x, g.y + spread * 0.35, g.w, g.h), rad + spread * (1.0 - t), [0, 0, 0, a.max(1)]);
         }
     }
 
     /// Blur the pixels currently under `r` and write them back clipped to a rounded rect.
-    pub fn blur_backdrop(&mut self, r: Rect, rad: f32, blur: f32) {
+    fn blur_backdrop_p(&mut self, r: Rect, rad: f32, blur: f32) {
         let f = 4.0f32;
         let x0 = r.x.floor().max(0.0);
         let y0 = r.y.floor().max(0.0);
@@ -337,11 +339,11 @@ impl Canvas {
     }
 
     /// The liquid-glass material: blurred backdrop + tint + top-lit edge + specular sheen.
-    pub fn glass(&mut self, r: Rect, rad: f32, t: &Tokens) {
-        self.glass_with(r, rad, t, None);
+    fn glass_p(&mut self, r: Rect, rad: f32, t: &Tokens) {
+        self.glass_with_p(r, rad, t, None);
     }
     /// Glass with an optional tint override (the top bar uses a lighter tint).
-    pub fn glass_with(&mut self, r: Rect, rad: f32, t: &Tokens, tint: Option<Rgba>) {
+    fn glass_with_p(&mut self, r: Rect, rad: f32, t: &Tokens, tint: Option<Rgba>) {
         if self.recording {
             // a glass surface starts a fresh layer: everything drawn after it sits on top of it
             let (bounds, alpha, scale, anchor) = match &self.cur {
@@ -349,8 +351,8 @@ impl Canvas {
                 None => return,
             };
             self.end_layer();
-            self.begin_layer(bounds, alpha);
-            self.set_layer_transform(scale, anchor);
+            self.begin_layer_p(bounds, alpha);
+            self.set_layer_transform_p(scale, anchor);
             self.push_op(Op::Glass(GlassParams {
                 rect: r,
                 radius: rad,
@@ -372,7 +374,7 @@ impl Canvas {
                 depth: t.depth,
             }));
             if !t.dark && tint.is_none() {
-                self.stroke_rrect(r.inset(0.5), rad, 1.0, t.wash(70));
+                self.stroke_rrect_p(r.inset(0.5), rad, 1.0, t.wash(70));
             }
             return;
         }
@@ -383,14 +385,14 @@ impl Canvas {
         }
         let t = &t;
         if t.opaque {
-            self.fill_rrect(r, rad, t.opaque_surface);
-            self.vgradient_rrect(r, rad, t.wash(14), t.wash(0));
-            self.stroke_rrect(r.inset(0.5), rad, 1.0, t.wash(if t.dark { 44 } else { 90 }));
+            self.fill_rrect_p(r, rad, t.opaque_surface);
+            self.vgradient_rrect_p(r, rad, t.wash(14), t.wash(0));
+            self.stroke_rrect_p(r.inset(0.5), rad, 1.0, t.wash(if t.dark { 44 } else { 90 }));
             return;
         }
         let optics = t.refraction > 0.001 && t.bezel >= 2.0;
         let grab = if optics { Some(self.grab(r)) } else { None };
-        self.blur_backdrop(r, rad, t.blur_radius);
+        self.blur_backdrop_p(r, rad, t.blur_radius);
         if let Some(g) = grab {
             self.refract_band(g, r, rad, t);
         }
@@ -398,9 +400,9 @@ impl Canvas {
         if t.legibility {
             tint[3] = self.legible_alpha(r, t);
         }
-        self.fill_rrect(r, rad, tint);
+        self.fill_rrect_p(r, rad, tint);
         // sheen: faint white gradient fading downward
-        self.vgradient_rrect(r, rad, [255, 255, 255, 14], [255, 255, 255, 0]);
+        self.vgradient_rrect_p(r, rad, [255, 255, 255, 14], [255, 255, 255, 0]);
         // edge: lit from the top
         let sh = LinearGradient::new(
             Point::from_xy(r.x, r.y),
@@ -420,7 +422,7 @@ impl Canvas {
             self.rim_light(r, rad, t);
         }
         if !t.dark {
-            self.stroke_rrect(r.inset(0.5), rad, 1.0, t.wash(70));
+            self.stroke_rrect_p(r.inset(0.5), rad, 1.0, t.wash(70));
         }
     }
 
@@ -569,11 +571,11 @@ impl Canvas {
     }
 
     // ---- text ----
-    pub fn push_clip(&mut self, r: Rect) {
-        self.push_clip_rounded(r, 0.0);
+    fn push_clip_p(&mut self, r: Rect) {
+        self.push_clip_rounded_p(r, 0.0);
     }
     /// Clip to a rounded rectangle (anti-aliased corners); nested clips intersect.
-    pub fn push_clip_rounded(&mut self, r: Rect, rad: f32) {
+    fn push_clip_rounded_p(&mut self, r: Rect, rad: f32) {
         let mut c = (r.x.floor() as i32, r.y.floor() as i32, r.right().ceil() as i32, r.bottom().ceil() as i32, rad);
         if rad <= 0.0 {
             if let Some(&(a, b, cc, d, _)) = self.clip.last() {
@@ -621,27 +623,27 @@ impl Canvas {
         }
     }
     /// `s` shortened with an ellipsis so that it fits `max_w` pixels.
-    pub fn ellipsize(&mut self, s: &str, size: f32, medium: bool, max_w: f32) -> String {
-        if self.text_width(s, size, medium) <= max_w {
+    fn ellipsize_p(&mut self, s: &str, size: f32, medium: bool, max_w: f32) -> String {
+        if self.text_width_p(s, size, medium) <= max_w {
             return s.to_string();
         }
         let mut chars: Vec<char> = s.chars().collect();
         while !chars.is_empty() {
             chars.pop();
             let cand: String = chars.iter().collect::<String>().trim_end().to_string() + "…";
-            if self.text_width(&cand, size, medium) <= max_w {
+            if self.text_width_p(&cand, size, medium) <= max_w {
                 return cand;
             }
         }
         String::new()
     }
-    pub fn text_width(&mut self, s: &str, size: f32, medium: bool) -> f32 {
+    fn text_width_p(&mut self, s: &str, size: f32, medium: bool) -> f32 {
         let size = size * self.text_scale;
         let f = self.font(medium);
         s.chars().map(|c| f.metrics(c, size).advance_width).sum()
     }
     /// Draw text with its baseline at `y`. Returns advance width.
-    pub fn text(&mut self, x: f32, y: f32, s: &str, size: f32, medium: bool, c: Rgba) -> f32 {
+    fn text_p(&mut self, x: f32, y: f32, s: &str, size: f32, medium: bool, c: Rgba) -> f32 {
         let size = size * self.text_scale;
         let (x, y) = (x - self.origin.0, y - self.origin.1);
         let (ocx, ocy) = (self.origin.0 as i32, self.origin.1 as i32);
@@ -772,6 +774,141 @@ fn blur_pass(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize, horiz: bo
                 sum = sum + at(i as isize + r as isize + 1) - at(i as isize - r as isize);
             }
         }
+    }
+}
+
+/// Public drawing API in logical units: everything is multiplied by the canvas scale and handed to the pixel-exact
+/// implementations (`*_p`). At scale 1.0 this is the identity.
+impl Canvas {
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+    pub fn set_scale(&mut self, s: f32) {
+        self.scale = if s.is_finite() { s.clamp(0.25, 8.0) } else { 1.0 };
+    }
+    /// Canvas size in logical units.
+    pub fn logical_size(&self) -> (f32, f32) {
+        (self.pm.width() as f32 / self.scale, self.pm.height() as f32 / self.scale)
+    }
+    fn sr(&self, r: Rect) -> Rect {
+        let s = self.scale;
+        Rect::new(r.x * s, r.y * s, r.w * s, r.h * s)
+    }
+    fn spts(&self, pts: &[(f32, f32)]) -> Vec<(f32, f32)> {
+        pts.iter().map(|p| (p.0 * self.scale, p.1 * self.scale)).collect()
+    }
+    fn st(&self, t: &Tokens) -> Tokens {
+        let mut x = t.clone();
+        x.blur_radius *= self.scale;
+        x.bezel *= self.scale;
+        x
+    }
+    pub fn begin_layer(&mut self, bounds: Rect, alpha: f32) {
+        let r = self.sr(bounds);
+        self.begin_layer_p(r, alpha)
+    }
+    pub fn set_layer_transform(&mut self, scale: f32, anchor: (f32, f32)) {
+        self.set_layer_transform_p(scale, (anchor.0 * self.scale, anchor.1 * self.scale))
+    }
+    pub fn dim(&mut self, alpha: u8) {
+        self.dim_p(alpha)
+    }
+    /// Draw an image whose pixels are already physical (a client's buffer at the output scale), at a logical position.
+    pub fn draw_image(&mut self, x: i32, y: i32, img: &Pixmap) {
+        let s = self.scale;
+        self.draw_image_p((x as f32 * s).round() as i32, (y as f32 * s).round() as i32, img)
+    }
+    pub fn draw_image_fit(&mut self, r: Rect, img: &Pixmap) {
+        let r = self.sr(r);
+        self.draw_image_fit_p(r, img)
+    }
+    pub fn draw_image_rounded(&mut self, x: i32, y: i32, img: &Pixmap, rad: f32) {
+        let s = self.scale;
+        self.draw_image_rounded_p((x as f32 * s).round() as i32, (y as f32 * s).round() as i32, img, rad * s)
+    }
+    /// Draw `img` scaled by `k` (physical pixels per image pixel) with its top-left at logical (x, y), clipped to a rounded
+    /// rectangle of that size. Hosted apps: k = ui scale / the app's buffer scale (1.0 when they render at our scale).
+    pub fn draw_image_k(&mut self, x: f32, y: f32, img: &Pixmap, k: f32, rad: f32) {
+        let s = self.scale;
+        let (px, py) = (x * s - self.origin.0, y * s - self.origin.1);
+        let (w, h) = (img.width() as f32 * k, img.height() as f32 * k);
+        let Some(rect) = tiny_skia::Rect::from_xywh(px, py, w, h) else { return };
+        let mut paint = Paint::default();
+        let quality = if (k - 1.0).abs() < 1e-3 { tiny_skia::FilterQuality::Nearest } else { tiny_skia::FilterQuality::Bicubic };
+        paint.shader = tiny_skia::Pattern::new(img.as_ref(), SpreadMode::Pad, quality, 1.0, Transform::from_translate(px, py).pre_scale(k, k));
+        paint.anti_alias = true;
+        if rad > 0.0 {
+            let path = rrect_path(Rect::new(px, py, w, h), rad * s);
+            self.pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), self.mask.as_ref());
+        } else {
+            self.pm.fill_rect(rect, &paint, Transform::identity(), self.mask.as_ref());
+        }
+    }
+    pub fn fill_rrect(&mut self, r: Rect, rad: f32, c: Rgba) {
+        let (r, rad) = (self.sr(r), rad * self.scale);
+        self.fill_rrect_p(r, rad, c)
+    }
+    pub fn stroke_rrect(&mut self, r: Rect, rad: f32, w: f32, c: Rgba) {
+        let (r, rad, w) = (self.sr(r), rad * self.scale, w * self.scale);
+        self.stroke_rrect_p(r, rad, w, c)
+    }
+    pub fn fill_poly(&mut self, pts: &[(f32, f32)], c: Rgba) {
+        let p = self.spts(pts);
+        self.fill_poly_p(&p, c)
+    }
+    pub fn polyline(&mut self, pts: &[(f32, f32)], w: f32, c: Rgba) {
+        let (p, w) = (self.spts(pts), w * self.scale);
+        self.polyline_p(&p, w, c)
+    }
+    pub fn fill_circle(&mut self, cx: f32, cy: f32, r: f32, c: Rgba) {
+        let s = self.scale;
+        self.fill_circle_p(cx * s, cy * s, r * s, c)
+    }
+    pub fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, w: f32, c: Rgba) {
+        let s = self.scale;
+        self.line_p(x0 * s, y0 * s, x1 * s, y1 * s, w * s, c)
+    }
+    pub fn vgradient_rrect(&mut self, r: Rect, rad: f32, top: Rgba, bottom: Rgba) {
+        let (r, rad) = (self.sr(r), rad * self.scale);
+        self.vgradient_rrect_p(r, rad, top, bottom)
+    }
+    pub fn soft_shadow(&mut self, r: Rect, rad: f32, spread: f32, strength: f32) {
+        let (r, rad, sp) = (self.sr(r), rad * self.scale, spread * self.scale);
+        self.soft_shadow_p(r, rad, sp, strength)
+    }
+    pub fn blur_backdrop(&mut self, r: Rect, rad: f32, blur: f32) {
+        let (r, rad, b) = (self.sr(r), rad * self.scale, blur * self.scale);
+        self.blur_backdrop_p(r, rad, b)
+    }
+    pub fn glass(&mut self, r: Rect, rad: f32, t: &Tokens) {
+        let (r, rad, t) = (self.sr(r), rad * self.scale, self.st(t));
+        self.glass_p(r, rad, &t)
+    }
+    pub fn glass_with(&mut self, r: Rect, rad: f32, t: &Tokens, tint: Option<Rgba>) {
+        let (r, rad, t) = (self.sr(r), rad * self.scale, self.st(t));
+        self.glass_with_p(r, rad, &t, tint)
+    }
+    pub fn push_clip(&mut self, r: Rect) {
+        let r = self.sr(r);
+        self.push_clip_p(r)
+    }
+    pub fn push_clip_rounded(&mut self, r: Rect, rad: f32) {
+        let (r, rad) = (self.sr(r), rad * self.scale);
+        self.push_clip_rounded_p(r, rad)
+    }
+    /// `s` shortened with an ellipsis so that it fits `max_w` logical pixels.
+    pub fn ellipsize(&mut self, s: &str, size: f32, medium: bool, max_w: f32) -> String {
+        let k = self.scale;
+        self.ellipsize_p(s, size * k, medium, max_w * k)
+    }
+    pub fn text_width(&mut self, s: &str, size: f32, medium: bool) -> f32 {
+        let k = self.scale;
+        self.text_width_p(s, size * k, medium) / k
+    }
+    /// Draw text with its baseline at logical (x, y); returns the logical width.
+    pub fn text(&mut self, x: f32, y: f32, s: &str, size: f32, medium: bool, c: Rgba) -> f32 {
+        let k = self.scale;
+        self.text_p(x * k, y * k, s, size * k, medium, c) / k
     }
 }
 
@@ -955,5 +1092,74 @@ mod clip_tests {
         let px = |x: usize, y: usize| c.pm.data()[(y * 80 + x) * 4 + 3];
         assert_eq!(px(11, 11), 0);
         assert_eq!(px(40, 40), 255);
+    }
+}
+
+#[cfg(test)]
+mod scale_tests {
+    use super::*;
+
+    #[test]
+    fn logical_units_become_physical_pixels() {
+        let mut c = Canvas::new(200, 200);
+        c.set_scale(2.0);
+        c.fill_rrect(Rect::new(10.0, 10.0, 20.0, 20.0), 0.0, [255, 0, 0, 255]);
+        let a = |c: &Canvas, x: usize, y: usize| c.pm.data()[(y * 200 + x) * 4 + 3];
+        assert_eq!(a(&c, 25, 25), 255, "inside the 2x rect (20..60)");
+        assert_eq!(a(&c, 15, 15), 0, "before it");
+        assert_eq!(a(&c, 65, 65), 0, "after it");
+        assert_eq!(c.logical_size(), (100.0, 100.0));
+    }
+
+    #[test]
+    fn text_measures_in_logical_units_at_any_scale() {
+        let mut c = Canvas::new(400, 100);
+        let w1 = c.text_width("Hello glass", 14.0, false);
+        c.set_scale(2.0);
+        let w2 = c.text_width("Hello glass", 14.0, false);
+        assert!((w1 - w2).abs() < w1 * 0.04, "{w1} vs {w2}");
+        let e = c.ellipsize("A very long title that cannot fit", 14.0, true, 80.0);
+        assert!(c.text_width(&e, 14.0, true) <= 80.0 + 0.5, "{e}");
+        let before = c.pm.data().iter().filter(|b| **b != 0).count();
+        c.text(10.0, 20.0, "Hi", 14.0, false, [255, 255, 255, 255]);
+        let after = c.pm.data().iter().filter(|b| **b != 0).count();
+        assert!(after > before, "text was drawn");
+        // twice the scale, twice the glyph height
+        let height = |c: &Canvas| {
+            let rows: Vec<usize> = (0..100usize).filter(|y| (0..400usize).any(|x| c.pm.data()[(y * 400 + x) * 4 + 3] != 0)).collect();
+            rows.last().unwrap() - rows.first().unwrap()
+        };
+        let h2 = height(&c);
+        let mut d = Canvas::new(400, 100);
+        d.text(10.0, 20.0, "Hi", 14.0, false, [255, 255, 255, 255]);
+        let h1 = height(&d);
+        assert!(h2 as f32 > h1 as f32 * 1.7, "glyphs scale: {h1} -> {h2}");
+    }
+
+    #[test]
+    fn clips_glass_and_images_follow_the_scale() {
+        let mut c = Canvas::new(200, 200);
+        c.set_scale(2.0);
+        c.push_clip(Rect::new(0.0, 0.0, 20.0, 20.0));
+        c.fill_rrect(Rect::new(0.0, 0.0, 100.0, 100.0), 0.0, [0, 255, 0, 255]);
+        c.pop_clip();
+        let a = |c: &Canvas, x: usize, y: usize| c.pm.data()[(y * 200 + x) * 4 + 3];
+        assert_eq!((a(&c, 30, 30), a(&c, 50, 50)), (255, 0), "a 20-unit clip is 40 pixels at 2x");
+        // a client image whose pixels are already physical (k = 1) lands at the scaled position, unscaled
+        let mut img = Pixmap::new(10, 10).unwrap();
+        img.fill(tiny_skia::Color::from_rgba8(0, 0, 255, 255));
+        c.draw_image_k(50.0, 50.0, &img, 1.0, 0.0);
+        assert_eq!((a(&c, 105, 105), a(&c, 115, 115)), (255, 0), "10 physical pixels at logical (50,50) = physical (100,100)");
+        // at k = scale the image is enlarged
+        c.draw_image_k(10.0, 10.0, &img, 2.0, 0.0);
+        assert_eq!(a(&c, 35, 35), 255, "20 physical pixels from (20,20)");
+        let mut g = Canvas::new(300, 300);
+        g.set_scale(2.0);
+        let t = Tokens::from_settings(&crate::Settings::default());
+        g.fill_rrect(Rect::new(0.0, 0.0, 150.0, 150.0), 0.0, [255, 255, 255, 255]);
+        g.glass(Rect::new(20.0, 20.0, 60.0, 60.0), 10.0, &t);
+        let px = |c: &Canvas, x: usize, y: usize| c.pm.data()[(y * 300 + x) * 4];
+        assert!(px(&g, 80, 80) < 250, "glass tinted the middle of the 40..160 px area");
+        assert_eq!(px(&g, 20, 20), 255, "and nothing outside it");
     }
 }

@@ -17,3 +17,6 @@
 - [20261123T130056Z-16-themes-snap-pin-browser](artifacts/releases/20261123T130056Z-16-themes-snap-pin-browser/release-notes.md) — light/dark palettes, Silk wallpaper, pin/unpin, snap layouts, default browser, window frame settings
 - [20261123T144004Z-17-polish-mac-win-features](artifacts/releases/20261123T144004Z-17-polish-mac-win-features/release-notes.md) — alignment/clipping fixes, Alt+Tab, Super keys, edge snapping, calendar + notification centre, OSD, tooltips, menus, Spotlight-style launcher, Mac/Windows buttons, auto-hide
 - [20261123T153459Z-18-session-xwayland-fullscreen](artifacts/releases/20261123T153459Z-18-session-xwayland-fullscreen/release-notes.md) — bootable session (DRM/KMS + installer), Xwayland, popups/subsurfaces/clipboard, fullscreen + direct path, pointer lock, icons, terminal apps
+
+## Round 19 (title bar, displays, UI scale)
+- artifacts/releases/20261123T153459Z-18-session-xwayland-fullscreen/display-scale/: Displays page, 4K at 200%, title bar at 64 px, scenario log. Notes in that release's release-notes.md.

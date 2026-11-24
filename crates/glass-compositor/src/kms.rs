@@ -85,6 +85,42 @@ const ARROW: [&str; 19] = [
 ];
 
 impl Runner {
+    /// Switch to another mode of the connected display (asked for in Settings > Displays).
+    fn switch_mode(&mut self, w: u32, h: u32, hz: u32) {
+        let modes = match self.card.get_connector(self.conn, false) {
+            Ok(i) => i.modes().to_vec(),
+            Err(e) => {
+                self.comp.desktop.notify("Display", &format!("Could not read the display modes: {e}"));
+                return;
+            }
+        };
+        let Some(m) = modes.iter().filter(|m| m.size() == (w as u16, h as u16)).min_by_key(|m| (m.vrefresh() as i64 - hz as i64).abs()).copied() else {
+            self.comp.desktop.notify("Display", &format!("{w}x{h} is not supported by this display"));
+            return;
+        };
+        let (b0, b1) = match (make_buf(&self.card, w, h), make_buf(&self.card, w, h)) {
+            (Ok(a), Ok(b)) => (a, b),
+            (Err(e), _) | (_, Err(e)) => {
+                self.comp.desktop.notify("Display", &format!("Could not switch mode: {e}"));
+                return;
+            }
+        };
+        for old in [&self.bufs[0], &self.bufs[1]] {
+            let _ = self.card.destroy_framebuffer(old.fb);
+        }
+        self.bufs = [b0, b1];
+        self.mode = m;
+        self.size = (w, h);
+        self.front = 0;
+        self.modeset_done = false; // the next present performs the mode set
+        self.flip_pending = false;
+        self.last_frame.clear();
+        let info = display_info(&self.card, self.conn, &m);
+        self.comp.resize(w, h);
+        self.comp.set_display(info);
+        self.comp.mark_dirty();
+        println!("kms: switched to {w}x{h}@{}Hz", m.vrefresh());
+    }
     /// Compose into the back buffer and queue a page flip.
     fn present(&mut self, dt: f32, gpu: &mut Option<GpuFrame>) {
         if !self.active || self.flip_pending {
@@ -118,7 +154,9 @@ impl Runner {
     fn flip_frame(&mut self, frame: Option<&[u8]>) {
         let back = 1 - self.front;
         let (w, h) = (self.size.0 as usize, self.size.1 as usize);
-        let pos = self.comp.pointer_position();
+        let sc = self.comp.scale();
+        let lp = self.comp.pointer_position();
+        let pos = (lp.0 * sc, lp.1 * sc);
         let view = self.comp.cursor_view();
         {
             let b = &mut self.bufs[back];
@@ -132,7 +170,7 @@ impl Runner {
                     }
                 }
             }
-            draw_cursor(dst, pitch, w, h, pos, &view);
+            draw_cursor(dst, pitch, w, h, pos, &view, sc);
         }
         let fb = self.bufs[back].fb;
         let res = if !self.modeset_done { self.card.set_crtc(self.crtc, Some(fb), (0, 0), &[self.conn], Some(self.mode)).map(|_| false) } else { self.card.page_flip(self.crtc, fb, PageFlipFlags::EVENT, None).map(|_| true) };
@@ -204,7 +242,7 @@ impl Runner {
     }
 }
 
-fn draw_cursor(dst: &mut [u8], pitch: usize, w: usize, h: usize, pos: (f32, f32), view: &crate::CursorView) {
+fn draw_cursor(dst: &mut [u8], pitch: usize, w: usize, h: usize, pos: (f32, f32), view: &crate::CursorView, ui_scale: f32) {
     let (px, py) = (pos.0 as i32, pos.1 as i32);
     let mut put = |x: i32, y: i32, r: u8, g: u8, b: u8, a: u8| {
         if x < 0 || y < 0 || x as usize >= w || y as usize >= h || a == 0 {
@@ -219,21 +257,29 @@ fn draw_cursor(dst: &mut [u8], pitch: usize, w: usize, h: usize, pos: (f32, f32)
     };
     match view {
         crate::CursorView::Hidden => {}
-        crate::CursorView::Image { w: iw, h: ih, rgba, hot } => {
+        crate::CursorView::Image { w: iw, h: ih, rgba, hot, scale } => {
+            let (hx, hy) = ((hot.0 as f32 * scale) as i32, (hot.1 as f32 * scale) as i32);
             for y in 0..*ih as i32 {
                 for x in 0..*iw as i32 {
                     let s = ((y as u32 * iw + x as u32) * 4) as usize;
-                    put(px - hot.0 + x, py - hot.1 + y, rgba[s], rgba[s + 1], rgba[s + 2], rgba[s + 3]);
+                    put(px - hx + x, py - hy + y, rgba[s], rgba[s + 1], rgba[s + 2], rgba[s + 3]);
                 }
             }
         }
         crate::CursorView::Default(_) => {
+            // the arrow is drawn at the UI scale (whole pixels per sprite pixel)
+            let k = ui_scale.round().max(1.0) as i32;
             for (y, row) in ARROW.iter().enumerate() {
                 for (x, ch) in row.chars().enumerate() {
-                    match ch {
-                        'X' => put(px + x as i32, py + y as i32, 0, 0, 0, 255),
-                        '.' => put(px + x as i32, py + y as i32, 255, 255, 255, 255),
-                        _ => {}
+                    let c = match ch {
+                        'X' => (0, 0, 0),
+                        '.' => (255, 255, 255),
+                        _ => continue,
+                    };
+                    for dy in 0..k {
+                        for dx in 0..k {
+                            put(px + x as i32 * k + dx, py + y as i32 * k + dy, c.0, c.1, c.2, 255);
+                        }
                     }
                 }
             }
@@ -263,6 +309,16 @@ fn pick_output(card: &Card, want: Option<(u32, u32, Option<u32>)>) -> Result<(co
         }
     }
     Err("no connected display with a usable CRTC was found".into())
+}
+
+/// Describe the connected display for the shell (name, refresh, physical size from the panel's EDID, all modes).
+fn display_info(card: &Card, conn: connector::Handle, mode: &Mode) -> glass_ui::display::DisplayInfo {
+    let info = card.get_connector(conn, false).ok();
+    let (name, mm, modes) = match &info {
+        Some(i) => (format!("{:?}-{}", i.interface(), i.interface_id()), i.size().filter(|(w, h)| *w > 0 && *h > 0), i.modes().iter().map(|m| glass_ui::display::Mode { w: m.size().0 as u32, h: m.size().1 as u32, hz: m.vrefresh() }).collect()),
+        None => ("display".into(), None, vec![]),
+    };
+    glass_ui::display::DisplayInfo { name, width: mode.size().0 as u32, height: mode.size().1 as u32, refresh_mhz: mode.vrefresh() * 1000, mm, modes, host_scale: None }
 }
 
 fn make_buf(card: &Card, w: u32, h: u32) -> Result<Buf, String> {
@@ -319,8 +375,11 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
     let (conn, mode, crtc) = pick_output(&card, opts.mode)?;
     let (mw, mh) = (mode.size().0 as u32, mode.size().1 as u32);
     println!("kms: {mw}x{mh}@{}Hz", mode.vrefresh());
+    let info = display_info(&card, conn, &mode);
+    println!("kms: display {} {:?} mm, {} modes", info.name, info.mm, info.modes.len());
     let bufs = [make_buf(&card, mw, mh)?, make_buf(&card, mw, mh)?];
     comp.resize(mw, mh);
+    comp.set_display(info);
     let mut libinput = Libinput::new_with_udev(LibinputSessionInterface::from(session.clone()));
     libinput.udev_assign_seat(&seat).map_err(|_| "libinput: cannot assign the seat")?;
     let backend = LibinputInputBackend::new(libinput.clone());
@@ -370,6 +429,9 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
         let now = Instant::now();
         let dt = (now - last).as_secs_f32() * 1000.0;
         last = now;
+        if let Some((w, h, hz)) = runner.comp.take_mode_request() {
+            runner.switch_mode(w, h, hz);
+        }
         runner.present(dt.min(50.0), &mut gpu);
         if !spawned && runner.modeset_done && !opts.spawn.is_empty() {
             spawned = true;

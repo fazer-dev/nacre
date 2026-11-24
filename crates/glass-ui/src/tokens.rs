@@ -8,6 +8,14 @@ static DENSITY_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32
 pub fn density() -> f32 {
     f32::from_bits(DENSITY_BITS.load(std::sync::atomic::Ordering::Relaxed))
 }
+static TITLE_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x42180000); // 38.0
+/// Base title bar height in logical px (a setting); multiplied by the density.
+pub fn title_base() -> f32 {
+    f32::from_bits(TITLE_BITS.load(std::sync::atomic::Ordering::Relaxed))
+}
+pub fn set_title_base(px: f32) {
+    TITLE_BITS.store(px.clamp(24.0, 64.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
 pub fn set_density(level: usize) {
     let k = [0.86f32, 1.0, 1.18][level.min(2)];
     DENSITY_BITS.store(k.to_bits(), std::sync::atomic::Ordering::Relaxed);

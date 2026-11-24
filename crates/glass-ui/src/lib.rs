@@ -2,6 +2,7 @@
 pub mod a11y;
 pub mod anim;
 pub mod canvas;
+pub mod display;
 pub mod icons;
 pub mod settings;
 pub mod tokens;

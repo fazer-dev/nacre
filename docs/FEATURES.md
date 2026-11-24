@@ -14,7 +14,7 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 1.5 | Lock screen | K M W | ⬜ | ▶ `ext-session-lock` + our own unlock UI (PAM needs a helper) |
 | 1.6 | Autostart apps | K W | ⬜ | ▶ XDG autostart entries |
 | 1.7 | Multi-monitor | K M W | ⬜ | one output today |
-| 1.8 | HiDPI / fractional scaling | K M W | ⬜ | |
+| 1.8 | HiDPI / fractional scaling | K M W | ✅ | automatic scale from the panel's pixel density (EDID size) or resolution, 25% steps; Settings > Displays: Automatic (+ adjust 70–150%) or Manual 75–300%; layout stays ≥960 units wide; outputs advertise the integer scale, HiDPI-aware apps render 1:1, other apps are enlarged; pointer/cursor scale. Fractional per-app rendering (wp-fractional-scale) not yet |
 | 1.9 | Suspend/idle management, screen blanking | K M W | 🟡 | idle-inhibit tracked; no blanking yet |
 
 ## 2. Windows
@@ -83,7 +83,7 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 6.2 | Appearance: light/dark/auto, palettes, wallpaper, accent | M K W | ✅ | |
 | 6.3 | Network, Bluetooth, Sound, Power | M K W | ✅ | |
 | 6.4 | Default apps (browser ✅, mail, files, terminal) | W K | 🟡 | browser only |
-| 6.5 | Display: resolution, refresh rate, scale, arrangement | M K W | ⬜ | ▶ (after KMS) |
+| 6.5 | Display: resolution, refresh rate, scale, arrangement | M K W | 🟡 | Displays page: info (size, ppi), resolution + refresh switching on KMS, scale auto/manual. No multi-monitor arrangement yet |
 | 6.6 | Keyboard layouts, repeat rate, shortcuts editor | M K W | ⬜ | |
 | 6.7 | Mouse/touchpad: speed, natural scroll, tap | M K W | ⬜ | |
 | 6.8 | Users, language, time zone, date format | M K W | ⬜ | |

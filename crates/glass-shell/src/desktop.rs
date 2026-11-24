@@ -11,7 +11,7 @@ mod taskbar;
 pub use taskbar::{bar_margin, clock_strings, clock_text};
 #[path = "settings_ui.rs"]
 mod settings_ui;
-pub use settings_ui::{preset_matches, sidebar_pos, GROUPS, N_PAGES, PAGE_TITLES, PRESETS, P_ACCESSIBILITY, P_APPEARANCE, P_BLUETOOTH, P_GENERAL, P_GLASS, P_NETWORK, P_NOTIFICATIONS, P_POWER, P_SOFTWARE, P_SOUND, P_TASKBAR, row_h as settings_row_h, SET_SIDEBAR_W};
+pub use settings_ui::{preset_matches, sidebar_pos, GROUPS, N_PAGES, PAGE_TITLES, PRESETS, P_ACCESSIBILITY, P_APPEARANCE, P_BLUETOOTH, P_DISPLAYS, P_GENERAL, P_GLASS, P_NETWORK, P_NOTIFICATIONS, P_POWER, P_SOFTWARE, P_SOUND, P_TASKBAR, row_h as settings_row_h, SET_SIDEBAR_W};
 #[path = "iconload.rs"]
 pub mod iconload;
 #[path = "fullscreen.rs"]
@@ -82,6 +82,8 @@ pub struct ExtSurface {
     /// `pm` with the glass key colour made transparent (glass-aware apps only), and a flag for whether to use it.
     pub keyed: Option<Pixmap>,
     pub popups: Vec<ExtPopup>,
+    /// Buffer pixels per logical unit (the app's wl_surface buffer scale; 1 for apps that ignore our output scale).
+    pub bscale: f32,
     /// Entered fullscreen by itself (a screen-sized buffer), not by request.
     pub auto_fs: bool,
     /// An X11 (Xwayland) client: the shell reports its screen position to the compositor.
@@ -97,6 +99,8 @@ pub enum ShellEvent {
     Close { id: u32 },
     /// Log out: end the session.
     Quit,
+    /// Switch the display to this mode (physical pixels, Hz).
+    SetMode { w: u32, h: u32, hz: u32 },
     /// Enter or leave fullscreen (w, h: the size the client should use).
     Fullscreen { id: u32, on: bool, w: u32, h: u32 },
     /// Where an X11 window's content sits on screen (and how large it is).
@@ -161,7 +165,7 @@ const MIN_W: f32 = 320.0;
 const MIN_H: f32 = 200.0;
 /// Height of a window's title bar (scales with the density setting).
 pub fn title_h() -> f32 {
-    38.0 * glass_ui::tokens::density()
+    glass_ui::tokens::title_base() * glass_ui::tokens::density()
 }
 
 pub struct Desktop {
@@ -183,6 +187,12 @@ pub struct Desktop {
     drag_stretch: Spring,
     pub dock_reveal: Spring,
     pub or_windows: Vec<ExtPopup>,
+    /// What we know about the screen (the compositor fills it in) and the UI scale chosen from it.
+    pub display: glass_ui::display::DisplayInfo,
+    pub scale: f32,
+    scale_ready: bool,
+    /// Physical canvas size at the last frame.
+    pub phys: (u32, u32),
     icon_cache: std::collections::HashMap<String, Option<std::sync::Arc<Pixmap>>>,
     icon_roots: Option<Vec<std::path::PathBuf>>,
     icon_budget: u8,
@@ -283,13 +293,13 @@ pub fn buttons_left() -> bool {
     BUTTONS_LEFT.load(std::sync::atomic::Ordering::Relaxed)
 }
 pub fn close_rect(win: Rect) -> Rect {
-    if buttons_left() { Rect::new(win.x + 12.0, win.y + 9.0, 24.0, 24.0) } else { Rect::new(win.right() - 34.0, win.y + 9.0, 24.0, 24.0) }
+    if buttons_left() { Rect::new(win.x + 12.0, win.y + (title_h() - 24.0) / 2.0, 24.0, 24.0) } else { Rect::new(win.right() - 34.0, win.y + (title_h() - 24.0) / 2.0, 24.0, 24.0) }
 }
 pub fn maximize_rect(win: Rect) -> Rect {
-    if buttons_left() { Rect::new(win.x + 68.0, win.y + 9.0, 24.0, 24.0) } else { Rect::new(win.right() - 64.0, win.y + 9.0, 24.0, 24.0) }
+    if buttons_left() { Rect::new(win.x + 68.0, win.y + (title_h() - 24.0) / 2.0, 24.0, 24.0) } else { Rect::new(win.right() - 64.0, win.y + (title_h() - 24.0) / 2.0, 24.0, 24.0) }
 }
 pub fn minimize_rect(win: Rect) -> Rect {
-    if buttons_left() { Rect::new(win.x + 40.0, win.y + 9.0, 24.0, 24.0) } else { Rect::new(win.right() - 94.0, win.y + 9.0, 24.0, 24.0) }
+    if buttons_left() { Rect::new(win.x + 40.0, win.y + (title_h() - 24.0) / 2.0, 24.0, 24.0) } else { Rect::new(win.right() - 94.0, win.y + (title_h() - 24.0) / 2.0, 24.0, 24.0) }
 }
 /// x where the title area starts and ends (between the app icon and the buttons).
 pub fn title_span(win: Rect) -> (f32, f32) {
@@ -319,6 +329,10 @@ impl Desktop {
             drag_stretch: Spring::new(1.0, SPRING_HOVER),
             dock_reveal: Spring::new(1.0, SPRING_SMOOTH),
             or_windows: vec![],
+            display: Default::default(),
+            scale: 1.0,
+            scale_ready: false,
+            phys: (w, h),
             icon_cache: Default::default(),
             icon_roots: None,
             icon_budget: 8,
@@ -810,7 +824,7 @@ impl Desktop {
     pub fn add_external(&mut self, id: u32, title: &str) {
         let n = self.windows.len() as f32;
         let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, self.work_bounds().y + 40.0 + n * 40.0, 480.0 + 2.0 * ext_pad(), 320.0 + title_h() + ext_pad()));
-        self.externals.insert(id, ExtSurface { title: title.into(), app_id: String::new(), pm: None, keyed: None, popups: vec![], auto_fs: false, x11: false, placed: (i32::MIN, 0, 0, 0), configured: ext_size(rect) });
+        self.externals.insert(id, ExtSurface { title: title.into(), app_id: String::new(), pm: None, keyed: None, popups: vec![], bscale: 1.0, auto_fs: false, x11: false, placed: (i32::MIN, 0, 0, 0), configured: ext_size(rect) });
         self.windows.push(Window { id: self.next_id, app: AppKind::External(id), rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, minimized: false, restore: None, fs_restore: None });
         self.next_id += 1;
     }
@@ -821,9 +835,17 @@ impl Desktop {
     }
     /// A client committed a new buffer (premultiplied RGBA, tightly packed).
     pub fn update_external(&mut self, id: u32, w: u32, h: u32, rgba: Vec<u8>) {
+        self.update_external_scaled(id, w, h, rgba, 1)
+    }
+    /// Like `update_external` for a buffer of `w`x`h` physical pixels drawn at `bscale` pixels per logical unit.
+    pub fn update_external_scaled(&mut self, id: u32, pw: u32, ph: u32, rgba: Vec<u8>, bscale: u32) {
         let Some(ext) = self.externals.get_mut(&id) else { return };
         let first = ext.pm.is_none();
-        ext.pm = tiny_skia::IntSize::from_wh(w, h).and_then(|sz| Pixmap::from_vec(rgba, sz));
+        let bs = bscale.max(1) as f32;
+        ext.bscale = bs;
+        // everything below works in logical units
+        let (w, h) = (((pw as f32 / bs).round() as u32).max(1), ((ph as f32 / bs).round() as u32).max(1));
+        ext.pm = tiny_skia::IntSize::from_wh(pw, ph).and_then(|sz| Pixmap::from_vec(rgba, sz));
         ext.keyed = if ext.app_id.starts_with("glass-") { ext.pm.as_ref().map(key_out) } else { None };
         let is_fs = self.windows.iter().any(|x| x.app == AppKind::External(id) && x.fs_restore.is_some());
         let screen_sized = w as f32 >= self.w && h as f32 >= self.h;
@@ -917,11 +939,13 @@ impl Desktop {
         }
         let Some(pm) = (if glass_app { ext.keyed.as_ref() } else { ext.pm.as_ref() }) else { return };
         let (cw, ch) = ext_size(Rect::new(content.x, content.y - title_h(), content.w, content.h + title_h()));
-        let (x, y) = (content.x as i32 + pad as i32, content.y as i32);
+        let bs = ext.bscale;
+        let (x, y) = (content.x + pad, content.y);
+        let (pcw, pch) = ((cw as f32 * bs) as u32, (ch as f32 * bs) as u32);
         let crop;
-        let img = if pm.width() <= cw && pm.height() <= ch {
+        let img = if pm.width() <= pcw && pm.height() <= pch {
             pm
-        } else if let Some(r) = tiny_skia::IntRect::from_xywh(0, 0, pm.width().min(cw), pm.height().min(ch)) {
+        } else if let Some(r) = tiny_skia::IntRect::from_xywh(0, 0, pm.width().min(pcw), pm.height().min(pch)) {
             match pm.clone_rect(r) {
                 Some(cr) => {
                     crop = cr;
@@ -932,7 +956,8 @@ impl Desktop {
         } else {
             return;
         };
-        c.draw_image_rounded(x, y, img, rad);
+        let k = c.scale() / bs;
+        c.draw_image_k(x, y, img, k, rad);
         if !t.opaque {
             c.stroke_rrect(area.inset(0.5), rad, 1.0, t.wash(if t.dark { 18 } else { 30 }));
         }
@@ -1202,7 +1227,22 @@ impl Desktop {
     // ---- frame ----
     /// Process pending input, advance animation by dt_ms, and draw. Returns true while animating.
     pub fn frame(&mut self, dt_ms: f32, c: &mut Canvas) -> bool {
+        // physical canvas -> UI scale -> logical size the layout works in
+        self.phys = (c.pm.width(), c.pm.height());
+        self.display.width = self.phys.0;
+        self.display.height = self.phys.1;
+        // a scale change takes effect when the pointer is released, so dragging the slider that changes it stays stable
+        if !self.ui.down || !self.scale_ready {
+            self.scale = self.display.effective_scale(&self.settings);
+            self.scale_ready = true;
+        }
+        c.set_scale(self.scale);
+        let (lw, lh) = self.display.logical(self.scale);
+        if (lw as f32, lh as f32) != (self.w, self.h) {
+            self.resize(lw, lh);
+        }
         glass_ui::tokens::set_density(self.settings.density);
+        glass_ui::tokens::set_title_base(self.settings.title_height);
         self.tokens = Tokens::from_settings(&self.settings);
         // keep the link helpers (xdg-open shim + browser file) in step with the chosen browser
         if self.external_launch {
@@ -1498,7 +1538,7 @@ impl Desktop {
     fn ensure_wallpaper(&mut self) {
         let dark = self.tokens.dark;
         let style = if dark { self.settings.dark_style } else { self.settings.light_style };
-        let key = (self.w as u32, self.h as u32, dark, style, self.settings.wallpaper);
+        let key = (self.phys.0, self.phys.1, dark, style, self.settings.wallpaper);
         if self.wallpaper.is_none() || key != self.wallpaper_key {
             self.wallpaper_key = key;
             let (w, h) = (key.0, key.1);
@@ -1649,11 +1689,11 @@ impl Desktop {
         // titlebar
         let tc = if is_top { t.text } else { t.text_dim };
         let (tx0, tx1) = title_span(r);
-        let icon_r = Rect::new(tx0 - 32.0, r.y + 10.0, 22.0, 22.0);
+        let icon_r = Rect::new(tx0 - 32.0, r.y + (title_h() - 22.0) / 2.0, 22.0, 22.0);
         app_icon(c, icon_r, app_icon_of(app));
         let title = self.window_title(i);
         let title = c.ellipsize(&title, 15.0, true, tx1 - tx0);
-        c.text(tx0, r.y + 27.0, &title, 15.0, true, tc);
+        c.text(tx0, r.y + title_h() / 2.0 + 5.5, &title, 15.0, true, tc);
         let maxed = self.windows[i].restore.is_some();
         let group_hover = [close_rect(r), minimize_rect(r), maximize_rect(r)].iter().any(|b| b.contains(self.ui.mx, self.ui.my));
         for (btn, kind) in [(close_rect(r), 2), (maximize_rect(r), 1), (minimize_rect(r), 0)] {

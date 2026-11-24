@@ -74,7 +74,7 @@ enum ClientEvent {
     NewWindow { id: u32, title: String },
     Title { id: u32, title: String },
     AppId { id: u32, app_id: String },
-    Buffer { id: u32, w: u32, h: u32, rgba: Vec<u8> },
+    Buffer { id: u32, w: u32, h: u32, rgba: Vec<u8>, scale: i32 },
     Gone { id: u32 },
     Fullscreen { id: u32, on: bool },
     Maximize { id: u32, on: bool },
@@ -109,7 +109,7 @@ pub enum CursorView {
     Default(Option<String>),
     Hidden,
     /// A client-provided image with its hotspot.
-    Image { w: u32, h: u32, rgba: Vec<u8>, hot: (i32, i32) },
+    Image { w: u32, h: u32, rgba: Vec<u8>, hot: (i32, i32), scale: f32 },
 }
 
 pub struct State {
@@ -177,10 +177,10 @@ impl State {
     }
     /// Take the pending buffer of one surface into the pixel store (and release it: we keep a copy).
     fn ingest(&mut self, surface: &WlSurface) {
-        let (assign, callbacks) = with_states(surface, |st| {
+        let (assign, callbacks, bscale) = with_states(surface, |st| {
             let mut guard = st.cached_state.get::<SurfaceAttributes>();
             let cur = guard.current();
-            (cur.buffer.take(), std::mem::take(&mut cur.frame_callbacks))
+            (cur.buffer.take(), std::mem::take(&mut cur.frame_callbacks), cur.buffer_scale)
         });
         self.frame_callbacks.extend(callbacks);
         match assign {
@@ -191,7 +191,8 @@ impl State {
                 };
                 buf.release();
                 match pix {
-                    Some(p) => {
+                    Some(mut p) => {
+                        p.scale = bscale.max(1);
                         self.pix.insert(surface.id(), p);
                     }
                     None => self.log.push("unsupported or invalid buffer (only wl_shm RGB(A)8888 is supported)".to_string()),
@@ -218,10 +219,10 @@ impl State {
         if list.len() <= 1 {
             return Some(base.clone());
         }
-        let mut out = Pix { w: base.w, h: base.h, rgba: vec![0; base.rgba.len()] };
+        let mut out = Pix { w: base.w, h: base.h, rgba: vec![0; base.rgba.len()], scale: base.scale };
         for (s, (ox, oy)) in list {
             if let Some(p) = self.pix.get(&s.id()) {
-                blit_over(&mut out, p, ox, oy);
+                blit_over(&mut out, p, ox * base.scale, oy * base.scale);
             }
         }
         Some(out)
@@ -234,11 +235,12 @@ impl State {
         }
         if let Some(img) = self.composite(root) {
             // show only the window geometry: apps with client-side shadows draw a margin around the window
-            let img = match self.geometry_of(root).and_then(|(x, y, w, h)| crop(&img, x, y, w, h)) {
+            let sc = img.scale;
+            let img = match self.geometry_of(root).and_then(|(x, y, w, h)| crop(&img, x * sc, y * sc, w * sc, h * sc)) {
                 Some(c) => c,
                 None => img,
             };
-            self.events.push(ClientEvent::Buffer { id, w: img.w, h: img.h, rgba: img.rgba });
+            self.events.push(ClientEvent::Buffer { id, w: img.w, h: img.h, rgba: img.rgba, scale: img.scale });
         }
         let mut list = vec![];
         for (kind, off) in PopupManager::popups_for_surface(root) {
@@ -249,7 +251,7 @@ impl State {
             let Some(pid) = self.popup_ids.get(&psurf.id()).copied() else { continue };
             let Some(img) = self.composite(&psurf) else { continue };
             let geo = kind.geometry().loc;
-            list.push(PopupImg { id: pid, x: off.x - geo.x, y: off.y - geo.y, w: img.w, h: img.h, rgba: img.rgba });
+            list.push(PopupImg { id: pid, scale: img.scale as f32, x: off.x - geo.x, y: off.y - geo.y, w: img.w, h: img.h, rgba: img.rgba });
         }
         self.events.push(ClientEvent::Popups { parent: id, list });
     }
@@ -266,7 +268,7 @@ impl State {
         for (surf, (ox, oy)) in tree_bottom_up(&root).into_iter().rev() {
             let Some(p) = self.pix.get(&surf.id()) else { continue };
             let (x, y) = (px - ox, py - oy);
-            if x < 0 || y < 0 || x >= p.w as i32 || y >= p.h as i32 {
+            if x < 0 || y < 0 || x >= p.w as i32 / p.scale || y >= p.h as i32 / p.scale {
                 continue;
             }
             let in_region = with_states(&surf, |st| {
@@ -607,6 +609,8 @@ pub struct Compositor {
     logo_used: bool,
     screenshot_requested: bool,
     quit: bool,
+    mode_request: Option<(u32, u32, u32)>,
+    out_scale: i32,
 }
 
 impl Compositor {
@@ -690,16 +694,18 @@ impl Compositor {
             Box::new(glass_shell::services::SystemBackend::new())
         };
         desktop.attach_services(glass_shell::services::Services::start(backend));
-        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop: EventLoop::try_new().map_err(|e| format!("event loop: {e}"))?, canvas: Canvas::new(w, h), dirty: true, was_animating: false, frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false })
+        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop: EventLoop::try_new().map_err(|e| format!("event loop: {e}"))?, canvas: Canvas::new(w, h), dirty: true, was_animating: false, frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1 })
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
         if (w as f32, h as f32) != (self.canvas.width(), self.canvas.height()) {
             self.dirty = true;
         }
+        // `w`x`h` are physical pixels; the desktop derives its logical size (and the UI scale) from them on the next frame
         self.canvas.resize(w, h);
-        self.desktop.resize(w, h);
-        self.state.out_size = (w as i32, h as i32);
+        let mode = Mode { size: (w as i32, h as i32).into(), refresh: 60_000 };
+        self.state._output.change_current_state(Some(mode), None, None, None);
+        self.dirty = true;
     }
     /// Request a redraw on the next `render_frame` (call after changing `desktop` directly).
     pub fn invalidate(&mut self) {
@@ -726,7 +732,7 @@ impl Compositor {
                 }
                 ClientEvent::Title { id, title } => self.desktop.set_external_title(id, &title),
                 ClientEvent::AppId { id, app_id } => self.desktop.set_external_app_id(id, &app_id),
-                ClientEvent::Buffer { id, w, h, rgba } => self.desktop.update_external(id, w, h, rgba),
+                ClientEvent::Buffer { id, w, h, rgba, scale } => self.desktop.update_external_scaled(id, w, h, rgba, scale.max(1) as u32),
                 ClientEvent::Gone { id } => self.desktop.remove_external(id),
                 ClientEvent::Fullscreen { id, on } => self.desktop.set_external_fullscreen(id, on),
                 ClientEvent::Maximize { id, on } => self.desktop.set_external_maximized(id, on),
@@ -806,6 +812,7 @@ impl Compositor {
                     }
                 }
                 ShellEvent::Quit => self.quit = true,
+                ShellEvent::SetMode { w, h, hz } => self.mode_request = Some((w, h, hz)),
                 ShellEvent::Close { id } => {
                     if let Some(xw) = self.state.x_by_id(id) {
                         let _ = xw.win.close();
@@ -851,6 +858,13 @@ impl Compositor {
             self.canvas.recording = false;
         }
         let animating = self.desktop.frame(dt_ms, &mut self.canvas);
+        // the output tells apps the (integer) scale to render at; fullscreen uses the logical size
+        self.state.out_size = (self.desktop.w as i32, self.desktop.h as i32);
+        let int_scale = self.desktop.scale.ceil().max(1.0) as i32;
+        if int_scale != self.out_scale {
+            self.out_scale = int_scale;
+            self.state._output.change_current_state(None, None, Some(Scale::Integer(int_scale)), None);
+        }
         if record {
             self.canvas.end_layer();
         }
@@ -879,7 +893,9 @@ impl Compositor {
     }
 
     // ---- input from the frontend ----
+    /// Pointer position in physical pixels (what the frontend sees); the desktop works in logical units.
     pub fn pointer_move(&mut self, x: f32, y: f32) {
+        let (x, y) = self.desktop.to_logical(x, y);
         if (x, y) != self.last_ptr {
             self.dirty = true;
             self.last_ptr = (x, y);
@@ -965,13 +981,15 @@ impl Compositor {
         let t = self.state.start.elapsed().as_micros() as u64;
         if let Some(ptr) = self.state.seat.get_pointer() {
             let focus = ptr.current_focus().map(|s| (s, smithay::utils::Point::<f64, smithay::utils::Logical>::from((0.0, 0.0))));
-            ptr.relative_motion(&mut self.state, focus, &RelativeMotionEvent { delta: (dx, dy).into(), delta_unaccel: (dx, dy).into(), utime: t });
+            ptr.relative_motion(&mut self.state, focus, &RelativeMotionEvent { delta: (dx / self.desktop.scale as f64, dy / self.desktop.scale as f64).into(), delta_unaccel: (dx / self.desktop.scale as f64, dy / self.desktop.scale as f64).into(), utime: t });
             ptr.frame(&mut self.state);
         }
         if !self.pointer_locked() {
-            let (x, y) = (self.last_ptr.0 as f64 + dx, self.last_ptr.1 as f64 + dy);
-            let (x, y) = (x.clamp(0.0, self.canvas.width() as f64 - 1.0), y.clamp(0.0, self.canvas.height() as f64 - 1.0));
-            self.pointer_move(x as f32, y as f32);
+            // device motion is in physical pixels; positions are logical
+            let sc = self.desktop.scale as f64;
+            let (x, y) = (self.last_ptr.0 as f64 + dx / sc, self.last_ptr.1 as f64 + dy / sc);
+            let (x, y) = (x.clamp(0.0, self.desktop.w as f64 - 1.0), y.clamp(0.0, self.desktop.h as f64 - 1.0));
+            self.pointer_move((x * sc) as f32, (y * sc) as f32);
         }
     }
     /// True while any client holds an idle inhibitor (video players, games): screen blanking must not start.
@@ -987,7 +1005,7 @@ impl Compositor {
             CursorImageStatus::Surface(s) => {
                 let hot = with_states(s, |st| st.data_map.get::<CursorImageSurfaceData>().map(|d| d.lock().unwrap().hotspot).unwrap_or_default());
                 match self.state.pix.get(&s.id()) {
-                    Some(p) => CursorView::Image { w: p.w, h: p.h, rgba: p.rgba.clone(), hot: (hot.x, hot.y) },
+                    Some(p) => CursorView::Image { w: p.w, h: p.h, rgba: p.rgba.clone(), hot: (hot.x, hot.y), scale: p.scale as f32 },
                     None => CursorView::Default(None),
                 }
             }
@@ -1003,6 +1021,20 @@ impl Compositor {
     /// Log out was chosen (desktop menu): the frontend should end the session.
     pub fn quit_requested(&self) -> bool {
         self.quit
+    }
+    /// Tell the shell about the display (name, refresh, physical size, modes). The pixel size follows the canvas.
+    pub fn set_display(&mut self, info: glass_ui::display::DisplayInfo) {
+        let (w, h) = (self.desktop.display.width, self.desktop.display.height);
+        self.desktop.display = glass_ui::display::DisplayInfo { width: w, height: h, ..info };
+        self.dirty = true;
+    }
+    /// A mode switch the user asked for in Settings (the KMS backend applies it).
+    pub fn take_mode_request(&mut self) -> Option<(u32, u32, u32)> {
+        self.mode_request.take()
+    }
+    /// The UI scale in effect.
+    pub fn scale(&self) -> f32 {
+        self.desktop.scale
     }
     /// Force the next frame to be drawn (used when the shell state changed outside a normal input path).
     pub fn mark_dirty(&mut self) {

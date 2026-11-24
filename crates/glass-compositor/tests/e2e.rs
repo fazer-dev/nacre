@@ -920,3 +920,94 @@ fn vulkan_client_renders_through_linear_dmabuf() {
     let _ = child.kill();
     let _ = child.wait();
 }
+
+fn hidpi_compositor(tag: &str, scale: f32) -> Compositor {
+    let dir = std::env::temp_dir().join(format!("glass-e2e-cfg-{}-{tag}", std::process::id()));
+    unsafe { std::env::set_var("GLASS_CONFIG_DIR", &dir) };
+    unsafe { std::env::set_var("GLASS_SERVICES", "fake") };
+    let mut s = Settings::default();
+    s.reduced_motion = true;
+    s.scale_auto = false;
+    s.ui_scale = scale;
+    Compositor::new(2560, 1440, s, Some(&format!("glass-e2e-{}-{tag}", std::process::id()))).expect("compositor")
+}
+
+#[test]
+fn hidpi_aware_apps_render_at_the_output_scale_and_input_stays_in_logical_units() {
+    let mut c = hidpi_compositor("hidpi", 2.0);
+    frames(&mut c, 3);
+    assert_eq!(c.scale(), 2.0);
+    assert_eq!((c.desktop.w, c.desktop.h), (1280.0, 720.0), "2560x1440 at 200% is a 1280x720 layout");
+    log_line("[PASS] at 200% a 2560x1440 display lays out as 1280x720 logical units");
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let mut cmd = Command::new(bin);
+    cmd.arg("--hidpi");
+    let mut cl = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some())), "no buffer; {:?} log={:?}", cl.lines, c.state.log);
+    frames(&mut c, 8);
+    assert!(cl.has("OUTPUT_SCALE 2") && cl.has("DRAWN 300 200 scale 2"), "the app must see scale 2 and draw 2x: {:?}", cl.lines);
+    let e = c.desktop.externals.values().next().unwrap();
+    assert_eq!((e.pm.as_ref().unwrap().width(), e.pm.as_ref().unwrap().height(), e.bscale), (600, 400, 2.0), "a 600x400 buffer with buffer scale 2");
+    log_line("[PASS] the output advertises scale 2 and a HiDPI-aware app draws a 600x400 buffer for its 300x200 window");
+    let r = ext_rect(&c);
+    assert_eq!((r.w as i32, r.h as i32), (300 + 2 * ext_pad() as i32, 200 + title_h() as i32 + ext_pad() as i32), "the window is 300x200 in layout units");
+    let (ox, oy) = ((r.x + ext_pad()) * 2.0, (r.y + title_h()) * 2.0);
+    // physical pixels on screen: the app's own pixels 1:1 (crisp), not stretched
+    assert_eq!(px(&c, ox as i32 + 200, oy as i32 + 200), [220, 40, 40, 255]);
+    assert_eq!(px(&c, ox as i32 + 400, oy as i32 + 200), [40, 80, 220, 255]);
+    assert_eq!(px(&c, ox as i32 + 10, oy as i32 + 10), [40, 220, 80, 255], "the 24-unit green square is 48 physical pixels");
+    assert_eq!(px(&c, ox as i32 + 60, oy as i32 + 20), [220, 40, 40, 255], "and ends after 48 pixels, not 24");
+    log_line("[PASS] the app's pixels reach the screen 1:1 at 2x density (red/blue/green sampled at physical positions)");
+    // the pointer arrives in physical pixels; the app sees logical surface coordinates
+    c.pointer_move(ox + 200.0, oy + 120.0);
+    frames(&mut c, 3);
+    assert!(run_until(&mut c, 5, |_| cl.has("POINTER_ENTER 100.0 60.0")), "logical coordinates for the app; {:?}", cl.lines);
+    log_line("[PASS] a pointer at physical (+200,+120) in the window is delivered to the app as logical (100,60)");
+    save(&c, "hidpi-200-percent.png");
+}
+
+#[test]
+fn apps_that_ignore_the_output_scale_are_enlarged_to_match() {
+    let mut c = hidpi_compositor("hidpi2", 2.0);
+    frames(&mut c, 3);
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let mut cl = Client::spawn(Command::new(bin), &c.socket_name);
+    assert!(run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some())), "no buffer; {:?}", cl.lines);
+    frames(&mut c, 8);
+    let e = c.desktop.externals.values().next().unwrap();
+    assert_eq!((e.pm.as_ref().unwrap().width(), e.bscale), (300, 1.0), "a legacy app keeps drawing 300 px and says nothing about scale");
+    let r = ext_rect(&c);
+    assert_eq!((r.w as i32, r.h as i32), (300 + 2 * ext_pad() as i32, 200 + title_h() as i32 + ext_pad() as i32), "it still gets a 300x200-unit window");
+    let (ox, oy) = ((r.x + ext_pad()) * 2.0, (r.y + title_h()) * 2.0);
+    assert_eq!(px(&c, ox as i32 + 590, oy as i32 + 200), [40, 80, 220, 255], "its content is enlarged to fill the 600 physical pixels of the window");
+    assert_eq!(px(&c, ox as i32 + 40, oy as i32 + 40), [40, 220, 80, 255], "the green square is 48 physical pixels wide (24 units)");
+    c.pointer_move(ox + 100.0, oy + 80.0);
+    frames(&mut c, 3);
+    assert!(run_until(&mut c, 5, |_| cl.has("POINTER_ENTER 50.0 40.0")), "coordinates are in the app's own pixels; {:?}", cl.lines);
+    log_line("[PASS] an app that ignores the output scale is enlarged to the UI scale and still receives correct coordinates");
+}
+
+#[test]
+fn the_taskbar_and_launcher_are_laid_out_in_logical_units_at_any_scale() {
+    for scale in [1.0f32, 1.5, 2.0] {
+        let mut c = hidpi_compositor(&format!("lay{}", (scale * 100.0) as u32), scale);
+        frames(&mut c, 3);
+        let (lw, lh) = ((2560.0 / scale).floor(), (1440.0 / scale).floor());
+        assert_eq!((c.desktop.w, c.desktop.h), (lw, lh), "scale {scale}");
+        let bar = c.desktop.dock_rect();
+        assert!(bar.right() <= lw && bar.bottom() <= lh && bar.x >= 0.0 && bar.y >= 0.0, "bar on screen at {scale}: {bar:?}");
+        // clicking the launcher button by its physical centre opens the launcher
+        let item = c.desktop.dock_item(0);
+        c.pointer_move((item.x + item.w / 2.0) * scale, (item.y + item.h / 2.0) * scale);
+        frames(&mut c, 2);
+        c.pointer_button(true);
+        frames(&mut c, 2);
+        c.pointer_button(false);
+        frames(&mut c, 12);
+        assert!(c.desktop.launcher_open, "physical click on the logical launcher button at {scale}x");
+        // the launcher fills the same share of the screen at every scale
+        let lr = c.desktop.launcher_rect();
+        assert!(lr.w > 300.0 && lr.right() <= lw, "{lr:?} at {scale}");
+        log_line(&format!("[PASS] at {:.0}% the layout is {lw}x{lh} units; a physical click on the launcher button opens it", scale * 100.0));
+    }
+}

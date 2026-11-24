@@ -29,3 +29,7 @@ Model/budget: this session started on Opus 5.5 (could not self-switch), later So
 ## Round 18 (session, X11, fullscreen, compatibility)
 - Done: KMS session backend + session entry/installer (system step is the user's), Xwayland, popups/subsurfaces/clipboard/cursors/decoration, fullscreen + borderless + direct path, pointer lock/relative pointer/idle inhibit, game mode, theme icons, terminal apps, desktop actions, docs/FEATURES.md matrix. Evidence: artifacts/releases/20261123T153459Z-18-session-xwayland-fullscreen.
 - Next: run the KMS session on a real console (needs the user), linux-dmabuf + direct scanout (games/Blender GL on Wayland), X11 clipboard bridge, DnD between real apps, lock screen, multi-monitor, HiDPI, virtual desktops.
+
+## Round 19 (clean look, ISO builder, radii, title bar, displays + UI scale)
+- Done: clean defaults + Density, glass-iso-builder app, radius settings, Firefox geometry crop, title bar height setting, Displays settings page, automatic/manual UI scale (HiDPI buffer scale, logical layout, pointer mapping, KMS mode switching). Evidence: artifacts/releases/20261123T153459Z-18-session-xwayland-fullscreen/display-scale.
+- Open: KMS session + mode switching untested on real hardware; VM install test not re-run after the seatd fix; Firefox shows duplicate window controls (hide Glass bar for client-decorated apps); multi-monitor; wp-fractional-scale.

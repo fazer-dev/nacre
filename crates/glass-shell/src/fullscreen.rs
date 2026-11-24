@@ -7,6 +7,8 @@ use super::*;
 #[derive(Clone, Debug)]
 pub struct PopupImg {
     pub id: u32,
+    /// Buffer pixels per logical unit.
+    pub scale: f32,
     pub x: i32,
     pub y: i32,
     pub w: u32,
@@ -15,6 +17,7 @@ pub struct PopupImg {
 }
 pub struct ExtPopup {
     pub id: u32,
+    pub bscale: f32,
     pub x: i32,
     pub y: i32,
     pub pm: Pixmap,
@@ -38,7 +41,7 @@ impl Desktop {
                 o.y = y;
                 o.pm = pm;
             }
-            None => self.or_windows.push(ExtPopup { id, x, y, pm }),
+            None => self.or_windows.push(ExtPopup { id, bscale: 1.0, x, y, pm }),
         }
     }
     pub fn move_override_redirect(&mut self, id: u32, x: i32, y: i32) {
@@ -61,7 +64,7 @@ impl Desktop {
                 continue;
             }
             let (ox, oy) = self.ext_origin(w);
-            let (cw, ch) = if w.fs_restore.is_some() { e.pm.as_ref().map(|p| (p.width(), p.height())).unwrap_or((self.w as u32, self.h as u32)) } else { ext_size(w.rect) };
+            let (cw, ch) = if w.fs_restore.is_some() { e.pm.as_ref().map(|p| ((p.width() as f32 / e.bscale) as u32, (p.height() as f32 / e.bscale) as u32)).unwrap_or((self.w as u32, self.h as u32)) } else { ext_size(w.rect) };
             let now = (ox as i32, oy as i32, cw, ch);
             if e.placed != now {
                 out.push((id, now));
@@ -75,10 +78,20 @@ impl Desktop {
         }
     }
 
+    // ------------------------------------------------------------------ display
+    /// Ask the backend to switch the display mode (physical pixels, Hz).
+    pub fn request_mode(&mut self, w: u32, h: u32, hz: u32) {
+        self.events.push(ShellEvent::SetMode { w, h, hz });
+    }
+    /// Physical pixel position -> logical position.
+    pub fn to_logical(&self, x: f32, y: f32) -> (f32, f32) {
+        (x / self.scale, y / self.scale)
+    }
+
     // ------------------------------------------------------------------ popups
     pub fn set_popups(&mut self, parent: u32, list: Vec<PopupImg>) {
         let Some(e) = self.externals.get_mut(&parent) else { return };
-        e.popups = list.into_iter().filter_map(|p| tiny_skia::IntSize::from_wh(p.w, p.h).and_then(|sz| Pixmap::from_vec(p.rgba, sz)).map(|pm| ExtPopup { id: p.id, x: p.x, y: p.y, pm })).collect();
+        e.popups = list.into_iter().filter_map(|p| tiny_skia::IntSize::from_wh(p.w, p.h).and_then(|sz| Pixmap::from_vec(p.rgba, sz)).map(|pm| ExtPopup { id: p.id, bscale: p.scale.max(1.0), x: p.x, y: p.y, pm })).collect();
     }
     /// Where a hosted window's surface origin is on screen.
     pub(super) fn ext_origin(&self, w: &Window) -> (f32, f32) {
@@ -91,7 +104,7 @@ impl Desktop {
     }
     fn fs_content_size(&self, w: &Window) -> (f32, f32) {
         match w.app {
-            AppKind::External(id) => self.externals.get(&id).and_then(|e| e.pm.as_ref()).map(|p| (p.width() as f32, p.height() as f32)).unwrap_or((self.w, self.h)),
+            AppKind::External(id) => self.externals.get(&id).and_then(|e| e.pm.as_ref().map(|p| (p.width() as f32 / e.bscale, p.height() as f32 / e.bscale))).unwrap_or((self.w, self.h)),
             _ => (self.w, self.h),
         }
     }
@@ -103,7 +116,7 @@ impl Desktop {
             let (ox, oy) = self.ext_origin(w);
             for p in e.popups.iter().rev() {
                 let (px, py) = (ox + p.x as f32, oy + p.y as f32);
-                if x >= px && y >= py && x < px + p.pm.width() as f32 && y < py + p.pm.height() as f32 {
+                if x >= px && y >= py && x < px + p.pm.width() as f32 / p.bscale && y < py + p.pm.height() as f32 / p.bscale {
                     return Some((p.id, x - px, y - py));
                 }
             }
@@ -114,19 +127,20 @@ impl Desktop {
     pub(super) fn or_under(&self, x: f32, y: f32) -> Option<(u32, f32, f32)> {
         for o in self.or_windows.iter().rev() {
             let (px, py) = (o.x as f32, o.y as f32);
-            if x >= px && y >= py && x < px + o.pm.width() as f32 && y < py + o.pm.height() as f32 {
+            if x >= px && y >= py && x < px + o.pm.width() as f32 / o.bscale && y < py + o.pm.height() as f32 / o.bscale {
                 return Some((o.id, x - px, y - py));
             }
         }
         None
     }
     pub(super) fn draw_override_redirect(&mut self, c: &mut Canvas) {
-        let items: Vec<(i32, i32, Pixmap)> = self.or_windows.iter().map(|o| (o.x, o.y, o.pm.clone())).collect();
-        for (x, y, pm) in items {
+        let items: Vec<(i32, i32, Pixmap, f32)> = self.or_windows.iter().map(|o| (o.x, o.y, o.pm.clone(), o.bscale)).collect();
+        for (x, y, pm, bs) in items {
             if c.recording {
-                c.begin_layer(Rect::new(x as f32, y as f32, pm.width() as f32, pm.height() as f32), 1.0);
+                c.begin_layer(Rect::new(x as f32, y as f32, pm.width() as f32 / bs, pm.height() as f32 / bs), 1.0);
             }
-            c.draw_image(x, y, &pm);
+            let k = c.scale() / bs;
+            c.draw_image_k(x as f32, y as f32, &pm, k, 0.0);
             if c.recording {
                 c.end_layer();
             }
@@ -145,11 +159,12 @@ impl Desktop {
         for (x, y, wi, k) in items {
             let AppKind::External(id) = self.windows[wi].app else { continue };
             let Some(p) = self.externals.get(&id).and_then(|e| e.popups.get(k)) else { continue };
-            let pm = p.pm.clone();
+            let (pm, bs) = (p.pm.clone(), p.bscale);
             if c.recording {
-                c.begin_layer(Rect::new(x, y, pm.width() as f32, pm.height() as f32), 1.0);
+                c.begin_layer(Rect::new(x, y, pm.width() as f32 / bs, pm.height() as f32 / bs), 1.0);
             }
-            c.draw_image(x as i32, y as i32, &pm);
+            let k = c.scale() / bs;
+            c.draw_image_k(x, y, &pm, k, 0.0);
             if c.recording {
                 c.end_layer();
             }
@@ -261,8 +276,9 @@ impl Desktop {
             c.begin_layer(Rect::new(0.0, 0.0, w, h), 1.0);
         }
         c.fill_rrect(Rect::new(0.0, 0.0, w, h), 0.0, [0, 0, 0, 255]);
-        if let Some(pm) = self.externals.get(&id).and_then(|e| e.pm.clone()) {
-            c.draw_image(ox as i32, oy as i32, &pm);
+        if let Some((pm, bs)) = self.externals.get(&id).and_then(|e| e.pm.clone().map(|p| (p, e.bscale))) {
+            let k = c.scale() / bs;
+            c.draw_image_k(ox, oy, &pm, k, 0.0);
         }
         if c.recording {
             c.end_layer();
@@ -285,8 +301,7 @@ impl Desktop {
         let AppKind::External(id) = self.windows[i].app else { return false };
         let Some(e) = self.externals.get(&id) else { return false };
         let Some(pm) = e.pm.as_ref() else { return false };
-        pm.width() as f32 == self.w
-            && pm.height() as f32 == self.h
+        (pm.width(), pm.height()) == self.phys
             && e.popups.is_empty()
             && !self.launcher_open
             && !self.qs_open

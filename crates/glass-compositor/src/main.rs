@@ -310,7 +310,7 @@ impl App {
                 };
                 win.set_cursor(icon);
             }
-            glass_compositor::CursorView::Image { w, h, rgba, hot } => {
+            glass_compositor::CursorView::Image { w, h, rgba, hot, scale } => {
                 win.set_cursor_visible(true);
                 if *w <= 256 && *h <= 256 {
                     // winit wants straight alpha
@@ -323,7 +323,7 @@ impl App {
                             }
                         }
                     }
-                    if let Ok(src) = winit::window::CustomCursor::from_rgba(px, *w as u16, *h as u16, hot.0.clamp(0, *w as i32 - 1) as u16, hot.1.clamp(0, *h as i32 - 1) as u16) {
+                    if let Ok(src) = winit::window::CustomCursor::from_rgba(px, *w as u16, *h as u16, ((hot.0 as f32 * scale) as i32).clamp(0, *w as i32 - 1) as u16, ((hot.1 as f32 * scale) as i32).clamp(0, *h as i32 - 1) as u16) {
                         win.set_cursor(el.create_custom_cursor(src));
                     }
                 }
@@ -339,6 +339,11 @@ impl App {
         let dt = (now - self.last).as_secs_f32() * 1000.0;
         self.last = now;
         self.comp.resize(size.width, size.height);
+        // inside another desktop: use its scale factor as the automatic UI scale
+        let host = win.scale_factor() as f32;
+        if (self.comp.desktop.display.host_scale.unwrap_or(0.0) - host).abs() > 0.01 {
+            self.comp.set_display(glass_ui::display::DisplayInfo { name: "Nested window".into(), refresh_mhz: 60_000, host_scale: Some(host), ..Default::default() });
+        }
         self.comp.pump();
         match self.gfx.as_mut() {
             Some(Gfx::Cpu { surface, .. }) => {

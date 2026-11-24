@@ -15,6 +15,8 @@ pub struct Pix {
     pub w: u32,
     pub h: u32,
     pub rgba: Vec<u8>,
+    /// Buffer pixels per logical unit (wl_surface buffer scale).
+    pub scale: i32,
 }
 
 /// Copy a wl_shm buffer into premultiplied RGBA (Argb8888 / Xrgb8888 and the 8-bit-per-channel variants).
@@ -45,7 +47,7 @@ pub fn read_shm(buf: &WlBuffer) -> Option<Pix> {
                 dst[o + 3] = if opaque { 255 } else { row[s + a] };
             }
         }
-        Some(Pix { w: w as u32, h: h as u32, rgba: out })
+        Some(Pix { w: w as u32, h: h as u32, rgba: out, scale: 1 })
     })
     .ok()
     .flatten()
@@ -94,7 +96,7 @@ pub fn read_dmabuf(d: &smithay::backend::allocator::dmabuf::Dmabuf) -> Option<Pi
         }
     }
     let _ = d.sync_plane(0, DmabufSyncFlags::END | DmabufSyncFlags::READ);
-    Some(Pix { w: w as u32, h: h as u32, rgba: out })
+    Some(Pix { w: w as u32, h: h as u32, rgba: out, scale: 1 })
 }
 
 /// The root of the subsurface tree containing `s`.
@@ -148,7 +150,7 @@ pub fn crop(p: &Pix, x: i32, y: i32, w: i32, h: i32) -> Option<Pix> {
         let s = (row * p.w as usize + x0 as usize) * 4;
         out.extend_from_slice(&p.rgba[s..s + cw * 4]);
     }
-    Some(Pix { w: cw as u32, h: ch as u32, rgba: out })
+    Some(Pix { w: cw as u32, h: ch as u32, rgba: out, scale: p.scale })
 }
 
 /// Source-over `src` (premultiplied) onto `dst` at (ox, oy), clipped to dst.
@@ -191,7 +193,7 @@ mod tests {
         for (i, px) in rgba.chunks_exact_mut(4).enumerate() {
             px.copy_from_slice(&[i as u8, 0, 0, 255]);
         }
-        let p = Pix { w: 6, h: 4, rgba };
+        let p = Pix { w: 6, h: 4, rgba, scale: 1 };
         let c = crop(&p, 1, 1, 3, 2).unwrap();
         assert_eq!((c.w, c.h), (3, 2));
         assert_eq!(c.rgba[0], 7, "pixel (1,1) is index 1*6+1");
@@ -203,14 +205,14 @@ mod tests {
 
     #[test]
     fn blit_composites_premultiplied_pixels() {
-        let mut dst = Pix { w: 2, h: 1, rgba: vec![0, 0, 100, 255, 0, 0, 100, 255] };
+        let mut dst = Pix { w: 2, h: 1, rgba: vec![0, 0, 100, 255, 0, 0, 100, 255], scale: 1 };
         // half-transparent premultiplied red over blue
-        let src = Pix { w: 1, h: 1, rgba: vec![128, 0, 0, 128] };
+        let src = Pix { w: 1, h: 1, rgba: vec![128, 0, 0, 128], scale: 1 };
         blit_over(&mut dst, &src, 0, 0);
         assert_eq!(&dst.rgba[0..4], &[128, 0, 49, 255][..], "red 128 + blue 100*127/255=49");
         assert_eq!(&dst.rgba[4..8], &[0, 0, 100, 255], "second pixel untouched");
         // fully opaque replaces, off-canvas is clipped
-        blit_over(&mut dst, &Pix { w: 2, h: 1, rgba: vec![9, 9, 9, 255, 9, 9, 9, 255] }, 1, 0);
+        blit_over(&mut dst, &Pix { w: 2, h: 1, rgba: vec![9, 9, 9, 255, 9, 9, 9, 255], scale: 1 }, 1, 0);
         assert_eq!(&dst.rgba[4..8], &[9, 9, 9, 255]);
         blit_over(&mut dst, &src, -5, -5);
         blit_over(&mut dst, &src, 10, 10);

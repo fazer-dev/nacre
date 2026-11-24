@@ -71,6 +71,7 @@ pub enum SettingsGlyph {
     Notifications,
     Accessibility,
     Software,
+    Displays,
 }
 
 fn arc(c: &mut Canvas, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, w: f32, col: [u8; 4]) {
@@ -99,6 +100,7 @@ pub fn settings_icon(c: &mut Canvas, r: Rect, g: SettingsGlyph) {
         Notifications => ([255, 120, 105, 255], [235, 60, 50, 255]),
         Accessibility => ([80, 160, 255, 255], [20, 105, 230, 255]),
         Software => ([255, 195, 80, 255], [245, 135, 20, 255]),
+        Displays => ([95, 200, 255, 255], [30, 125, 230, 255]),
     };
     c.vgradient_rrect(r, r.w * 0.24, top, bot);
     c.stroke_rrect(r.inset(0.5), r.w * 0.24, 1.0, [255, 255, 255, 60]);
@@ -106,6 +108,12 @@ pub fn settings_icon(c: &mut Canvas, r: Rect, g: SettingsGlyph) {
     let w = [255, 255, 255, 245];
     let lw = (u * 0.075).max(1.4);
     match g {
+        Displays => {
+            // a monitor: screen, stand and base
+            c.stroke_rrect(Rect::new(cx - u * 0.27, cy - u * 0.24, u * 0.54, u * 0.36), u * 0.04, lw, w);
+            c.line(cx, cy + u * 0.12, cx, cy + u * 0.23, lw, w);
+            c.line(cx - u * 0.14, cy + u * 0.24, cx + u * 0.14, cy + u * 0.24, lw, w);
+        }
         Network => {
             for (k, rad) in [0.13f32, 0.23, 0.33].iter().enumerate() {
                 arc(c, cx, cy + u * 0.17, u * rad, 225.0, 315.0, lw, [255, 255, 255, 255 - k as u8 * 20]);

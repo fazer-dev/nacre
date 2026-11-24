@@ -31,6 +31,8 @@ struct Mode {
     inhibit: bool,
     /// Client-side shadow margin: a bigger buffer with a transparent 20 px border and an xdg window geometry.
     shadow: bool,
+    /// Honour the output scale like a HiDPI-aware app: draw scale x bigger and set the buffer scale.
+    hidpi: bool,
 }
 
 struct App {
@@ -54,6 +56,7 @@ struct App {
     constraints: Option<ZwpPointerConstraintsV1>,
     relative: Option<ZwpRelativePointerManagerV1>,
     keep: Vec<Box<dyn std::any::Any>>,
+    out_scale: i32,
 }
 
 fn say(s: String) {
@@ -63,8 +66,9 @@ fn say(s: String) {
 impl App {
     fn draw(&mut self, qh: &QueueHandle<App>) {
         let (cw, ch) = self.size;
+        let bs = if self.mode.hidpi { self.out_scale.max(1) } else { 1 };
         let m = if self.mode.shadow { 20 } else { 0 };
-        let (w, h) = (cw + 2 * m, ch + 2 * m);
+        let (w, h) = ((cw + 2 * m) * bs, (ch + 2 * m) * bs);
         let stride = w * 4;
         let size = (stride * h) as u64;
         self.counter += 1;
@@ -76,7 +80,8 @@ impl App {
         for y in 0..h {
             for x in 0..w {
                 let i = ((y * w + x) * 4) as usize;
-                if x < m || y < m || x >= w - m || y >= h - m {
+                let (x, y, w2, h2) = (x / bs, y / bs, w / bs, h / bs);
+                if x < m || y < m || x >= w2 - m || y >= h2 - m {
                     map[i..i + 4].copy_from_slice(&[0, 0, 0, 0]); // the shadow margin
                     continue;
                 }
@@ -97,11 +102,14 @@ impl App {
         if self.mode.shadow {
             self.xs.set_window_geometry(m, m, cw, ch);
         }
+        if bs > 1 {
+            self.surface.set_buffer_scale(bs);
+        }
         self.surface.attach(Some(&buffer), 0, 0);
         self.surface.damage_buffer(0, 0, w, h);
         self.surface.commit();
         self.drawn = Some((cw, ch));
-        say(format!("DRAWN {cw} {ch}"));
+        say(format!("DRAWN {cw} {ch} scale {bs}"));
         self.start_extras(qh);
     }
     fn solid(&self, w: i32, h: i32, bgra: [u8; 4], qh: &QueueHandle<App>) -> WlBuffer {
@@ -185,6 +193,14 @@ delegate_noop!(App: ignore ZwpRelativePointerManagerV1);
 delegate_noop!(App: ignore ZwpIdleInhibitManagerV1);
 delegate_noop!(App: ignore ZwpIdleInhibitorV1);
 
+impl Dispatch<wayland_client::protocol::wl_output::WlOutput, ()> for App {
+    fn event(app: &mut Self, _: &wayland_client::protocol::wl_output::WlOutput, e: wayland_client::protocol::wl_output::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let wayland_client::protocol::wl_output::Event::Scale { factor } = e {
+            app.out_scale = factor;
+            say(format!("OUTPUT_SCALE {factor}"));
+        }
+    }
+}
 impl Dispatch<xdg_popup::XdgPopup, ()> for App {
     fn event(_: &mut Self, _: &xdg_popup::XdgPopup, e: xdg_popup::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match e {
@@ -314,7 +330,7 @@ fn main() {
     let wm: xdg_wm_base::XdgWmBase = globals.bind(&qh, 1..=2, ()).expect("xdg_wm_base");
     let _seat: wl_seat::WlSeat = globals.bind(&qh, 1..=5, ()).expect("wl_seat");
     let args: Vec<String> = std::env::args().collect();
-    let mode = Mode { fullscreen: args.iter().any(|a| a == "--fullscreen"), popup: args.iter().any(|a| a == "--popup"), subsurface: args.iter().any(|a| a == "--subsurface"), lock: args.iter().any(|a| a == "--lock"), inhibit: args.iter().any(|a| a == "--inhibit"), shadow: args.iter().any(|a| a == "--shadow") };
+    let mode = Mode { fullscreen: args.iter().any(|a| a == "--fullscreen"), popup: args.iter().any(|a| a == "--popup"), subsurface: args.iter().any(|a| a == "--subsurface"), lock: args.iter().any(|a| a == "--lock"), inhibit: args.iter().any(|a| a == "--inhibit"), shadow: args.iter().any(|a| a == "--shadow"), hidpi: args.iter().any(|a| a == "--hidpi") };
     let subcompositor: Option<WlSubcompositor> = globals.bind(&qh, 1..=1, ()).ok();
     let constraints: Option<ZwpPointerConstraintsV1> = globals.bind(&qh, 1..=1, ()).ok();
     let relative: Option<ZwpRelativePointerManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
@@ -334,11 +350,15 @@ fn main() {
             say("INHIBITING".into());
         }
     }
-    surface.commit();
-    say("READY".into());
+    let output: Option<wayland_client::protocol::wl_output::WlOutput> = globals.bind(&qh, 2..=4, ()).ok();
+    let _ = &output;
     let size = args.iter().find_map(|a| a.strip_prefix("--size=")).and_then(|v| v.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).unwrap_or((300, 200));
-    let mut app = App { running: true, shm, surface, size, drawn: None, counter: 0, last_ptr: (0.0, 0.0), pointer: None, keyboard: None, mode, compositor, wm, xs, subcompositor, popup_surface: None, popup_drawn: false, extras_started: false, constraints, relative, keep };
+    let mut app = App { running: true, shm, surface, size, drawn: None, counter: 0, last_ptr: (0.0, 0.0), pointer: None, keyboard: None, mode, compositor, wm, xs, subcompositor, popup_surface: None, popup_drawn: false, extras_started: false, constraints, relative, keep, out_scale: 1 };
     app.keep.push(Box::new(top));
+    // learn the output scale before the first frame (a HiDPI-aware app draws at it)
+    let _ = queue.roundtrip(&mut app);
+    app.surface.commit();
+    say("READY".into());
     let started = std::time::Instant::now();
     while app.running && started.elapsed().as_secs() < 90 {
         if queue.blocking_dispatch(&mut app).is_err() {

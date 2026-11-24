@@ -24,9 +24,10 @@ pub const P_TASKBAR: usize = 7;
 pub const P_NOTIFICATIONS: usize = 8;
 pub const P_ACCESSIBILITY: usize = 9;
 pub const P_SOFTWARE: usize = 10;
-pub const N_PAGES: usize = 11;
+pub const P_DISPLAYS: usize = 11;
+pub const N_PAGES: usize = 12;
 
-pub const PAGE_TITLES: [&str; N_PAGES] = ["Wi-Fi & Network", "Bluetooth", "Sound", "Power & Battery", "General", "Appearance", "Glass", "Desktop & Taskbar", "Notifications", "Accessibility", "Software"];
+pub const PAGE_TITLES: [&str; N_PAGES] = ["Wi-Fi & Network", "Bluetooth", "Sound", "Power & Battery", "General", "Appearance", "Glass", "Desktop & Taskbar", "Notifications", "Accessibility", "Software", "Displays"];
 const GLYPHS: [SettingsGlyph; N_PAGES] = [
     SettingsGlyph::Network,
     SettingsGlyph::Bluetooth,
@@ -39,9 +40,10 @@ const GLYPHS: [SettingsGlyph; N_PAGES] = [
     SettingsGlyph::Notifications,
     SettingsGlyph::Accessibility,
     SettingsGlyph::Software,
+    SettingsGlyph::Displays,
 ];
 /// Sidebar groups (like System Settings): connectivity, hardware, personalisation, system.
-pub const GROUPS: [&[usize]; 4] = [&[P_NETWORK, P_BLUETOOTH], &[P_SOUND, P_POWER], &[P_GENERAL, P_APPEARANCE, P_GLASS, P_TASKBAR], &[P_NOTIFICATIONS, P_ACCESSIBILITY, P_SOFTWARE]];
+pub const GROUPS: [&[usize]; 4] = [&[P_NETWORK, P_BLUETOOTH], &[P_DISPLAYS, P_SOUND, P_POWER], &[P_GENERAL, P_APPEARANCE, P_GLASS, P_TASKBAR], &[P_NOTIFICATIONS, P_ACCESSIBILITY, P_SOFTWARE]];
 
 /// Glass style presets: refraction, dispersion, frost (blur px), bezel, tint, clarity, vibrancy, depth, edge highlight.
 /// "Clean" (the default) is a quiet modern material: hairline edge, thin bezel, almost no rim glow. "Liquid" is the
@@ -179,6 +181,7 @@ impl Desktop {
             P_TASKBAR => self.page_taskbar(c),
             P_NOTIFICATIONS => self.page_notifications(c),
             P_ACCESSIBILITY => self.page_accessibility(c),
+            P_DISPLAYS => self.page_displays(c),
             _ => self.page_software(c),
         }
         self.set_content_h = self.sp.y - top + 24.0;
@@ -287,6 +290,7 @@ impl Desktop {
     fn row_info(&mut self, c: &mut Canvas, label: &str, value: &str) {
         let t = self.tokens.clone();
         let r = self.row_begin(c, label, "", row_h() - 6.0);
+        self.reg(label, r);
         let mut v = value.to_string();
         while c.text_width(&v, 14.0, false) > r.w * 0.6 && v.pop().is_some() {}
         let w = c.text_width(&v, 14.0, false);
@@ -687,7 +691,7 @@ impl Desktop {
             }
         }
         self.caption(c, "Windows");
-        self.card(c, row_h() * 6.0);
+        self.card(c, row_h() * 7.0);
         let dn = self.settings.density.min(2);
         if let Some(k) = self.row_segmented(c, "Density", ["Tighter spacing", "Balanced", "Roomier"][dn], &["Compact", "Comfortable", "Spacious"], dn) {
             self.settings.density = k;
@@ -696,6 +700,8 @@ impl Desktop {
         self.settings.opaque = v;
         let st = self.settings.clone();
         self.settings.win_radius = self.row_slider(c, "Corner radius", &format!("{:.0} px", st.win_radius), st.win_radius, 0.0, 32.0);
+        let th = self.settings.title_height;
+        self.settings.title_height = self.row_slider(c, "Title bar height", &format!("{th:.0} px"), th, 24.0, 64.0);
         self.settings.win_border = self.row_slider(c, "Border", &format!("{:.0}%", st.win_border * 100.0), st.win_border, 0.0, 1.0);
         let left = self.settings.win_buttons_left;
         if let Some(k) = self.row_segmented(c, "Window buttons", if left { "Left, like macOS" } else { "Right, like Windows" }, &["Right", "Left"], left as usize) {
@@ -753,6 +759,77 @@ impl Desktop {
         self.card(c, row_h());
         let v = self.row_toggle(c, "Readable text", "Darkens glass only where the backdrop would hide text", self.settings.legibility);
         self.settings.legibility = v;
+    }
+
+    fn page_displays(&mut self, c: &mut Canvas) {
+        let t = self.tokens.clone();
+        let d = self.display.clone();
+        let scale = self.scale;
+        self.caption(c, "Display");
+        self.card(c, (row_h() - 6.0) * 4.0);
+        self.row_info(c, "Display", &if d.name.is_empty() { "Built-in output".to_string() } else { d.name.clone() });
+        self.row_info(c, "Resolution", &format!("{} × {} pixels", d.width, d.height));
+        self.row_info(c, "Refresh rate", &if d.refresh_mhz > 0 { format!("{} Hz", (d.refresh_mhz as f32 / 1000.0).round()) } else { "Not reported".into() });
+        let size = match (d.diagonal_inches(), d.dpi(), d.mm) {
+            (Some(inch), Some(dpi), Some((w, h))) => format!("{inch:.1}\" ({w} × {h} mm) · {dpi:.0} pixels per inch"),
+            _ => "Size not reported by the display".into(),
+        };
+        self.row_info(c, "Size", &size);
+        // resolution and refresh rate (only where the backend can switch modes)
+        self.caption(c, "Resolution");
+        let modes = d.resolutions();
+        if modes.is_empty() {
+            self.card(c, row_h());
+            self.row_info(c, "Resolution", "Follows the window (cannot be changed here)");
+        } else {
+            let shown: Vec<_> = modes.iter().take(8).copied().collect();
+            let card = self.card(c, shown.len() as f32 * list_row_h() + 8.0);
+            self.sp.ry = card.y + 4.0;
+            for m in shown {
+                let cur = (m.w, m.h) == (d.width, d.height);
+                if let Some(r) = self.list_row(c, &format!("mode:{}x{}", m.w, m.h), cur, list_row_h()) {
+                    if self.ui_row_clicked && !cur {
+                        let hz = d.refresh_rates(m.w, m.h).into_iter().find(|h| *h as f32 * 1000.0 <= d.refresh_mhz as f32 + 500.0).unwrap_or(m.hz);
+                        self.request_mode(m.w, m.h, hz);
+                    }
+                    c.text(r.x + 14.0, r.y + list_row_h() / 2.0 + 5.0, &format!("{} × {}", m.w, m.h), 14.0, cur, t.text);
+                    let hz = format!("{} Hz{}", m.hz, if cur { " · current" } else { "" });
+                    let w = c.text_width(&hz, 12.0, false);
+                    c.text(r.right() - w - 14.0, r.y + list_row_h() / 2.0 + 5.0, &hz, 12.0, false, if cur { t.accent } else { t.text_dim });
+                }
+            }
+            let rates = d.refresh_rates(d.width, d.height);
+            if rates.len() > 1 {
+                self.caption(c, "Refresh rate");
+                self.card(c, row_h());
+                let names: Vec<String> = rates.iter().take(4).map(|h| format!("{h} Hz")).collect();
+                let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+                let cur = rates.iter().position(|h| *h as f32 * 1000.0 <= d.refresh_mhz as f32 + 500.0 && (*h as f32 * 1000.0 - d.refresh_mhz as f32).abs() < 1500.0).unwrap_or(99);
+                if let Some(k) = self.row_segmented(c, "Refresh rate", "Higher is smoother", &refs, cur) {
+                    self.request_mode(d.width, d.height, rates[k]);
+                }
+            }
+        }
+        // UI scale
+        self.caption(c, "Scale");
+        self.card(c, row_h() * 3.0);
+        let auto = d.auto_scale();
+        let cur = if self.settings.scale_auto { 0 } else { 1 };
+        if let Some(k) = self.row_segmented(c, "Scale mode", &format!("Automatic is {:.0}% for this display", auto * 100.0), &["Automatic", "Manual"], cur) {
+            self.settings.scale_auto = k == 0;
+            if k == 1 {
+                self.settings.ui_scale = scale.clamp(0.75, 3.0);
+            }
+        }
+        if self.settings.scale_auto {
+            let v = self.settings.scale_adjust;
+            self.settings.scale_adjust = self.row_slider(c, "Adjust automatic scale", &format!("{:.0}% of automatic", v * 100.0), v, 0.7, 1.5);
+        } else {
+            let v = self.settings.ui_scale;
+            self.settings.ui_scale = self.row_slider(c, "Scale", &format!("{:.0}%", v * 100.0), v, 0.75, 3.0);
+        }
+        let (lw, lh) = (self.w as u32, self.h as u32);
+        self.row_info(c, "In effect", &format!("{:.0}% · {} × {} layout units", scale * 100.0, lw, lh));
     }
 
     fn page_taskbar(&mut self, c: &mut Canvas) {
