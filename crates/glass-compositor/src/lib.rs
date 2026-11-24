@@ -14,7 +14,7 @@ use smithay::{reexports::calloop::EventLoop, wayland::xwayland_shell::XWaylandSh
 use smithay::delegate_xwayland_shell;
 use glass_shell::desktop::{Desktop, PopupImg, ShellEvent};
 pub use surfaces::Pix;
-use surfaces::{blit_over, read_dmabuf, read_shm, root_of, tree_bottom_up};
+use surfaces::{blit_over, crop, read_dmabuf, read_shm, root_of, tree_bottom_up};
 use std::collections::HashMap;
 use glass_ui::{Canvas, Settings};
 use smithay::utils::IsAlive;
@@ -51,7 +51,7 @@ use smithay::{
         relative_pointer::RelativePointerManagerState,
         shell::xdg::{
             decoration::{XdgDecorationHandler, XdgDecorationState},
-            PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
+            PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
         },
         selection::{
             data_device::{set_data_device_focus, ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler},
@@ -203,6 +203,14 @@ impl State {
             None => {}
         }
     }
+    /// The window geometry an app reported (xdg_surface.set_window_geometry): the part of its buffer that is the window
+    /// itself, without client-side shadow margins. (0,0)-origin and the whole buffer when it did not report one.
+    fn geometry_of(&self, s: &WlSurface) -> Option<(i32, i32, i32, i32)> {
+        with_states(s, |st| {
+            let mut g = st.cached_state.get::<SurfaceCachedState>();
+            g.current().geometry.map(|r| (r.loc.x, r.loc.y, r.size.w, r.size.h))
+        })
+    }
     /// Composite a surface and its subsurfaces into one image the size of the root buffer.
     fn composite(&self, root: &WlSurface) -> Option<Pix> {
         let base = self.pix.get(&root.id())?;
@@ -225,6 +233,11 @@ impl State {
             self.ingest(&s);
         }
         if let Some(img) = self.composite(root) {
+            // show only the window geometry: apps with client-side shadows draw a margin around the window
+            let img = match self.geometry_of(root).and_then(|(x, y, w, h)| crop(&img, x, y, w, h)) {
+                Some(c) => c,
+                None => img,
+            };
             self.events.push(ClientEvent::Buffer { id, w: img.w, h: img.h, rgba: img.rgba });
         }
         let mut list = vec![];
@@ -244,6 +257,9 @@ impl State {
     /// in the same coordinate space (window content origin = (gx - lx, gy - ly)).
     fn focus_at(&self, id: u32, lx: f32, ly: f32, gx: f32, gy: f32) -> Option<(WlSurface, smithay::utils::Point<f64, smithay::utils::Logical>)> {
         let root = self.surface_of(id)?;
+        // window-local coordinates are relative to the window geometry, the buffer starts (geo.x, geo.y) earlier
+        let (geo_x, geo_y) = self.geometry_of(&root).map(|g| (g.0, g.1)).unwrap_or((0, 0));
+        let (lx, ly) = (lx + geo_x as f32, ly + geo_y as f32);
         let origin = (gx - lx, gy - ly);
         // topmost surface of the tree whose pixels (and input region) contain the point
         let (px, py) = (lx as i32, ly as i32);

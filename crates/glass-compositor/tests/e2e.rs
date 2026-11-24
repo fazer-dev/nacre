@@ -564,6 +564,30 @@ fn a_screen_sized_window_is_treated_as_borderless_fullscreen() {
 }
 
 #[test]
+fn client_side_shadow_margins_are_cropped_to_the_window_geometry() {
+    let mut c = setup("shadow");
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let mut cmd = Command::new(bin);
+    cmd.arg("--shadow");
+    let mut cl = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some())), "no buffer; {:?}", cl.lines);
+    frames(&mut c, 8);
+    let e = c.desktop.externals.values().next().unwrap();
+    let pm = e.pm.as_ref().unwrap();
+    assert_eq!((pm.width(), pm.height()), (300, 200), "the 340x240 buffer is shown as its 300x200 window geometry");
+    let r = ext_rect(&c);
+    assert_eq!((r.w as i32, r.h as i32), (300 + 2 * ext_pad() as i32, 200 + title_h() as i32 + ext_pad() as i32), "the window is sized by its geometry, not by the shadow");
+    let (ox, oy) = (r.x as i32 + ext_pad() as i32, r.y as i32 + title_h() as i32);
+    assert_eq!(px(&c, ox + 5, oy + 5), [40, 220, 80, 255], "no margin: the first window pixel is the app's own corner");
+    assert_eq!(px(&c, ox + 290, oy + 150), [40, 80, 220, 255], "and the far edge is not cut off");
+    // pointer coordinates are relative to the window geometry too (the app expects its own surface coordinates + margin)
+    c.pointer_move((ox + 100) as f32, (oy + 60) as f32);
+    frames(&mut c, 3);
+    assert!(run_until(&mut c, 5, |_| cl.has("POINTER_ENTER 120.0 80.0")), "surface-local = window-local + the 20 px margin; {:?}", cl.lines);
+    log_line("[PASS] an app with client-side shadows (340x240 buffer, 300x200 geometry) is cropped to its window and its pointer coordinates stay correct");
+}
+
+#[test]
 fn pointer_lock_and_relative_motion_reach_a_client() {
     let mut c = setup("lock");
     let bin = env!("CARGO_BIN_EXE_glass-test-client");

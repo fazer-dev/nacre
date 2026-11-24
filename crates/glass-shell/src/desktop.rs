@@ -905,7 +905,7 @@ impl Desktop {
         let pad = ext_pad();
         let area = Rect::new(content.x + pad, content.y, content.w - 2.0 * pad, content.h - pad);
         // the inner surface follows the frame: radius = frame radius minus the padding, never sharper than 6 px
-        let rad = (t.radius_window - pad).clamp(6.0, 26.0);
+        let rad = (t.radius_window - pad).clamp(0.0, 26.0);
         let Some(ext) = self.externals.get(&id) else { return };
         let glass_app = ext.keyed.is_some() && !t.opaque;
         if glass_app {
@@ -1544,7 +1544,7 @@ impl Desktop {
             c.fill_rrect(Rect::new(0.0, 0.0, self.w, self.h), 0.0, [0, 0, 0, (70.0 * e) as u8]);
         }
         c.soft_shadow(r, 24.0, 28.0, 0.8);
-        c.glass(r, 24.0, &t);
+        c.glass(r, t.rad(24.0), &t);
         // search field
         let sf = Rect::new(r.x + 24.0, r.y + 24.0, r.w - 48.0, 44.0);
         c.fill_rrect(sf, 12.0, t.wash(30));
@@ -1730,7 +1730,7 @@ impl Desktop {
             let hov = r.contains(self.ui.mx, self.ui.my);
             c.begin_layer(Rect::new(r.x - 4.0, r.y - 4.0, r.w + 8.0, r.h + 8.0), 1.0);
             c.soft_shadow(r, 16.0, 14.0, 0.6);
-            c.glass(r, 16.0, &t);
+            c.glass(r, t.rad(16.0), &t);
             if hov {
                 c.fill_rrect(r, 16.0, t.wash(22));
             }

@@ -271,8 +271,8 @@ impl Desktop {
         let d = self.dock_rect();
         let pad = 40.0;
         c.begin_layer(Rect::new(d.x - pad, d.y - pad, d.w + 2.0 * pad, d.h + 2.0 * pad), 1.0);
-        c.soft_shadow(d, 26.0, 20.0, 0.6);
-        c.glass(d, 26.0, &t);
+        c.soft_shadow(d, t.radius_bar, 20.0, 0.6);
+        c.glass(d, t.radius_bar, &t);
         let slots = self.dock_slots();
         self.dock_hover.resize(slots.len(), Spring::new(0.0, SPRING_HOVER));
         let top_win = self.windows.iter().rev().find(|w| !w.closing && !w.minimized).map(|w| (w.id, w.app));

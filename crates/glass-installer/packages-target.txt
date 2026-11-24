@@ -16,6 +16,7 @@ vulkan-radeon
 vulkan-intel
 vulkan-nouveau
 libinput
+seatd
 libxkbcommon
 xorg-xwayland
 wl-clipboard

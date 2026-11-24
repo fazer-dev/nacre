@@ -16,6 +16,8 @@ pub fn set_density(level: usize) {
 #[derive(Clone, Debug)]
 pub struct Tokens {
     pub radius_window: f32,
+    /// Taskbar corner radius.
+    pub radius_bar: f32,
     pub radius_control: f32,
     pub blur_radius: f32,
     pub glass_tint: Rgba,
@@ -66,6 +68,10 @@ pub const ACCENTS: [(&str, Rgba); 4] = [
 ];
 
 impl Tokens {
+    /// A panel/menu radius designed for the default window radius (14), scaled to the user's corner setting.
+    pub fn rad(&self, base: f32) -> f32 {
+        (base * self.radius_window / 14.0).clamp(0.0, 34.0)
+    }
     /// An overlay of the theme's ink (white on dark, black on light) with alpha `a` as authored for dark mode;
     /// light mode uses roughly half the strength so washes stay gentle.
     pub fn wash(&self, a: u8) -> Rgba {
@@ -80,7 +86,8 @@ impl Tokens {
         let ink: [u8; 3] = if dark { [255, 255, 255] } else { [14, 20, 34] };
         let bs = s.win_border.clamp(0.0, 1.0);
         Tokens {
-            radius_window: s.win_radius.clamp(6.0, 32.0),
+            radius_window: s.win_radius.clamp(0.0, 32.0),
+            radius_bar: s.bar_radius.clamp(0.0, 32.0),
             radius_control: 9.0,
             blur_radius: s.blur,
             // Tint is dark-leaning to keep white text above 4.5:1 contrast on bright wallpaper.

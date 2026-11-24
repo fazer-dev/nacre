@@ -135,7 +135,7 @@ impl Desktop {
         let panel = Rect::new(self.switcher_card(0, n).x - 20.0, self.switcher_card(0, n).y - 20.0, self.switcher_card(n - 1, n).right() - self.switcher_card(0, n).x + 40.0, 124.0 + 40.0);
         c.begin_layer(Rect::new(panel.x - 30.0, panel.y - 30.0, panel.w + 60.0, panel.h + 60.0), 1.0);
         c.soft_shadow(panel, 24.0, 24.0, 0.7);
-        c.glass(panel, 24.0, &t);
+        c.glass(panel, t.rad(24.0), &t);
         for k in 0..n {
             let idx = start + k;
             let Some(wi) = self.windows.iter().position(|w| w.id == list[idx]) else { continue };
@@ -272,7 +272,7 @@ impl Desktop {
         let t = self.tokens.clone();
         let r = self.calendar_rect();
         c.soft_shadow(r, 22.0, 22.0, 0.7);
-        c.glass(r, 22.0, &t);
+        c.glass(r, t.rad(22.0), &t);
         let today = Local::now().date_naive();
         let (y, m) = month_at(today, self.cal_month);
         let names = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];

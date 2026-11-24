@@ -29,6 +29,8 @@ struct Mode {
     subsurface: bool,
     lock: bool,
     inhibit: bool,
+    /// Client-side shadow margin: a bigger buffer with a transparent 20 px border and an xdg window geometry.
+    shadow: bool,
 }
 
 struct App {
@@ -60,7 +62,9 @@ fn say(s: String) {
 
 impl App {
     fn draw(&mut self, qh: &QueueHandle<App>) {
-        let (w, h) = self.size;
+        let (cw, ch) = self.size;
+        let m = if self.mode.shadow { 20 } else { 0 };
+        let (w, h) = (cw + 2 * m, ch + 2 * m);
         let stride = w * 4;
         let size = (stride * h) as u64;
         self.counter += 1;
@@ -71,25 +75,33 @@ impl App {
         let mut map = unsafe { MmapMut::map_mut(&file).unwrap() };
         for y in 0..h {
             for x in 0..w {
-                let (r, g, b) = if x < 24 && y < 24 {
+                let i = ((y * w + x) * 4) as usize;
+                if x < m || y < m || x >= w - m || y >= h - m {
+                    map[i..i + 4].copy_from_slice(&[0, 0, 0, 0]); // the shadow margin
+                    continue;
+                }
+                let (px, py) = (x - m, y - m);
+                let (r, g, b) = if px < 24 && py < 24 {
                     (40, 220, 80)
-                } else if x < w / 2 {
+                } else if px < cw / 2 {
                     (220, 40, 40)
                 } else {
                     (40, 80, 220)
                 };
-                let i = ((y * w + x) * 4) as usize;
                 map[i..i + 4].copy_from_slice(&[b, g, r, 255]);
             }
         }
         let pool = self.shm.create_pool(file.as_fd(), size as i32, qh, ());
         let buffer = pool.create_buffer(0, w, h, stride, wl_shm::Format::Argb8888, qh, ());
         pool.destroy();
+        if self.mode.shadow {
+            self.xs.set_window_geometry(m, m, cw, ch);
+        }
         self.surface.attach(Some(&buffer), 0, 0);
         self.surface.damage_buffer(0, 0, w, h);
         self.surface.commit();
-        self.drawn = Some((w, h));
-        say(format!("DRAWN {w} {h}"));
+        self.drawn = Some((cw, ch));
+        say(format!("DRAWN {cw} {ch}"));
         self.start_extras(qh);
     }
     fn solid(&self, w: i32, h: i32, bgra: [u8; 4], qh: &QueueHandle<App>) -> WlBuffer {
@@ -302,7 +314,7 @@ fn main() {
     let wm: xdg_wm_base::XdgWmBase = globals.bind(&qh, 1..=2, ()).expect("xdg_wm_base");
     let _seat: wl_seat::WlSeat = globals.bind(&qh, 1..=5, ()).expect("wl_seat");
     let args: Vec<String> = std::env::args().collect();
-    let mode = Mode { fullscreen: args.iter().any(|a| a == "--fullscreen"), popup: args.iter().any(|a| a == "--popup"), subsurface: args.iter().any(|a| a == "--subsurface"), lock: args.iter().any(|a| a == "--lock"), inhibit: args.iter().any(|a| a == "--inhibit") };
+    let mode = Mode { fullscreen: args.iter().any(|a| a == "--fullscreen"), popup: args.iter().any(|a| a == "--popup"), subsurface: args.iter().any(|a| a == "--subsurface"), lock: args.iter().any(|a| a == "--lock"), inhibit: args.iter().any(|a| a == "--inhibit"), shadow: args.iter().any(|a| a == "--shadow") };
     let subcompositor: Option<WlSubcompositor> = globals.bind(&qh, 1..=1, ()).ok();
     let constraints: Option<ZwpPointerConstraintsV1> = globals.bind(&qh, 1..=1, ()).ok();
     let relative: Option<ZwpRelativePointerManagerV1> = globals.bind(&qh, 1..=1, ()).ok();

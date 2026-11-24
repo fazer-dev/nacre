@@ -135,6 +135,22 @@ pub fn tree_bottom_up(root: &WlSurface) -> Vec<(WlSurface, (i32, i32))> {
     v
 }
 
+/// The part of `p` inside the rectangle (x, y, w, h), clamped to the image. None if nothing is left.
+pub fn crop(p: &Pix, x: i32, y: i32, w: i32, h: i32) -> Option<Pix> {
+    let (x0, y0) = (x.max(0), y.max(0));
+    let (x1, y1) = ((x + w).min(p.w as i32), (y + h).min(p.h as i32));
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let (cw, ch) = ((x1 - x0) as usize, (y1 - y0) as usize);
+    let mut out = Vec::with_capacity(cw * ch * 4);
+    for row in y0 as usize..y1 as usize {
+        let s = (row * p.w as usize + x0 as usize) * 4;
+        out.extend_from_slice(&p.rgba[s..s + cw * 4]);
+    }
+    Some(Pix { w: cw as u32, h: ch as u32, rgba: out })
+}
+
 /// Source-over `src` (premultiplied) onto `dst` at (ox, oy), clipped to dst.
 pub fn blit_over(dst: &mut Pix, src: &Pix, ox: i32, oy: i32) {
     for sy in 0..src.h as i32 {
@@ -168,6 +184,22 @@ pub fn blit_over(dst: &mut Pix, src: &Pix, ox: i32, oy: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crop_takes_the_window_geometry_out_of_a_bigger_buffer() {
+        let mut rgba = vec![0u8; 6 * 4 * 4];
+        for (i, px) in rgba.chunks_exact_mut(4).enumerate() {
+            px.copy_from_slice(&[i as u8, 0, 0, 255]);
+        }
+        let p = Pix { w: 6, h: 4, rgba };
+        let c = crop(&p, 1, 1, 3, 2).unwrap();
+        assert_eq!((c.w, c.h), (3, 2));
+        assert_eq!(c.rgba[0], 7, "pixel (1,1) is index 1*6+1");
+        assert_eq!(c.rgba[(1 * 3 + 2) * 4], 15, "pixel (3,2) is index 2*6+3");
+        let edge = crop(&p, 4, 2, 10, 10).unwrap();
+        assert_eq!((edge.w, edge.h), (2, 2), "clamped to the buffer");
+        assert!(crop(&p, 6, 0, 2, 2).is_none() && crop(&p, 0, 0, 0, 5).is_none());
+    }
 
     #[test]
     fn blit_composites_premultiplied_pixels() {

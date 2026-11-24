@@ -234,7 +234,7 @@ impl Desktop {
         c.begin_layer(Rect::new(m.rect.x - 30.0, m.rect.y - 30.0, m.rect.w + 60.0, m.rect.h + 60.0), e);
         c.set_layer_transform(0.94 + 0.06 * self.ctx_anim.x.clamp(0.0, 1.04), (m.rect.x + m.rect.w / 2.0, m.rect.y + m.rect.h / 2.0));
         c.soft_shadow(m.rect, 16.0, 18.0, 0.6);
-        c.glass(m.rect, 16.0, &t);
+        c.glass(m.rect, t.rad(16.0), &t);
         for (k, (label, act)) in m.items.iter().enumerate() {
             let r = Rect::new(m.rect.x + 6.0, m.rect.y + 6.0 + k as f32 * CTX_ROW, m.rect.w - 12.0, CTX_ROW);
             let hov = r.contains(self.ui.mx, self.ui.my);
@@ -354,7 +354,7 @@ impl Desktop {
         let btn = maximize_rect(self.windows[i].rect);
         c.set_layer_transform(0.9 + 0.1 * self.snap_anim.x.clamp(0.0, 1.04), (btn.x + btn.w / 2.0, btn.bottom()));
         c.soft_shadow(fly, 16.0, 18.0, 0.6);
-        c.glass(fly, 16.0, &t);
+        c.glass(fly, t.rad(16.0), &t);
         for l in 0..SNAP_LAYOUTS.len() {
             let th = self.snap_thumb_rect(fly, l);
             c.fill_rrect(th, 7.0, t.wash(14));

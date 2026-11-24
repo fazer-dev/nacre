@@ -1432,7 +1432,17 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
     s.check("corner radius setting reaches the frame", s.d.settings.win_radius > 30.0 && (s.d.tokens.radius_window - s.d.settings.win_radius).abs() < 0.01, format!("radius={:.0}", s.d.tokens.radius_window));
     s.shot(shots, "47-frame-radius-32.png");
     sset(s, "Corner radius", 0.0);
-    s.check("a 6 px radius is allowed (squarer frame)", s.d.settings.win_radius < 7.0, format!("radius={:.0}", s.d.settings.win_radius));
+    s.check("window corners can be made fully square (0 px)", s.d.settings.win_radius == 0.0 && s.d.tokens.radius_window == 0.0 && s.d.tokens.rad(24.0) == 0.0, format!("radius={:.0} panel={:.0}", s.d.settings.win_radius, s.d.tokens.rad(24.0)));
+    s.shot(shots, "47c-square-corners.png");
+    // taskbar corners
+    goto_page(s, P_TASKBAR);
+    sset(s, "Corner radius", 1.0);
+    s.check("taskbar corner radius slider reaches the bar (up to 32 px)", s.d.settings.bar_radius > 30.0 && (s.d.tokens.radius_bar - s.d.settings.bar_radius).abs() < 0.01 && (Settings::load().bar_radius - s.d.settings.bar_radius).abs() < 0.01, format!("bar_radius={:.0}", s.d.settings.bar_radius));
+    sset(s, "Corner radius", 0.0);
+    s.check("the taskbar can be square (0 px)", s.d.tokens.radius_bar == 0.0, format!("{}", s.d.tokens.radius_bar));
+    s.shot(shots, "47d-square-taskbar.png");
+    s.d.settings.bar_radius = Settings::default().bar_radius;
+    goto_page(s, P_APPEARANCE);
     s.d.settings.win_radius = 18.0;
     s.settle();
 

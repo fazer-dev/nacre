@@ -58,6 +58,8 @@ pub struct Settings {
     pub win_buttons_left: bool,
     /// Hide the taskbar until the pointer touches its screen edge.
     pub dock_autohide: bool,
+    /// Taskbar corner radius in px (0 = square).
+    pub bar_radius: f32,
     /// Layout density: 0 compact, 1 comfortable, 2 spacious (title bars, rows, taskbar spacing).
     pub density: usize,
     /// Default web browser as a desktop-file id ("" = first installed browser). Used for every link opened in the session.
@@ -100,6 +102,7 @@ impl Default for Settings {
             win_pad: 4.0,
             default_browser: String::new(),
             density: 1,
+            bar_radius: 14.0,
             win_buttons_left: false,
             dock_autohide: false,
             extra: BTreeMap::new(),
@@ -143,7 +146,8 @@ impl Settings {
         self.dark_style = self.dark_style.min(3);
         self.light_style = self.light_style.min(3);
         self.wallpaper = self.wallpaper.min(2);
-        self.win_radius = fix(self.win_radius, 6.0, 32.0, d.win_radius);
+        self.win_radius = fix(self.win_radius, 0.0, 32.0, d.win_radius);
+        self.bar_radius = fix(self.bar_radius, 0.0, 32.0, d.bar_radius);
         self.win_border = fix(self.win_border, 0.0, 1.0, d.win_border);
         self.win_pad = fix(self.win_pad, 0.0, 14.0, d.win_pad);
         if self.default_browser.len() > 200 || self.default_browser.contains(['/', '\0', '\n']) {

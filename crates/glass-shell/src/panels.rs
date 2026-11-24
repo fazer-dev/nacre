@@ -109,7 +109,7 @@ impl Desktop {
         let t = self.tokens.clone();
         let r = self.qs_rect();
         c.soft_shadow(r, 20.0, 22.0, 0.7);
-        c.glass(r, 20.0, &t);
+        c.glass(r, t.rad(20.0), &t);
         self.ui.ids.clear();
         let l = self.qs_layout();
         let x = r.x + 20.0;

@@ -695,7 +695,7 @@ impl Desktop {
         let v = self.row_toggle(c, "Opaque windows", "Replace glass with solid surfaces", self.settings.opaque);
         self.settings.opaque = v;
         let st = self.settings.clone();
-        self.settings.win_radius = self.row_slider(c, "Corner radius", &format!("{:.0} px", st.win_radius), st.win_radius, 6.0, 32.0);
+        self.settings.win_radius = self.row_slider(c, "Corner radius", &format!("{:.0} px", st.win_radius), st.win_radius, 0.0, 32.0);
         self.settings.win_border = self.row_slider(c, "Border", &format!("{:.0}%", st.win_border * 100.0), st.win_border, 0.0, 1.0);
         let left = self.settings.win_buttons_left;
         if let Some(k) = self.row_segmented(c, "Window buttons", if left { "Left, like macOS" } else { "Right, like Windows" }, &["Right", "Left"], left as usize) {
@@ -757,13 +757,15 @@ impl Desktop {
 
     fn page_taskbar(&mut self, c: &mut Canvas) {
         self.caption(c, "Taskbar");
-        self.card(c, row_h() * 2.0);
+        self.card(c, row_h() * 3.0);
         let pos = self.settings.dock_pos.min(3);
         if let Some(k) = self.row_segmented(c, "Position", ["Bottom", "Left", "Top", "Right"][pos], &["Bottom", "Left", "Top", "Right"], pos) {
             self.settings.dock_pos = k;
         }
         let v = self.settings.dock_icon;
         self.settings.dock_icon = self.row_slider(c, "Icon size", &format!("{v:.0} px"), v, 28.0, 64.0);
+        let br = self.settings.bar_radius;
+        self.settings.bar_radius = self.row_slider(c, "Corner radius", &format!("{br:.0} px"), br, 0.0, 32.0);
         self.card(c, row_h());
         let v = self.row_toggle(c, "Automatically hide", "Slides away until the pointer touches the screen edge", self.settings.dock_autohide);
         self.settings.dock_autohide = v;
