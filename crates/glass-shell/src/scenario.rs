@@ -1765,7 +1765,7 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
         let win = win_rect(s, AppKind::Settings);
         let cr = content_rect(win);
         let fit = (0..N_PAGES).all(|p| { let r = s.d.sidebar_item_rect(win, p); r.h > 20.0 && r.y >= cr.y && r.bottom() <= cr.bottom() });
-        s.check("all 15 Settings pages fit in the sidebar (spacing adapts to the window height)", fit, format!("last {:?}", s.d.sidebar_item_rect(win, P_SECURITY)));
+        s.check("every Settings page fits in the sidebar (spacing adapts to the window height)", fit, format!("last {:?}", s.d.sidebar_item_rect(win, P_SECURITY)));
         goto_page(s, P_ACCOUNTS);
         s.d.sec_info = Some(fixture());
         s.settle();
@@ -1784,6 +1784,9 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
         s.d.sec_info = Some(fixture());
         s.settle();
         s.shot(shots, "47t-login-security.png");
+        goto_page(s, P_LOCKSCREEN);
+        s.d.sec_info = Some(fixture());
+        s.settle();
         s.check("Login & Security reports the login manager, session registration, automatic login and the Glass login screen", ["Login screen", "Glass in the login menu", "Automatic login", "Glass login screen"].iter().all(|l| s.d.srect(l).is_some()), "rows".into());
         sset(s, "Lock when idle", 0.6);
         s.check("the idle-lock choice is applied and saved", s.d.settings.autolock_min == 10 && Settings::load().autolock_min == 10, format!("{}", s.d.settings.autolock_min));
@@ -2315,6 +2318,12 @@ mod focused {
     //! Fast tests that start from a fresh desktop instead of the long scripted scenario.
     use super::*;
 
+    /// The tests share process-wide state (the config directory variable), so they take turns.
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        TURN.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn fresh(tag: &str) -> Harness {
         let dir = std::env::temp_dir().join(format!("glass-focused-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2328,6 +2337,7 @@ mod focused {
 
     #[test]
     fn settings_search() {
+        let _turn = serial();
         let mut h = fresh("search");
         // GLASS_SHOTS=dir saves the screenshots of a focused test
         let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
@@ -2383,6 +2393,342 @@ mod focused {
         s.settle();
         s.check("Escape clears the search", s.d.set_query.is_empty() && !s.d.set_search_focus, "cleared".into());
         let _ = shots;
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    fn inside(r: Rect, w: f32, h: f32) -> bool {
+        r.x >= -0.5 && r.y >= -0.5 && r.right() <= w + 0.5 && r.bottom() <= h + 0.5
+    }
+
+    #[test]
+    fn taskbar_styles_floating_length_and_panel() {
+        let _turn = serial();
+        let mut h = fresh("taskbar");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        let s = &mut h;
+        s.d.windows.clear();
+        s.d.open_app(AppKind::Notes);
+        s.settle();
+        let (w, hh) = (s.d.w, s.d.h);
+        for (style, name) in glass_ui::settings::BAR_STYLES.iter().enumerate() {
+            s.d.settings.apply_bar_style(style as u8);
+            s.settle();
+            let (dock, panel, wb) = (s.d.dock_rect(), s.d.panel_rect(), s.d.work_bounds());
+            s.check(&format!("{name}: the bar and panel are on screen and the work area excludes them"), inside(dock, w, hh) && inside(panel, w, hh) && wb.y >= panel.bottom() - 0.5 && !(wb.x < dock.right() - 0.5 && dock.x < wb.x && dock.y < wb.bottom() && dock.bottom() > wb.y && wb.contains(dock.x + dock.w / 2.0, dock.y + dock.h / 2.0)), format!("dock {dock:?} panel {panel:?} work {wb:?}"));
+            let notes = win_rect(s, AppKind::Notes);
+            s.check(&format!("{name}: windows stay inside the work area"), notes.x >= wb.x - 0.5 && notes.y >= wb.y - 0.5 && notes.right() <= wb.right() + 0.5 && notes.bottom() <= wb.bottom() + 0.5, format!("{notes:?} in {wb:?}"));
+            // every dock icon is inside the bar
+            let n = s.d.dock_slots().len();
+            let all_in = (0..n).all(|i| { let r = s.d.dock_item(i); r.x >= dock.x - 0.5 && r.y >= dock.y - 0.5 && r.right() <= dock.right() + 0.5 && r.bottom() <= dock.bottom() + 0.5 });
+            s.check(&format!("{name}: every icon fits inside the bar"), all_in, format!("{n} icons in {dock:?}"));
+            // clock opens the calendar, status opens Quick Settings, wherever they are
+            let ck = center(s.d.clock_rect());
+            s.click(ck.0, ck.1);
+            let cal = s.d.calendar_open;
+            s.d.calendar_open = false;
+            let qb = center(s.d.qs_button_rect());
+            s.click(qb.0, qb.1);
+            let qs = s.d.qs_open;
+            s.d.qs_open = false;
+            s.settle();
+            s.check(&format!("{name}: the clock opens the calendar and the status icons open Quick Settings"), cal && qs, format!("calendar {cal} qs {qs}"));
+            let panel_style = matches!(style, 2..=4);
+            s.check(&format!("{name}: the clock and status live in {}", if panel_style { "the top panel" } else { "the bar" }), if panel_style { s.d.clock_rect().y >= panel.y - 0.5 && s.d.clock_rect().bottom() <= panel.bottom() + 0.5 } else { s.d.clock_rect().y >= dock.y - 0.5 }, format!("{:?}", s.d.clock_rect()));
+            if panel_style {
+                let l = center(s.d.panel_left_rect());
+                s.click(l.0, l.1);
+                let opened = if style == 2 { s.d.launcher_open } else { s.d.overview };
+                s.d.launcher_open = false;
+                s.d.overview = false;
+                s.settle();
+                s.check(&format!("{name}: the panel's left button opens the {}", if style == 2 { "launcher" } else { "overview" }), opened, "opened".into());
+            }
+            // the first dock icon is the launcher
+            let ic = center(s.d.dock_item(0));
+            s.click(ic.0, ic.1);
+            let l_open = s.d.launcher_open;
+            s.d.launcher_open = false;
+            s.settle();
+            s.check(&format!("{name}: clicking the first icon opens the launcher"), l_open, "launcher".into());
+            s.shot(shots, &format!("48-bar-{}.png", name.to_lowercase()));
+        }
+        // ---- style specifics
+        s.d.settings.apply_bar_style(1);
+        s.settle();
+        let d = s.d.dock_rect();
+        let (f, l) = (s.d.dock_item(0), s.d.dock_item(s.d.dock_slots().len() - 1));
+        s.check("Windows: a flush, full-width bar with its icons centred", (d.bottom() - hh).abs() < 0.5 && d.x.abs() < 0.5 && (d.w - w).abs() < 0.5 && ((f.x + l.right()) / 2.0 - (d.x + d.w / 2.0)).abs() < 1.5 && s.d.bar_radius_eff() == 0.0, format!("{d:?}"));
+        s.d.settings.apply_bar_style(2);
+        s.settle();
+        let d = s.d.dock_rect();
+        s.check("macOS: a floating dock that hugs its icons, centred, under a menu bar", d.w < w * 0.7 && ((d.x + d.w / 2.0) - w / 2.0).abs() < 1.0 && d.bottom() < hh - 1.0 && s.d.has_panel() && s.d.panel_h() > 20.0, format!("{d:?}"));
+        s.d.settings.apply_bar_style(4);
+        s.settle();
+        let d = s.d.dock_rect();
+        s.check("Ubuntu: a flush dock down the left edge, below the top panel", d.x.abs() < 0.5 && (d.y - s.d.panel_h()).abs() < 0.5 && (d.bottom() - hh).abs() < 0.5 && s.d.bar_vertical(), format!("{d:?}"));
+        // floating / length / alignment on the plain bar
+        s.d.settings.apply_bar_style(0);
+        s.d.settings.bar_floating = false;
+        s.settle();
+        let d = s.d.dock_rect();
+        s.check("turning Floating off attaches the bar to the edge with square corners", (d.bottom() - hh).abs() < 0.5 && s.d.bar_radius_eff() == 0.0 && (s.d.insets().3 - d.h).abs() < 0.5, format!("{d:?} inset {:?}", s.d.insets()));
+        s.d.settings.bar_floating = true;
+        s.d.settings.bar_length = 0.5;
+        s.d.settings.bar_align = 0;
+        s.settle();
+        let a = s.d.dock_rect();
+        s.d.settings.bar_align = 1;
+        s.settle();
+        let b_ = s.d.dock_rect();
+        s.d.settings.bar_align = 2;
+        s.settle();
+        let c_ = s.d.dock_rect();
+        s.check("Length 50% is half the screen edge, and Alignment moves it to the start, middle or end", (a.w - (w - 2.0 * bar_margin()) * 0.5).abs() < 1.0 && a.x < b_.x && b_.x < c_.x && ((b_.x + b_.w / 2.0) - w / 2.0).abs() < 1.0 && (c_.right() - (w - bar_margin())).abs() < 1.0, format!("{a:?} {b_:?} {c_:?}"));
+        s.d.settings.bar_length = 1.0;
+        s.d.settings.bar_align = 1;
+        // indicator styles and magnification render without trouble
+        for ind in 0..3u8 {
+            s.d.settings.bar_indicator = ind;
+            s.d.settings.bar_magnify = if ind == 1 { 0.6 } else { 0.0 };
+            s.settle();
+        }
+        s.shot(shots, "48-bar-dots-magnify.png");
+        s.d.settings.apply_bar_style(0);
+        s.d.settings.dock_pos = 1;
+        s.settle();
+        let d = s.d.dock_rect();
+        s.check("a side bar with the glass style still reserves its edge", s.d.bar_vertical() && s.d.insets().0 > d.w && inside(d, w, hh), format!("{d:?}"));
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
+    fn taskbar_settings_page() {
+        let _turn = serial();
+        let mut h = fresh("taskbar-page");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        let s = &mut h;
+        goto_page(s, P_TASKBAR);
+        s.settle();
+        s.shot(shots, "49-taskbar-page.png");
+        sclick(s, "style next");
+        s.check("the flip arrows step through the styles (Glass -> Windows) and apply the layout", s.d.settings.bar_style == 1 && !s.d.settings.bar_floating && s.d.settings.dock_center, format!("style {}", s.d.settings.bar_style));
+        sclick(s, "style previous");
+        sclick(s, "style previous");
+        s.check("and wrap around (Glass -> Ubuntu)", s.d.settings.bar_style == 4 && s.d.settings.dock_pos == 1, format!("style {} pos {}", s.d.settings.bar_style, s.d.settings.dock_pos));
+        sclick(s, "Style:macOS");
+        s.check("the Style list picks macOS: a top panel and a dock that hugs its icons", s.d.settings.bar_style == 2 && s.d.has_panel() && s.d.settings.bar_fit, format!("style {}", s.d.settings.bar_style));
+        s.check("the page offers the panel height only for panel styles", s.d.srect("Panel height").is_some(), "present".into());
+        s.shot(shots, "49-taskbar-page-macos.png");
+        sclick(s, "Style:Glass");
+        s.check("and not for the plain bar", s.d.srect("Panel height").is_none() && !s.d.has_panel(), "gone".into());
+        sclick(s, "Floating");
+        s.check("the Floating toggle flushes the bar to the edge", !s.d.settings.bar_floating && s.d.bar_radius_eff() == 0.0 && s.d.srect("Corner radius").is_none(), "flush".into());
+        sclick(s, "Floating");
+        sclick(s, "Shrink to fit");
+        s.check("Shrink to fit hides the length and alignment rows", s.d.settings.bar_fit && s.d.srect("Length").is_none(), "fit".into());
+        sclick(s, "Shrink to fit");
+        sset(s, "Length", 0.0);
+        s.check("the Length slider shortens the bar down to 30% of the edge", (s.d.settings.bar_length - 0.3).abs() < 0.02, format!("{:.2}", s.d.settings.bar_length));
+        sset(s, "Magnify on hover", 1.0);
+        s.check("Magnify goes up to 60%", s.d.settings.bar_magnify > 0.55, format!("{:.2}", s.d.settings.bar_magnify));
+        sclick(s, "Running apps:Dot");
+        s.check("the running-app marker can be a dot", s.d.settings.bar_indicator == 1, "dot".into());
+        let indexed = ["Floating", "Shrink to fit", "Length", "Alignment", "Icon spacing", "Magnify on hover", "Running apps"].iter().all(|l| s.d.search_settings(l).iter().any(|e| e.label == *l && e.page == P_TASKBAR));
+        s.check("every taskbar option can be found by search", indexed, "indexed".into());
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    /// Not a check: renders solid (glass off) mode for every palette so the look can be reviewed (GLASS_SHOTS=dir).
+    #[test]
+    fn solid_mode_gallery() {
+        let _turn = serial();
+        let mut h = fresh("solid");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        let s = &mut h;
+        s.d.settings.opaque = true;
+        s.d.windows.clear();
+        s.d.open_app(AppKind::Settings);
+        s.d.open_app(AppKind::Notes);
+        s.settle();
+        for (mode, names) in [(0usize, ["Daylight", "Paper", "Mist", "Blush"]), (1, ["Midnight", "Graphite", "Ink", "Twilight"])] {
+            for (k, name) in names.iter().enumerate() {
+                s.d.settings.theme = mode;
+                if mode == 0 { s.d.settings.light_style = k } else { s.d.settings.dark_style = k }
+                s.settle();
+                s.shot(shots, &format!("50-solid-{}.png", name.to_lowercase()));
+            }
+        }
+    }
+
+    #[test]
+    fn colour_tint_settings_and_gallery() {
+        let _turn = serial();
+        let mut h = fresh("tint");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        let s = &mut h;
+        goto_page(s, P_APPEARANCE);
+        s.settle();
+        s.check("the tint options are hidden until the tint is switched on", s.d.srect("Strength").is_none() && s.d.srect("Tint with a colour").is_some(), "off".into());
+        sclick(s, "Tint with a colour");
+        s.check("switching it on shows the colours, strength, saturation and icon option", s.d.settings.tint_on && ["Colour:Blue", "Colour:Gray", "Strength", "Colour saturation", "Tint icons"].iter().all(|l| s.d.srect(l).is_some()), "options".into());
+        let off_tint = glass_ui::tokens::Tokens::from_settings(&Settings::default()).glass_tint;
+        sclick(s, "Colour:Blue");
+        s.check("choosing Blue tints the glass blue and saves it", s.d.settings.tint_hue == 215.0 && s.d.tokens.glass_tint[2] > s.d.tokens.glass_tint[0] + 15 && s.d.tokens.glass_tint != off_tint && Settings::load().tint_on, format!("{:?}", s.d.tokens.glass_tint));
+        sclick(s, "Tint icons");
+        s.check("'Tint icons' recolours the app icons", s.d.settings.tint_icons && s.d.tokens.icon_tint.is_some(), "icons".into());
+        sclick(s, "Colour:Gray");
+        s.check("Gray is a neutral tint", s.d.settings.tint_sat < 0.05, format!("{}", s.d.settings.tint_sat));
+        s.d.windows.clear();
+        s.d.open_app(AppKind::Settings);
+        s.d.open_app(AppKind::Notes);
+        s.d.settings.tint_icons = true;
+        for (name, hue, sat, opaque, dark) in [("blue-glass", 215.0, 0.75, false, true), ("pink-glass", 320.0, 0.6, false, true), ("amber-solid-light", 42.0, 0.85, true, false), ("green-solid-dark", 140.0, 0.55, true, true), ("violet-glass-light", 280.0, 0.55, false, false)] {
+            s.d.settings.tint_on = true;
+            s.d.settings.tint_hue = hue;
+            s.d.settings.tint_sat = sat;
+            s.d.settings.tint_amount = 0.8;
+            s.d.settings.opaque = opaque;
+            s.d.settings.theme = if dark { 1 } else { 0 };
+            s.settle();
+            s.shot(shots, &format!("51-tint-{name}.png"));
+        }
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    fn lock_fixture(s: &mut Harness) {
+        use glass_auth::accounts::Account;
+        s.d.lock.user = Some(Account { name: "ada".into(), uid: 1000, gid: 1000, full_name: "Ada Lovelace".into(), home: "/home/ada".into(), shell: "/bin/bash".into(), admin: true, groups: vec![] });
+        s.d.lock.auth = std::sync::Arc::new(glass_auth::pam::FixedPassword("sesame".into()));
+    }
+    fn frames(s: &mut Harness, n: usize) {
+        for _ in 0..n {
+            s.frame();
+        }
+    }
+    fn lum(s: &Harness, r: Rect) -> f32 {
+        let (mut sum, mut n) = (0.0, 0.0);
+        let mut y = r.y;
+        while y < r.bottom() {
+            let mut x = r.x;
+            while x < r.right() {
+                let p = px(s, x, y);
+                sum += 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32;
+                n += 1.0;
+                x += 7.0;
+            }
+            y += 7.0;
+        }
+        sum / n
+    }
+
+    #[test]
+    fn lock_screen_styles_and_settings() {
+        let _turn = serial();
+        let mut h = fresh("lockscreen");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        let s = &mut h;
+        lock_fixture(s);
+        goto_page(s, P_LOCKSCREEN);
+        s.settle();
+        s.shot(shots, "52-lock-settings.png");
+        let labels = ["Layout", "Clock size", "Bold clock", "Show the date", "Wallpaper blur", "Wallpaper dimming", "Show who is signed in", "Sleep, Restart and Shut Down", "Battery and Wi-Fi", "Lock when idle", "Warn before locking", "Require the password", "Lock before sleep"];
+        let found = labels.iter().filter(|l| s.d.search_settings(l).iter().any(|e| e.label == **l && e.page == P_LOCKSCREEN)).count();
+        s.check("the Lock Screen page has the layout, clock, blur, dim, user, power and status options (all searchable)", found == labels.len(), format!("{found} of {}", labels.len()));
+        sclick(s, "Layout:Centered");
+        s.check("the layout can be switched", s.d.settings.lock_style == 1, format!("{}", s.d.settings.lock_style));
+        sclick(s, "Layout:macOS");
+        sset(s, "Wallpaper blur", 1.0);
+        sset(s, "Clock size", 1.0);
+        s.check("sliders change the lock screen settings and save", s.d.settings.lock_blur > 38.0 && s.d.settings.lock_clock_scale > 1.45 && Settings::load().lock_blur > 38.0, format!("blur {:.0} clock {:.2}", s.d.settings.lock_blur, s.d.settings.lock_clock_scale));
+        s.d.settings.lock_blur = 24.0;
+        s.d.settings.lock_clock_scale = 1.0;
+        // ---- the three layouts
+        s.d.windows.clear();
+        s.d.settings.wallpaper = 3;
+        s.d.settings.wallpaper_pic = 0;
+        s.settle();
+        let unlocked = lum(s, Rect::new(0.0, 0.0, s.d.w, s.d.h * 0.5));
+        let mut bright_top = vec![];
+        for (style, name) in [(0u8, "macos"), (1, "centered"), (2, "minimal")] {
+            s.d.settings.lock_style = style;
+            s.d.unlock_for_test();
+            s.d.lock_now();
+            frames(s, 6);
+            s.check(&format!("{name}: the screen locks and draws"), s.d.locked, "locked".into());
+            let top = Rect::new(s.d.w * 0.3, 0.0, s.d.w * 0.4, s.d.h * 0.34);
+            let n = (0..((top.w / 4.0) as usize)).flat_map(|i| (0..((top.h / 4.0) as usize)).map(move |j| (i, j))).filter(|(i, j)| { let p = px(s, top.x + *i as f32 * 4.0, top.y + *j as f32 * 4.0); p[0] > 235 && p[1] > 235 && p[2] > 235 }).count();
+            bright_top.push(n);
+            s.shot(shots, &format!("52-lock-{name}.png"));
+        }
+        s.check("macOS puts a big clock at the top; Centered and Minimal put it lower", bright_top[0] > bright_top[1] && bright_top[0] > bright_top[2], format!("{bright_top:?}"));
+        // blur + dim: the locked wallpaper is darker than the unlocked one
+        let locked_lum = lum(s, Rect::new(0.0, s.d.h * 0.7, s.d.w, s.d.h * 0.3));
+        s.d.unlock_for_test();
+        s.settle();
+        let unlocked_low = lum(s, Rect::new(0.0, s.d.h * 0.7, s.d.w, s.d.h * 0.1));
+        let _ = unlocked;
+        s.check("the wallpaper is dimmed while locked", locked_lum < unlocked_low * 0.9, format!("{locked_lum:.0} vs {unlocked_low:.0}"));
+        // ---- Sleep / Restart / Shut Down on the lock screen
+        s.d.settings.lock_style = 0;
+        s.d.lock_now();
+        frames(s, 6);
+        let before = s.d.lock.power_armed;
+        let (bx, by) = (s.d.w / 2.0 + 1.0 * 62.0 * 1.4, s.d.h * 0.66 + 76.0 + 40.0 + 52.0 + 36.0);
+        let (bx, by) = (bx, by.min(s.d.h - 64.0).max(s.d.h - 110.0));
+        s.click(bx, by);
+        let armed = s.d.lock.power_armed;
+        s.click(bx, by);
+        s.check("Restart and Shut Down ask twice: the first click only arms the button", before.is_none() && armed.is_some() && s.d.lock.power_armed.is_none(), format!("{before:?} {armed:?} {:?}", s.d.lock.power_armed));
+        s.check("and the screen stays locked", s.d.locked, "locked".into());
+        s.d.unlock_for_test();
+        // ---- password grace period
+        s.d.settings.lock_grace_s = 15;
+        s.d.lock_now();
+        s.d.note_activity();
+        s.check("keys right after locking (the Super+L that started it) do not undo it", s.d.locked, "still locked".into());
+        for _ in 0..40 {
+            s.frame();
+        }
+        s.d.note_activity();
+        s.check("inside the grace period a key or click unlocks without the password", !s.d.locked, "unlocked".into());
+        s.d.settings.lock_grace_s = 0;
+        s.d.lock_now();
+        for _ in 0..60 {
+            s.frame();
+        }
+        s.d.note_activity();
+        s.check("with 'immediately' nothing but the password unlocks", s.d.locked, "locked".into());
+        s.d.unlock_for_test();
+        // ---- warning before the idle lock
+        s.d.settings.autolock_min = 1;
+        s.d.settings.lock_warn_s = 10;
+        s.d.idle_ms = 0.0;
+        s.settle();
+        let calm = lum(s, Rect::new(s.d.w * 0.3, s.d.h * 0.1, s.d.w * 0.4, s.d.h * 0.2));
+        s.d.idle_ms = 58_500.0;
+        s.frame();
+        s.frame();
+        let dimmed = lum(s, Rect::new(s.d.w * 0.3, s.d.h * 0.1, s.d.w * 0.4, s.d.h * 0.2));
+        s.check("the screen dims in the last seconds before the idle lock", dimmed < calm * 0.85 && !s.d.locked, format!("{dimmed:.0} vs {calm:.0}"));
+        s.d.note_activity();
+        s.frame();
+        s.frame();
+        let back = lum(s, Rect::new(s.d.w * 0.3, s.d.h * 0.1, s.d.w * 0.4, s.d.h * 0.2));
+        s.check("activity cancels the warning", back > dimmed * 1.1, format!("{back:.0} vs {dimmed:.0}"));
+        s.d.settings.autolock_min = 0;
+        // ---- lock before sleep
+        s.d.settings.lock_before_suspend = true;
+        s.d.run_power(crate::services::PowerAction::Suspend);
+        s.check("going to sleep locks the screen first", s.d.locked, "locked".into());
+        s.d.unlock_for_test();
+        s.d.settings.lock_before_suspend = false;
+        s.d.run_power(crate::services::PowerAction::Suspend);
+        s.check("unless that option is off", !s.d.locked, "unlocked".into());
         assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
     }
 }

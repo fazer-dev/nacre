@@ -299,7 +299,7 @@ impl Desktop {
         if !self.settings.widgets_show || self.widgets.edit || self.widgets.items.is_empty() {
             return false;
         }
-        let blocked = self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.drag.is_some() || self.dock_rect().contains(self.ui.mx, self.ui.my) || self.topmost_at(self.ui.mx, self.ui.my).is_some();
+        let blocked = self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.drag.is_some() || self.bar_contains(self.ui.mx, self.ui.my) || self.topmost_at(self.ui.mx, self.ui.my).is_some();
         self.widgets_draw_all(c, dt_ms, !blocked, false)
     }
     fn widgets_draw_all(&mut self, c: &mut Canvas, dt_ms: f32, live: bool, editing: bool) -> bool {

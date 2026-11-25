@@ -11,7 +11,7 @@ mod taskbar;
 pub use taskbar::{bar_margin, clock_strings, clock_text};
 #[path = "settings_ui.rs"]
 mod settings_ui;
-pub use settings_ui::{SearchEntry, preset_matches, sidebar_pos, GROUPS, N_PAGES, PAGE_TITLES, PRESETS, P_ACCESSIBILITY, P_APPEARANCE, P_BLUETOOTH, P_DISPLAYS, P_WIDGETS, P_ACCOUNTS, P_SECURITY, P_GENERAL, P_GLASS, P_NETWORK, P_NOTIFICATIONS, P_POWER, P_SOFTWARE, P_SOUND, P_TASKBAR, row_h as settings_row_h, SET_SIDEBAR_W};
+pub use settings_ui::{SearchEntry, preset_matches, sidebar_pos, GROUPS, N_PAGES, PAGE_TITLES, PRESETS, P_ACCESSIBILITY, P_APPEARANCE, P_BLUETOOTH, P_DISPLAYS, P_WIDGETS, P_ACCOUNTS, P_SECURITY, P_LOCKSCREEN, P_GENERAL, P_GLASS, P_NETWORK, P_NOTIFICATIONS, P_POWER, P_SOFTWARE, P_SOUND, P_TASKBAR, row_h as settings_row_h, SET_SIDEBAR_W};
 #[path = "iconload.rs"]
 pub mod iconload;
 #[path = "fullscreen.rs"]
@@ -207,6 +207,7 @@ pub struct Desktop {
     /// Physical canvas size at the last frame.
     pub phys: (u32, u32),
     icon_cache: std::collections::HashMap<String, Option<std::sync::Arc<Pixmap>>>,
+    icon_tint_key: Option<[u8; 3]>,
     icon_roots: Option<Vec<std::path::PathBuf>>,
     icon_budget: u8,
     direct_ok: bool,
@@ -283,7 +284,7 @@ pub struct Desktop {
     drag: Option<Drag>,
     settings_dirty: bool,
     wallpaper: Option<Pixmap>,
-    wallpaper_key: (u32, u32, bool, usize, usize, usize),
+    wallpaper_key: (u32, u32, bool, usize, usize, usize, (bool, u32, u32)),
     /// Small previews of the wallpaper pictures for Settings (made a few per frame).
     pub wp_thumbs: Vec<Option<std::sync::Arc<Pixmap>>>,
     /// Settings search: the text, whether the box has the keyboard, the index of every setting, the chosen result, a pending
@@ -388,6 +389,7 @@ impl Desktop {
             scale_ready: false,
             phys: (w, h),
             icon_cache: Default::default(),
+            icon_tint_key: None,
             icon_roots: None,
             icon_budget: 8,
             direct_ok: false,
@@ -457,7 +459,7 @@ impl Desktop {
             drag: None,
             settings_dirty: false,
             wallpaper: None,
-            wallpaper_key: (0, 0, false, 0, 0, 0),
+            wallpaper_key: (0, 0, false, 0, 0, 0, (false, 0, 0)),
             wp_thumbs: vec![],
             set_query: String::new(),
             set_search_focus: false,
@@ -693,7 +695,11 @@ impl Desktop {
         }
         self.icon_budget -= 1;
         let roots = self.icon_roots.get_or_insert_with(|| iconload::theme_roots(&iconload::icon_dirs())).clone();
-        let pm = iconload::find(&name, &roots).and_then(|p| iconload::load(&p, 128)).map(std::sync::Arc::new);
+        let tint = self.tokens.icon_tint;
+        let pm = iconload::find(&name, &roots).and_then(|p| iconload::load(&p, 128)).map(|pm| std::sync::Arc::new(match tint {
+            Some(t) => glass_ui::icons::colorize(&pm, t),
+            None => pm,
+        }));
         self.icon_cache.insert(name, pm.clone());
         pm
     }
@@ -1103,7 +1109,7 @@ impl Desktop {
     /// If the pointer is over an external window's content: (client id, surface-local x, y).
     pub fn external_under(&self, x: f32, y: f32) -> Option<(u32, f32, f32)> {
         // the taskbar only takes the pointer where it is actually drawn (not over a fullscreen app, not in a kiosk)
-        let dock_hit = !self.kiosk && self.fullscreen_top().is_none() && self.dock_rect().contains(x, y);
+        let dock_hit = !self.kiosk && self.fullscreen_top().is_none() && self.bar_contains(x, y);
         if self.locked || self.modal_overlay() || self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.switcher.is_some() || dock_hit {
             return None;
         }
@@ -1351,6 +1357,19 @@ impl Desktop {
             self.ui.clicked = false;
             return;
         }
+        if self.has_panel() && self.panel_left_rect().contains(mx, my) {
+            if self.settings.bar_style == 2 {
+                self.toggle_launcher();
+            } else {
+                self.toggle_overview();
+            }
+            self.ui.clicked = false;
+            return;
+        }
+        if self.has_panel() && self.panel_rect().contains(mx, my) && !self.clock_rect().contains(mx, my) && !self.qs_button_rect().contains(mx, my) {
+            self.ui.clicked = false; // the rest of the panel is just a surface
+            return;
+        }
         if self.show_desktop_rect().contains(mx, my) {
             self.toggle_show_desktop();
             self.ui.clicked = false;
@@ -1472,6 +1491,12 @@ impl Desktop {
         glass_ui::tokens::set_density(self.settings.density);
         glass_ui::tokens::set_title_base(self.settings.title_height);
         self.tokens = Tokens::from_settings(&self.settings);
+        c.icon_tint = self.tokens.icon_tint;
+        if self.icon_tint_key != self.tokens.icon_tint {
+            // the icon colour option changed: themed icons are recoloured as they are loaded again
+            self.icon_tint_key = self.tokens.icon_tint;
+            self.icon_cache.clear();
+        }
         // keep the link helpers (xdg-open shim + browser file) in step with the chosen browser
         if self.external_launch {
             let key = (self.settings.default_browser.clone(), self.installed.len());
@@ -1623,7 +1648,7 @@ impl Desktop {
             self.ui.focus = None;
             self.last_top = active;
         }
-        let hover_win = if self.modal_overlay() || self.launcher_open || self.qs_open || self.dock_rect().contains(self.ui.mx, self.ui.my) { None } else { self.topmost_at(self.ui.mx, self.ui.my) };
+        let hover_win = if self.modal_overlay() || self.launcher_open || self.qs_open || self.bar_contains(self.ui.mx, self.ui.my) { None } else { self.topmost_at(self.ui.mx, self.ui.my) };
         let top_id = self.windows.last().map(|w| w.id);
         for i in 0..self.windows.len() {
             let mut tw = self.windows[i].open;
@@ -1695,6 +1720,7 @@ impl Desktop {
         // dock
         if fs.is_none() && !self.kiosk {
             self.draw_taskbar(c, dt_ms, instant);
+            self.draw_panel(c);
         }
         if fs.is_none() && self.widgets.edit {
             self.ui.ids.clear();
@@ -1763,6 +1789,7 @@ impl Desktop {
         animating |= self.draw_osd(c, dt_ms);
         animating |= std::mem::take(&mut self.settings_busy);
         animating |= self.draw_desk_osd(c, dt_ms);
+        self.draw_lock_warning(c);
         self.check_battery();
         // game mode: no pop-ups over a fullscreen window (they wait in the notification centre)
         if fs.is_none() && !self.kiosk {
@@ -1788,7 +1815,9 @@ impl Desktop {
     fn ensure_wallpaper(&mut self) {
         let dark = self.tokens.dark;
         let style = if dark { self.settings.dark_style } else { self.settings.light_style };
-        let key = (self.phys.0, self.phys.1, dark, style, self.settings.wallpaper, if self.settings.wallpaper == 3 { self.settings.wallpaper_pic } else { 0 });
+        // while locked the wallpaper is blurred and dimmed as the lock screen wants it
+        let fx = if self.locked { (true, (self.settings.lock_blur * 10.0) as u32, (self.settings.lock_dim * 100.0) as u32) } else { (false, 0, 0) };
+        let key = (self.phys.0, self.phys.1, dark, style, self.settings.wallpaper, if self.settings.wallpaper == 3 { self.settings.wallpaper_pic } else { 0 }, fx);
         if self.wallpaper.is_none() || key != self.wallpaper_key {
             self.wallpaper_key = key;
             let (w, h) = (key.0, key.1);
@@ -1807,6 +1836,17 @@ impl Desktop {
                 3 => glass_ui::wallpaper::picture(w, h, key.5),
                 _ => glass_ui::wallpaper::silk(w, h, dark, style),
             });
+            if key.6 .0 {
+                if let Some(base) = self.wallpaper.take() {
+                    let mut pm = if key.6 .1 >= 10 { glass_ui::canvas::blur_pixmap(&base, key.6 .1 as f32 / 10.0 * self.scale) } else { base.clone() };
+                    if key.6 .2 > 0 {
+                        let mut p = Paint::default();
+                        p.set_color_rgba8(0, 0, 0, (key.6 .2 as f32 * 2.55) as u8);
+                        pm.fill_rect(tiny_skia::Rect::from_xywh(0.0, 0.0, w as f32, h as f32).unwrap(), &p, Transform::identity(), None);
+                    }
+                    self.wallpaper = Some(pm);
+                }
+            }
         }
     }
     fn draw_wallpaper(&mut self, c: &mut Canvas) {
@@ -1950,6 +1990,12 @@ impl Desktop {
         }
         c.soft_shadow(r, t.radius_window, if is_top { 30.0 } else { 16.0 }, if is_top { 0.9 } else { 0.5 });
         c.glass(r, t.radius_window, &t);
+        if t.opaque {
+            // solid mode: the title bar is its own tone so the window has structure
+            c.push_clip_rounded(r, t.radius_window.min(r.h / 2.0));
+            c.fill_rrect(Rect::new(r.x, r.y, r.w, title_h()), 0.0, t.opaque_card);
+            c.pop_clip();
+        }
         // titlebar
         let tc = if is_top { t.text } else { t.text_dim };
         let (tx0, tx1) = title_span(r);
@@ -2052,8 +2098,14 @@ impl Desktop {
     fn draw_notes(&mut self, c: &mut Canvas, i: usize, content: Rect, base: u32, is_top: bool) {
         let t = self.tokens.clone();
         let pad = Rect::new(content.x + 20.0, content.y + 12.0, content.w - 40.0, content.h - 76.0);
-        c.fill_rrect(pad, 12.0, [0, 0, 0, if t.opaque { 60 } else { 46 }]);
-        c.stroke_rrect(pad.inset(0.5), 12.0, 1.0, t.wash(30));
+        if t.opaque {
+            c.fill_rrect(pad, 12.0, t.opaque_field);
+            c.stroke_rrect(pad.inset(0.5), 12.0, 1.0, t.opaque_edge);
+        } else {
+            // a field: dark glass gets a darker well, light glass a brighter one (not a gray smudge)
+            c.fill_rrect(pad, 12.0, if t.dark { [0, 0, 0, 46] } else { [255, 255, 255, 120] });
+            c.stroke_rrect(pad.inset(0.5), 12.0, 1.0, t.wash(30));
+        }
         // editing goes to the text area when this window is on top and no button has focus
         if is_top && self.ui.focus.is_none() {
             let typed = self.ui.typed.clone();

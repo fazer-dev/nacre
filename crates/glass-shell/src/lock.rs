@@ -2,6 +2,7 @@
 //! reacts to input, and the compositor keeps keyboard and pointer away from every client. The password is checked by PAM
 //! (see glass-auth) on a worker thread. Locking can be started by Super+L, the Lock button in Quick Settings, or the idle timer.
 use super::*;
+use crate::services::Cmd;
 use chrono::Local;
 use glass_auth::accounts::Account;
 use glass_auth::pam::{AuthError, Authenticator, Pam};
@@ -23,10 +24,12 @@ pub struct LockState {
     pub user: Option<Account>,
     pub auth: Arc<dyn Authenticator>,
     pub since_ms: f32,
+    /// Restart / Shut Down asked once: (which, ms since).
+    pub power_armed: Option<(u8, f32)>,
 }
 impl LockState {
     pub fn new() -> LockState {
-        LockState { pw: String::new(), msg: None, rx: None, fails: 0, wait_ms: 0.0, shake: 0.0, user: None, auth: Arc::new(Pam), since_ms: 0.0 }
+        LockState { pw: String::new(), msg: None, rx: None, fails: 0, wait_ms: 0.0, shake: 0.0, user: None, auth: Arc::new(Pam), since_ms: 0.0, power_armed: None }
     }
     pub fn typed_len(&self) -> usize {
         self.pw.chars().count()
@@ -47,6 +50,14 @@ impl LockState {
 }
 
 impl Desktop {
+    /// Leave the locked state without a password (tests only).
+    #[doc(hidden)]
+    pub fn unlock_for_test(&mut self) {
+        self.locked = false;
+        self.lock.wipe();
+        self.lock.msg = None;
+        self.lock.power_armed = None;
+    }
     /// Is there anyone to check a password for? (Locking without a way to unlock would lock you out.)
     pub fn can_lock(&self) -> bool {
         self.lock.user.is_some() || glass_auth::accounts::current().is_some()
@@ -84,9 +95,24 @@ impl Desktop {
         self.ui.focus = None;
         self.ui.typed.clear();
     }
+    /// Sleep / restart / shut down; the screen is locked first when going to sleep (if that option is on).
+    pub fn run_power(&mut self, a: crate::services::PowerAction) {
+        if a == crate::services::PowerAction::Suspend && self.settings.lock_before_suspend {
+            self.lock_now();
+        }
+        self.svc(Cmd::Power(a));
+    }
     /// Any key, click or movement: the idle timer starts over.
     pub fn note_activity(&mut self) {
         self.idle_ms = 0.0;
+        // "require password after N seconds": inside that window any key or click unlocks (never in the first moments,
+        // so the keys that started the lock do not undo it)
+        let grace = self.settings.lock_grace_s as f32 * 1000.0;
+        if self.locked && grace > 0.0 && self.lock.since_ms > 500.0 && self.lock.since_ms < grace {
+            self.locked = false;
+            self.lock.wipe();
+            self.lock.msg = None;
+        }
     }
     /// Lock after the configured idle time, unless something (a video, a game) asked for the screen to stay on.
     pub(super) fn idle_lock(&mut self, dt_ms: f32, fullscreen: bool) {
@@ -197,89 +223,230 @@ impl Desktop {
     }
 
     // ---- drawing ----
-    /// Draw the lock screen over the wallpaper. Returns true while animating.
+    /// Draw the lock screen over the (blurred, dimmed) wallpaper. Returns true while animating.
     pub(super) fn draw_lock(&mut self, c: &mut Canvas, dt_ms: f32) -> bool {
-        let mut animating = self.lock_poll(dt_ms);
+        let animating = self.lock_poll(dt_ms);
         if !self.locked {
             return true; // just unlocked: the next frame draws the desktop
         }
-        let t = self.tokens.clone();
-        c.fill_rrect(Rect::new(0.0, 0.0, self.w, self.h), 0.0, [0, 0, 0, 96]);
+        let st = self.settings.clone();
         let now = Local::now();
-        let (cx, mut cy) = (self.w / 2.0, (self.h * 0.30).max(120.0));
-        // clock
-        let time = super::widgets::time_text(now, self.settings.clock_24h);
-        let tw = c.text_width(&time, 76.0, true);
-        c.text(cx - tw / 2.0, cy, &time, 76.0, true, [255, 255, 255, 245]);
+        let (w, h) = (self.w, self.h);
+        let cx = w / 2.0;
+        let white = |a: u8| [255, 255, 255, a];
+        let time = super::widgets::time_text(now, st.clock_24h);
         let date = now.format("%A, %B %-d").to_string();
-        let dw = c.text_width(&date, 19.0, false);
-        c.text(cx - dw / 2.0, cy + 34.0, &date, 19.0, false, [255, 255, 255, 200]);
-        cy += 64.0;
-        // avatar
+        let k = st.lock_clock_scale;
         let user = self.lock.user.clone();
         let (initials, hue, name) = user.as_ref().map(|u| (u.initials(), u.hue(), u.display().to_string())).unwrap_or(("?".into(), 210.0, "User".into()));
-        let r = 44.0;
-        let (ax, ay) = (cx, cy + 52.0);
-        let top = hsl(hue, 0.55, 0.62);
-        let bot = hsl(hue + 24.0, 0.60, 0.42);
-        c.soft_shadow(Rect::new(ax - r, ay - r, 2.0 * r, 2.0 * r), r, 14.0, 0.5);
-        c.vgradient_rrect(Rect::new(ax - r, ay - r, 2.0 * r, 2.0 * r), r, top, bot);
-        c.stroke_rrect(Rect::new(ax - r + 0.5, ay - r + 0.5, 2.0 * r - 1.0, 2.0 * r - 1.0), r, 1.5, [255, 255, 255, 120]);
-        let iw = c.text_width(&initials, 30.0, true);
-        c.text(ax - iw / 2.0, ay + 11.0, &initials, 30.0, true, [255, 255, 255, 255]);
-        let nw = c.text_width(&name, 20.0, true);
-        c.text(cx - nw / 2.0, ay + r + 34.0, &name, 20.0, true, [255, 255, 255, 245]);
-        // password box (shakes after a wrong password)
-        let shake = if self.lock.shake > 0.0 { (self.lock.shake / 420.0 * 6.0 * std::f32::consts::TAU).sin() * 10.0 * (self.lock.shake / 420.0) } else { 0.0 };
-        let bw = 320.0;
-        let bx = Rect::new(cx - bw / 2.0 + shake, ay + r + 54.0, bw, 48.0);
-        c.soft_shadow(bx, 24.0, 14.0, 0.5);
-        c.glass(bx, 24.0, &t);
-        c.stroke_rrect(bx.inset(0.5), 24.0, 1.5, if self.lock.msg.as_ref().is_some_and(|m| m.1) { t.danger } else { [255, 255, 255, 90] });
-        let n = self.lock.typed_len();
-        if n == 0 {
-            let hint = if self.lock.busy() { "Checking…" } else { "Password" };
-            c.text(bx.x + 22.0, bx.y + 30.0, hint, 15.0, false, [255, 255, 255, 140]);
-        } else {
-            let shown = n.min(22);
-            for k in 0..shown {
-                c.fill_circle(bx.x + 26.0 + k as f32 * 12.0, bx.y + 24.0, 3.6, [255, 255, 255, 235]);
+        // typing in the minimal style reveals the password box; the other styles always show it
+        let show_box = st.lock_style != 2 || self.lock.typed_len() > 0 || self.lock.busy() || self.lock.msg.is_some();
+
+        // ---- clock
+        let (clock_y, avatar_cy, box_y) = match st.lock_style {
+            // macOS: date over a big clock at the top, you near the bottom
+            0 => {
+                let size = 124.0 * k;
+                if st.lock_show_date {
+                    let dw = c.text_width(&date, 22.0, false);
+                    c.text(cx - dw / 2.0, h * 0.12 + 8.0, &date, 22.0, true, white(235));
+                }
+                let tw = c.text_width(&time, size, st.lock_clock_bold);
+                c.text(cx - tw / 2.0, h * 0.12 + 8.0 + size * 0.86 + 8.0, &time, size, st.lock_clock_bold, white(245));
+                (0.0, h * 0.66, h * 0.66 + 76.0)
             }
-            if n > shown {
-                c.text(bx.x + 26.0 + shown as f32 * 12.0, bx.y + 29.0, "…", 15.0, false, [255, 255, 255, 200]);
+            // centred: everything stacked in the middle
+            1 => {
+                let size = 76.0 * k;
+                let top = (h * 0.30).max(120.0);
+                let tw = c.text_width(&time, size, st.lock_clock_bold);
+                c.text(cx - tw / 2.0, top, &time, size, st.lock_clock_bold, white(245));
+                if st.lock_show_date {
+                    let dw = c.text_width(&date, 19.0, false);
+                    c.text(cx - dw / 2.0, top + 34.0, &date, 19.0, false, white(200));
+                }
+                (top, top + 116.0, top + 116.0 + 86.0)
             }
-            // blinking caret
-            if (self.lock.since_ms / 530.0) as u32 % 2 == 0 && !self.lock.busy() {
-                c.fill_rrect(Rect::new(bx.x + 24.0 + shown as f32 * 12.0 - 2.0, bx.y + 13.0, 1.6, 22.0), 0.8, [255, 255, 255, 220]);
+            // minimal: just the time, in the middle of the screen
+            _ => {
+                let size = 150.0 * k;
+                let top = h * 0.42;
+                let tw = c.text_width(&time, size, st.lock_clock_bold);
+                c.text(cx - tw / 2.0, top, &time, size, st.lock_clock_bold, white(245));
+                if st.lock_show_date {
+                    let dw = c.text_width(&date, 22.0, false);
+                    c.text(cx - dw / 2.0, top + 44.0, &date, 22.0, false, white(210));
+                }
+                (top, 0.0, h * 0.78)
             }
-        }
-        // submit button
-        let btn = Rect::new(bx.right() - 40.0, bx.y + 8.0, 32.0, 32.0);
-        let hov = btn.contains(self.ui.mx, self.ui.my);
-        let ready = n > 0 && !self.lock.busy() && self.lock.wait_ms <= 0.0;
-        c.fill_circle(btn.x + 16.0, btn.y + 16.0, 16.0, if ready { if hov { t.control_hover } else { t.accent } } else { [255, 255, 255, 40] });
-        c.line(btn.x + 9.0, btn.y + 16.0, btn.x + 23.0, btn.y + 16.0, 2.0, [255, 255, 255, 255]);
-        c.polyline(&[(btn.x + 17.0, btn.y + 9.0), (btn.x + 24.0, btn.y + 16.0), (btn.x + 17.0, btn.y + 23.0)], 2.0, [255, 255, 255, 255]);
-        if self.ui.clicked && hov {
-            self.lock_submit();
-        }
-        // message
-        let (msg, err) = match (&self.lock.msg, self.lock.wait_ms > 0.0) {
-            (Some(m), _) => (m.0.clone(), m.1),
-            _ => ("Enter your password to unlock".to_string(), false),
         };
-        let mw = c.text_width(&msg, 14.0, false);
-        c.text(cx - mw / 2.0, bx.bottom() + 28.0, &msg, 14.0, false, if err { [255, 150, 150, 255] } else { [255, 255, 255, 170] });
-        if self.lock.fails >= 3 {
-            let s = format!("{} failed attempts", self.lock.fails);
-            let sw = c.text_width(&s, 12.0, false);
-            c.text(cx - sw / 2.0, bx.bottom() + 48.0, &s, 12.0, false, [255, 255, 255, 120]);
+        let _ = clock_y;
+        let mut y_after = box_y;
+        // ---- you: avatar and name
+        if st.lock_show_user && st.lock_style != 2 {
+            let r = if st.lock_style == 0 { 36.0 } else { 44.0 };
+            self.lock_avatar(c, cx, avatar_cy, r, hue, &initials);
+            let nw = c.text_width(&name, if st.lock_style == 0 { 18.0 } else { 20.0 }, true);
+            c.text(cx - nw / 2.0, avatar_cy + r + 28.0, &name, if st.lock_style == 0 { 18.0 } else { 20.0 }, true, white(245));
         }
-        let hint = "Esc clears the box";
-        let hw = c.text_width(hint, 12.0, false);
-        c.text(cx - hw / 2.0, self.h - 28.0, hint, 12.0, false, [255, 255, 255, 110]);
-        animating |= true; // the clock and caret keep moving
-        animating
+        // ---- password box
+        if show_box {
+            let shake = if self.lock.shake > 0.0 { (self.lock.shake / 420.0 * 6.0 * std::f32::consts::TAU).sin() * 10.0 * (self.lock.shake / 420.0) } else { 0.0 };
+            let (bw, bh) = if st.lock_style == 0 { (250.0, 40.0) } else { (320.0, 48.0) };
+            let bx = Rect::new(cx - bw / 2.0 + shake, box_y, bw, bh);
+            let t = self.tokens.clone();
+            c.soft_shadow(bx, bh / 2.0, 12.0, 0.4);
+            c.glass(bx, bh / 2.0, &t);
+            c.stroke_rrect(bx.inset(0.5), bh / 2.0, 1.5, if self.lock.msg.as_ref().is_some_and(|m| m.1) { t.danger } else { white(80) });
+            let n = self.lock.typed_len();
+            let fs = if st.lock_style == 0 { 14.0 } else { 15.0 };
+            if n == 0 {
+                let hint = if self.lock.busy() { "Checking…" } else if st.lock_style == 0 { "Enter Password" } else { "Password" };
+                let hw = c.text_width(hint, fs, false);
+                c.text(if st.lock_style == 0 { bx.x + (bx.w - hw) / 2.0 - 10.0 } else { bx.x + 22.0 }, bx.y + bh / 2.0 + 5.0, hint, fs, false, white(150));
+            } else {
+                let shown = n.min(20);
+                for kx in 0..shown {
+                    c.fill_circle(bx.x + 24.0 + kx as f32 * 11.0, bx.y + bh / 2.0, 3.4, white(235));
+                }
+                if (self.lock.since_ms / 530.0) as u32 % 2 == 0 && !self.lock.busy() {
+                    c.fill_rrect(Rect::new(bx.x + 22.0 + shown as f32 * 11.0 - 2.0, bx.y + bh / 2.0 - 10.0, 1.6, 20.0), 0.8, white(220));
+                }
+            }
+            let btn = Rect::new(bx.right() - bh + 6.0, bx.y + 6.0, bh - 12.0, bh - 12.0);
+            let hov = btn.contains(self.ui.mx, self.ui.my);
+            let ready = n > 0 && !self.lock.busy() && self.lock.wait_ms <= 0.0;
+            let (bcx, bcy, br) = (btn.x + btn.w / 2.0, btn.y + btn.h / 2.0, btn.w / 2.0);
+            c.fill_circle(bcx, bcy, br, if ready { if hov { t.control_hover } else { t.accent } } else { white(40) });
+            c.line(bcx - 6.0, bcy, bcx + 6.0, bcy, 2.0, white(255));
+            c.polyline(&[(bcx + 1.5, bcy - 6.0), (bcx + 7.5, bcy), (bcx + 1.5, bcy + 6.0)], 2.0, white(255));
+            if self.ui.clicked && hov {
+                self.lock_submit();
+            }
+            let (msg, err) = match (&self.lock.msg, self.lock.wait_ms > 0.0) {
+                (Some(m), _) => (m.0.clone(), m.1),
+                _ => (if st.lock_style == 0 { "Enter your password to unlock".to_string() } else { "Enter your password to unlock".to_string() }, false),
+            };
+            let mw = c.text_width(&msg, 13.0, false);
+            c.text(cx - mw / 2.0, bx.bottom() + 26.0, &msg, 13.0, false, if err { [255, 150, 150, 255] } else { white(165) });
+            if self.lock.fails >= 3 {
+                let s = format!("{} failed attempts", self.lock.fails);
+                let sw = c.text_width(&s, 12.0, false);
+                c.text(cx - sw / 2.0, bx.bottom() + 46.0, &s, 12.0, false, white(120));
+            }
+            y_after = bx.bottom() + 52.0;
+        } else {
+            let hint = "Press any key";
+            let hw = c.text_width(hint, 14.0, false);
+            c.text(cx - hw / 2.0, if st.lock_show_power { h - 150.0 } else { h - 70.0 }, hint, 14.0, false, white(150));
+        }
+        // ---- Sleep / Restart / Shut Down
+        if st.lock_show_power {
+            self.lock_power_buttons(c, cx, (y_after + 36.0).min(h - 64.0).max(h - 110.0), dt_ms);
+        }
+        // ---- battery and Wi-Fi, top right
+        if st.lock_show_status {
+            let cy = 26.0;
+            let mut x = w - 24.0;
+            if let Some((p, ch)) = self.sys.battery {
+                x -= 30.0;
+                super::taskbar::battery_icon(c, x, cy - 6.0, p, ch, white(235));
+                let s = format!("{p}%");
+                let sw = c.text_width(&s, 12.0, false);
+                c.text(x - sw - 6.0, cy + 4.0, &s, 12.0, false, white(220));
+                x -= sw + 16.0;
+            }
+            if self.sys.wifi_present {
+                x -= 22.0;
+                let sig = self.sys.wifi_list.iter().find(|n| n.active).map(|n| n.signal).unwrap_or(0);
+                let on = self.sys.wifi_on && self.sys.wifi_active.is_some();
+                super::taskbar::signal_bars(c, x, cy - 7.0, if on { sig } else { 0 }, white(235), white(80));
+            }
+        }
+        self.ui.ids.clear();
+        animating | true // the clock and caret keep moving
+    }
+
+    fn lock_avatar(&mut self, c: &mut Canvas, cx: f32, cy: f32, r: f32, hue: f32, initials: &str) {
+        let rect = Rect::new(cx - r, cy - r, 2.0 * r, 2.0 * r);
+        c.soft_shadow(rect, r, 14.0, 0.5);
+        c.vgradient_rrect(rect, r, hsl(hue, 0.55, 0.62), hsl(hue + 24.0, 0.60, 0.42));
+        c.stroke_rrect(rect.inset(0.5), r, 1.5, [255, 255, 255, 120]);
+        let fs = r * 0.68;
+        let iw = c.text_width(initials, fs, true);
+        c.text(cx - iw / 2.0, cy + fs * 0.36, initials, fs, true, [255, 255, 255, 255]);
+    }
+
+    /// Three small round buttons: Sleep, Restart, Shut Down (the last two ask twice).
+    fn lock_power_buttons(&mut self, c: &mut Canvas, cx: f32, cy: f32, dt_ms: f32) {
+        if let Some((_, ms)) = self.lock.power_armed.as_mut() {
+            *ms += dt_ms;
+        }
+        if self.lock.power_armed.is_some_and(|(_, ms)| ms > 3000.0) {
+            self.lock.power_armed = None;
+        }
+        let items = [(0u8, "Sleep"), (1, "Restart"), (2, "Shut Down")];
+        let (r, gap) = (19.0f32, 62.0f32);
+        for (k, (id, label)) in items.iter().enumerate() {
+            let bx = cx + (k as f32 - 1.0) * gap * 1.4;
+            let rect = Rect::new(bx - r, cy - r, 2.0 * r, 2.0 * r);
+            let hov = rect.contains(self.ui.mx, self.ui.my);
+            let armed = self.lock.power_armed.is_some_and(|(a, _)| a == *id);
+            c.fill_circle(bx, cy, r, [255, 255, 255, if armed { 90 } else if hov { 64 } else { 38 }]);
+            let col = [255, 255, 255, 235];
+            match id {
+                0 => {
+                    // a "Z" for sleep
+                    c.polyline(&[(bx - 5.0, cy - 6.0), (bx + 5.0, cy - 6.0), (bx - 5.0, cy + 6.0), (bx + 5.0, cy + 6.0)], 2.2, col);
+                }
+                1 => {
+                    // a circular arrow
+                    let pts: Vec<(f32, f32)> = (0..=10).map(|i| { let a = (40.0 + i as f32 * 28.0).to_radians(); (bx + 8.0 * a.cos(), cy + 8.0 * a.sin()) }).collect();
+                    c.polyline(&pts, 2.0, col);
+                    c.polyline(&[(bx + 8.0, cy - 7.0), (bx + 6.0, cy - 2.0), (bx + 11.0, cy - 3.0)], 2.0, col);
+                }
+                _ => {
+                    c.stroke_rrect(Rect::new(bx - 8.0, cy - 8.0, 16.0, 16.0), 8.0, 2.0, col);
+                    c.line(bx, cy - 11.0, bx, cy - 1.0, 2.4, col);
+                }
+            }
+            let text = if armed { "Click again" } else { *label };
+            let tw = c.text_width(text, 12.0, false);
+            c.text(bx - tw / 2.0, cy + r + 18.0, text, 12.0, false, [255, 255, 255, if armed { 240 } else { 180 }]);
+            if self.ui.clicked && hov {
+                if *id == 0 {
+                    self.svc(Cmd::Power(crate::services::PowerAction::Suspend));
+                } else if armed {
+                    self.lock.power_armed = None;
+                    self.svc(Cmd::Power(if *id == 1 { crate::services::PowerAction::Reboot } else { crate::services::PowerAction::PowerOff }));
+                } else {
+                    self.lock.power_armed = Some((*id, 0.0));
+                }
+            }
+        }
+    }
+
+    /// The dim-and-warn overlay in the seconds before the idle lock.
+    pub(super) fn draw_lock_warning(&mut self, c: &mut Canvas) {
+        let mins = self.settings.autolock_min;
+        let warn = self.settings.lock_warn_s;
+        if mins == 0 || warn == 0 || self.locked || self.idle_inhibit {
+            return;
+        }
+        let total = mins as f32 * 60_000.0;
+        let left = total - self.idle_ms;
+        if left > warn as f32 * 1000.0 || left <= 0.0 {
+            return;
+        }
+        let k = 1.0 - left / (warn as f32 * 1000.0);
+        c.fill_rrect(Rect::new(0.0, 0.0, self.w, self.h), 0.0, [0, 0, 0, (150.0 * k.clamp(0.0, 1.0)) as u8]);
+        let msg = format!("Locking in {} s: move the mouse or press a key to cancel", (left / 1000.0).ceil() as u32);
+        let t = self.tokens.clone();
+        let w = c.text_width(&msg, 15.0, true) + 48.0;
+        let r = Rect::new((self.w - w) / 2.0, self.h * 0.42, w, 46.0);
+        c.glass(r, 23.0, &t);
+        c.text(r.x + 24.0, r.y + 29.0, &msg, 15.0, true, t.text);
+        self.settings_busy = true;
     }
 }
 

@@ -225,7 +225,7 @@ impl Desktop {
                     self.power_menu = false;
                     self.power_pending = None;
                     self.qs_open = false;
-                    self.svc(Cmd::Power(*a));
+                    self.run_power(*a);
                 } else {
                     self.power_armed = Some(*a);
                     self.power_pending = Some((*a, self.clock_ms));

@@ -243,16 +243,6 @@ impl Desktop {
     }
 
     // ------------------------------------------------------------------ calendar + notification centre
-    pub fn clock_rect(&self) -> Rect {
-        let tr = self.tray_rect();
-        if self.bar_vertical() {
-            let h = 62.0;
-            Rect::new(tr.x, tr.bottom() - h, tr.w, h)
-        } else {
-            let w = (if self.settings.clock_show_date { 96.0 } else { 70.0 }) + 20.0;
-            Rect::new(tr.right() - w, tr.y, w, tr.h)
-        }
-    }
     pub fn toggle_calendar(&mut self) {
         if self.locked || self.kiosk {
             return;

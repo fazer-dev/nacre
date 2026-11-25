@@ -119,7 +119,7 @@ impl Desktop {
             self.calendar_open = false;
             return;
         }
-        if !self.dock_rect().contains(mx, my) {
+        if !self.bar_contains(mx, my) {
             match self.topmost_at(mx, my) {
                 Some(i) if my < self.windows[i].rect.y + self.title_height_of(i) => {
                     let wid = self.windows[i].id;

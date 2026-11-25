@@ -6,14 +6,11 @@ use super::*;
 pub fn bar_margin() -> f32 {
     7.0 * glass_ui::tokens::density()
 }
-fn item_gap() -> f32 {
-    6.0 * glass_ui::tokens::density()
-}
 fn pad() -> f32 {
     8.0 * glass_ui::tokens::density()
 }
 
-fn signal_bars(c: &mut Canvas, x: f32, y: f32, signal: u8, col: [u8; 4], dim: [u8; 4]) {
+pub(super) fn signal_bars(c: &mut Canvas, x: f32, y: f32, signal: u8, col: [u8; 4], dim: [u8; 4]) {
     let lit = match signal {
         0..=20 => 1,
         21..=45 => 2,
@@ -40,7 +37,7 @@ pub(super) fn speaker(c: &mut Canvas, x: f32, y: f32, muted: bool, level: u8, co
         }
     }
 }
-fn battery_icon(c: &mut Canvas, x: f32, y: f32, pct: u8, charging: bool, col: [u8; 4]) {
+pub(super) fn battery_icon(c: &mut Canvas, x: f32, y: f32, pct: u8, charging: bool, col: [u8; 4]) {
     c.stroke_rrect(Rect::new(x + 0.5, y + 0.5, 20.0, 11.0), 3.0, 1.4, col);
     c.fill_rrect(Rect::new(x + 21.5, y + 3.5, 2.0, 5.0), 1.0, col);
     let w = 16.0 * pct as f32 / 100.0;
@@ -79,18 +76,54 @@ impl Desktop {
     fn bar_thickness(&self) -> f32 {
         self.icon_size() + 2.0 * pad()
     }
-    /// Space the bar reserves on each screen edge: (left, top, right, bottom).
+    fn gap_icons(&self) -> f32 {
+        self.settings.icon_gap.clamp(0.0, 20.0) * glass_ui::tokens::density()
+    }
+    /// Does this style have a thin panel along the top edge (menu bar / top bar) that carries the clock and status?
+    pub fn has_panel(&self) -> bool {
+        matches!(self.settings.bar_style, 2..=4)
+    }
+    pub fn panel_h(&self) -> f32 {
+        if self.has_panel() { self.settings.panel_height.clamp(22.0, 44.0) * glass_ui::tokens::density() } else { 0.0 }
+    }
+    /// The top panel (zero-height rect when the style has none; slid away over a fullscreen window).
+    pub fn panel_rect(&self) -> Rect {
+        let h = self.panel_h();
+        let mut r = Rect::new(0.0, 0.0, self.w, h);
+        if self.fullscreen_top().is_some() {
+            r.y = -h - 40.0;
+        }
+        r
+    }
+    /// Is the point on the bar or the panel (they take the pointer; windows and apps underneath do not)?
+    pub fn bar_contains(&self, x: f32, y: f32) -> bool {
+        self.dock_rect().contains(x, y) || (self.has_panel() && self.panel_rect().contains(x, y))
+    }
+    fn floating(&self) -> bool {
+        self.settings.bar_floating
+    }
+    /// Gap between a floating bar and the screen edge (none when it is attached).
+    fn edge_gap(&self) -> f32 {
+        if self.floating() { bar_margin() } else { 0.0 }
+    }
+    /// Corner radius the bar is drawn with (attached bars are square).
+    pub fn bar_radius_eff(&self) -> f32 {
+        if self.floating() { self.tokens.radius_bar } else { 0.0 }
+    }
+    /// Space the bar (and the top panel) reserve on each screen edge: (left, top, right, bottom).
     pub fn insets(&self) -> (f32, f32, f32, f32) {
+        let mut v = (0.0, self.panel_h(), 0.0, 0.0);
         if self.settings.dock_autohide {
-            return (0.0, 0.0, 0.0, 0.0);
+            return v;
         }
-        let t = self.bar_thickness() + 2.0 * bar_margin();
+        let t = self.bar_thickness() + if self.floating() { 2.0 * bar_margin() } else { 0.0 };
         match self.bar_pos() {
-            1 => (t, 0.0, 0.0, 0.0),
-            2 => (0.0, t, 0.0, 0.0),
-            3 => (0.0, 0.0, t, 0.0),
-            _ => (0.0, 0.0, 0.0, t),
+            1 => v.0 = t,
+            2 => v.1 += t,
+            3 => v.2 = t,
+            _ => v.3 = t,
         }
+        v
     }
     pub fn top_inset(&self) -> f32 {
         self.insets().1
@@ -100,15 +133,32 @@ impl Desktop {
         let (l, t, r, b) = self.insets();
         Rect::new(l, t, (self.w - l - r).max(1.0), (self.h - t - b).max(1.0))
     }
+    /// Length of everything inside the bar along its edge, when it is shrunk to fit.
+    fn fit_len(&self) -> f32 {
+        let n = self.dock_slots().len().max(1) as f32;
+        let icons = n * self.icon_size() + (n - 1.0) * self.gap_icons() + 2.0 * pad();
+        if self.has_panel() { icons } else { icons + self.gap_icons() + self.tray_len() + 16.0 }
+    }
     /// The bar itself.
     pub fn dock_rect(&self) -> Rect {
         let t = self.bar_thickness();
-        let m = bar_margin();
+        let m = self.edge_gap();
+        let ph = self.panel_h();
+        let vertical = self.bar_vertical();
+        // along the edge: the span available, then the bar's share of it
+        let (start, avail) = if vertical { (ph + m, (self.h - ph - 2.0 * m).max(1.0)) } else { (m, (self.w - 2.0 * m).max(1.0)) };
+        let len = if self.settings.bar_fit { self.fit_len().min(avail) } else { (avail * self.settings.bar_length.clamp(0.3, 1.0)).min(avail) };
+        let off = match self.settings.bar_align {
+            0 => 0.0,
+            2 => avail - len,
+            _ => (avail - len) / 2.0,
+        };
+        let a = start + off;
         let mut r = match self.bar_pos() {
-            1 => Rect::new(m, m, t, self.h - 2.0 * m),
-            2 => Rect::new(m, m, self.w - 2.0 * m, t),
-            3 => Rect::new(self.w - m - t, m, t, self.h - 2.0 * m),
-            _ => Rect::new(m, self.h - m - t, self.w - 2.0 * m, t),
+            1 => Rect::new(m, a, t, len),
+            2 => Rect::new(a, ph + m, len, t),
+            3 => Rect::new(self.w - m - t, a, t, len),
+            _ => Rect::new(a, self.h - m - t, len, t),
         };
         if self.fullscreen_top().is_some() {
             // a fullscreen window owns the whole screen: the bar is out of reach
@@ -122,7 +172,7 @@ impl Desktop {
         }
         if self.settings.dock_autohide {
             // slide off the screen edge as the reveal spring goes 1 -> 0
-            let hide = (1.0 - self.dock_reveal.x.clamp(0.0, 1.0)) * (t + m + 6.0);
+            let hide = (1.0 - self.dock_reveal.x.clamp(0.0, 1.0)) * (t + m + 6.0 + ph);
             match self.bar_pos() {
                 1 => r.x -= hide,
                 2 => r.y -= hide,
@@ -146,7 +196,7 @@ impl Desktop {
         let edge = 3.0;
         let at_edge = match self.bar_pos() {
             1 => mx <= edge,
-            2 => my <= edge,
+            2 => my <= edge + self.panel_h(),
             3 => mx >= self.w - edge - 1.0,
             _ => my >= self.h - edge - 1.0,
         };
@@ -186,14 +236,20 @@ impl Desktop {
             return pad();
         }
         let n = self.dock_slots().len().max(1) as f32;
-        let content = n * self.icon_size() + (n - 1.0) * item_gap();
-        let (d, tr) = (self.dock_rect(), self.tray_rect());
-        let (len, tray_start) = if self.bar_vertical() { (d.h, tr.y - d.y) } else { (d.w, tr.x - d.x) };
+        let content = n * self.icon_size() + (n - 1.0) * self.gap_icons();
+        let d = self.dock_rect();
+        let len = if self.bar_vertical() { d.h } else { d.w };
+        let tray_start = if self.has_panel() {
+            len
+        } else {
+            let tr = self.tray_rect();
+            if self.bar_vertical() { tr.y - d.y } else { tr.x - d.x }
+        };
         let centred = (len - content) / 2.0;
-        centred.min(tray_start - item_gap() - content).max(pad())
+        centred.min(tray_start - self.gap_icons() - content).max(pad())
     }
     fn slot_origin(&self, i: usize) -> f32 {
-        self.first_origin() + i as f32 * (self.icon_size() + item_gap())
+        self.first_origin() + i as f32 * (self.icon_size() + self.gap_icons())
     }
     pub fn dock_item(&self, i: usize) -> Rect {
         let (d, s) = (self.dock_rect(), self.icon_size());
@@ -204,9 +260,27 @@ impl Desktop {
             Rect::new(d.x + o, d.y + pad(), s, s)
         }
     }
+    /// Is the status area laid out top to bottom? Only on a side bar without a top panel.
+    fn tray_vertical(&self) -> bool {
+        !self.has_panel() && self.bar_vertical()
+    }
+    /// Length of the Wi-Fi / sound / battery cluster.
+    fn status_len(&self) -> f32 {
+        let mut n = 12.0;
+        for (on, w) in [(self.sys.wifi_present, 30.0), (self.sys.volume.is_some(), 30.0), (self.sys.battery.is_some(), 54.0)] {
+            if on {
+                n += w;
+            }
+        }
+        n
+    }
+    /// Width of the clock in the top panel (one line: date and time).
+    fn panel_clock_len(&self) -> f32 {
+        if self.settings.clock_show_date { 176.0 } else { 90.0 }
+    }
     /// Length of the tray along the bar.
     fn tray_len(&self) -> f32 {
-        if self.bar_vertical() {
+        if self.tray_vertical() {
             let mut n = 70.0 + 8.0; // clock
             for on in [self.sys.wifi_present, self.sys.volume.is_some(), self.sys.battery.is_some()] {
                 if on {
@@ -215,30 +289,49 @@ impl Desktop {
             }
             n + 16.0
         } else {
-            let mut n = 18.0 + if self.settings.clock_show_date { 96.0 } else { 70.0 };
-            for (on, w) in [(self.sys.wifi_present, 30.0), (self.sys.volume.is_some(), 30.0), (self.sys.battery.is_some(), 54.0)] {
-                if on {
-                    n += w;
-                }
-            }
-            n + 12.0
+            self.status_len() + 6.0 + if self.settings.clock_show_date { 96.0 } else { 70.0 } + 14.0
         }
     }
     /// The status area (Wi-Fi, sound, battery, clock). Clicking it opens Quick Settings.
     pub fn tray_rect(&self) -> Rect {
+        if self.has_panel() {
+            let p = self.panel_rect();
+            // macOS keeps the clock beside the status icons on the right; GNOME / Ubuntu put it in the middle
+            let w = if self.settings.bar_style == 2 { self.status_len() + self.panel_clock_len() } else { self.status_len() };
+            return Rect::new(p.right() - 8.0 - w, p.y, w, p.h);
+        }
         let d = self.dock_rect();
         let n = self.tray_len();
         let sd = 16.0; // show-desktop sliver
-        if self.bar_vertical() {
+        if self.tray_vertical() {
             Rect::new(d.x + 4.0, d.bottom() - sd - n - 4.0, d.w - 8.0, n)
         } else {
             Rect::new(d.right() - sd - n - 4.0, d.y + 4.0, n, d.h - 8.0)
         }
     }
-    /// The thin "show desktop" button at the far end of the bar.
+    /// The clock: opens the calendar.
+    pub fn clock_rect(&self) -> Rect {
+        let tr = self.tray_rect();
+        if self.has_panel() {
+            let p = self.panel_rect();
+            let w = self.panel_clock_len();
+            return if self.settings.bar_style == 2 { Rect::new(tr.right() - w, tr.y, w, tr.h) } else { Rect::new(p.x + (p.w - w) / 2.0, p.y, w, p.h) };
+        }
+        if self.tray_vertical() {
+            let h = 62.0;
+            Rect::new(tr.x, tr.bottom() - h, tr.w, h)
+        } else {
+            let w = (if self.settings.clock_show_date { 96.0 } else { 70.0 }) + 20.0;
+            Rect::new(tr.right() - w, tr.y, w, tr.h)
+        }
+    }
+    /// The thin "show desktop" button at the far end of the bar (the panel styles have none).
     pub fn show_desktop_rect(&self) -> Rect {
+        if self.has_panel() {
+            return Rect::new(-100.0, -100.0, 0.0, 0.0);
+        }
         let d = self.dock_rect();
-        if self.bar_vertical() {
+        if self.tray_vertical() {
             Rect::new(d.x + 10.0, d.bottom() - 20.0, d.w - 20.0, 14.0)
         } else {
             Rect::new(d.right() - 20.0, d.y + 10.0, 14.0, d.h - 20.0)
@@ -247,12 +340,24 @@ impl Desktop {
     /// The Wi-Fi / sound / battery cluster: clicking it opens Quick Settings (the clock beside it opens the calendar).
     pub fn qs_button_rect(&self) -> Rect {
         let (tr, ck) = (self.tray_rect(), self.clock_rect());
-        if self.bar_vertical() { Rect::new(tr.x, tr.y, tr.w, (ck.y - tr.y).max(0.0)) } else { Rect::new(tr.x, tr.y, (ck.x - tr.x).max(0.0), tr.h) }
+        if self.has_panel() {
+            return if self.settings.bar_style == 2 { Rect::new(tr.x, tr.y, (ck.x - tr.x).max(0.0), tr.h) } else { tr };
+        }
+        if self.tray_vertical() { Rect::new(tr.x, tr.y, tr.w, (ck.y - tr.y).max(0.0)) } else { Rect::new(tr.x, tr.y, (ck.x - tr.x).max(0.0), tr.h) }
+    }
+    /// The interactive part at the left of the panel: the Glass menu (macOS) or "Activities" (GNOME / Ubuntu).
+    pub fn panel_left_rect(&self) -> Rect {
+        let p = self.panel_rect();
+        if self.settings.bar_style == 2 { Rect::new(p.x + 6.0, p.y + 2.0, 34.0, p.h - 4.0) } else { Rect::new(p.x + 6.0, p.y + 2.0, 96.0, p.h - 4.0) }
     }
     /// Where Quick Settings opens: next to the tray, on the side facing the screen's inside.
     pub fn qs_anchor(&self, w: f32, h: f32) -> Rect {
-        let d = self.dock_rect();
         let g = 10.0;
+        if self.has_panel() {
+            let p = self.panel_rect();
+            return Rect::new((self.w - bar_margin() - w).max(bar_margin()), p.bottom() + g, w, h);
+        }
+        let d = self.dock_rect();
         match self.bar_pos() {
             1 => Rect::new(d.right() + g, (self.h - bar_margin() - h).max(bar_margin()), w, h),
             2 => Rect::new((self.w - bar_margin() - w).max(bar_margin()), d.bottom() + g, w, h),
@@ -284,8 +389,11 @@ impl Desktop {
         let d = self.dock_rect();
         let pad = 40.0;
         c.begin_layer(Rect::new(d.x - pad, d.y - pad, d.w + 2.0 * pad, d.h + 2.0 * pad), 1.0);
-        c.soft_shadow(d, t.radius_bar, 20.0, 0.6);
-        c.glass(d, t.radius_bar, &t);
+        let rad = self.bar_radius_eff();
+        if self.floating() {
+            c.soft_shadow(d, rad, 20.0, 0.6);
+        }
+        c.glass(d, rad, &t);
         let slots = self.dock_slots();
         self.dock_hover.resize(slots.len(), Spring::new(0.0, SPRING_HOVER));
         let top_win = self.windows.iter().rev().find(|w| !w.closing && !w.minimized).map(|w| (w.id, w.app));
@@ -298,7 +406,7 @@ impl Desktop {
             let hov = !self.launcher_open && !self.qs_open && base.contains(self.ui.mx, self.ui.my);
             self.dock_hover[i].target = if hov { 1.0 } else { 0.0 };
             self.dock_hover[i].step(dt, instant);
-            let sc = 1.0 + 0.16 * self.dock_hover[i].x;
+            let sc = 1.0 + self.settings.bar_magnify * self.dock_hover[i].x;
             let (cx, cy) = (base.x + base.w / 2.0, base.y + base.h / 2.0);
             // magnify away from the bar's outer edge (toward the screen's inside)
             let (w2, h2) = (base.w * sc, base.h * sc);
@@ -335,28 +443,112 @@ impl Desktop {
             }
             if !wins.is_empty() {
                 let active = wins.iter().any(|&k| Some((self.windows[k].id, self.windows[k].app)) == top_win);
-                let (len, th) = if active { (14.0, 3.5) } else { (5.0, 3.5) };
                 let col = if active { t.accent } else { t.wash(190) };
-                let ind = match pos {
-                    1 => Rect::new(d.x + 3.0, cy - len / 2.0, th, len),
-                    2 => Rect::new(cx - len / 2.0, d.y + 3.0, len, th),
-                    3 => Rect::new(d.right() - 3.0 - th, cy - len / 2.0, th, len),
-                    _ => Rect::new(cx - len / 2.0, d.bottom() - 3.0 - th, len, th),
-                };
-                c.fill_rrect(ind, 2.0, col);
+                match self.settings.bar_indicator {
+                    2 => {}
+                    1 => {
+                        // a dot, like macOS
+                        let (px, py) = match pos {
+                            1 => (d.x + 4.5, cy),
+                            2 => (cx, d.y + 4.5),
+                            3 => (d.right() - 4.5, cy),
+                            _ => (cx, d.bottom() - 4.5),
+                        };
+                        c.fill_circle(px, py, if active { 2.6 } else { 2.0 }, col);
+                    }
+                    _ => {
+                        let (len, th) = if active { (14.0, 3.5) } else { (5.0, 3.5) };
+                        let ind = match pos {
+                            1 => Rect::new(d.x + 3.0, cy - len / 2.0, th, len),
+                            2 => Rect::new(cx - len / 2.0, d.y + 3.0, len, th),
+                            3 => Rect::new(d.right() - 3.0 - th, cy - len / 2.0, th, len),
+                            _ => Rect::new(cx - len / 2.0, d.bottom() - 3.0 - th, len, th),
+                        };
+                        c.fill_rrect(ind, 2.0, col);
+                    }
+                }
             }
         }
         // hairline between apps and open windows
         if let Some(i) = separator_after {
             let b = self.dock_item(i);
             if vertical {
-                c.fill_rrect(Rect::new(d.x + 14.0, b.y - item_gap() / 2.0 - 0.5, d.w - 28.0, 1.0), 0.0, t.wash(50));
+                c.fill_rrect(Rect::new(d.x + 14.0, b.y - self.gap_icons() / 2.0 - 0.5, d.w - 28.0, 1.0), 0.0, t.wash(50));
             } else {
-                c.fill_rrect(Rect::new(b.x - item_gap() / 2.0 - 0.5, d.y + 14.0, 1.0, d.h - 28.0), 0.0, t.wash(50));
+                c.fill_rrect(Rect::new(b.x - self.gap_icons() / 2.0 - 0.5, d.y + 14.0, 1.0, d.h - 28.0), 0.0, t.wash(50));
             }
         }
         let _ = s_icon;
-        self.draw_tray(c);
+        if !self.has_panel() {
+            self.draw_tray(c);
+        }
+        c.end_layer();
+    }
+
+    /// The top panel: a thin glass strip with the Glass menu / Activities on the left, the clock and the status icons.
+    pub(super) fn draw_panel(&mut self, c: &mut Canvas) {
+        if !self.has_panel() {
+            return;
+        }
+        let t = self.tokens.clone();
+        let p = self.panel_rect();
+        c.begin_layer(Rect::new(p.x, p.y, p.w, p.h + 20.0), 1.0);
+        c.soft_shadow(p, 0.0, 10.0, 0.35);
+        c.glass(p, 0.0, &t);
+        let cy = p.y + p.h / 2.0;
+        // left: the Glass menu (macOS) or Activities (GNOME / Ubuntu)
+        let left = self.panel_left_rect();
+        let hov = left.contains(self.ui.mx, self.ui.my);
+        if self.settings.bar_style == 2 {
+            if hov || self.launcher_open {
+                c.fill_rrect(left, 7.0, t.wash(if self.launcher_open { 46 } else { 26 }));
+            }
+            // a small glass drop as the logo
+            c.fill_circle(left.x + 17.0, cy, 6.5, t.accent);
+            c.stroke_rrect(Rect::new(left.x + 10.5, cy - 6.5, 13.0, 13.0), 6.5, 1.2, [255, 255, 255, 140]);
+            // the active app's name in bold, like a menu bar
+            let name = match self.top_index() {
+                Some(i) => self.window_title(i),
+                None => "Desktop".to_string(),
+            };
+            let name = c.ellipsize(&name, 14.0, true, 260.0);
+            c.text(left.right() + 8.0, cy + 5.0, &name, 14.0, true, t.text);
+        } else {
+            if hov || self.overview {
+                c.fill_rrect(left, 7.0, t.wash(if self.overview { 46 } else { 26 }));
+            }
+            let w = c.text_width("Activities", 14.0, true);
+            c.text(left.x + (left.w - w) / 2.0, cy + 5.0, "Activities", 14.0, true, t.text);
+        }
+        // right: status, clock
+        let (qb, ck) = (self.qs_button_rect(), self.clock_rect());
+        self.qs_button = qb;
+        if self.qs_open || qb.contains(self.ui.mx, self.ui.my) {
+            c.fill_rrect(qb.inset(2.0), 7.0, t.wash(if self.qs_open { 46 } else { 26 }));
+        }
+        if self.calendar_open || ck.contains(self.ui.mx, self.ui.my) {
+            c.fill_rrect(ck.inset(2.0), 7.0, t.wash(if self.calendar_open { 46 } else { 26 }));
+        }
+        let col = t.text;
+        let mut x = qb.x + 12.0;
+        if self.sys.wifi_present {
+            let sig = self.sys.wifi_list.iter().find(|n| n.active).map(|n| n.signal).unwrap_or(0);
+            let on = self.sys.wifi_on && self.sys.wifi_active.is_some();
+            signal_bars(c, x, cy - 7.0, if on { sig } else { 0 }, col, t.wash(80));
+            x += 30.0;
+        }
+        if let Some((v, m)) = self.sys.volume {
+            speaker(c, x, cy - 7.0, m || v == 0, v, col);
+            x += 30.0;
+        }
+        if let Some((pct, ch)) = self.sys.battery {
+            battery_icon(c, x, cy - 6.0, pct, ch, col);
+        }
+        let now = chrono::Local::now();
+        let time = if self.settings.clock_24h { now.format("%H:%M").to_string() } else { now.format("%-I:%M %p").to_string() };
+        let line = if self.settings.clock_show_date { format!("{}  {}", now.format("%a %b %-d"), time) } else { time };
+        let lw = c.text_width(&line, 14.0, true);
+        c.text(ck.x + (ck.w - lw) / 2.0, cy + 5.0, &line, 14.0, true, col);
         c.end_layer();
     }
 
@@ -374,7 +566,7 @@ impl Desktop {
         let _ = tr;
         let (time, date) = clock_strings(self.settings.clock_24h, self.settings.clock_show_date);
         let col = t.text;
-        if self.bar_vertical() {
+        if self.tray_vertical() {
             let cx = tr.x + tr.w / 2.0;
             let mut y = tr.y + 8.0;
             if self.sys.wifi_present {
@@ -432,7 +624,7 @@ impl Desktop {
         let sd = self.show_desktop_rect();
         let hov = sd.contains(self.ui.mx, self.ui.my);
         // a thin inset hairline (the whole rect is the click target)
-        let line = if self.bar_vertical() { Rect::new(sd.x + 6.0, sd.y + sd.h / 2.0 - 1.0, sd.w - 12.0, 2.0) } else { Rect::new(sd.x + sd.w / 2.0 - 1.0, sd.y + 6.0, 2.0, sd.h - 12.0) };
+        let line = if self.tray_vertical() { Rect::new(sd.x + 6.0, sd.y + sd.h / 2.0 - 1.0, sd.w - 12.0, 2.0) } else { Rect::new(sd.x + sd.w / 2.0 - 1.0, sd.y + 6.0, 2.0, sd.h - 12.0) };
         c.fill_rrect(line, 1.0, t.wash(if hov { 150 } else if self.desktop_shown.is_empty() { 60 } else { 120 }));
     }
 }

@@ -62,6 +62,31 @@ pub struct Settings {
     pub dock_autohide: bool,
     /// Centre the app icons along the taskbar (they never run into the status area).
     pub dock_center: bool,
+    /// Colour tint for glass and solid surfaces.
+    pub tint_on: bool,
+    pub tint_hue: f32,
+    pub tint_sat: f32,
+    pub tint_amount: f32,
+    /// Also tint app icons.
+    pub tint_icons: bool,
+    /// Taskbar style: 0 Glass, 1 Windows, 2 macOS, 3 GNOME, 4 Ubuntu (macOS/GNOME/Ubuntu add a top panel).
+    pub bar_style: u8,
+    /// Floating (margin + rounded) or attached to the screen edge.
+    pub bar_floating: bool,
+    /// Share of the screen edge the bar covers (0.3..1), unless `bar_fit`.
+    pub bar_length: f32,
+    /// Shrink the bar to just its icons.
+    pub bar_fit: bool,
+    /// Where a shorter bar sits along its edge: 0 start, 1 middle, 2 end.
+    pub bar_align: u8,
+    /// Space between icons, px.
+    pub icon_gap: f32,
+    /// How much an icon grows under the pointer (0 = not at all).
+    pub bar_magnify: f32,
+    /// Running-app marker: 0 bar, 1 dot, 2 none.
+    pub bar_indicator: u8,
+    /// Height of the top panel (macOS / GNOME / Ubuntu styles), px.
+    pub panel_height: f32,
     /// Taskbar corner radius in px (0 = square).
     pub bar_radius: f32,
     /// UI scale: automatic from the display (times `scale_adjust`), or the fixed `ui_scale` when off.
@@ -71,6 +96,27 @@ pub struct Settings {
     pub desktops: usize,
     /// Lock the screen after this many idle minutes (0 = never).
     pub autolock_min: u32,
+    /// Lock screen look: 0 macOS (date and big clock on top, you at the bottom), 1 Centered, 2 Minimal.
+    pub lock_style: u8,
+    /// Clock size multiplier (0.6..1.5).
+    pub lock_clock_scale: f32,
+    /// Heavier clock digits.
+    pub lock_clock_bold: bool,
+    pub lock_show_date: bool,
+    /// Blur of the wallpaper behind the lock screen (px) and how much it is darkened (0..0.8).
+    pub lock_blur: f32,
+    pub lock_dim: f32,
+    pub lock_show_user: bool,
+    /// Sleep / Restart / Shut Down buttons on the lock screen.
+    pub lock_show_power: bool,
+    /// Battery and Wi-Fi in the corner.
+    pub lock_show_status: bool,
+    /// Seconds after locking during which any key or click unlocks without the password (0 = always ask).
+    pub lock_grace_s: u32,
+    /// Dim the screen this many seconds before the idle lock (0 = no warning).
+    pub lock_warn_s: u32,
+    /// Lock the screen before suspending.
+    pub lock_before_suspend: bool,
     pub scale_auto: bool,
     pub ui_scale: f32,
     /// Nudge for the automatic scale (0.7 = 30% smaller .. 1.5 = 50% larger).
@@ -124,6 +170,18 @@ impl Default for Settings {
             widgets_show: true,
             desktops: 4,
             autolock_min: 0,
+            lock_style: 0,
+            lock_clock_scale: 1.0,
+            lock_clock_bold: false,
+            lock_show_date: true,
+            lock_blur: 24.0,
+            lock_dim: 0.28,
+            lock_show_user: true,
+            lock_show_power: true,
+            lock_show_status: true,
+            lock_grace_s: 0,
+            lock_warn_s: 10,
+            lock_before_suspend: true,
             scale_auto: true,
             ui_scale: 1.0,
             scale_adjust: 1.0,
@@ -131,12 +189,62 @@ impl Default for Settings {
             win_buttons_left: false,
             dock_autohide: false,
             dock_center: false,
+            tint_on: false,
+            tint_hue: 210.0,
+            tint_sat: 0.6,
+            tint_amount: 0.5,
+            tint_icons: false,
+            bar_style: 0,
+            bar_floating: true,
+            bar_length: 1.0,
+            bar_fit: false,
+            bar_align: 1,
+            icon_gap: 6.0,
+            bar_magnify: 0.16,
+            bar_indicator: 0,
+            panel_height: 30.0,
             extra: BTreeMap::new(),
         }
     }
 }
 
+pub const BAR_STYLES: [&str; 5] = ["Glass", "Windows", "macOS", "GNOME", "Ubuntu"];
+
 impl Settings {
+    /// Switch to a taskbar style: sets the layout options that make it look and behave like that desktop's bar.
+    /// Everything can still be adjusted afterwards.
+    pub fn apply_bar_style(&mut self, style: u8) {
+        let style = style.min(4);
+        self.bar_style = style;
+        self.dock_autohide = false;
+        match style {
+            // the floating glass pill: this desktop's own look
+            0 => {
+                (self.dock_pos, self.bar_floating, self.bar_length, self.bar_fit, self.bar_align) = (0, true, 1.0, false, 1);
+                (self.dock_center, self.dock_icon, self.bar_radius, self.bar_magnify, self.icon_gap, self.bar_indicator) = (false, 36.0, 14.0, 0.16, 6.0, 0);
+            }
+            // a full-width bar on the bottom edge, icons centred
+            1 => {
+                (self.dock_pos, self.bar_floating, self.bar_length, self.bar_fit, self.bar_align) = (0, false, 1.0, false, 1);
+                (self.dock_center, self.dock_icon, self.bar_radius, self.bar_magnify, self.icon_gap, self.bar_indicator) = (true, 32.0, 0.0, 0.0, 4.0, 0);
+            }
+            // menu bar on top, a floating dock that hugs its icons, big magnification, dots
+            2 => {
+                (self.dock_pos, self.bar_floating, self.bar_length, self.bar_fit, self.bar_align) = (0, true, 1.0, true, 1);
+                (self.dock_center, self.dock_icon, self.bar_radius, self.bar_magnify, self.icon_gap, self.bar_indicator, self.panel_height) = (false, 52.0, 20.0, 0.5, 6.0, 1, 28.0);
+            }
+            // top bar with Activities, clock in the middle; a floating dock at the bottom
+            3 => {
+                (self.dock_pos, self.bar_floating, self.bar_length, self.bar_fit, self.bar_align) = (0, true, 1.0, true, 1);
+                (self.dock_center, self.dock_icon, self.bar_radius, self.bar_magnify, self.icon_gap, self.bar_indicator, self.panel_height) = (false, 46.0, 18.0, 0.12, 6.0, 1, 30.0);
+            }
+            // top bar plus a full-height dock down the left edge
+            _ => {
+                (self.dock_pos, self.bar_floating, self.bar_length, self.bar_fit, self.bar_align) = (1, false, 1.0, false, 0);
+                (self.dock_center, self.dock_icon, self.bar_radius, self.bar_magnify, self.icon_gap, self.bar_indicator, self.panel_height) = (false, 44.0, 0.0, 0.1, 8.0, 1, 30.0);
+            }
+        }
+    }
     /// Whether the dark palette is in effect (automatic mode follows the local clock).
     pub fn is_dark(&self) -> bool {
         match self.theme {
@@ -154,9 +262,25 @@ impl Settings {
         let d = Settings::default();
         let fix = |v: f32, lo: f32, hi: f32, dflt: f32| if v.is_finite() { v.clamp(lo, hi) } else { dflt };
         self.desktops = self.desktops.clamp(1, 8);
+        self.bar_style = self.bar_style.min(4);
+        self.tint_hue = if self.tint_hue.is_finite() { self.tint_hue.rem_euclid(360.0) } else { d.tint_hue };
+        self.tint_sat = fix(self.tint_sat, 0.0, 1.0, d.tint_sat);
+        self.tint_amount = fix(self.tint_amount, 0.0, 1.0, d.tint_amount);
+        self.bar_align = self.bar_align.min(2);
+        self.bar_indicator = self.bar_indicator.min(2);
+        self.bar_length = fix(self.bar_length, 0.3, 1.0, d.bar_length);
+        self.icon_gap = fix(self.icon_gap, 0.0, 20.0, d.icon_gap);
+        self.bar_magnify = fix(self.bar_magnify, 0.0, 0.6, d.bar_magnify);
+        self.panel_height = fix(self.panel_height, 22.0, 44.0, d.panel_height);
         self.wallpaper = self.wallpaper.min(3);
         self.wallpaper_pic = self.wallpaper_pic.min(15);
         self.autolock_min = self.autolock_min.min(240);
+        self.lock_style = self.lock_style.min(2);
+        self.lock_clock_scale = fix(self.lock_clock_scale, 0.6, 1.5, d.lock_clock_scale);
+        self.lock_blur = fix(self.lock_blur, 0.0, 40.0, d.lock_blur);
+        self.lock_dim = fix(self.lock_dim, 0.0, 0.8, d.lock_dim);
+        self.lock_grace_s = self.lock_grace_s.min(600);
+        self.lock_warn_s = self.lock_warn_s.min(60);
         self.blur = fix(self.blur, 0.0, 40.0, d.blur);
         self.dock_icon = fix(self.dock_icon, 28.0, 64.0, d.dock_icon);
         self.refraction = fix(self.refraction, 0.0, 1.0, d.refraction);

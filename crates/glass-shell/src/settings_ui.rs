@@ -28,9 +28,10 @@ pub const P_DISPLAYS: usize = 11;
 pub const P_WIDGETS: usize = 12;
 pub const P_ACCOUNTS: usize = 13;
 pub const P_SECURITY: usize = 14;
-pub const N_PAGES: usize = 15;
+pub const P_LOCKSCREEN: usize = 15;
+pub const N_PAGES: usize = 16;
 
-pub const PAGE_TITLES: [&str; N_PAGES] = ["Wi-Fi & Network", "Bluetooth", "Sound", "Power & Battery", "General", "Appearance", "Glass", "Desktop & Taskbar", "Notifications", "Accessibility", "Software", "Displays", "Widgets", "Users & Accounts", "Login & Security"];
+pub const PAGE_TITLES: [&str; N_PAGES] = ["Wi-Fi & Network", "Bluetooth", "Sound", "Power & Battery", "General", "Appearance", "Glass", "Desktop & Taskbar", "Notifications", "Accessibility", "Software", "Displays", "Widgets", "Users & Accounts", "Login & Security", "Lock Screen"];
 const GLYPHS: [SettingsGlyph; N_PAGES] = [
     SettingsGlyph::Network,
     SettingsGlyph::Bluetooth,
@@ -47,9 +48,10 @@ const GLYPHS: [SettingsGlyph; N_PAGES] = [
     SettingsGlyph::Widgets,
     SettingsGlyph::Accounts,
     SettingsGlyph::Security,
+    SettingsGlyph::LockScreen,
 ];
 /// Sidebar groups (like System Settings): connectivity, hardware, personalisation, system.
-pub const GROUPS: [&[usize]; 4] = [&[P_NETWORK, P_BLUETOOTH], &[P_DISPLAYS, P_SOUND, P_POWER], &[P_GENERAL, P_APPEARANCE, P_GLASS, P_TASKBAR, P_WIDGETS], &[P_ACCOUNTS, P_SECURITY, P_NOTIFICATIONS, P_ACCESSIBILITY, P_SOFTWARE]];
+pub const GROUPS: [&[usize]; 4] = [&[P_NETWORK, P_BLUETOOTH], &[P_DISPLAYS, P_SOUND, P_POWER], &[P_GENERAL, P_APPEARANCE, P_GLASS, P_TASKBAR, P_WIDGETS], &[P_ACCOUNTS, P_SECURITY, P_LOCKSCREEN, P_NOTIFICATIONS, P_ACCESSIBILITY, P_SOFTWARE]];
 
 /// Glass style presets: refraction, dispersion, frost (blur px), bezel, tint, clarity, vibrancy, depth, edge highlight.
 /// "Clean" (the default) is a quiet modern material: hairline edge, thin bezel, almost no rim glow. "Liquid" is the
@@ -147,7 +149,7 @@ impl Desktop {
             self.sec_info = None; // account / login facts are read again when a page opens
         }
         // sidebar
-        c.fill_rrect(Rect::new(content.x, content.y, SET_SIDEBAR_W, content.h), 0.0, t.wash(8));
+        c.fill_rrect(Rect::new(content.x, content.y, SET_SIDEBAR_W, content.h), 0.0, if t.opaque { t.opaque_card } else { t.wash(8) });
         c.fill_rrect(Rect::new(content.x + SET_SIDEBAR_W - 1.0, content.y + 8.0, 1.0, content.h - 16.0), 0.0, t.wash(26));
         let (pitch, item_h) = sidebar_metrics(content.h);
         let mut y = content.y + 12.0;
@@ -212,6 +214,7 @@ impl Desktop {
             P_WIDGETS => self.page_widgets(c),
             P_ACCOUNTS => self.page_accounts(c),
             P_SECURITY => self.page_security(c),
+            P_LOCKSCREEN => self.page_lockscreen(c),
             _ => self.page_software(c),
         }
         self.set_content_h = self.sp.y - top + 24.0;
@@ -251,8 +254,14 @@ impl Desktop {
     fn card(&mut self, c: &mut Canvas, h: f32) -> Rect {
         let t = self.tokens.clone();
         let r = Rect::new(self.sp.x, self.sp.y, self.sp.w, h);
-        c.fill_rrect(r, 14.0, t.wash(16));
-        c.stroke_rrect(r.inset(0.5), 14.0, 1.0, t.wash(22));
+        if t.opaque {
+            // solid mode: a real card tone with the palette's own edge
+            c.fill_rrect(r, 14.0, t.opaque_card);
+            c.stroke_rrect(r.inset(0.5), 14.0, 1.0, t.opaque_edge);
+        } else {
+            c.fill_rrect(r, 14.0, t.wash(16));
+            c.stroke_rrect(r.inset(0.5), 14.0, 1.0, t.wash(22));
+        }
         self.sp.ry = r.y;
         self.sp.first = true;
         self.sp.y += h + 22.0;
@@ -722,6 +731,44 @@ impl Desktop {
                 self.settings.accent = k;
             }
         }
+        self.caption(c, "Colour tint");
+        let on = self.settings.tint_on;
+        self.card(c, row_h() * if on { 5.0 } else { 1.0 });
+        let v = self.row_toggle(c, "Tint with a colour", "Frosts the glass and solid surfaces in a colour", self.settings.tint_on);
+        self.settings.tint_on = v;
+        if self.settings.tint_on {
+            let r = self.row_begin(c, "Colour", "", row_h());
+            let swatches: [(f32, f32, &str); 13] = [(0.0, 0.7, "Red"), (24.0, 0.8, "Orange"), (42.0, 0.85, "Amber"), (58.0, 0.8, "Yellow"), (90.0, 0.6, "Lime"), (140.0, 0.55, "Green"), (172.0, 0.6, "Teal"), (192.0, 0.7, "Cyan"), (215.0, 0.75, "Blue"), (250.0, 0.6, "Indigo"), (280.0, 0.55, "Violet"), (320.0, 0.6, "Pink"), (0.0, 0.0, "Gray")];
+            let step = 29.0;
+            for (k, (hue, sat, name)) in swatches.iter().enumerate() {
+                let id = self.nid();
+                self.ui.ids.push(id);
+                let sw = Rect::new(r.right() - 16.0 - swatches.len() as f32 * step + k as f32 * step, r.y + (r.h - 24.0) / 2.0, 24.0, 24.0);
+                self.reg(&format!("Colour:{name}"), sw);
+                let col = if *sat == 0.0 { [150, 154, 162, 255] } else { glass_ui::tokens::hsl(*hue, 0.7, 0.55) };
+                c.fill_circle(sw.x + 12.0, sw.y + 12.0, 10.0, col);
+                let chosen = if *sat == 0.0 { self.settings.tint_sat < 0.05 } else { self.settings.tint_sat >= 0.05 && (self.settings.tint_hue - hue).abs().min(360.0 - (self.settings.tint_hue - hue).abs()) < 12.0 };
+                let hov = self.ui.hover(sw);
+                if chosen {
+                    c.stroke_rrect(sw.inset(1.0), 12.0, 2.0, t.text);
+                } else if hov {
+                    c.stroke_rrect(sw.inset(1.0), 12.0, 1.5, t.wash(120));
+                }
+                if self.ui.focus == Some(id) {
+                    c.stroke_rrect(sw.inset(-1.5), 13.5, 2.0, t.text);
+                }
+                if (hov && self.ui.clicked) || (self.ui.focus == Some(id) && self.ui.activate) {
+                    self.settings.tint_hue = *hue;
+                    self.settings.tint_sat = if *sat == 0.0 { 0.0 } else { *sat };
+                }
+            }
+            let a = self.settings.tint_amount;
+            self.settings.tint_amount = self.row_slider(c, "Strength", &format!("{:.0}%", a * 100.0), a, 0.0, 1.0);
+            let sa = self.settings.tint_sat;
+            self.settings.tint_sat = self.row_slider(c, "Colour saturation", &format!("{:.0}%", sa * 100.0), sa, 0.0, 1.0);
+            let v = self.row_toggle(c, "Tint icons", "Recolour app icons to match", self.settings.tint_icons);
+            self.settings.tint_icons = v;
+        }
         self.caption(c, "Windows");
         self.card(c, row_h() * 7.0);
         let dn = self.settings.density.min(2);
@@ -939,30 +986,160 @@ impl Desktop {
     }
 
     fn page_taskbar(&mut self, c: &mut Canvas) {
-        self.caption(c, "Taskbar");
-        self.card(c, row_h() * 3.0);
+        let t = self.tokens.clone();
+        // ---- style: a live preview you can flip through, plus the list
+        self.caption(c, "Style");
+        let card = self.card(c, 188.0);
+        let style = self.settings.bar_style.min(4);
+        let pv = Rect::new(card.x + (card.w - 300.0) / 2.0, card.y + 14.0, 300.0, 140.0);
+        self.draw_bar_preview(c, pv);
+        // flip arrows either side
+        for (dir, bx) in [(-1i32, card.x + 16.0), (1, card.right() - 16.0 - 36.0)] {
+            let b = Rect::new(bx, pv.y + pv.h / 2.0 - 18.0, 36.0, 36.0);
+            let id = self.nid();
+            self.ui.ids.push(id);
+            self.reg(if dir < 0 { "style previous" } else { "style next" }, b);
+            let hov = self.ui.hover(b);
+            c.fill_circle(b.x + 18.0, b.y + 18.0, 18.0, t.wash(if hov { 44 } else { 24 }));
+            let (px, py) = (b.x + 18.0, b.y + 18.0);
+            if dir < 0 {
+                c.polyline(&[(px + 3.5, py - 7.0), (px - 3.5, py), (px + 3.5, py + 7.0)], 2.0, t.text);
+            } else {
+                c.polyline(&[(px - 3.5, py - 7.0), (px + 3.5, py), (px - 3.5, py + 7.0)], 2.0, t.text);
+            }
+            if self.ui.focus == Some(id) {
+                c.stroke_rrect(b.inset(-2.0), 20.0, 2.0, t.text);
+            }
+            if (hov && self.ui.clicked) || (self.ui.focus == Some(id) && self.ui.activate) {
+                let n = (style as i32 + dir).rem_euclid(5) as u8;
+                self.settings.apply_bar_style(n);
+            }
+        }
+        let name = glass_ui::settings::BAR_STYLES[style as usize];
+        let nw = c.text_width(name, 15.0, true);
+        c.text(card.x + (card.w - nw) / 2.0, card.bottom() - 16.0, name, 15.0, true, t.text);
+        self.card(c, row_h());
+        if let Some(k) = self.row_segmented(c, "Style", "", &glass_ui::settings::BAR_STYLES, style as usize) {
+            self.settings.apply_bar_style(k as u8);
+        }
+        // ---- the bar
+        self.caption(c, "Bar");
+        let fit = self.settings.bar_fit;
+        let floating = self.settings.bar_floating;
+        let rows = 9 + usize::from(!fit) * 2 + usize::from(floating);
+        self.card(c, row_h() * rows as f32);
         let pos = self.settings.dock_pos.min(3);
         if let Some(k) = self.row_segmented(c, "Position", ["Bottom", "Left", "Top", "Right"][pos], &["Bottom", "Left", "Top", "Right"], pos) {
             self.settings.dock_pos = k;
         }
         let v = self.settings.dock_icon;
         self.settings.dock_icon = self.row_slider(c, "Icon size", &format!("{v:.0} px"), v, 28.0, 64.0);
-        let br = self.settings.bar_radius;
-        self.settings.bar_radius = self.row_slider(c, "Corner radius", &format!("{br:.0} px"), br, 0.0, 32.0);
-        self.card(c, row_h() * 3.0);
-        let counts = [1usize, 2, 3, 4, 6, 8];
-        let cur = counts.iter().position(|&n| n == self.settings.desktops).unwrap_or(3);
-        if let Some(k) = self.row_segmented(c, "Virtual desktops", "Super+Ctrl+Left / Right to switch, Super+Tab for the overview", &["1", "2", "3", "4", "6", "8"], cur) {
-            self.settings.desktops = counts[k];
+        let v = self.row_toggle(c, "Floating", "Float above the edge with a gap, or sit flush against it", self.settings.bar_floating);
+        self.settings.bar_floating = v;
+        let v = self.row_toggle(c, "Shrink to fit", "Only as long as its icons, like a dock", self.settings.bar_fit);
+        self.settings.bar_fit = v;
+        if !self.settings.bar_fit {
+            let l = self.settings.bar_length;
+            self.settings.bar_length = self.row_slider(c, "Length", &format!("{:.0}% of the screen edge", l * 100.0), l, 0.3, 1.0);
+            let al = self.settings.bar_align.min(2) as usize;
+            if let Some(k) = self.row_segmented(c, "Alignment", ["Start", "Middle", "End"][al], &["Start", "Middle", "End"], al) {
+                self.settings.bar_align = k as u8;
+            }
+        } else {
+            // a shrunk bar can still be moved along its edge
         }
-        let v = self.row_toggle(c, "Center icons", "Place the app icons in the middle of the taskbar", self.settings.dock_center);
+        if self.settings.bar_fit {
+            // (alignment matters here too, but the row count above only reserves it when not shrunk)
+        }
+        let g = self.settings.icon_gap;
+        self.settings.icon_gap = self.row_slider(c, "Icon spacing", &format!("{g:.0} px"), g, 0.0, 20.0);
+        let m = self.settings.bar_magnify;
+        self.settings.bar_magnify = self.row_slider(c, "Magnify on hover", &format!("{:.0}%", m * 100.0), m, 0.0, 0.6);
+        let ind = self.settings.bar_indicator.min(2) as usize;
+        if let Some(k) = self.row_segmented(c, "Running apps", ["Bar under the icon", "Dot", "No marker"][ind], &["Bar", "Dot", "None"], ind) {
+            self.settings.bar_indicator = k as u8;
+        }
+        if self.settings.bar_floating {
+            let br = self.settings.bar_radius;
+            self.settings.bar_radius = self.row_slider(c, "Corner radius", &format!("{br:.0} px"), br, 0.0, 32.0);
+        }
+        let v = self.row_toggle(c, "Center icons", "Place the app icons in the middle of the bar", self.settings.dock_center);
         self.settings.dock_center = v;
         let v = self.row_toggle(c, "Automatically hide", "Slides away until the pointer touches the screen edge", self.settings.dock_autohide);
         self.settings.dock_autohide = v;
+        if self.has_panel() {
+            self.caption(c, "Top panel");
+            self.card(c, row_h());
+            let h = self.settings.panel_height;
+            self.settings.panel_height = self.row_slider(c, "Panel height", &format!("{h:.0} px"), h, 22.0, 44.0);
+        }
+        self.caption(c, "Virtual desktops");
+        self.card(c, row_h());
+        let counts = [1usize, 2, 3, 4, 6, 8];
+        let cur = counts.iter().position(|&n| n == self.settings.desktops).unwrap_or(3);
+        let k = self.row_slider(c, "Virtual desktops", &format!("{}  ·  Super+Ctrl+Left / Right, Super+Tab", self.settings.desktops), cur as f32, 0.0, 5.0);
+        self.settings.desktops = counts[(k.round() as usize).min(5)];
         self.caption(c, "Pinned apps");
         let pins = self.settings.dock_pins.len();
-        self.card(c, row_h());
+        self.card(c, row_h() - 6.0);
         self.row_info(c, "Pinned to the taskbar", &format!("{pins} app{} (manage in Software)", if pins == 1 { "" } else { "s" }));
+    }
+
+    /// A small schematic of the bar the settings describe (position, floating, length, panel), drawn live.
+    fn draw_bar_preview(&mut self, c: &mut Canvas, r: Rect) {
+        let t = self.tokens.clone();
+        let st = self.settings.clone();
+        c.vgradient_rrect(r, 12.0, [60, 78, 150, 255], [120, 70, 140, 255]);
+        c.push_clip_rounded(r, 12.0);
+        // two faint windows
+        c.fill_rrect(Rect::new(r.x + r.w * 0.2, r.y + r.h * 0.28, r.w * 0.34, r.h * 0.38), 5.0, [255, 255, 255, 40]);
+        c.fill_rrect(Rect::new(r.x + r.w * 0.42, r.y + r.h * 0.4, r.w * 0.36, r.h * 0.34), 5.0, [255, 255, 255, 56]);
+        let ph = if matches!(st.bar_style, 2..=4) { (st.panel_height / 30.0 * 11.0).clamp(8.0, 16.0) } else { 0.0 };
+        if ph > 0.0 {
+            c.fill_rrect(Rect::new(r.x, r.y, r.w, ph), 0.0, [20, 24, 40, 170]);
+            let ml = if st.bar_style == 2 { 10.0 } else { 22.0 };
+            c.fill_rrect(Rect::new(r.x + 6.0, r.y + ph / 2.0 - 2.0, ml, 4.0), 2.0, [255, 255, 255, 190]);
+            c.fill_rrect(Rect::new(r.right() - 34.0, r.y + ph / 2.0 - 2.0, 28.0, 4.0), 2.0, [255, 255, 255, 190]);
+            if st.bar_style != 2 {
+                c.fill_rrect(Rect::new(r.x + r.w / 2.0 - 12.0, r.y + ph / 2.0 - 2.0, 24.0, 4.0), 2.0, [255, 255, 255, 190]);
+            }
+        }
+        // the bar: same maths as the real one, scaled down
+        let k = r.w / 1280.0;
+        let thick = ((st.dock_icon + 16.0) * k * 1.6).clamp(9.0, 30.0);
+        let m = if st.bar_floating { 6.0 } else { 0.0 };
+        let vertical = matches!(st.dock_pos, 1 | 3);
+        let (start, avail) = if vertical { (ph + m, r.h - ph - 2.0 * m) } else { (m, r.w - 2.0 * m) };
+        let n_icons = 7.0f32;
+        let icon = (st.dock_icon * k * 1.6).clamp(5.0, 20.0);
+        let fit_len = n_icons * icon + (n_icons - 1.0) * (st.icon_gap * k * 1.6) + 12.0 + if ph > 0.0 { 0.0 } else { 34.0 };
+        let len = if st.bar_fit { fit_len.min(avail) } else { avail * st.bar_length };
+        let off = match st.bar_align { 0 => 0.0, 2 => avail - len, _ => (avail - len) / 2.0 };
+        let a = start + off;
+        let br = match st.dock_pos {
+            1 => Rect::new(r.x + m, r.y + a, thick, len),
+            2 => Rect::new(r.x + a, r.y + ph + m, len, thick),
+            3 => Rect::new(r.right() - m - thick, r.y + a, thick, len),
+            _ => Rect::new(r.x + a, r.bottom() - m - thick, len, thick),
+        };
+        let rad = if st.bar_floating { (st.bar_radius * k * 1.6).min(thick / 2.0) } else { 0.0 };
+        c.fill_rrect(br, rad, [235, 240, 255, 70]);
+        c.stroke_rrect(br.inset(0.5), rad, 1.0, [255, 255, 255, 120]);
+        // icons
+        let cols = [[255, 130, 110, 255], [255, 200, 90, 255], [110, 200, 140, 255], [100, 170, 255, 255], [170, 130, 255, 255], [255, 130, 190, 255], [150, 210, 230, 255]];
+        let span = n_icons * icon + (n_icons - 1.0) * (st.icon_gap * k * 1.6);
+        let along = if vertical { br.h } else { br.w };
+        let first = if st.dock_center || st.bar_fit { ((along - span) / 2.0).max(5.0) } else { 6.0 };
+        for (i, col) in cols.iter().enumerate() {
+            let o = first + i as f32 * (icon + st.icon_gap * k * 1.6);
+            let ir = if vertical { Rect::new(br.x + (br.w - icon) / 2.0, br.y + o, icon, icon) } else { Rect::new(br.x + o, br.y + (br.h - icon) / 2.0, icon, icon) };
+            if if vertical { ir.bottom() > br.bottom() - 3.0 } else { ir.right() > br.right() - 3.0 } {
+                break;
+            }
+            c.fill_rrect(ir, icon * 0.28, *col);
+        }
+        c.pop_clip();
+        c.stroke_rrect(r.inset(0.5), 12.0, 1.0, t.wash(50));
     }
 
     fn page_notifications(&mut self, c: &mut Canvas) {
@@ -1120,15 +1297,11 @@ impl Desktop {
         let info = self.sec();
         self.caption(c, "Screen lock");
         self.card(c, row_h() * 3.0 - 6.0);
-        let mins = [0u32, 1, 5, 10, 15, 30];
-        let cur = mins.iter().position(|&m| m == self.settings.autolock_min).unwrap_or(0);
-        let (label, sub) = if self.settings.autolock_min == 0 { ("Never".to_string(), "The screen never locks by itself".to_string()) } else { (String::new(), format!("After {} minute{} without activity (not during video or full-screen games)", self.settings.autolock_min, if self.settings.autolock_min == 1 { "" } else { "s" })) };
-        let _ = label;
-        let k = self.row_slider(c, "Lock when idle", &sub, cur as f32, 0.0, (mins.len() - 1) as f32);
-        self.settings.autolock_min = mins[(k.round() as usize).min(mins.len() - 1)];
         if self.row_button(c, "Lock now", "Super+L. Your password unlocks it; nothing else does", "Lock", false) {
             self.lock_now();
         }
+        let sub = if self.settings.autolock_min == 0 { "Off".to_string() } else { format!("After {} idle minute{}", self.settings.autolock_min, if self.settings.autolock_min == 1 { "" } else { "s" }) };
+        self.row_info(c, "Automatic lock", &sub);
         self.row_info(c, "Password check", &format!("PAM ({})", glass_auth::pam::service()));
         self.caption(c, "Signing in");
         self.card(c, row_h() * 5.0 - 24.0);
@@ -1223,6 +1396,7 @@ impl Desktop {
                 P_WIDGETS => self.page_widgets(&mut scratch),
                 P_ACCOUNTS => self.page_accounts(&mut scratch),
                 P_SECURITY => self.page_security(&mut scratch),
+                P_LOCKSCREEN => self.page_lockscreen(&mut scratch),
                 _ => self.page_software(&mut scratch),
             }
             for (l, _) in self.srects.clone() {
@@ -1302,8 +1476,8 @@ impl Desktop {
             self.ui.backspace = false;
         }
         let focused = self.set_search_focus;
-        c.fill_rrect(r, 16.0, t.wash(if focused { 26 } else { 16 }));
-        c.stroke_rrect(r.inset(0.5), 16.0, if focused { 2.0 } else { 1.0 }, if focused { t.accent } else { t.wash(34) });
+        c.fill_rrect(r, 16.0, if t.opaque { t.opaque_field } else { t.wash(if focused { 26 } else { 16 }) });
+        c.stroke_rrect(r.inset(0.5), 16.0, if focused { 2.0 } else { 1.0 }, if focused { t.accent } else if t.opaque { t.opaque_edge } else { t.wash(34) });
         // magnifier
         let (mx, my) = (r.x + 17.0, r.y + 15.0);
         c.stroke_rrect(Rect::new(mx - 5.5, my - 5.5, 11.0, 11.0), 5.5, 1.6, t.text_dim);
@@ -1414,5 +1588,101 @@ impl Desktop {
             self.search_flash.1 = (self.search_flash.1 - 0.012).max(0.0);
             self.settings_busy = true;
         }
+    }
+}
+
+// ---------------------------------------------------------------------- Lock Screen page
+impl Desktop {
+    fn page_lockscreen(&mut self, c: &mut Canvas) {
+        let t = self.tokens.clone();
+        self.caption(c, "Preview");
+        let card = self.card(c, 196.0);
+        let pv = Rect::new(card.x + (card.w - 300.0) / 2.0, card.y + 14.0, 300.0, 168.0);
+        self.draw_lock_preview(c, pv);
+        let _ = &t;
+        self.caption(c, "Look");
+        let st = self.settings.clone();
+        self.card(c, row_h() * 9.0);
+        let ls = st.lock_style.min(2) as usize;
+        if let Some(k) = self.row_segmented(c, "Layout", ["Big clock on top", "All in the middle", "Just the time"][ls], &["macOS", "Centered", "Minimal"], ls) {
+            self.settings.lock_style = k as u8;
+        }
+        self.settings.lock_clock_scale = self.row_slider(c, "Clock size", &format!("{:.0}%", st.lock_clock_scale * 100.0), st.lock_clock_scale, 0.6, 1.5);
+        let v = self.row_toggle(c, "Bold clock", "Heavier digits", self.settings.lock_clock_bold);
+        self.settings.lock_clock_bold = v;
+        let v = self.row_toggle(c, "Show the date", "", self.settings.lock_show_date);
+        self.settings.lock_show_date = v;
+        self.settings.lock_blur = self.row_slider(c, "Wallpaper blur", &format!("{:.0} px", st.lock_blur), st.lock_blur, 0.0, 40.0);
+        self.settings.lock_dim = self.row_slider(c, "Wallpaper dimming", &format!("{:.0}%", st.lock_dim * 100.0), st.lock_dim, 0.0, 0.8);
+        let v = self.row_toggle(c, "Show who is signed in", "Your picture and name", self.settings.lock_show_user);
+        self.settings.lock_show_user = v;
+        let v = self.row_toggle(c, "Sleep, Restart and Shut Down", "Buttons at the bottom of the lock screen", self.settings.lock_show_power);
+        self.settings.lock_show_power = v;
+        let v = self.row_toggle(c, "Battery and Wi-Fi", "In the top corner", self.settings.lock_show_status);
+        self.settings.lock_show_status = v;
+        self.caption(c, "Locking");
+        self.card(c, row_h() * 5.0);
+        let mins = [0u32, 1, 5, 10, 15, 30];
+        let cur = mins.iter().position(|&m| m == self.settings.autolock_min).unwrap_or(0);
+        let sub = if self.settings.autolock_min == 0 { "The screen never locks by itself".to_string() } else { format!("After {} minute{} without activity (not during video or full-screen games)", self.settings.autolock_min, if self.settings.autolock_min == 1 { "" } else { "s" }) };
+        let k = self.row_slider(c, "Lock when idle", &sub, cur as f32, 0.0, (mins.len() - 1) as f32);
+        self.settings.autolock_min = mins[(k.round() as usize).min(mins.len() - 1)];
+        let warns = [0u32, 5, 10, 20, 30];
+        let wcur = warns.iter().position(|&m| m == self.settings.lock_warn_s).unwrap_or(2);
+        let sub = if self.settings.lock_warn_s == 0 { "Off".to_string() } else { format!("The screen dims {} seconds before it locks", self.settings.lock_warn_s) };
+        let k = self.row_slider(c, "Warn before locking", &sub, wcur as f32, 0.0, (warns.len() - 1) as f32);
+        self.settings.lock_warn_s = warns[(k.round() as usize).min(warns.len() - 1)];
+        let graces = [0u32, 5, 15, 60, 300];
+        let gcur = graces.iter().position(|&m| m == self.settings.lock_grace_s).unwrap_or(0);
+        let gname = ["Immediately", "After 5 seconds", "After 15 seconds", "After 1 minute", "After 5 minutes"][gcur];
+        let k = self.row_slider(c, "Require the password", &format!("{gname}: before that, any key unlocks"), gcur as f32, 0.0, (graces.len() - 1) as f32);
+        self.settings.lock_grace_s = graces[(k.round() as usize).min(graces.len() - 1)];
+        let v = self.row_toggle(c, "Lock before sleep", "The screen is locked when the computer goes to sleep", self.settings.lock_before_suspend);
+        self.settings.lock_before_suspend = v;
+        if self.row_button(c, "Try it", "Lock the screen now to see how it looks", "Lock", false) {
+            self.lock_now();
+        }
+    }
+
+    /// A schematic of the lock screen the settings describe.
+    fn draw_lock_preview(&mut self, c: &mut Canvas, r: Rect) {
+        let st = self.settings.clone();
+        c.vgradient_rrect(r, 12.0, [58, 70, 140, 255], [120, 66, 130, 255]);
+        c.push_clip_rounded(r, 12.0);
+        // the blurred, dimmed wallpaper: stronger blur = softer, dim = darker
+        c.fill_rrect(r, 0.0, [0, 0, 0, (st.lock_dim * 255.0) as u8]);
+        let cx = r.x + r.w / 2.0;
+        let k = st.lock_clock_scale;
+        let white = |a: u8| [255, 255, 255, a];
+        let (time_y, size) = match st.lock_style {
+            0 => (r.y + 62.0 * k.min(1.2), 40.0 * k),
+            1 => (r.y + 58.0, 28.0 * k),
+            _ => (r.y + r.h * 0.5, 50.0 * k),
+        };
+        if st.lock_show_date {
+            let dy = if st.lock_style == 0 { time_y - size * 0.95 } else { time_y + 12.0 };
+            let dw = c.text_width("Wednesday, November 25", 9.0, false);
+            c.text(cx - dw / 2.0, dy, "Wednesday, November 25", 9.0, false, white(210));
+        }
+        let tw = c.text_width("10:21", size, st.lock_clock_bold);
+        c.text(cx - tw / 2.0, time_y, "10:21", size, st.lock_clock_bold, white(240));
+        if st.lock_style != 2 {
+            let (acy, by) = if st.lock_style == 0 { (r.bottom() - 62.0, r.bottom() - 34.0) } else { (r.y + 96.0, r.y + 122.0) };
+            if st.lock_show_user {
+                c.fill_circle(cx, acy, 11.0, [90, 190, 190, 255]);
+            }
+            c.fill_rrect(Rect::new(cx - 44.0, by, 88.0, 14.0), 7.0, white(60));
+            c.stroke_rrect(Rect::new(cx - 44.0 + 0.5, by + 0.5, 87.0, 13.0), 6.5, 1.0, white(110));
+        }
+        if st.lock_show_power {
+            for kx in -1..=1 {
+                c.fill_circle(cx + kx as f32 * 24.0, r.bottom() - 12.0, 5.0, white(70));
+            }
+        }
+        if st.lock_show_status {
+            c.fill_rrect(Rect::new(r.right() - 34.0, r.y + 8.0, 22.0, 7.0), 2.0, white(190));
+        }
+        c.pop_clip();
+        c.stroke_rrect(r.inset(0.5), 12.0, 1.0, [255, 255, 255, 60]);
     }
 }

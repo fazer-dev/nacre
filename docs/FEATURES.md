@@ -11,7 +11,7 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 1.2 | Runs on bare KMS (no host compositor) | K | 🟡 | `glass-session --drm`: libseat + libinput + KMS dumb buffers, vsynced page flips, VT switching, software cursor; `--probe` lists displays. Refuses cleanly inside another desktop; not yet run on a bare console |
 | 1.3 | Session start script (env, D-Bus, logging, crash fallback) | K | ✅ | `tools/glass-start` (env, session bus, log + previous log, args override, tested) |
 | 1.4 | Log out / restart / shut down | K M W | ✅ | Quick Settings power menu (logind) and desktop-menu Log out / Ctrl+Alt+Backspace |
-| 1.5 | Lock screen | K M W | ✅ | Super+L / Quick Settings / idle timer; PAM password check; no input reaches any client while locked (e2e-tested). See docs/LOGIN.md. Not: loginctl lock-session signal, DPMS blanking, other auth factors; a successful real-PAM unlock is untested |
+| 1.5 | Lock screen | K M W | ✅ | macOS / Centered / Minimal layouts, blurred wallpaper, clock/date/user/power/status options, password grace, dim-warning before the idle lock, lock before sleep (Settings → Lock Screen); Super+L / Quick Settings / idle timer; PAM password check; no input reaches any client while locked (e2e-tested). See docs/LOGIN.md. Not: loginctl lock-session signal, DPMS blanking, other auth factors; a successful real-PAM unlock is untested |
 | 1.6 | Autostart apps | K W | ✅ | XDG autostart (user + /etc/xdg; Hidden / OnlyShowIn / TryExec / X-GNOME-Autostart-enabled honoured, user file overrides system one); started once when a session begins |
 | 1.7 | Multi-monitor | K M W | ⬜ | one output today |
 | 1.8 | HiDPI / fractional scaling | K M W | ✅ | automatic scale from the panel's pixel density (EDID size) or resolution, 25% steps; Settings > Displays: Automatic (+ adjust 70–150%) or Manual 75–300%; layout stays ≥960 units wide; outputs advertise the integer scale, HiDPI-aware apps render 1:1, other apps are enlarged; pointer/cursor scale. Fractional per-app rendering (wp-fractional-scale) not yet |
@@ -43,7 +43,7 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | # | Feature | Src | Status | Note |
 |---|---|---|---|---|
 | 3.1 | Pinned + running apps, indicators | K M W | ✅ | |
-| 3.2 | Position (4 edges), auto-hide, icon size | K M W | ✅ | |
+| 3.2 | Position (4 edges), auto-hide, icon size | K M W | ✅ | plus floating / attached, length, alignment, shrink-to-fit, icon spacing, magnification, running marker; five styles (Glass, Windows, macOS, GNOME, Ubuntu) with a live preview, three of them with a top panel |
 | 3.3 | Pin / unpin, context menu, tooltips | K M W | ✅ | |
 | 3.4 | Show desktop | W K | ✅ | |
 | 3.5 | System tray (Wi-Fi, sound, battery, clock) | K M W | ✅ | |
@@ -79,7 +79,7 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 ## 6. Settings
 | # | Feature | Src | Status | Note |
 |---|---|---|---|---|
-| 6.1 | Categorised settings with search | M K W | 🟡 | categories done; no search box |
+| 6.1 | Categorised settings with search | M K W | ✅ | search box on every page: live index of every setting, ranked, jump + highlight |
 | 6.2 | Appearance: light/dark/auto, palettes, wallpaper, accent | M K W | ✅ | |
 | 6.3 | Network, Bluetooth, Sound, Power | M K W | ✅ | |
 | 6.4 | Default apps (browser ✅, mail, files, terminal) | W K | 🟡 | browser only |
@@ -89,6 +89,8 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 6.8 | Users, language, time zone, date format | M K W | 🟡 | Users & Accounts page (info, password/shell/name via terminal, add user helper); Login & Security page. No language, time zone or date format yet |
 | 6.9 | Privacy: camera/mic/location indicators | M W | ⬜ | |
 | 6.10 | Gaming: game mode, VRR, tearing | W K | ▶ | |
+| 6.11 | Colour tint for glass and solid surfaces, tinted icons | — | ✅ | Settings → Appearance → Colour tint (13 colours, strength, saturation); luminance-matched so text stays AA on every hue |
+| 6.12 | Wallpaper pictures | M K W | 🟡 | built-in pack of 16 (every colour family + 3 grays, generated with ChatGPT); no custom picture chooser yet |
 
 ## 7. Files and apps
 | # | Feature | Src | Status | Note |

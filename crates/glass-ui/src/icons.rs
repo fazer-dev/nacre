@@ -20,6 +20,19 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
         Icon::Files => ([96, 190, 255, 255], [48, 110, 230, 255]),
         Icon::Generic => ([110, 214, 190, 255], [40, 140, 150, 255]),
     };
+    let (top, bot) = match c.icon_tint {
+        // the colour tint option: every icon becomes a light-to-dark ramp of the chosen colour
+        Some(t) => {
+            let lum = |c: [u8; 4]| (0.299 * c[0] as f32 + 0.587 * c[1] as f32 + 0.114 * c[2] as f32) / 255.0;
+            let mk = |base: [u8; 4], k: f32| {
+                let l = (lum(base) * 0.6 + 0.4) * k;
+                let f = |v: u8| ((v as f32 * l * 1.35).min(255.0)) as u8;
+                [f(t[0]), f(t[1]), f(t[2]), 255]
+            };
+            (mk(top, 1.15), mk(bot, 0.85))
+        }
+        None => (top, bot),
+    };
     c.vgradient_rrect(r, r.w * 0.26, top, bot);
     c.stroke_rrect(r.inset(0.5), r.w * 0.26, 1.0, [255, 255, 255, 70]);
     let (cx, cy, u) = (r.x + r.w / 2.0, r.y + r.h / 2.0, r.w);
@@ -75,6 +88,7 @@ pub enum SettingsGlyph {
     Widgets,
     Accounts,
     Security,
+    LockScreen,
 }
 
 fn arc(c: &mut Canvas, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, w: f32, col: [u8; 4]) {
@@ -107,6 +121,7 @@ pub fn settings_icon(c: &mut Canvas, r: Rect, g: SettingsGlyph) {
         Widgets => ([255, 150, 190, 255], [225, 70, 130, 255]),
         Accounts => ([150, 175, 205, 255], [85, 110, 145, 255]),
         Security => ([110, 215, 150, 255], [30, 150, 95, 255]),
+        LockScreen => ([120, 140, 255, 255], [70, 80, 200, 255]),
     };
     c.vgradient_rrect(r, r.w * 0.24, top, bot);
     c.stroke_rrect(r.inset(0.5), r.w * 0.24, 1.0, [255, 255, 255, 60]);
@@ -114,6 +129,13 @@ pub fn settings_icon(c: &mut Canvas, r: Rect, g: SettingsGlyph) {
     let w = [255, 255, 255, 245];
     let lw = (u * 0.075).max(1.4);
     match g {
+        LockScreen => {
+            // a screen with a padlock on it
+            c.stroke_rrect(Rect::new(cx - u * 0.27, cy - u * 0.24, u * 0.54, u * 0.36), u * 0.04, lw, w);
+            c.fill_rrect(Rect::new(cx - u * 0.07, cy - u * 0.06, u * 0.14, u * 0.11), u * 0.02, w);
+            arc(c, cx, cy - u * 0.06, u * 0.045, 180.0, 360.0, lw * 0.8, w);
+            c.line(cx - u * 0.14, cy + u * 0.23, cx + u * 0.14, cy + u * 0.23, lw, w);
+        }
         Accounts => {
             // a person: head and shoulders
             c.stroke_rrect(Rect::new(cx - u * 0.085, cy - u * 0.25, u * 0.17, u * 0.17), u * 0.085, lw, w);
@@ -210,5 +232,47 @@ pub fn settings_icon(c: &mut Canvas, r: Rect, g: SettingsGlyph) {
                 c.fill_rrect(Rect::new(cx - u * 0.3 + i as f32 * u * 0.32, cy - u * 0.3 + j as f32 * u * 0.32, u * 0.28, u * 0.28), u * 0.07, if (i, j) == (1, 0) { [255, 255, 255, 160] } else { w });
             }
         }
+    }
+}
+
+/// Recolour an icon with `tint`: keeps its shape, light and shadow, replaces the colours (a duotone toward the tint).
+pub fn colorize(pm: &tiny_skia::Pixmap, tint: [u8; 3]) -> tiny_skia::Pixmap {
+    let mut out = pm.clone();
+    for p in out.data_mut().chunks_exact_mut(4) {
+        let a = p[3] as f32 / 255.0;
+        if a <= 0.0 {
+            continue;
+        }
+        // premultiplied -> straight
+        let (r, g, b) = (p[0] as f32 / a, p[1] as f32 / a, p[2] as f32 / a);
+        let l = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+        // dark parts stay dark tint, light parts go toward white
+        let ramp = |t: u8| {
+            let t = t as f32;
+            let v = if l < 0.5 { t * (0.35 + 1.3 * l) } else { t + (255.0 - t) * (l - 0.5) * 1.4 };
+            (v.clamp(0.0, 255.0) * a) as u8
+        };
+        p[0] = ramp(tint[0]);
+        p[1] = ramp(tint[1]);
+        p[2] = ramp(tint[2]);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tint_tests {
+    use super::*;
+
+    #[test]
+    fn colorize_keeps_shape_and_moves_colour_toward_the_tint() {
+        let mut pm = tiny_skia::Pixmap::new(4, 1).unwrap();
+        // opaque red, opaque white, half-transparent green, fully transparent
+        pm.data_mut().copy_from_slice(&[255, 0, 0, 255, 255, 255, 255, 255, 0, 64, 0, 128, 0, 0, 0, 0]);
+        let out = colorize(&pm, [40, 120, 255]);
+        let d = out.data();
+        assert_eq!([d[3], d[7], d[11], d[15]], [255, 255, 128, 0], "alpha (the shape) is untouched");
+        assert!(d[2] > d[0] && d[2] > d[1], "red became blue-ish: {:?}", &d[0..4]);
+        assert!(d[4] > 100 && d[6] >= d[4], "white stays light but leans blue: {:?}", &d[4..8]);
+        assert_eq!(&d[12..16], &[0, 0, 0, 0]);
     }
 }

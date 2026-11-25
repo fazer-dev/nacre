@@ -96,6 +96,8 @@ pub struct Canvas {
     pub text_scale: f32,
     /// UI scale: public drawing calls take logical units and draw `scale` physical pixels per unit.
     scale: f32,
+    /// Recolour app icons with this colour when set (the colour tint option).
+    pub icon_tint: Option<[u8; 3]>,
 }
 
 pub fn rrect_path(r: Rect, rad: f32) -> Path {
@@ -127,7 +129,7 @@ fn paint_color(c: Rgba) -> Paint<'static> {
 
 impl Canvas {
     pub fn new(w: u32, h: u32) -> Canvas {
-        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], cur: None, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0 }
+        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], cur: None, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0, icon_tint: None }
     }
     pub fn width(&self) -> f32 {
         self.pm.width() as f32
@@ -385,9 +387,16 @@ impl Canvas {
         }
         let t = &t;
         if t.opaque {
+            // a solid surface with depth: a soft light from the top, a crisp edge in the palette's own colour and a
+            // one-pixel highlight just inside the top edge
             self.fill_rrect_p(r, rad, t.opaque_surface);
-            self.vgradient_rrect_p(r, rad, t.wash(14), t.wash(0));
-            self.stroke_rrect_p(r.inset(0.5), rad, 1.0, t.wash(if t.dark { 44 } else { 90 }));
+            self.vgradient_rrect_p(r, rad, t.wash(if t.dark { 12 } else { 10 }), t.wash(0));
+            self.stroke_rrect_p(r.inset(0.5), rad, 1.0, t.opaque_edge);
+            let hi = if t.dark { [255, 255, 255, 20] } else { [255, 255, 255, 230] };
+            let inset = (rad * 0.6).max(2.0);
+            if r.w > 2.0 * inset + 2.0 {
+                self.fill_rrect_p(Rect::new(r.x + inset, r.y + 1.0, r.w - 2.0 * inset, 1.0), 0.0, hi);
+            }
             return;
         }
         let optics = t.refraction > 0.001 && t.bezel >= 2.0;
@@ -749,6 +758,26 @@ pub fn rrect_sdf(px: f32, py: f32, r: Rect, rad: f32) -> (f32, f32, f32) {
 }
 
 /// Separable box blur on premultiplied RGBA8, `passes` iterations (approximates a gaussian).
+/// A blurred copy of `src` (radius in px): downsampled, box-blurred and scaled back up, like the glass backdrop.
+pub fn blur_pixmap(src: &Pixmap, radius: f32) -> Pixmap {
+    let f = 4.0f32;
+    let (w, h) = (src.width(), src.height());
+    if radius < 1.0 {
+        return src.clone();
+    }
+    let (sw, sh) = (((w as f32 / f).ceil() as u32).max(1), ((h as f32 / f).ceil() as u32).max(1));
+    let Some(mut small) = Pixmap::new(sw, sh) else { return src.clone() };
+    let down = PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() };
+    small.draw_pixmap(0, 0, src.as_ref(), &down, Transform::from_scale(1.0 / f, 1.0 / f), None);
+    box_blur(small.data_mut(), sw as usize, sh as usize, ((radius / f).round() as usize).max(1), 3);
+    let mut out = Pixmap::new(w, h).unwrap();
+    let pat = Pattern::new(small.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 1.0, Transform::from_scale(f, f));
+    let mut p = Paint::default();
+    p.shader = pat;
+    out.fill_rect(tiny_skia::Rect::from_xywh(0.0, 0.0, w as f32, h as f32).unwrap(), &p, Transform::identity(), None);
+    out
+}
+
 fn box_blur(data: &mut [u8], w: usize, h: usize, r: usize, passes: usize) {
     let mut tmp = vec![0u8; data.len()];
     for _ in 0..passes {
