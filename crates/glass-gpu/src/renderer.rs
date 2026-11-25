@@ -324,6 +324,11 @@ impl Renderer {
         self.pass(enc, PipeId::Glass, DstId::Fb, false, &ug, t0, TexId::Half, 6);
     }
 
+    /// The wallpaper pixels changed (an animated wallpaper): upload them again on the next frame.
+    pub fn wallpaper_changed(&mut self) {
+        self.force_upload = true;
+    }
+
     /// Present a client's pixels as the whole frame (fullscreen fast path): upload and blit, no glass or blur passes.
     pub fn render_direct(&mut self, pm: &Pixmap, present_to: Option<(&wgpu::TextureView, wgpu::TextureFormat)>) {
         self.force_upload = true;

@@ -52,6 +52,13 @@ pub struct Settings {
     pub wallpaper: usize,
     /// Which built-in picture when `wallpaper` is 3 (Picture).
     pub wallpaper_pic: usize,
+    /// The chosen wallpaper in the library ("colors/08-blue.jpg"); empty = the built-in picture `wallpaper_pic`.
+    pub wallpaper_id: String,
+    /// Crops the user set, by wallpaper id (no entry = automatic).
+    pub wallpaper_crops: std::collections::BTreeMap<String, crate::wallpaper::Crop>,
+    /// Frames per second of an animated wallpaper, and whether it pauses on battery.
+    pub wallpaper_fps: u32,
+    pub wallpaper_pause_battery: bool,
     /// Window frame: corner radius px, border strength 0..1, padding between frame and app content px.
     pub win_radius: f32,
     pub win_border: f32,
@@ -186,6 +193,10 @@ impl Default for Settings {
             light_style: 0,
             wallpaper: 0,
             wallpaper_pic: 8,
+            wallpaper_id: String::new(),
+            wallpaper_crops: Default::default(),
+            wallpaper_fps: 24,
+            wallpaper_pause_battery: true,
             win_radius: 14.0,
             win_border: 0.3,
             win_pad: 4.0,
@@ -330,6 +341,14 @@ impl Settings {
         self.panel_height = fix(self.panel_height, 22.0, 44.0, d.panel_height);
         self.wallpaper = self.wallpaper.min(3);
         self.wallpaper_pic = self.wallpaper_pic.min(15);
+        self.wallpaper_fps = self.wallpaper_fps.clamp(5, 60);
+        self.wallpaper_id.retain(|c| !c.is_control());
+        for c in self.wallpaper_crops.values_mut() {
+            *c = c.clamped();
+        }
+        if self.wallpaper_crops.len() > 500 {
+            self.wallpaper_crops.clear();
+        }
         self.autolock_min = self.autolock_min.min(240);
         self.lock_style = self.lock_style.min(2);
         self.lock_clock_scale = fix(self.lock_clock_scale, 0.6, 1.5, d.lock_clock_scale);
@@ -380,6 +399,14 @@ pub fn config_dir() -> PathBuf {
 }
 
 /// User data (notes etc.). Override with GLASS_DATA_DIR; defaults to $XDG_DATA_HOME or ~/.local/share.
+/// Caches (thumbnails, downloaded fonts' indexes). Override with GLASS_CACHE_DIR; defaults to $XDG_CACHE_HOME or ~/.cache.
+pub fn cache_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("GLASS_CACHE_DIR") {
+        return PathBuf::from(d);
+    }
+    let base = std::env::var("XDG_CACHE_HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".cache"));
+    base.join("glass-desktop")
+}
 pub fn data_dir() -> PathBuf {
     if let Ok(d) = std::env::var("GLASS_DATA_DIR") {
         return PathBuf::from(d);

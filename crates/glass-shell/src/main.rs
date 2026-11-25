@@ -168,6 +168,7 @@ fn main() {
         let cfg = out.join(".config-test");
         let _ = std::fs::remove_dir_all(&cfg);
         unsafe { std::env::set_var("GLASS_CONFIG_DIR", &cfg) };
+        unsafe { std::env::set_var("GLASS_CACHE_DIR", cfg.join("cache")) };
         let mut s = glass_shell::scenario::run(1280, 800, Some(&out));
         // `headless OUT --quick`: only the scripted checks (no viewport sweep, no motion clip): for fast iteration
         let quick = args.iter().any(|a| a == "--quick");

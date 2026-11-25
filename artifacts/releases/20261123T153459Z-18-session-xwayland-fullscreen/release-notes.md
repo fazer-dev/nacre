@@ -111,3 +111,8 @@
 
 ## Not built in this round
 - **Screen sharing**: smithay has no screen-capture protocol, so it needs a hand-written wlr-screencopy / ext-image-copy-capture implementation plus an `xdg-desktop-portal` ScreenCast backend and a PipeWire stream. Nothing of that exists yet; until it does, screen sharing in browsers, OBS and chat apps will not work in a Glass session.
+
+## Wallpapers: 52 ChatGPT designs in 4K, smart cropping, cropper, your own pictures, animation
+- **36 more designs from ChatGPT** (Apple-like, from minimal gradients and orbs through mesh gradients and frosted glass to silk, marble and landscapes; grayscale included) joined the 16 colours, **AI-upscaled to 4K** with Real-ESRGAN (see `wallpapers2/ai-upscale-vs-bicubic.jpg`). 37 MB of JPEG in `assets/wallpapers/` (installed to the prefix and staged in the ISO).
+- **Library** in Settings → Appearance: group chips, thumbnails (cached on disk), play badge on videos; **smart automatic crop** for any aspect ratio (keeps the busiest part); **Crop…** dialog (drag, zoom, shape preview, Automatic/Reset); **Add…** for your own pictures and videos; **animated wallpapers** (video/GIF via ffmpeg) that pause when hidden, locked or on battery. See docs/WALLPAPERS.md.
+- Tests: crop maths and smart crop (3), library scanning (2), ffmpeg player (2) as unit tests; a focused end-to-end test covers the grid, group filter, selection, portrait/ultrawide crops, the cropper (zoom, drag, save, automatic), adding a picture, removing it, and playing/pausing/stopping an animated clip (23 checks). The old built-in 16-picture grid stays as a fallback when no wallpaper folder is found.

@@ -33,6 +33,9 @@ mod desktops;
 pub(crate) mod lock;
 #[path = "polkit_ui.rs"]
 mod polkit_ui;
+#[path = "wallpaper_ui.rs"]
+pub(crate) mod wallpaper_ui;
+pub use wallpaper_ui::{AddPicker, CropEditor};
 pub use polkit_ui::PolkitDialog;
 #[path = "accounts_ui.rs"]
 pub mod accounts_ui;
@@ -224,6 +227,18 @@ pub struct Desktop {
     pub widgets: WidgetLayer,
     /// The notification service (set by real sessions): other apps' notifications arrive through it.
     pub notifyd: Option<crate::notifyd::Daemon>,
+    /// The wallpaper library, the decoded picture behind the current one, thumbnails, the animated player and the two dialogs.
+    pub library: Vec<glass_ui::library::Entry>,
+    library_ready: bool,
+    wp_src: Option<(String, std::sync::Arc<Pixmap>)>,
+    pub wp_thumbs2: std::collections::HashMap<String, Option<std::sync::Arc<Pixmap>>>,
+    anim: Option<wallpaper_ui::Anim>,
+    wallpaper_dirty: bool,
+    pub crop_ui: Option<CropEditor>,
+    pub add_ui: Option<AddPicker>,
+    pub wp_group: usize,
+    pub wp_remove_armed: Option<String>,
+    polkit_rects_extra: Vec<(String, Rect)>,
     /// The polkit agent (set by real sessions) and the dialog it is showing, with the requests waiting behind it.
     pub polkit: Option<crate::polkit::Agent>,
     pub polkit_dialog: Option<PolkitDialog>,
@@ -294,7 +309,7 @@ pub struct Desktop {
     drag: Option<Drag>,
     settings_dirty: bool,
     wallpaper: Option<Pixmap>,
-    wallpaper_key: (u32, u32, bool, usize, usize, usize, (bool, u32, u32)),
+    wallpaper_key: (u32, u32, bool, usize, usize, u64, (bool, u32, u32)),
     /// Small previews of the wallpaper pictures for Settings (made a few per frame).
     pub wp_thumbs: Vec<Option<std::sync::Arc<Pixmap>>>,
     /// Settings search: the text, whether the box has the keyboard, the index of every setting, the chosen result, a pending
@@ -428,6 +443,17 @@ impl Desktop {
             history: vec![],
             widgets: WidgetLayer::new(),
             notifyd: None,
+            library: vec![],
+            library_ready: false,
+            wp_src: None,
+            wp_thumbs2: Default::default(),
+            anim: None,
+            wallpaper_dirty: false,
+            crop_ui: None,
+            add_ui: None,
+            wp_group: 0,
+            wp_remove_armed: None,
+            polkit_rects_extra: vec![],
             polkit: None,
             polkit_dialog: None,
             polkit_queue: vec![],
@@ -569,6 +595,9 @@ impl Desktop {
         if self.polkit_dialog.is_some() {
             return self.polkit_key_text(s);
         }
+        if self.add_ui.is_some() {
+            return self.add_key_text(s);
+        }
         if s == " " && self.ui.focus.is_some() {
             self.ui.activate = true;
         } else {
@@ -581,6 +610,9 @@ impl Desktop {
         }
         if self.polkit_dialog.is_some() {
             return self.polkit_key_backspace();
+        }
+        if self.add_ui.is_some() {
+            return self.add_key_backspace();
         }
         self.ui.backspace = true;
     }
@@ -596,6 +628,12 @@ impl Desktop {
         }
         if self.polkit_dialog.is_some() {
             return self.polkit_submit();
+        }
+        if self.add_ui.is_some() {
+            return self.add_submit_path();
+        }
+        if self.crop_ui.is_some() {
+            return self.crop_apply();
         }
         self.ui.activate = true;
         self.ui.typed.push('\n');
@@ -614,6 +652,13 @@ impl Desktop {
         }
         if self.polkit_dialog.is_some() {
             return self.polkit_cancel();
+        }
+        if self.add_ui.is_some() {
+            self.add_ui = None;
+            return;
+        }
+        if self.crop_ui.is_some() {
+            return self.crop_cancel();
         }
         if self.set_search_focus || !self.set_query.is_empty() {
             self.set_query.clear();
@@ -1732,6 +1777,9 @@ impl Desktop {
         if fs.is_none() || self.locked {
             self.draw_wallpaper(c);
         }
+        if self.tick_animated(fs.is_some()) {
+            animating = true;
+        }
         if self.locked {
             // locked: the wallpaper and the lock screen, nothing else
             self.ui.ids.clear();
@@ -1891,6 +1939,8 @@ impl Desktop {
         animating |= std::mem::take(&mut self.settings_busy);
         animating |= self.draw_desk_osd(c, dt_ms);
         self.draw_polkit(c, dt_ms);
+        self.draw_cropper(c);
+        self.draw_add_picker(c);
         self.draw_lock_warning(c);
         self.check_battery();
         // game mode: no pop-ups over a fullscreen window (they wait in the notification centre)
@@ -1919,7 +1969,7 @@ impl Desktop {
         let style = if dark { self.settings.dark_style } else { self.settings.light_style };
         // while locked the wallpaper is blurred and dimmed as the lock screen wants it
         let fx = if self.locked { (true, (self.settings.lock_blur * 10.0) as u32, (self.settings.lock_dim * 100.0) as u32) } else { (false, 0, 0) };
-        let key = (self.phys.0, self.phys.1, dark, style, self.settings.wallpaper, if self.settings.wallpaper == 3 { self.settings.wallpaper_pic } else { 0 }, fx);
+        let key = (self.phys.0, self.phys.1, dark, style, self.settings.wallpaper, self.wallpaper_pic_key(), fx);
         if self.wallpaper.is_none() || key != self.wallpaper_key {
             self.wallpaper_key = key;
             let (w, h) = (key.0, key.1);
@@ -1935,7 +1985,7 @@ impl Desktop {
                     pm
                 }
                 2 => glass_ui::wallpaper::solid(w, h, dark, style),
-                3 => glass_ui::wallpaper::picture(w, h, key.5),
+                3 => self.wallpaper_picture(w, h),
                 _ => glass_ui::wallpaper::silk(w, h, dark, style),
             });
             if key.6 .0 {

@@ -60,6 +60,11 @@ fi
 for b in $BINS; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - build first: cargo build --release"; done
 DOCS_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 declare -a FILES=("bin/glass-shell" "bin/glass-session" "bin/glass-files" "share/applications/glass-desktop.desktop" "share/applications/glass-files.desktop" "share/doc/glass-desktop/README.md" "share/doc/glass-desktop/UX.md" "bin/glass-start" "bin/glass-useradd" "bin/glass-install-session" "share/wayland-sessions/glass.desktop")
+# the 4K wallpapers that ship with Glass (the user adds their own under ~/.local/share/glass-desktop/wallpapers)
+WALLS=()
+if [ -d "$DOCS_SRC/assets/wallpapers" ]; then
+  while IFS= read -r f; do WALLS+=("$f"); FILES+=("share/glass-desktop/wallpapers/$f"); done < <(cd "$DOCS_SRC/assets/wallpapers" && find . -type f -name '*.jpg' | sed 's|^\./||' | sort)
+fi
 
 # refuse to overwrite anything that is not ours
 for rel in "${FILES[@]}"; do
@@ -90,6 +95,10 @@ sed "s|@BINDIR@|$PREFIX/bin|" "$DOCS_SRC/packaging/applications/glass-files.desk
 chmod 0644 "$PREFIX/share/applications/glass-files.desktop"
 install -m 0644 "$DOCS_SRC/README.md" "$PREFIX/share/doc/glass-desktop/README.md"
 install -m 0644 "$DOCS_SRC/docs/UX.md" "$PREFIX/share/doc/glass-desktop/UX.md"
+for f in "${WALLS[@]}"; do
+  mk "$PREFIX/share/glass-desktop/wallpapers/$(dirname "$f")"
+  install -m 0644 "$DOCS_SRC/assets/wallpapers/$f" "$PREFIX/share/glass-desktop/wallpapers/$f"
+done
 cat > "$PREFIX/share/applications/glass-desktop.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application

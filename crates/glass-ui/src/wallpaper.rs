@@ -316,3 +316,157 @@ mod picture_tests {
         assert!(avg(name("Silver"))[0] > avg(name("Graphite"))[0] && avg(name("Graphite"))[0] > avg(name("Charcoal"))[0]);
     }
 }
+
+// ---------------------------------------------------------------------- cropping
+use serde::{Deserialize, Serialize};
+
+/// Which part of a picture is shown. `cx`, `cy`: the centre of the view in picture space (0..1); `zoom` >= 1: 1 is the whole
+/// picture as far as the screen's shape allows ("cover"), larger zooms in. It does not depend on the screen's shape, so one
+/// crop works on any display.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Crop {
+    pub cx: f32,
+    pub cy: f32,
+    pub zoom: f32,
+}
+impl Default for Crop {
+    fn default() -> Crop {
+        Crop { cx: 0.5, cy: 0.5, zoom: 1.0 }
+    }
+}
+impl Crop {
+    pub fn clamped(self) -> Crop {
+        Crop { cx: self.cx.clamp(0.0, 1.0), cy: self.cy.clamp(0.0, 1.0), zoom: self.zoom.clamp(1.0, 8.0) }
+    }
+}
+
+/// The window (x, y, w, h in source pixels) of an `iw` x `ih` picture that a screen of this `aspect` (w / h) shows.
+pub fn crop_rect(iw: f32, ih: f32, aspect: f32, c: Crop) -> (f32, f32, f32, f32) {
+    let c = c.clamped();
+    let (cw, ch) = if iw / ih > aspect { (ih * aspect, ih) } else { (iw, iw / aspect) };
+    let (w, h) = (cw / c.zoom, ch / c.zoom);
+    let x = (c.cx * iw - w / 2.0).clamp(0.0, (iw - w).max(0.0));
+    let y = (c.cy * ih - h / 2.0).clamp(0.0, (ih - h).max(0.0));
+    (x, y, w, h)
+}
+
+/// `src` cropped and scaled to exactly `w` x `h` (smooth).
+pub fn render_crop(src: &Pixmap, w: u32, h: u32, crop: Crop) -> Pixmap {
+    let mut out = Pixmap::new(w.max(1), h.max(1)).unwrap();
+    let (x, y, cw, _) = crop_rect(src.width() as f32, src.height() as f32, w as f32 / h.max(1) as f32, crop);
+    let s = w as f32 / cw;
+    let mut paint = PixmapPaint::default();
+    paint.quality = tiny_skia::FilterQuality::Bicubic;
+    out.draw_pixmap(0, 0, src.as_ref(), &paint, Transform::from_row(s, 0.0, 0.0, s, -x * s, -y * s), None);
+    out
+}
+
+/// The automatic crop for a screen of this shape: when the picture has to be trimmed, keep the busiest part (most detail)
+/// rather than just the middle. Pictures that already fit are left whole.
+pub fn auto_crop(src: &Pixmap, aspect: f32) -> Crop {
+    let (iw, ih) = (src.width() as f32, src.height() as f32);
+    let ia = iw / ih;
+    if (ia - aspect).abs() < 0.02 {
+        return Crop::default();
+    }
+    // a small grey copy to measure detail on
+    let sw = 96u32;
+    let sh = ((ih / iw * sw as f32).round() as u32).max(8);
+    let Some(mut small) = Pixmap::new(sw, sh) else { return Crop::default() };
+    let mut paint = PixmapPaint::default();
+    paint.quality = tiny_skia::FilterQuality::Bilinear;
+    small.draw_pixmap(0, 0, src.as_ref(), &paint, Transform::from_scale(sw as f32 / iw, sh as f32 / ih), None);
+    let d = small.data();
+    let lum = |x: u32, y: u32| {
+        let i = ((y * sw + x) * 4) as usize;
+        0.299 * d[i] as f32 + 0.587 * d[i + 1] as f32 + 0.114 * d[i + 2] as f32
+    };
+    // detail along each column / row = how much the picture changes there
+    let mut col = vec![0f32; sw as usize];
+    let mut row = vec![0f32; sh as usize];
+    for y in 0..sh - 1 {
+        for x in 0..sw - 1 {
+            let e = (lum(x + 1, y) - lum(x, y)).abs() + (lum(x, y + 1) - lum(x, y)).abs();
+            col[x as usize] += e;
+            row[y as usize] += e;
+        }
+    }
+    let best = |v: &[f32], win: usize| -> f32 {
+        // the window start with the most detail, with a mild pull toward the middle so nothing hugs the very edge
+        let n = v.len();
+        let win = win.clamp(1, n);
+        let mid = (n - win) as f32 / 2.0;
+        let total: f32 = v.iter().sum::<f32>().max(1.0);
+        let (mut bi, mut bs) = (0usize, f32::MIN);
+        for i in 0..=(n - win) {
+            let s: f32 = v[i..i + win].iter().sum::<f32>() / total - 0.15 * ((i as f32 - mid).abs() / (mid.max(1.0)));
+            if s > bs {
+                bs = s;
+                bi = i;
+            }
+        }
+        (bi as f32 + win as f32 / 2.0) / n as f32
+    };
+    if ia > aspect {
+        // too wide: trim the sides
+        let win = ((sh as f32 * aspect).round() as usize).min(sw as usize);
+        Crop { cx: best(&col, win), cy: 0.5, zoom: 1.0 }
+    } else {
+        // too tall: trim top and bottom
+        let win = ((sw as f32 / aspect).round() as usize).min(sh as usize);
+        Crop { cx: 0.5, cy: best(&row, win), zoom: 1.0 }
+    }
+}
+
+#[cfg(test)]
+mod crop_tests {
+    use super::*;
+
+    #[test]
+    fn the_crop_window_has_the_screens_shape_and_stays_inside_the_picture() {
+        let (iw, ih) = (3840.0, 2160.0);
+        for (aspect, zoom) in [(16.0 / 9.0, 1.0), (21.0 / 9.0, 1.0), (9.0 / 16.0, 1.0), (4.0 / 3.0, 2.0), (16.0 / 10.0, 8.0)] {
+            for (cx, cy) in [(0.5, 0.5), (0.0, 0.0), (1.0, 1.0), (0.9, 0.1)] {
+                let (x, y, w, h) = crop_rect(iw, ih, aspect, Crop { cx, cy, zoom });
+                assert!((w / h - aspect).abs() < 0.01, "shape {aspect}: {w}x{h}");
+                assert!(x >= -0.01 && y >= -0.01 && x + w <= iw + 0.01 && y + h <= ih + 0.01, "inside: {x},{y} {w}x{h}");
+            }
+        }
+        let (_, _, w, h) = crop_rect(iw, ih, 16.0 / 9.0, Crop::default());
+        assert_eq!((w, h), (3840.0, 2160.0), "a 16:9 screen shows all of a 16:9 picture");
+        let (_, _, w1, _) = crop_rect(iw, ih, 16.0 / 9.0, Crop { zoom: 2.0, ..Default::default() });
+        assert_eq!(w1, 1920.0, "zoom 2 shows half the width");
+    }
+    #[test]
+    fn rendering_hits_the_requested_size_and_zoom_shows_the_chosen_spot() {
+        // left half red, right half blue
+        let mut src = Pixmap::new(400, 200).unwrap();
+        for (i, p) in src.data_mut().chunks_exact_mut(4).enumerate() {
+            let x = i % 400;
+            p.copy_from_slice(if x < 200 { &[255, 0, 0, 255] } else { &[0, 0, 255, 255] });
+        }
+        let whole = render_crop(&src, 160, 90, Crop::default());
+        assert_eq!((whole.width(), whole.height()), (160, 90));
+        let right = render_crop(&src, 160, 90, Crop { cx: 0.9, cy: 0.5, zoom: 4.0 });
+        let px = |p: &Pixmap| { let d = p.data(); [d[(45 * 160 + 80) * 4], d[(45 * 160 + 80) * 4 + 2]] };
+        assert!(px(&right)[1] > 200 && px(&right)[0] < 30, "zoomed into the blue half");
+        let left = render_crop(&src, 160, 90, Crop { cx: 0.1, cy: 0.5, zoom: 4.0 });
+        assert!(px(&left)[0] > 200, "zoomed into the red half");
+    }
+    #[test]
+    fn auto_crop_keeps_the_busy_part_when_the_picture_must_be_trimmed() {
+        // a 16:9 picture that is flat on the left and detailed on the right, shown on a portrait screen
+        let mut src = Pixmap::new(640, 360).unwrap();
+        for (i, p) in src.data_mut().chunks_exact_mut(4).enumerate() {
+            let (x, y) = (i % 640, i / 640);
+            let v = if x > 380 { if (x / 6 + y / 6) % 2 == 0 { 255 } else { 0 } } else { 120 };
+            p.copy_from_slice(&[v, v, v, 255]);
+        }
+        let c = auto_crop(&src, 9.0 / 16.0);
+        assert!(c.cx > 0.62 && c.cy == 0.5 && c.zoom == 1.0, "{c:?}");
+        // a flat picture is simply centred, and one that already fits is left whole
+        let flat = Pixmap::new(640, 360).unwrap();
+        assert!((auto_crop(&flat, 21.0 / 9.0).cy - 0.5).abs() < 0.1);
+        assert_eq!(auto_crop(&src, 16.0 / 9.0), Crop::default());
+    }
+}

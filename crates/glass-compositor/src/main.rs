@@ -168,6 +168,9 @@ fn main() {
                     if let Some(pm) = comp.desktop.fullscreen_direct() {
                         return Some(pm.data().to_vec());
                     }
+                    if comp.desktop.take_wallpaper_dirty() {
+                        r.wallpaper_changed();
+                    }
                     r.render(comp.desktop.wallpaper_image(), &layers, None);
                     Some(r.read_fb())
                 }) as glass_compositor::kms::GpuFrame
@@ -197,7 +200,10 @@ fn main() {
                 Some(r) => {
                     if comp.render_scene(1000.0 / 60.0).is_some() {
                         let layers = comp.take_layers();
-                        r.render(comp.desktop.wallpaper_image(), &layers, None);
+                        if comp.desktop.take_wallpaper_dirty() {
+                        r.wallpaper_changed();
+                    }
+                    r.render(comp.desktop.wallpaper_image(), &layers, None);
                     }
                 }
                 None => {
@@ -408,6 +414,9 @@ impl App {
                             if let Some(pm) = self.comp.desktop.fullscreen_direct() {
                                 renderer.render_direct(pm, Some((&view, config.format)));
                             } else {
+                                if self.comp.desktop.take_wallpaper_dirty() {
+                                    renderer.wallpaper_changed();
+                                }
                                 renderer.render(self.comp.desktop.wallpaper_image(), &layers, Some((&view, config.format)));
                             }
                             renderer.gpu.queue.present(frame);

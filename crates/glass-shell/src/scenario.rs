@@ -1804,28 +1804,29 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
         goto_page(s, P_APPEARANCE);
     }
 
-    // ---- the wallpaper picture pack
+    // ---- the wallpaper library (the pictures that ship with Glass)
     {
         goto_page(s, P_APPEARANCE);
         s.settle();
-        s.check("the Appearance page has a thumbnail for every built-in wallpaper picture", glass_ui::wallpaper::PICTURES.iter().all(|(n, _)| s.d.srect(&format!("wallpaper:{n}")).is_some()), "16 thumbnails".into());
+        s.check("the Appearance page lists the shipped wallpapers, grouped", s.d.srect("wp group:Colors").is_some() && s.d.srect("wp:colors/00-red.jpg").is_some(), "library".into());
         s.shot(shots, "47u-wallpaper-pictures.png");
-        sclick(s, "wallpaper:Red");
+        sclick(s, "wp:colors/00-red.jpg");
         s.settle();
         s.d.windows.clear();
         s.settle();
         let red = px(s, s.d.w / 2.0, s.d.h / 3.0);
-        s.check("choosing Red shows the red picture (and saves the choice)", s.d.settings.wallpaper == 3 && red[0] > red[1] + 40 && red[0] > red[2] + 40 && Settings::load().wallpaper_pic == 0, format!("{red:?}"));
+        s.check("choosing Red shows the red picture (and saves the choice)", s.d.settings.wallpaper == 3 && red[0] > red[1] + 40 && red[0] > red[2] + 40 && Settings::load().wallpaper_id == "colors/00-red.jpg", format!("{red:?}"));
         s.shot(shots, "47v-wallpaper-red.png");
-        s.d.settings.wallpaper_pic = 8;
+        s.d.select_wallpaper("colors/08-blue.jpg");
         s.settle();
         let blue = px(s, s.d.w / 2.0, s.d.h / 3.0);
         s.check("and Blue shows the blue one", blue[2] > blue[0] + 40, format!("{blue:?}"));
-        s.d.settings.wallpaper_pic = 15;
+        s.d.select_wallpaper("colors/15-charcoal.jpg");
         s.settle();
         let gray = px(s, s.d.w / 2.0, s.d.h / 3.0);
         s.check("the grayscale pictures are neutral", (gray[0] as i32 - gray[1] as i32).abs() < 10 && (gray[1] as i32 - gray[2] as i32).abs() < 10, format!("{gray:?}"));
         s.d.settings.wallpaper = 0;
+        s.d.settings.wallpaper_id.clear();
         s.d.open_app(AppKind::Settings);
         s.settle();
         goto_page(s, P_APPEARANCE);
@@ -2328,6 +2329,7 @@ mod focused {
         let dir = std::env::temp_dir().join(format!("glass-focused-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         unsafe { std::env::set_var("GLASS_CONFIG_DIR", &dir) };
+        unsafe { std::env::set_var("GLASS_CACHE_DIR", dir.join("cache")) };
         let mut s = Harness { d: Desktop::new(1280, 800, Settings::default()), c: Canvas::new(1280, 800), frame_ms: vec![], log: vec![], failures: 0 };
         s.d.settings.reduced_motion = true;
         s.d.open_app(AppKind::Settings);
@@ -3046,6 +3048,165 @@ mod focused {
         let found = s.d.search_settings("controller").iter().any(|e| e.page == P_BLUETOOTH);
         s.check("controllers are found by search", found, "search".into());
         let _ = std::fs::remove_file(&js);
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    fn write_png(path: &std::path::Path, w: u32, h: u32, f: impl Fn(u32, u32) -> [u8; 3]) {
+        let mut pm = tiny_skia::Pixmap::new(w, h).unwrap();
+        for (i, p) in pm.data_mut().chunks_exact_mut(4).enumerate() {
+            let c = f(i as u32 % w, i as u32 / w);
+            p.copy_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, pm.encode_png().unwrap()).unwrap();
+    }
+    fn wall_px(s: &mut Harness, fx: f32, fy: f32) -> [u8; 3] {
+        s.d.windows.clear();
+        s.settle();
+        let (w, h) = (s.c.pm.width() as f32, s.c.pm.height() as f32);
+        px(s, w * fx, h * fy)
+    }
+
+    #[test]
+    fn wallpaper_library_cropping_custom_pictures_and_animation() {
+        let _turn = serial();
+        let base = std::env::temp_dir().join(format!("glass-wpt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (lib, pics, data, cache) = (base.join("lib"), base.join("pics"), base.join("data"), base.join("cache"));
+        unsafe {
+            std::env::set_var("GLASS_WALLPAPER_DIRS", format!("{}:{}", lib.display(), data.join("wallpapers").display()));
+            std::env::set_var("GLASS_PICTURE_DIRS", pics.display().to_string());
+            std::env::set_var("GLASS_DATA_DIR", &data);
+            std::env::set_var("GLASS_CACHE_DIR", &cache);
+        }
+        // a wide picture: left red, right blue; a tall one; a short clip that turns from red to blue
+        write_png(&lib.join("colors/01-split.png"), 1600, 900, |x, _| if x < 800 { [230, 30, 30] } else { [30, 30, 230] });
+        write_png(&lib.join("minimal/02-tall.png"), 900, 1600, |_, y| if y < 800 { [30, 200, 60] } else { [240, 220, 40] });
+        write_png(&pics.join("photo.png"), 1200, 800, |x, _| [(x / 5) as u8, 90, 150]);
+        let clip = lib.join("colors/03-clip.mp4");
+        let st = std::process::Command::new("ffmpeg").args(["-v", "error", "-y", "-filter_complex"]).arg("color=c=red:s=320x180:r=10:d=1.5,format=yuv420p[a];color=c=blue:s=320x180:r=10:d=1.5,format=yuv420p[b];[a][b]concat=n=2:v=1[o]").args(["-map", "[o]", "-c:v", "libx264"]).arg(&clip).status().unwrap();
+        assert!(st.success());
+        let mut h = fresh("wallpaperlib");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        let s = &mut h;
+        s.d.settings.wallpaper = 3;
+        goto_page(s, P_APPEARANCE);
+        s.settle();
+        s.check("the library lists the pictures and videos, grouped by folder", s.d.srect("wp group:Colors").is_some() && s.d.srect("wp group:Minimal").is_some() && s.d.srect("wp:colors/01-split.png").is_some() && s.d.srect("wp:colors/03-clip.mp4").is_some(), "grid".into());
+        s.shot(shots, "55-wallpaper-library.png");
+        sclick(s, "wp group:Minimal");
+        s.check("a group chip filters the grid", s.d.srect("wp:minimal/02-tall.png").is_some() && s.d.srect("wp:colors/01-split.png").is_none(), "filtered".into());
+        sclick(s, "wp group:All");
+        sclick(s, "wp:colors/01-split.png");
+        s.check("choosing a picture selects it and saves the choice", s.d.settings.wallpaper_id == "colors/01-split.png" && Settings::load().wallpaper_id == "colors/01-split.png", "selected".into());
+        let (l, r) = (wall_px(s, 0.2, 0.5), wall_px(s, 0.8, 0.5));
+        s.check("it fills a 16:9 screen whole (left red, right blue)", l[0] > 180 && l[2] < 80 && r[2] > 180 && r[0] < 80, format!("{l:?} {r:?}"));
+        // ---- automatic crop for another screen shape: a portrait screen keeps the middle with the seam
+        s.c.resize(720, 1280);
+        s.settle();
+        let (l, r) = (wall_px(s, 0.15, 0.5), wall_px(s, 0.85, 0.5));
+        s.check("on a portrait screen the picture is cropped (automatically) and still has both colours", l[0] > 150 && r[2] > 150 && s.d.w < s.d.h, format!("{l:?} {r:?}"));
+        s.shot(shots, "55-wallpaper-portrait-auto.png");
+        s.c.resize(2560, 1080);
+        s.settle();
+        let (l, r) = (wall_px(s, 0.1, 0.5), wall_px(s, 0.9, 0.5));
+        s.check("on an ultrawide screen too", l[0] > 150 && r[2] > 150, format!("{l:?} {r:?}"));
+        s.c.resize(1280, 800);
+        s.d.open_app(AppKind::Settings);
+        s.settle();
+        goto_page(s, P_APPEARANCE);
+        // ---- the cropper
+        sclick(s, "Crop wallpaper");
+        s.check("'Crop…' opens the cropper, which owns the keyboard and mouse", s.d.crop_ui.is_some() && s.d.input_captured(), "open".into());
+        s.shot(shots, "55-cropper.png");
+        for _ in 0..6 {
+            s.d.wheel(-2.0);
+        }
+        s.frame();
+        let zoom = s.d.crop_ui.as_ref().map(|c| c.crop.zoom).unwrap_or(0.0);
+        s.check("the mouse wheel zooms the crop", zoom > 1.8, format!("{zoom:.2}"));
+        // drag the crop window to the far right
+        let win = s.d.crop_ui.as_ref().map(|c| c.win).unwrap();
+        let (mx, my) = (win.x + win.w / 2.0, win.y + win.h / 2.0);
+        s.d.pointer_move(mx, my);
+        s.frame();
+        s.d.pointer_button(true);
+        s.frame();
+        for i in 1..=8 {
+            s.d.pointer_move(mx + i as f32 * 60.0, my);
+            s.frame();
+        }
+        s.d.pointer_button(false);
+        s.frame();
+        let cx = s.d.crop_ui.as_ref().map(|c| c.crop.cx).unwrap_or(0.0);
+        s.check("dragging the crop window moves the view", cx > 0.7, format!("cx {cx:.2}"));
+        s.shot(shots, "55-cropper-dragged.png");
+        let sv = s.d.crop_rect_of("crop save").unwrap();
+        s.click(sv.x + sv.w / 2.0, sv.y + sv.h / 2.0);
+        s.check("Save stores the crop for that picture", s.d.crop_ui.is_none() && s.d.settings.wallpaper_crops.get("colors/01-split.png").is_some_and(|c| c.zoom > 1.8 && c.cx > 0.7) && Settings::load().wallpaper_crops.contains_key("colors/01-split.png"), format!("{:?}", s.d.settings.wallpaper_crops));
+        let (l, r) = (wall_px(s, 0.2, 0.5), wall_px(s, 0.8, 0.5));
+        s.check("and the wallpaper now shows only the blue side, zoomed in", l[2] > 180 && l[0] < 80 && r[2] > 180 && r[0] < 80, format!("{l:?} {r:?} kind {} id {} lib {} locked {} tint {}", s.d.settings.wallpaper, s.d.settings.wallpaper_id, s.d.library.len(), s.d.locked, s.d.settings.tint_on));
+        s.shot(shots, "55-after-crop.png");
+        s.d.open_app(AppKind::Settings);
+        s.settle();
+        goto_page(s, P_APPEARANCE);
+        sclick(s, "Crop wallpaper");
+        let au = s.d.crop_rect_of("crop automatic").unwrap();
+        s.click(au.x + au.w / 2.0, au.y + au.h / 2.0);
+        s.check("'Automatic' forgets the manual crop", s.d.crop_ui.is_none() && s.d.settings.wallpaper_crops.is_empty(), "automatic".into());
+        // ---- add your own picture
+        s.d.open_app(AppKind::Settings);
+        s.settle();
+        goto_page(s, P_APPEARANCE);
+        sclick(s, "Add a picture or video");
+        s.settle();
+        s.shot(shots, "55-add-picker.png");
+        s.check("'Add…' shows the pictures found in your folders", s.d.add_ui.is_some() && s.d.crop_rect_of("add file:photo.png").is_some(), "picker".into());
+        s.type_str("/no/such/file.jpg");
+        s.d.key_enter();
+        s.check("a path that is not a picture is refused with a message", s.d.add_ui.as_ref().is_some_and(|a| a.msg.is_some()), "message".into());
+        let tile = s.d.crop_rect_of("add file:photo.png").unwrap();
+        s.click(tile.x + 10.0, tile.y + 10.0);
+        s.check("choosing one copies it to your wallpapers, selects it and opens the cropper", s.d.add_ui.is_none() && s.d.settings.wallpaper_id == "mine/photo.png" && data.join("wallpapers/mine/photo.png").exists() && s.d.crop_ui.as_ref().is_some_and(|c| c.id == "mine/photo.png"), format!("{}", s.d.settings.wallpaper_id));
+        s.d.key_escape();
+        s.check("Esc closes the cropper (the picture stays chosen)", s.d.crop_ui.is_none() && s.d.settings.wallpaper_id == "mine/photo.png", "closed".into());
+        s.d.remove_wallpaper("mine/photo.png");
+        s.check("your own pictures can be removed; the original is untouched", !data.join("wallpapers/mine/photo.png").exists() && pics.join("photo.png").exists() && s.d.settings.wallpaper_id.is_empty(), "removed".into());
+        // ---- animated wallpaper
+        s.d.settings.wallpaper_crops.clear();
+        s.d.select_wallpaper("colors/03-clip.mp4");
+        s.d.windows.clear();
+        let t0 = std::time::Instant::now();
+        let (mut saw_red, mut saw_blue) = (false, false);
+        while t0.elapsed() < std::time::Duration::from_secs(9) && !(saw_red && saw_blue) {
+            s.frame();
+            let p = px(s, s.d.w * 0.5, s.d.h * 0.4);
+            saw_red |= p[0] > 170 && p[2] < 90;
+            saw_blue |= p[2] > 170 && p[0] < 90;
+            std::thread::sleep(std::time::Duration::from_millis(60));
+        }
+        s.check("an animated wallpaper plays: the wallpaper itself changes from red to blue over time", saw_red && saw_blue && s.d.animated_wallpaper_running(), format!("red {saw_red} blue {saw_blue}"));
+        // paused behind a maximized window, and while locked
+        s.d.open_app(AppKind::Notes);
+        s.settle();
+        let i = s.d.windows.len() - 1;
+        s.d.windows[i].restore = Some(s.d.windows[i].rect);
+        s.frame();
+        s.check("it stops decoding behind a maximized window", !s.d.animated_wallpaper_running(), "paused".into());
+        s.d.windows[i].restore = None;
+        s.d.windows.clear();
+        s.frame();
+        s.check("and resumes when the desktop is visible again", s.d.animated_wallpaper_running(), "playing".into());
+        s.d.locked = true;
+        s.frame();
+        s.check("it is paused on the lock screen (which shows a still, blurred frame)", !s.d.animated_wallpaper_running(), "paused".into());
+        s.d.locked = false;
+        // switching to a still picture stops ffmpeg
+        s.d.select_wallpaper("colors/01-split.png");
+        s.settle();
+        s.check("choosing a still picture ends the animation (the decoder stops)", s.d.animated_frames_decoded() == 0, "stopped".into());
+        let _ = std::fs::remove_dir_all(&base);
         assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
     }
 }

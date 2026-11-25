@@ -21,7 +21,7 @@ impl Desktop {
     }
     /// The lock screen or an authentication dialog has the input: shortcuts are off and apps get nothing.
     pub fn input_captured(&self) -> bool {
-        self.locked || self.polkit_dialog.is_some()
+        self.locked || self.polkit_dialog.is_some() || self.crop_ui.is_some() || self.add_ui.is_some()
     }
 
     pub(super) fn poll_polkit(&mut self) -> bool {

@@ -127,7 +127,10 @@ impl Desktop {
     }
     /// Scroll the Settings page under the pointer. Returns true if something there consumed the wheel.
     pub fn wheel(&mut self, lines: f32) -> bool {
-        if self.locked {
+        if self.crop_wheel(lines) {
+            return true;
+        }
+        if self.locked || self.input_captured() {
             return false;
         }
         let (mx, my) = (self.ui.mx, self.ui.my);
@@ -754,7 +757,7 @@ impl Desktop {
         if let Some(k) = self.row_segmented(c, "Wallpaper", ["Silk, follows the palette", "Soft colour blobs", "One palette colour", glass_ui::wallpaper::PICTURES[self.settings.wallpaper_pic.min(15)].0][wp], &["Silk", "Aurora", "Solid", "Picture"], wp) {
             self.settings.wallpaper = k;
         }
-        self.wallpaper_grid(c);
+        self.wallpaper_library_ui(c);
         self.caption(c, "Accent colour");
         self.card(c, row_h());
         let r = self.row_begin(c, "Accent colour", ACCENTS[self.settings.accent.min(3)].0, row_h());
@@ -1984,6 +1987,122 @@ impl Desktop {
             let hint = "Move the sticks and press buttons";
             let hw = c.text_width(hint, 12.0, false);
             c.text(card.x + (card.w - hw) / 2.0, card.bottom() - 14.0, hint, 12.0, false, t.text_dim);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------- wallpaper library (Appearance page)
+impl Desktop {
+    fn wallpaper_library_ui(&mut self, c: &mut Canvas) {
+        self.ensure_library();
+        if self.library.is_empty() {
+            return self.wallpaper_grid(c); // the built-in pictures only
+        }
+        let t = self.tokens.clone();
+        let groups = glass_ui::library::groups(&self.library);
+        let all = self.library.clone();
+        // ---- group chips
+        let card = self.card(c, 52.0);
+        let mut x = card.x + 12.0;
+        let mut names: Vec<String> = vec!["All".into()];
+        names.extend(groups.iter().cloned());
+        if self.wp_group >= names.len() {
+            self.wp_group = 0;
+        }
+        for (i, name) in names.iter().enumerate() {
+            let bw = c.text_width(name, 12.5, true) + 26.0;
+            let b = Rect::new(x, card.y + 10.0, bw, 32.0);
+            let id = self.nid();
+            self.reg(&format!("wp group:{name}"), b);
+            if self.ui.button(c, &t, id, b, name, i == self.wp_group) {
+                self.wp_group = i;
+            }
+            x += bw + 6.0;
+        }
+        let shown: Vec<&glass_ui::library::Entry> = all.iter().filter(|e| self.wp_group == 0 || e.group == names[self.wp_group]).collect();
+        // ---- thumbnails
+        let (cols, gap) = (6usize, 8.0f32);
+        let tw = ((self.sp.w - 32.0 - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+        let th = (tw * 9.0 / 16.0).floor();
+        let rows = shown.len().div_ceil(cols).max(1);
+        let card = self.card(c, rows as f32 * (th + gap) + gap + 6.0);
+        let mut budget = 3;
+        let mut choose: Option<String> = None;
+        for (i, e) in shown.iter().enumerate() {
+            let (col, row) = (i % cols, i / cols);
+            let r = Rect::new(card.x + 16.0 + col as f32 * (tw + gap), card.y + gap + row as f32 * (th + gap), tw, th);
+            if !self.visible(r) {
+                continue; // off screen: no thumbnail work
+            }
+            let id = self.nid();
+            self.ui.ids.push(id);
+            self.reg(&format!("wp:{}", e.id), r);
+            if !self.wp_thumbs2.contains_key(&e.id) && budget > 0 {
+                budget -= 1;
+                let pm = glass_ui::library::thumbnail(&e.path, (tw * 2.0) as u32, (th * 2.0) as u32).map(std::sync::Arc::new);
+                self.wp_thumbs2.insert(e.id.clone(), pm);
+            }
+            match self.wp_thumbs2.get(&e.id).cloned().flatten() {
+                Some(pm) => c.draw_image_k(r.x, r.y, &pm, tw * c.scale() / pm.width() as f32, 6.0),
+                None => c.fill_rrect(r, 6.0, t.wash(20)),
+            }
+            if e.kind == glass_ui::library::Kind::Animated {
+                // a small play triangle marks videos and animated pictures
+                c.fill_circle(r.x + 12.0, r.y + 12.0, 8.0, [0, 0, 0, 150]);
+                c.fill_poly(&[(r.x + 9.5, r.y + 8.0), (r.x + 9.5, r.y + 16.0), (r.x + 16.0, r.y + 12.0)], [255, 255, 255, 240]);
+            }
+            let sel = self.settings.wallpaper == 3 && self.settings.wallpaper_id == e.id;
+            let hov = self.ui.hover(r);
+            if sel {
+                c.stroke_rrect(r.inset(-1.5), 7.5, 2.5, t.accent);
+            } else if hov {
+                c.stroke_rrect(r.inset(-1.0), 7.0, 1.5, t.wash(140));
+            }
+            if self.ui.focus == Some(id) {
+                c.stroke_rrect(r.inset(-3.0), 9.0, 2.0, t.text);
+            }
+            if (hov && self.ui.clicked) || (self.ui.focus == Some(id) && self.ui.activate) {
+                choose = Some(e.id.clone());
+            }
+        }
+        if let Some(id) = choose {
+            self.select_wallpaper(&id);
+        }
+        // ---- what is chosen, and what can be done with it
+        let cur = if self.settings.wallpaper == 3 { all.iter().find(|e| e.id == self.settings.wallpaper_id).cloned() } else { None };
+        let rows = 2 + usize::from(cur.as_ref().is_some_and(|e| !e.builtin)) + if cur.as_ref().is_some_and(|e| e.kind == glass_ui::library::Kind::Animated) { 2 } else { 0 };
+        self.card(c, row_h() * rows as f32 - if cur.is_none() { 0.0 } else { 0.0 });
+        let fit = match &cur {
+            Some(e) if self.settings.wallpaper_crops.contains_key(&e.id) => "Custom crop".to_string(),
+            Some(_) => "Automatic: keeps the most interesting part on any screen shape".to_string(),
+            None => "Choose a picture above".to_string(),
+        };
+        if self.row_button(c, "Crop wallpaper", &fit, "Crop…", false) {
+            if let Some(e) = &cur {
+                self.open_cropper(&e.id);
+            }
+        }
+        if self.row_button(c, "Add a picture or video", "From your folders, or any path; animated GIFs and videos work too", "Add…", false) {
+            self.open_add_picker();
+        }
+        if let Some(e) = &cur {
+            if !e.builtin {
+                let armed = self.wp_remove_armed.as_deref() == Some(&e.id);
+                if self.row_button(c, "Remove from my wallpapers", "Deletes your copy (the original file is untouched)", if armed { "Sure?" } else { "Remove" }, armed) {
+                    if armed {
+                        self.wp_remove_armed = None;
+                        self.remove_wallpaper(&e.id);
+                    } else {
+                        self.wp_remove_armed = Some(e.id.clone());
+                    }
+                }
+            }
+            if e.kind == glass_ui::library::Kind::Animated {
+                let f = self.settings.wallpaper_fps as f32;
+                self.settings.wallpaper_fps = self.row_slider(c, "Animation frame rate", &format!("{f:.0} frames per second; lower uses less power"), f, 10.0, 60.0).round() as u32;
+                let v = self.row_toggle(c, "Pause the animation on battery", "It also pauses behind maximized windows, full-screen apps and the lock screen", self.settings.wallpaper_pause_battery);
+                self.settings.wallpaper_pause_battery = v;
+            }
         }
     }
 }
