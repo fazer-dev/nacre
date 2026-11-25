@@ -2995,4 +2995,57 @@ mod focused {
         let _ = std::fs::remove_file(&helper);
         assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
     }
+
+    #[test]
+    fn bluetooth_device_details_and_game_controllers() {
+        use crate::services::{Cmd, FakeBackend, Services};
+        let _turn = serial();
+        let mut h = fresh("bluetooth");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        let s = &mut h;
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        s.d.attach_services(Services::start(Box::new(FakeBackend::new(log.clone()))));
+        svc_wait(s, 0);
+        // controllers: a fixture instead of the real machine's
+        let js = std::env::temp_dir().join(format!("glass-js-{}", std::process::id()));
+        let ev = |value: i16, kind: u8, number: u8| -> [u8; 8] { let v = value.to_ne_bytes(); [0, 0, 0, 0, v[0], v[1], kind, number] };
+        let mut bytes = vec![];
+        bytes.extend(ev(1, 1, 3));
+        bytes.extend(ev(16384, 2, 0));
+        std::fs::write(&js, &bytes).unwrap();
+        s.d.controllers = vec![crate::controllers::Controller { name: "Wireless Controller".into(), connection: "Bluetooth".into(), js: Some(js.to_string_lossy().to_string()), uniq: "a0:b1:c2:d3:e4:f5".into(), battery: Some(73) }];
+        s.d.controllers_at = 1.0e12; // keep the fixture instead of reading this machine's controllers
+        goto_page(s, P_BLUETOOTH);
+        s.settle();
+        s.shot(shots, "54-bluetooth.png");
+        s.check("devices say what they are and how charged they are", s.d.srect("bt row:Sample Headphones").is_some() && s.d.srect("bt row:Sample Controller").is_some(), "rows".into());
+        let r = s.d.srect("bt row:Sample Headphones").unwrap();
+        s.click(r.x + 30.0, r.y + 20.0);
+        s.settle();
+        s.check("clicking a device opens its details (type, battery, connect automatically, forget)", s.d.bt_open.is_some() && ["Type", "Battery", "Connect automatically", "Forget this device"].iter().all(|l| s.d.srect(l).is_some()), format!("{:?}", s.d.bt_open));
+        s.shot(shots, "54-bluetooth-details.png");
+        let past = s.d.sys.generation;
+        sclick(s, "Connect automatically");
+        svc_wait(s, past);
+        s.check("the 'connect automatically' switch trusts or untrusts the device", log.lock().unwrap().iter().any(|c| matches!(c, Cmd::BtTrust { trust: false, .. })) && s.d.sys.bt_devs.iter().find(|d| d.name == "Sample Headphones").is_some_and(|d| !d.trusted), "untrusted".into());
+        let past = s.d.sys.generation;
+        sclick(s, "Forget this device");
+        s.check("Forget asks twice", s.d.bt_forget_armed.is_some() && s.d.sys.bt_devs.len() == 3, "armed".into());
+        sclick(s, "Forget this device");
+        svc_wait(s, past);
+        s.check("and then removes the device", s.d.sys.bt_devs.len() == 2 && s.d.sys.bt_devs.iter().all(|d| d.name != "Sample Headphones") && s.d.bt_open.is_none(), format!("{} devices", s.d.sys.bt_devs.len()));
+        // controllers
+        s.check("connected game controllers are listed with their battery", s.d.srect("controller:Wireless Controller").is_some(), "listed".into());
+        sclick(s, "controller:Wireless Controller");
+        s.settle();
+        s.check("the live test shows button presses and stick positions", s.d.tester.as_ref().is_some_and(|t| t.pad.buttons.get(3) == Some(&true) && t.pad.axes.first().is_some_and(|a| (*a - 0.5).abs() < 0.01)), format!("{:?}", s.d.tester.as_ref().map(|t| t.pad.clone())));
+        s.shot(shots, "54-controller-test.png");
+        sclick(s, "controller:Wireless Controller");
+        s.check("the test can be stopped", s.d.tester.is_none(), "stopped".into());
+        let found = s.d.search_settings("controller").iter().any(|e| e.page == P_BLUETOOTH);
+        s.check("controllers are found by search", found, "search".into());
+        let _ = std::fs::remove_file(&js);
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
 }

@@ -28,6 +28,41 @@ pub struct BtDev {
     pub name: String,
     pub paired: bool,
     pub connected: bool,
+    /// Connects by itself when in range.
+    pub trusted: bool,
+    /// BlueZ's icon name ("audio-headset", "input-gaming", ...), which says what kind of device it is.
+    pub icon: String,
+    pub battery: Option<u8>,
+}
+impl BtDev {
+    /// A human word for the kind of device.
+    pub fn kind(&self) -> &'static str {
+        let i = self.icon.as_str();
+        if i.contains("headset") || i.contains("headphones") || i.contains("audio") {
+            "Headphones or speaker"
+        } else if i.contains("gaming") {
+            "Game controller"
+        } else if i.contains("keyboard") {
+            "Keyboard"
+        } else if i.contains("mouse") || i.contains("tablet") {
+            "Mouse or pen"
+        } else if i.contains("phone") {
+            "Phone"
+        } else if i.contains("computer") {
+            "Computer"
+        } else {
+            "Device"
+        }
+    }
+}
+
+/// What `bluetoothctl info <addr>` says about a device: (paired, connected, trusted, icon, battery %).
+pub fn parse_bt_info(info: &str) -> (bool, bool, bool, String, Option<u8>) {
+    let yes = |key: &str| info.lines().any(|l| l.trim() == format!("{key}: yes"));
+    let icon = info.lines().find_map(|l| l.trim().strip_prefix("Icon: ")).unwrap_or("").to_string();
+    // "Battery Percentage: 0x5a (90)"
+    let battery = info.lines().find_map(|l| l.trim().strip_prefix("Battery Percentage:")).and_then(|v| v.rsplit('(').next()).and_then(|v| v.trim_end_matches(')').trim().parse().ok());
+    (yes("Paired"), yes("Connected"), yes("Trusted"), icon, battery)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -87,6 +122,10 @@ pub enum Cmd {
     SetSink(String),
     BtPower(bool),
     BtConnect { addr: String, connect: bool },
+    /// Let the device connect by itself (trust) or not.
+    BtTrust { addr: String, trust: bool },
+    /// Unpair and forget the device.
+    BtForget { addr: String },
     SetBrightness(u32),
     Power(PowerAction),
 }
@@ -131,7 +170,7 @@ impl Services {
                         let label = match &cmd {
                             Cmd::WifiConnect { ssid, .. } => Some(format!("Connecting to {ssid}…")),
                             Cmd::Scan => Some("Scanning…".to_string()),
-                            Cmd::BtConnect { .. } => Some("Talking to the device…".to_string()),
+                            Cmd::BtConnect { .. } | Cmd::BtTrust { .. } | Cmd::BtForget { .. } => Some("Talking to the device…".to_string()),
                             _ => None,
                         };
                         if label.is_some() {
@@ -319,7 +358,8 @@ impl Backend for SystemBackend {
                             }
                             let (Some(addr), Some(name)) = (it.next(), it.next()) else { continue };
                             let info = run("bluetoothctl", &["info", addr], None, Self::T).unwrap_or_default();
-                            s.bt_devs.push(BtDev { addr: addr.into(), name: name.into(), paired: info.contains("Paired: yes"), connected: info.contains("Connected: yes") });
+                            let (paired, connected, trusted, icon, battery) = parse_bt_info(&info);
+                            s.bt_devs.push(BtDev { addr: addr.into(), name: name.into(), paired, connected, trusted, icon, battery });
                         }
                     }
                 }
@@ -372,6 +412,8 @@ impl Backend for SystemBackend {
             Cmd::SetSink(n) => run("pactl", &["set-default-sink", n], None, Self::T).map(|_| ()),
             Cmd::BtPower(on) => run("bluetoothctl", &["power", if *on { "on" } else { "off" }], None, Self::T).map(|_| ()),
             Cmd::BtConnect { addr, connect } => run("bluetoothctl", &[if *connect { "connect" } else { "disconnect" }, addr], None, t).map(|_| ()),
+            Cmd::BtTrust { addr, trust } => run("bluetoothctl", &[if *trust { "trust" } else { "untrust" }, addr], None, t).map(|_| ()),
+            Cmd::BtForget { addr } => run("bluetoothctl", &["remove", addr], None, t).map(|_| ()),
             Cmd::SetBrightness(v) => {
                 if have("brightnessctl") {
                     run("brightnessctl", &["set", &v.to_string()], None, Self::T).map(|_| ())
@@ -413,8 +455,9 @@ impl FakeBackend {
                 bt_present: true,
                 bt_on: true,
                 bt_devs: vec![
-                    BtDev { addr: "00:11:22:33:44:55".into(), name: "Sample Headphones".into(), paired: true, connected: true },
-                    BtDev { addr: "66:77:88:99:AA:BB".into(), name: "Sample Keyboard".into(), paired: true, connected: false },
+                    BtDev { addr: "00:11:22:33:44:55".into(), name: "Sample Headphones".into(), paired: true, connected: true, trusted: true, icon: "audio-headset".into(), battery: Some(82) },
+                    BtDev { addr: "66:77:88:99:AA:BB".into(), name: "Sample Keyboard".into(), paired: true, connected: false, trusted: false, icon: "input-keyboard".into(), battery: None },
+                    BtDev { addr: "CC:DD:EE:FF:00:11".into(), name: "Sample Controller".into(), paired: true, connected: true, trusted: true, icon: "input-gaming".into(), battery: Some(41) },
                 ],
                 battery: Some((76, false)),
                 brightness: Some((600, 1000)),
@@ -488,6 +531,14 @@ impl Backend for FakeBackend {
                     }
                 }
             }
+            Cmd::BtTrust { addr, trust } => {
+                for d in &mut self.s.bt_devs {
+                    if &d.addr == addr {
+                        d.trusted = *trust;
+                    }
+                }
+            }
+            Cmd::BtForget { addr } => self.s.bt_devs.retain(|d| &d.addr != addr),
             Cmd::SetBrightness(v) => {
                 if let Some((_, m)) = self.s.brightness {
                     self.s.brightness = Some(((*v).min(m), m));

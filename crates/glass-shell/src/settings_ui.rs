@@ -527,20 +527,60 @@ impl Desktop {
         }
         self.caption(c, "Devices");
         let n = s.bt_devs.len();
-        self.card(c, n.max(1) as f32 * row_h());
+        let open_rows = s.bt_devs.iter().filter(|d| self.bt_open.as_deref() == Some(&d.addr)).count() * 4;
+        self.card(c, (n + open_rows).max(1) as f32 * row_h());
         if n == 0 {
             c.text(self.sp.x + 18.0, self.sp.ry + 32.0, "No known devices. Pair new devices with bluetoothctl for now.", 13.0, false, t.text_dim);
         }
         for d in s.bt_devs.iter() {
-            let r = self.row_begin(c, &d.name, if d.connected { "Connected" } else if d.paired { "Paired" } else { "Not paired" }, row_h());
+            let is_open = self.bt_open.as_deref() == Some(&d.addr);
+            let mut sub = d.kind().to_string();
+            sub.push_str(if d.connected { " · Connected" } else if d.paired { " · Paired" } else { " · Not paired" });
+            if let Some(b) = d.battery {
+                sub.push_str(&format!(" · {b}%"));
+            }
+            let r = self.row_begin(c, &d.name, &sub, row_h());
+            let row_hit = Rect::new(r.x, r.y, r.w - 140.0, r.h);
+            self.reg(&format!("bt row:{}", d.name), row_hit);
+            // a chevron: the row opens its details
+            let (cx, cy) = (r.right() - 16.0 - 110.0 - 18.0, r.y + r.h / 2.0);
+            if is_open {
+                c.polyline(&[(cx - 4.0, cy - 2.0), (cx, cy + 3.0), (cx + 4.0, cy - 2.0)], 1.8, t.text_dim);
+            } else {
+                c.polyline(&[(cx - 2.0, cy - 4.0), (cx + 3.0, cy), (cx - 2.0, cy + 4.0)], 1.8, t.text_dim);
+            }
+            if self.ui.hover(row_hit) && self.ui.clicked {
+                self.bt_open = if is_open { None } else { Some(d.addr.clone()) };
+                self.bt_forget_armed = None;
+                self.ui.clicked = false;
+            }
             let id = self.nid();
             let b = Rect::new(r.right() - 16.0 - 110.0, r.y + 12.0, 110.0, 30.0);
             self.reg(&format!("bt:{}", d.name), b);
             if self.ui.button(c, &t, id, b, if d.connected { "Disconnect" } else { "Connect" }, false) {
                 self.svc(Cmd::BtConnect { addr: d.addr.clone(), connect: !d.connected });
             }
+            if is_open {
+                self.row_info(c, "Type", d.kind());
+                self.row_info(c, "Battery", &d.battery.map(|b| format!("{b}%")).unwrap_or_else(|| "Not reported".into()));
+                let v = self.row_toggle(c, "Connect automatically", "Reconnects by itself when the device is switched on", d.trusted);
+                if v != d.trusted {
+                    self.svc(Cmd::BtTrust { addr: d.addr.clone(), trust: v });
+                }
+                let armed = self.bt_forget_armed.as_deref() == Some(&d.addr);
+                if self.row_button(c, "Forget this device", &d.addr, if armed { "Sure?" } else { "Forget" }, armed) {
+                    if armed {
+                        self.svc(Cmd::BtForget { addr: d.addr.clone() });
+                        self.bt_forget_armed = None;
+                        self.bt_open = None;
+                    } else {
+                        self.bt_forget_armed = Some(d.addr.clone());
+                    }
+                }
+            }
         }
         self.error_line(c);
+        self.controllers_section(c);
     }
 
     fn page_sound(&mut self, c: &mut Canvas) {
@@ -1885,5 +1925,65 @@ impl Desktop {
         self.caption(c, "About");
         self.card(c, row_h() - 6.0);
         self.row_info(c, "Applies to", if self.external_launch { "This session's mice and touchpads" } else { "The Glass session (a nested window follows the host)" });
+    }
+}
+
+// ---------------------------------------------------------------------- game controllers (on the Bluetooth page)
+impl Desktop {
+    fn controllers_section(&mut self, c: &mut Canvas) {
+        let t = self.tokens.clone();
+        if self.clock_ms - self.controllers_at > 2500.0 {
+            self.controllers_at = self.clock_ms;
+            self.controllers = crate::controllers::list();
+        }
+        self.caption(c, "Game controllers");
+        if self.controllers.is_empty() {
+            self.tester = None;
+            self.card(c, row_h() - 6.0);
+            self.row_info(c, "Controllers", "None connected (plug in or pair one)");
+            return;
+        }
+        let list = self.controllers.clone();
+        self.card(c, list.len() as f32 * row_h());
+        for ctl in &list {
+            let sel = self.tester.as_ref().is_some_and(|tt| ctl.js.as_deref() == Some(tt.path.as_str()));
+            let mut sub = ctl.connection.clone();
+            if let Some(b) = ctl.battery {
+                sub.push_str(&format!(" · battery {b}%"));
+            }
+            let r = self.row_begin(c, &ctl.name, &sub, row_h());
+            let id = self.nid();
+            let b = Rect::new(r.right() - 16.0 - 110.0, r.y + 12.0, 110.0, 30.0);
+            self.reg(&format!("controller:{}", ctl.name), b);
+            if self.ui.button(c, &t, id, b, if sel { "Stop test" } else { "Test" }, sel) {
+                self.tester = if sel { None } else { ctl.js.as_deref().and_then(crate::controllers::Tester::open) };
+            }
+        }
+        if let Some(tt) = self.tester.as_mut() {
+            tt.poll();
+            let pad = tt.pad.clone();
+            self.settings_busy = true;
+            self.caption(c, "Test");
+            let card = self.card(c, 170.0);
+            let stick = |c: &mut Canvas, cx: f32, cy: f32, ax: f32, ay: f32| {
+                c.fill_circle(cx, cy, 44.0, t.wash(20));
+                c.stroke_rrect(Rect::new(cx - 44.0 + 0.5, cy - 44.0 + 0.5, 87.0, 87.0), 43.5, 1.0, t.wash(60));
+                c.fill_circle(cx + ax * 30.0, cy + ay * 30.0, 11.0, t.accent);
+            };
+            let get = |i: usize| pad.axes.get(i).copied().unwrap_or(0.0);
+            stick(c, card.x + 80.0, card.y + 85.0, get(0), get(1));
+            stick(c, card.right() - 80.0, card.y + 85.0, get(2), get(3));
+            // buttons: a row of dots that light up while pressed
+            let n = pad.buttons.len().clamp(12, 20);
+            for i in 0..n {
+                let (col, row) = (i % 8, i / 8);
+                let (bx, by) = (card.x + card.w / 2.0 - 4.0 * 24.0 + 12.0 + col as f32 * 24.0, card.y + 62.0 + row as f32 * 26.0);
+                let down = pad.buttons.get(i).copied().unwrap_or(false);
+                c.fill_circle(bx, by, 9.0, if down { t.accent } else { t.wash(24) });
+            }
+            let hint = "Move the sticks and press buttons";
+            let hw = c.text_width(hint, 12.0, false);
+            c.text(card.x + (card.w - hw) / 2.0, card.bottom() - 14.0, hint, 12.0, false, t.text_dim);
+        }
     }
 }
