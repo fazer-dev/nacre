@@ -513,7 +513,11 @@ impl ApplicationHandler for App {
                     if self.logo {
                         self.logo_used = true;
                         let d = &mut self.comp.desktop;
+                        let (ctrl, shift) = (self.ctrl, self.shift);
                         match &event.logical_key {
+                            Key::Named(NamedKey::ArrowLeft) if ctrl => return { d.super_shortcut(if shift { "movedesk-" } else { "desk-" }); },
+                            Key::Named(NamedKey::ArrowRight) if ctrl => return { d.super_shortcut(if shift { "movedesk+" } else { "desk+" }); },
+                            Key::Named(NamedKey::Tab) => return { d.super_shortcut("tab"); },
                             Key::Named(NamedKey::ArrowLeft) => return d.key_snap_arrow('l'),
                             Key::Named(NamedKey::ArrowRight) => return d.key_snap_arrow('r'),
                             Key::Named(NamedKey::ArrowUp) => return d.key_snap_arrow('u'),

@@ -65,6 +65,8 @@ pub struct Settings {
     /// UI scale: automatic from the display (times `scale_adjust`), or the fixed `ui_scale` when off.
     /// Show the desktop widgets.
     pub widgets_show: bool,
+    /// Number of virtual desktops (1..8).
+    pub desktops: usize,
     pub scale_auto: bool,
     pub ui_scale: f32,
     /// Nudge for the automatic scale (0.7 = 30% smaller .. 1.5 = 50% larger).
@@ -115,6 +117,7 @@ impl Default for Settings {
             density: 1,
             title_height: 38.0,
             widgets_show: true,
+            desktops: 4,
             scale_auto: true,
             ui_scale: 1.0,
             scale_adjust: 1.0,
@@ -144,6 +147,7 @@ impl Settings {
     pub fn sanitize(&mut self) {
         let d = Settings::default();
         let fix = |v: f32, lo: f32, hi: f32, dflt: f32| if v.is_finite() { v.clamp(lo, hi) } else { dflt };
+        self.desktops = self.desktops.clamp(1, 8);
         self.blur = fix(self.blur, 0.0, 40.0, d.blur);
         self.dock_icon = fix(self.dock_icon, 28.0, 64.0, d.dock_icon);
         self.refraction = fix(self.refraction, 0.0, 1.0, d.refraction);

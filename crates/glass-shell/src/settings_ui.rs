@@ -867,7 +867,12 @@ impl Desktop {
         self.settings.dock_icon = self.row_slider(c, "Icon size", &format!("{v:.0} px"), v, 28.0, 64.0);
         let br = self.settings.bar_radius;
         self.settings.bar_radius = self.row_slider(c, "Corner radius", &format!("{br:.0} px"), br, 0.0, 32.0);
-        self.card(c, row_h() * 2.0);
+        self.card(c, row_h() * 3.0);
+        let counts = [1usize, 2, 3, 4, 6, 8];
+        let cur = counts.iter().position(|&n| n == self.settings.desktops).unwrap_or(3);
+        if let Some(k) = self.row_segmented(c, "Virtual desktops", "Super+Ctrl+Left / Right to switch, Super+Tab for the overview", &["1", "2", "3", "4", "6", "8"], cur) {
+            self.settings.desktops = counts[k];
+        }
         let v = self.row_toggle(c, "Center icons", "Place the app icons in the middle of the taskbar", self.settings.dock_center);
         self.settings.dock_center = v;
         let v = self.row_toggle(c, "Automatically hide", "Slides away until the pointer touches the screen edge", self.settings.dock_autohide);

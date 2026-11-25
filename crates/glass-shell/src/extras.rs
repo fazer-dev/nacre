@@ -462,6 +462,12 @@ impl Desktop {
             "a" => self.toggle_quick_settings(),
             "n" => self.toggle_calendar(),
             "w" => self.toggle_widget_edit(),
+            "tab" => self.toggle_overview(),
+            "desk-" => self.step_desktop(-1),
+            "desk+" => self.step_desktop(1),
+            "movedesk-" => self.move_top_window_desktop(-1),
+            "movedesk+" => self.move_top_window_desktop(1),
+            d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() && d != "0" && ((d.as_bytes()[0] - b'1') as usize) < self.desktop_count() => self.switch_desktop((d.as_bytes()[0] - b'1') as usize),
             " " => self.toggle_launcher(),
             "l" => self.svc(Cmd::Power(crate::services::PowerAction::Lock)),
             _ => return false,
@@ -516,8 +522,14 @@ impl Desktop {
             ("Minimize".to_string(), CtxAct::Minimize(wid)),
             ("Snap left".to_string(), CtxAct::Snap(wid, 0, 0)),
             ("Snap right".to_string(), CtxAct::Snap(wid, 0, 1)),
-            ("Close".to_string(), CtxAct::Close(wid)),
         ];
+        let mut items = items;
+        for d in 0..self.desktop_count() {
+            if d != self.cur_desk {
+                items.push((format!("Move to Desktop {}", d + 1), CtxAct::MoveToDesktop(wid, d)));
+            }
+        }
+        items.push(("Close".to_string(), CtxAct::Close(wid)));
         self.open_ctx_at(items, x, y);
     }
 }

@@ -50,3 +50,12 @@
 - Apps that never negotiate xdg-decoration (GTK/Firefox) draw their own title bar; the shell now adds no frame, title bar or padding for them (window rect = app content, input has no title offset), keeps a soft shadow, and honours the app's own move requests (drag its title area; snapping works) and resize requests (approximated by the corner grip). Apps that negotiate server-side decoration (winit, Qt, Glass apps) keep the Glass frame.
 - Evidence: `csd/firefox-single-titlebar.png` (real Firefox, one set of window controls). e2e: new `apps_with_client_side_decorations_get_no_shell_frame`; the test client now negotiates decoration like a normal client (`--csd` opts out) and HiDPI redraws on scale change. 22 e2e tests pass.
 - Limits: edge/corner-specific resize from the app's border and the app's window menu request are not mapped yet.
+
+## Virtual desktops and overview
+- 1–8 virtual desktops (default 4; Settings → Desktop & Taskbar → Virtual desktops). Windows of other desktops are parked (not drawn, hit-tested or in the taskbar). Super+Ctrl+Left/Right switches (wraps), Super+1..8 jumps, Super+Ctrl+Shift+Left/Right sends the active window and follows, title-bar menu has "Move to Desktop N", clicking a taskbar app that runs on another desktop jumps there instead of starting a second copy, a "Desktop N" pill with dots confirms the switch.
+- **Overview** (Super+Tab): cards for every desktop with the wallpaper and windows in miniature; click a card or a window; Esc or a backdrop click closes. Windows and apps do not receive the pointer while it is open.
+- Reducing the number of desktops folds their windows into the last remaining one (a bug found by the tests where they were lost is fixed).
+- Tests: scenario +12 checks (263 total, 0 failed). Evidence: `desktops/`.
+
+## Apps decide their own decorations
+- An app that explicitly asks for client-side decorations through xdg-decoration is now granted them (and gets no Glass frame), like one that never negotiates; an app that asks for server-side decoration, or has no preference, keeps the Glass frame (the default). The decision follows the app if it changes its mind. New e2e test (23 pass); full workspace suite passed on the preceding commit state.

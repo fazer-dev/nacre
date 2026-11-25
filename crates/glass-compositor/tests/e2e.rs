@@ -1047,3 +1047,28 @@ fn apps_with_client_side_decorations_get_no_shell_frame() {
     save(&c, "client-side-decorations.png");
     log_line("[PASS] a client that negotiates server-side decoration keeps the Glass frame");
 }
+
+#[test]
+fn an_app_that_asks_for_client_side_decorations_gets_them_and_the_default_keeps_the_glass_frame() {
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    // asks for client-side decorations through the protocol, on purpose
+    let mut c = hidpi_compositor("csdreq", 1.0);
+    frames(&mut c, 3);
+    let mut cmd = Command::new(bin);
+    cmd.arg("--csd-request");
+    let cl = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some())), "no buffer; {:?}", cl.lines);
+    frames(&mut c, 8);
+    assert!(c.desktop.externals.values().next().unwrap().csd, "an explicit request for client-side decorations is honoured");
+    let r = ext_rect(&c);
+    assert_eq!((r.w as i32, r.h as i32), (300, 200), "no shell frame around it");
+    log_line("[PASS] an app that explicitly asks for client-side decorations draws its own and gets no Glass frame");
+    // the default (asks for server-side, or says nothing about it) keeps the Glass frame
+    let mut c2 = hidpi_compositor("csdreq2", 1.0);
+    frames(&mut c2, 3);
+    let cl2 = Client::spawn(Command::new(bin), &c2.socket_name);
+    assert!(run_until(&mut c2, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some())), "no buffer; {:?}", cl2.lines);
+    frames(&mut c2, 8);
+    assert!(!c2.desktop.externals.values().next().unwrap().csd);
+    log_line("[PASS] the default (server-side) keeps the Glass frame");
+}

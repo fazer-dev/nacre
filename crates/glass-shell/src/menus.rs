@@ -18,6 +18,7 @@ pub enum CtxAct {
     Snap(u32, usize, usize),
     Logout,
     EditWidgets,
+    MoveToDesktop(u32, usize),
     RemoveWidget(usize),
     WidgetSize(usize, usize),
     /// Start a desktop-entry action ("New Window", ...).
@@ -191,6 +192,7 @@ impl Desktop {
             }
             CtxAct::Logout => self.events.push(ShellEvent::Quit),
             CtxAct::EditWidgets => self.toggle_widget_edit(),
+            CtxAct::MoveToDesktop(wid, d) => self.move_window_to_desktop(wid, d),
             CtxAct::RemoveWidget(i) => self.remove_widget(i),
             CtxAct::WidgetSize(i, s) => self.set_widget_size(i, s),
             CtxAct::Launch(argv) => self.events.push(ShellEvent::Launch { argv }),

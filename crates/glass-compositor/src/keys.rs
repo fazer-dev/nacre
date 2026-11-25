@@ -47,6 +47,9 @@ fn decide(c: &Ctx, mods: &ModifiersState, sym: Keysym) -> FilterResult<Dec> {
     let shell = |d: Dec| FilterResult::Intercept(d);
     if c.logo {
         let d = match raw {
+            ks::KEY_Left if mods.ctrl => Some(Dec::Super(if mods.shift { "movedesk-" } else { "desk-" }.into())),
+            ks::KEY_Right if mods.ctrl => Some(Dec::Super(if mods.shift { "movedesk+" } else { "desk+" }.into())),
+            ks::KEY_Tab => Some(Dec::Super("tab".into())),
             ks::KEY_Left => Some(Dec::SnapArrow('l')),
             ks::KEY_Right => Some(Dec::SnapArrow('r')),
             ks::KEY_Up => Some(Dec::SnapArrow('u')),
@@ -54,7 +57,7 @@ fn decide(c: &Ctx, mods: &ModifiersState, sym: Keysym) -> FilterResult<Dec> {
             ks::KEY_space => Some(Dec::Launcher),
             _ => match ch {
                 Some('f') => Some(Dec::Fullscreen),
-                Some(l) if "deianl".contains(l) => Some(Dec::Super(l.to_string())),
+                Some(l) if "deianlw12345678".contains(l) => Some(Dec::Super(l.to_string())),
                 _ => None,
             },
         };

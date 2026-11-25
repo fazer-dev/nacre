@@ -1565,6 +1565,86 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
         goto_page(s, P_APPEARANCE);
     }
 
+    // ---- virtual desktops and the overview
+    {
+        s.d.windows.clear();
+        s.d.widgets.items.clear();
+        s.d.settings.desktops = 4;
+        s.settle();
+        s.d.open_app(AppKind::Notes);
+        s.d.open_app(AppKind::Settings);
+        s.settle();
+        let notes_id = s.d.windows.iter().find(|w| w.app == AppKind::Notes).unwrap().id;
+        s.check("there are 4 virtual desktops and we start on the first", s.d.desktop_count() == 4 && s.d.cur_desk == 0, "4".into());
+        // right-click menu offers 'Move to Desktop N'
+        let nr = s.d.windows.iter().find(|w| w.id == notes_id).unwrap().rect;
+        s.d.pointer_move(nr.x + nr.w / 2.0, nr.y + 10.0);
+        s.frame();
+        s.d.pointer_button_right(true);
+        s.frame();
+        let labels: Vec<String> = s.d.ctx.as_ref().map(|m| m.items.iter().map(|i| i.0.clone()).collect()).unwrap_or_default();
+        s.check("a window's menu offers moving it to the other desktops", labels.iter().any(|l| l == "Move to Desktop 2") && !labels.iter().any(|l| l == "Move to Desktop 1"), format!("{labels:?}"));
+        s.d.ctx = None;
+        s.d.move_window_to_desktop(notes_id, 1);
+        s.settle();
+        s.check("moving Notes to Desktop 2 takes it off this desktop", s.d.windows.iter().all(|w| w.id != notes_id) && s.d.desktop_of_window(notes_id) == Some(1), format!("on {:?}", s.d.desktop_of_window(notes_id)));
+        s.shot(shots, "47n-desktop-1.png");
+        s.d.super_shortcut("desk+");
+        s.settle();
+        s.check("Super+Ctrl+Right switches to Desktop 2 where Notes is, and Settings is gone", s.d.cur_desk == 1 && s.d.windows.iter().any(|w| w.id == notes_id) && s.d.windows.iter().all(|w| w.app != AppKind::Settings), format!("desk {}", s.d.cur_desk));
+        s.shot(shots, "47o-desktop-2.png");
+        // the dock only shows this desktop's windows; a click on Settings' dock icon goes back to its desktop
+        s.d.super_shortcut("desk-");
+        s.settle();
+        s.check("switching back restores the first desktop's windows", s.d.cur_desk == 0 && s.d.windows.iter().any(|w| w.app == AppKind::Settings), "back".into());
+        s.d.super_shortcut("desk-");
+        s.check("switching wraps around (1 -> 4)", s.d.cur_desk == 3, format!("{}", s.d.cur_desk));
+        s.d.super_shortcut("2");
+        s.check("Super+2 jumps to Desktop 2", s.d.cur_desk == 1, format!("{}", s.d.cur_desk));
+        s.d.super_shortcut("1");
+        // moving the active window with its shortcut follows it
+        s.d.super_shortcut("movedesk+");
+        s.settle();
+        s.check("Super+Ctrl+Shift+Right sends the active window to the next desktop and follows", s.d.cur_desk == 1 && s.d.windows.iter().any(|w| w.app == AppKind::Settings), format!("desk {}", s.d.cur_desk));
+        s.d.super_shortcut("1");
+        s.settle();
+        // overview
+        s.d.super_shortcut("tab");
+        s.settle();
+        s.check("Super+Tab opens the overview", s.d.overview, "open".into());
+        s.shot(shots, "47p-overview.png");
+        // click the card of desktop 2 (second card): find it by clicking where drawing puts it
+        let wb = s.d.work_bounds();
+        let n = s.d.desktop_count();
+        let card_w = 250.0;
+        let per = ((wb.w - 40.0) / (card_w + 24.0)).floor().clamp(1.0, n as f32) as usize;
+        let total_w = per.min(n) as f32 * (card_w + 24.0) - 24.0;
+        let x0 = wb.x + (wb.w - total_w) / 2.0;
+        let card_h = card_w * s.d.h / s.d.w;
+        let rows = n.div_ceil(per);
+        let y0 = wb.y + (wb.h - (rows as f32 * (card_h + 54.0) - 30.0)) / 2.0 + 26.0;
+        s.click(x0 + (card_w + 24.0) + 6.0, y0 + card_h - 6.0);
+        s.check("clicking a desktop's card in the overview goes there and closes it", !s.d.overview && s.d.cur_desk == 1, format!("desk {} overview {}", s.d.cur_desk, s.d.overview));
+        s.d.super_shortcut("tab");
+        s.settle();
+        s.d.key_escape();
+        s.check("Escape closes the overview", !s.d.overview, "closed".into());
+        // fewer desktops: windows are not lost
+        s.d.settings.desktops = 2;
+        s.settle();
+        s.d.super_shortcut("1");
+        s.d.settings.desktops = 1;
+        s.settle();
+        let total: usize = (0..s.d.desktop_count()).map(|d| s.d.windows_on(d).len()).sum();
+        s.check("reducing the number of desktops folds their windows into the remaining one", s.d.desktop_count() == 1 && s.d.cur_desk == 0 && total >= 2 && s.d.windows.len() == total, format!("total {total}, here {}", s.d.windows.len()));
+        s.d.settings.desktops = 4;
+        s.settle();
+        s.d.windows.clear();
+        s.d.open_app(AppKind::Settings);
+        s.settle();
+        goto_page(s, P_APPEARANCE);
+    }
+
     // ---- window frame settings
     s.d.windows.clear();
     s.d.open_app(AppKind::Settings);

@@ -27,6 +27,9 @@ pub use menus::{CtxAct, CtxMenu, SNAP_DELAY_MS, SNAP_LAYOUTS};
 mod panels;
 #[path = "widgets.rs"]
 mod widgets;
+#[path = "desktops.rs"]
+mod desktops;
+pub use desktops::DeskOsd;
 pub use widgets::{Placed, Registry, Stats, Widget, WidgetAction, WidgetCtx, WidgetLayer};
 pub use panels::QsLayout;
 use crate::services::{PowerAction, Services, SysState};
@@ -210,6 +213,11 @@ pub struct Desktop {
     pub history: Vec<HistItem>,
     /// Desktop widgets (clock, calendar, ...) and their edit mode.
     pub widgets: WidgetLayer,
+    /// Windows of the other virtual desktops (index = desktop; the current desktop's entry is empty).
+    pub parked: Vec<Vec<Window>>,
+    pub cur_desk: usize,
+    pub overview: bool,
+    pub desk_osd: Option<DeskOsd>,
     pub tip: (Option<usize>, f32),
     low_batt_warned: bool,
     pub snap_preview: Option<(usize, usize)>,
@@ -363,6 +371,10 @@ impl Desktop {
             osd: None,
             history: vec![],
             widgets: WidgetLayer::new(),
+            parked: vec![],
+            cur_desk: 0,
+            overview: false,
+            desk_osd: None,
             tip: (None, 0.0),
             low_batt_warned: false,
             snap_preview: None,
@@ -488,7 +500,9 @@ impl Desktop {
         self.ui.focus = None;
     }
     pub fn key_escape(&mut self) {
-        if self.widgets.edit {
+        if self.overview {
+            self.overview = false;
+        } else if self.widgets.edit {
             self.toggle_widget_edit();
         } else if self.switcher.is_some() {
             self.switcher = None;
@@ -641,12 +655,21 @@ impl Desktop {
             DockSlot::App(i) => {
                 let kind = APPS[i].kind;
                 let idx = self.windows.iter().rposition(|w| w.app == kind && !w.closing);
+                if idx.is_none() && self.reveal_kind_elsewhere(kind) {
+                    return; // it is running on another desktop: go there
+                }
                 self.focus_or_toggle(idx, |d| d.open_app(kind));
             }
             DockSlot::Pinned(i) => {
                 let ws = self.windows_of(i);
                 // prefer the visible-and-top window if any, else the topmost one
                 let idx = ws.iter().rev().copied().find(|&k| self.is_active(k)).or_else(|| ws.last().copied());
+                if idx.is_none() {
+                    let ids: Vec<u32> = self.externals.keys().copied().filter(|&e| self.app_matches(i, e)).collect();
+                    if self.reveal_external_elsewhere(|e| ids.contains(&e)) {
+                        return; // running on another desktop: go there instead of starting a second copy
+                    }
+                }
                 let argv = self.installed.get(i).map(crate::apps::launch_argv);
                 self.focus_or_toggle(idx, |d| {
                     if let Some(a) = argv {
@@ -965,13 +988,16 @@ impl Desktop {
     }
     pub fn remove_external(&mut self, id: u32) {
         self.externals.remove(&id);
+        for list in self.parked.iter_mut() {
+            list.retain(|w| w.app != AppKind::External(id));
+        }
         for w in self.windows.iter_mut().filter(|w| w.app == AppKind::External(id)) {
             w.closing = true;
         }
     }
     /// If the pointer is over an external window's content: (client id, surface-local x, y).
     pub fn external_under(&self, x: f32, y: f32) -> Option<(u32, f32, f32)> {
-        if self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.switcher.is_some() || self.dock_rect().contains(x, y) {
+        if self.modal_overlay() || self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.switcher.is_some() || self.dock_rect().contains(x, y) {
             return None;
         }
         if let Some(p) = self.or_under(x, y).or_else(|| self.popup_under(x, y)) {
@@ -1144,8 +1170,8 @@ impl Desktop {
     fn handle_pointer(&mut self) {
         let (mx, my) = (self.ui.mx, self.ui.my);
         self.handle_right_click();
-        if self.widgets.edit {
-            return; // the widget editor owns the pointer
+        if self.modal_overlay() {
+            return; // the widget editor / overview own the pointer
         }
         // continue drags
         let min_y = self.top_inset();
@@ -1366,6 +1392,7 @@ impl Desktop {
             self.refit_windows();
         }
         self.poll_services();
+        self.ensure_desks();
         let mut hide_anim = self.update_autohide(dt_ms, instant);
         c.text_scale = [0.9, 1.0, 1.15][self.settings.text_scale.min(2)];
         for t in self.toasts.iter_mut() {
@@ -1471,7 +1498,7 @@ impl Desktop {
             self.ui.focus = None;
             self.last_top = active;
         }
-        let hover_win = if self.widgets.edit || self.launcher_open || self.qs_open || self.dock_rect().contains(self.ui.mx, self.ui.my) { None } else { self.topmost_at(self.ui.mx, self.ui.my) };
+        let hover_win = if self.modal_overlay() || self.launcher_open || self.qs_open || self.dock_rect().contains(self.ui.mx, self.ui.my) { None } else { self.topmost_at(self.ui.mx, self.ui.my) };
         let top_id = self.windows.last().map(|w| w.id);
         for i in 0..self.windows.len() {
             let mut tw = self.windows[i].open;
@@ -1548,6 +1575,9 @@ impl Desktop {
             self.ui.ids.clear();
             animating |= self.draw_widget_editor(c, dt_ms);
         }
+        if fs.is_none() && self.draw_overview(c) {
+            animating = true;
+        }
         if fs.is_none() || !self.direct_ok {
             self.draw_popups(c);
             self.draw_override_redirect(c);
@@ -1606,6 +1636,7 @@ impl Desktop {
         }
         self.draw_switcher(c);
         animating |= self.draw_osd(c, dt_ms);
+        animating |= self.draw_desk_osd(c, dt_ms);
         self.check_battery();
         // game mode: no pop-ups over a fullscreen window (they wait in the notification centre)
         if fs.is_none() {

@@ -36,6 +36,8 @@ struct Mode {
     hidpi: bool,
     /// Do not negotiate decorations: the app draws its own (like GTK apps such as Firefox).
     csd: bool,
+    /// Negotiate, but ask for client-side decorations on purpose.
+    want_client_side: bool,
 }
 
 struct App {
@@ -339,7 +341,7 @@ fn main() {
     let wm: xdg_wm_base::XdgWmBase = globals.bind(&qh, 1..=2, ()).expect("xdg_wm_base");
     let _seat: wl_seat::WlSeat = globals.bind(&qh, 1..=5, ()).expect("wl_seat");
     let args: Vec<String> = std::env::args().collect();
-    let mode = Mode { fullscreen: args.iter().any(|a| a == "--fullscreen"), popup: args.iter().any(|a| a == "--popup"), subsurface: args.iter().any(|a| a == "--subsurface"), lock: args.iter().any(|a| a == "--lock"), inhibit: args.iter().any(|a| a == "--inhibit"), shadow: args.iter().any(|a| a == "--shadow"), hidpi: args.iter().any(|a| a == "--hidpi"), csd: args.iter().any(|a| a == "--csd") };
+    let mode = Mode { fullscreen: args.iter().any(|a| a == "--fullscreen"), popup: args.iter().any(|a| a == "--popup"), subsurface: args.iter().any(|a| a == "--subsurface"), lock: args.iter().any(|a| a == "--lock"), inhibit: args.iter().any(|a| a == "--inhibit"), shadow: args.iter().any(|a| a == "--shadow"), hidpi: args.iter().any(|a| a == "--hidpi"), csd: args.iter().any(|a| a == "--csd"), want_client_side: args.iter().any(|a| a == "--csd-request") };
     let subcompositor: Option<WlSubcompositor> = globals.bind(&qh, 1..=1, ()).ok();
     let constraints: Option<ZwpPointerConstraintsV1> = globals.bind(&qh, 1..=1, ()).ok();
     let relative: Option<ZwpRelativePointerManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
@@ -358,7 +360,7 @@ fn main() {
         let dm: Option<ZxdgDecorationManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
         if let Some(dm) = dm {
             let d = dm.get_toplevel_decoration(&top, &qh, ());
-            d.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+            d.set_mode(if mode.want_client_side { zxdg_toplevel_decoration_v1::Mode::ClientSide } else { zxdg_toplevel_decoration_v1::Mode::ServerSide });
             keep.push(Box::new(d));
         }
     }

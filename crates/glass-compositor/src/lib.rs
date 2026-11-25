@@ -148,6 +148,8 @@ pub struct State {
     pix: HashMap<ObjectId, Pix>,
     /// Toplevels that created an xdg-decoration object (the others decorate themselves).
     deco: std::collections::HashSet<ObjectId>,
+    /// Toplevels that asked for client-side decorations through xdg-decoration (their own title bar, on purpose).
+    deco_client: std::collections::HashSet<ObjectId>,
     csd_sent: HashMap<u32, bool>,
     cursor: CursorImageStatus,
     xwm: Option<X11Wm>,
@@ -236,7 +238,7 @@ impl State {
     }
     /// After any commit below `toplevel`: send its image and the images of its popups to the shell.
     fn publish(&mut self, id: u32, root: &WlSurface) {
-        let csd = !self.deco.contains(&root.id());
+        let csd = !self.deco.contains(&root.id()) || self.deco_client.contains(&root.id());
         if self.csd_sent.get(&id) != Some(&csd) {
             self.csd_sent.insert(id, csd);
             self.events.push(ClientEvent::Csd { id, on: csd });
@@ -437,6 +439,9 @@ impl XdgShellHandler for State {
         if let Some(id) = self.id_of(surface.wl_surface()) {
             self.log.push(format!("toplevel destroyed id={id}"));
             self.pix.remove(&surface.wl_surface().id());
+            self.deco.remove(&surface.wl_surface().id());
+            self.deco_client.remove(&surface.wl_surface().id());
+            self.csd_sent.remove(&id);
             self.toplevels.retain(|e| e.id != id);
             if self.kbd_focus == Some(id) {
                 self.kbd_focus = None;
@@ -535,11 +540,22 @@ impl XdgDecorationHandler for State {
         self.deco.insert(toplevel.wl_surface().id());
         toplevel.with_pending_state(|s| s.decoration_mode = Some(DecoMode::ServerSide));
     }
-    fn request_mode(&mut self, toplevel: ToplevelSurface, _mode: DecoMode) {
-        toplevel.with_pending_state(|s| s.decoration_mode = Some(DecoMode::ServerSide));
+    /// Apps decide: one that asks to draw its own decorations gets to; one that asks for ours (or says nothing) gets Glass's.
+    fn request_mode(&mut self, toplevel: ToplevelSurface, mode: DecoMode) {
+        let id = toplevel.wl_surface().id();
+        let mode = if mode == DecoMode::ClientSide {
+            self.deco_client.insert(id);
+            DecoMode::ClientSide
+        } else {
+            self.deco_client.remove(&id);
+            DecoMode::ServerSide
+        };
+        toplevel.with_pending_state(|s| s.decoration_mode = Some(mode));
         toplevel.send_pending_configure();
     }
+    /// No preference: the default, a Glass frame.
     fn unset_mode(&mut self, toplevel: ToplevelSurface) {
+        self.deco_client.remove(&toplevel.wl_surface().id());
         toplevel.with_pending_state(|s| s.decoration_mode = Some(DecoMode::ServerSide));
         toplevel.send_pending_configure();
     }
@@ -691,6 +707,7 @@ impl Compositor {
             grabbed_popups: vec![],
             pix: HashMap::new(),
             deco: Default::default(),
+            deco_client: Default::default(),
             csd_sent: HashMap::new(),
             cursor: CursorImageStatus::default_named(),
             xwm: None,

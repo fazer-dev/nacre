@@ -25,8 +25,8 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 2.3 | Borderless-fullscreen games detected automatically | W | ✅ | a buffer exactly the size of the output becomes borderless fullscreen and the app is told |
 | 2.4 | Snap layouts flyout, edge/corner snapping, Super+arrows | W K | ✅ | |
 | 2.5 | Alt+Tab switcher | K M W | ✅ | |
-| 2.6 | Task view / Mission Control / Overview | K M W | ⬜ | ▶ |
-| 2.7 | Virtual desktops / Spaces | K M W | ⬜ | ▶ |
+| 2.6 | Task view / Mission Control / Overview | K M W | ✅ | Super+Tab: every desktop as a card (wallpaper + windows in miniature); click a card or a window to jump. No live window thumbnails or drag between desktops yet |
+| 2.7 | Virtual desktops / Spaces | K M W | ✅ | 1–8 desktops (Settings → Desktop & Taskbar); Super+Ctrl+←/→, Super+1..8, Super+Ctrl+Shift+←/→ moves the window, 'Move to Desktop N' in the title menu; the taskbar shows the current desktop's windows and a click on an app running elsewhere jumps there; on-screen desktop pill. No per-desktop wallpaper |
 | 2.8 | Always on top, keep-above/below | K W | ⬜ | ▶ |
 | 2.9 | Window menu (title-bar right-click) | K W | ✅ | |
 | 2.10 | Traffic-light or right-side buttons | M W | ✅ | |
