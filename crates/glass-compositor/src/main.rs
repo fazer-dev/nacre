@@ -127,6 +127,19 @@ fn main() {
     }
     if o.drm {
         comp.desktop.kiosk = o.kiosk;
+        if !o.kiosk && std::env::var("GLASS_NO_POLKIT").is_err() {
+            // administrator prompts (pkexec, installers, disk mounting): this session is its own polkit agent
+            match std::env::var("XDG_SESSION_ID") {
+                Ok(sid) => match glass_shell::polkit::start(None, &sid) {
+                    Ok(a) => {
+                        println!("polkit: authentication agent registered for session {sid}");
+                        comp.desktop.polkit = Some(a);
+                    }
+                    Err(e) => eprintln!("polkit: {e}"),
+                },
+                Err(_) => eprintln!("polkit: no XDG_SESSION_ID (not started by a login manager), so no authentication agent"),
+            }
+        }
         if !o.kiosk && std::env::var("GLASS_NO_NOTIFYD").is_err() {
             // other apps' notifications (notify-send, browsers, chat apps): this session owns the notification service
             match glass_shell::notifyd::start(None) {
@@ -527,7 +540,7 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } => {
                 let pressed = event.state == ElementState::Pressed;
                 self.comp.desktop.note_activity();
-                if self.comp.desktop.locked {
+                if self.comp.desktop.input_captured() {
                     // locked: only the password box listens; nothing reaches a client and no shortcut works
                     if pressed {
                         let d = &mut self.comp.desktop;

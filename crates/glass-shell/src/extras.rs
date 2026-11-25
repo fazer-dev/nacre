@@ -68,7 +68,7 @@ impl Desktop {
     }
     /// Alt+Tab (forward) / Alt+Shift+Tab (backward): open the switcher or move the selection.
     pub fn key_switcher(&mut self, forward: bool) {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return;
         }
         let n = self.switcher_list().len();
@@ -246,7 +246,7 @@ impl Desktop {
 
     // ------------------------------------------------------------------ calendar + notification centre
     pub fn toggle_calendar(&mut self) {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return;
         }
         self.calendar_open = !self.calendar_open;
@@ -423,7 +423,7 @@ impl Desktop {
     // ------------------------------------------------------------------ Super-key shortcuts
     /// Super+Left / Right: snap the top window to a half. Super+Up maximizes; Super+Down restores, then minimizes.
     pub fn key_snap_arrow(&mut self, dir: char) {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return;
         }
         let Some(i) = self.top_index() else { return };
@@ -450,7 +450,7 @@ impl Desktop {
     }
     /// Super+<letter>. Returns true when the combination is ours.
     pub fn super_shortcut(&mut self, key: &str) -> bool {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return true; // swallowed: no shortcut works on the lock screen or in a kiosk session
         }
         match key.to_ascii_lowercase().as_str() {

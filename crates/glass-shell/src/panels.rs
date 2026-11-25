@@ -20,6 +20,7 @@ impl Desktop {
     /// (so a compositor that skips idle frames knows to redraw).
     pub fn poll_services(&mut self) -> bool {
         let mut changed = self.poll_notifyd();
+        changed |= self.poll_polkit();
         if let Some(s) = &self.services {
             let st = s.state();
             if st != self.sys {

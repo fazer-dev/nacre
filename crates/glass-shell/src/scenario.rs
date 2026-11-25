@@ -2892,4 +2892,107 @@ mod focused {
         s.check("keyboard and mouse settings are found by search", all_found >= 5, format!("{all_found}/6"));
         assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
     }
+
+    #[test]
+    fn apps_asking_for_administrator_rights_get_a_dialog_and_polkit_gets_the_answer() {
+        use std::collections::HashMap;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        use std::sync::{Arc, Mutex};
+        use zbus::zvariant::{OwnedValue, Value};
+        let _turn = serial();
+        let bus = PrivateBus::start();
+        // a stand-in for polkitd: it only has to accept the agent's registration
+        struct FakeAuthority(Arc<Mutex<Vec<(String, String, String)>>>);
+        #[zbus::interface(name = "org.freedesktop.PolicyKit1.Authority")]
+        impl FakeAuthority {
+            fn register_authentication_agent(&self, subject: (String, HashMap<String, OwnedValue>), locale: String, object_path: zbus::zvariant::ObjectPath<'_>) {
+                let sid = subject.1.get("session-id").and_then(|v| String::try_from(v.clone()).ok()).unwrap_or_default();
+                self.0.lock().unwrap().push((format!("{}:{sid}", subject.0), locale, object_path.to_string()));
+            }
+        }
+        let registered = Arc::new(Mutex::new(vec![]));
+        let _authority = zbus::blocking::connection::Builder::address(bus.addr.as_str()).unwrap().name("org.freedesktop.PolicyKit1").unwrap().serve_at("/org/freedesktop/PolicyKit1/Authority", FakeAuthority(registered.clone())).unwrap().build().unwrap();
+        // a stand-in for polkit-agent-helper-1: asks for the password, accepts "sesame"
+        let helper = std::env::temp_dir().join(format!("glass-fake-helper-{}", std::process::id()));
+        std::fs::write(&helper, "#!/bin/sh\nread cookie\necho \"PAM_PROMPT_ECHO_OFF Password: \"\nread pw\nif [ \"$pw\" = sesame ]; then echo SUCCESS; else echo FAILURE; fi\n").unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        unsafe { std::env::set_var("GLASS_POLKIT_HELPER", &helper) };
+        let mut h = fresh("polkit");
+        let s = &mut h;
+        let agent = crate::polkit::start(Some(&bus.addr), "7").expect("registers with the (fake) polkit");
+        let name = agent.unique_name();
+        s.d.polkit = Some(agent);
+        let seen = registered.lock().unwrap().clone();
+        s.check("the agent registers for this login session at its object path", seen.as_slice() == [("unix-session:7".to_string(), std::env::var("LANG").unwrap_or_else(|_| "en_US.UTF-8".into()), crate::polkit::AGENT_PATH.to_string())], format!("{seen:?}"));
+        let uid = std::fs::metadata("/proc/self").unwrap().uid();
+        let client = Arc::new(zbus::blocking::connection::Builder::address(bus.addr.as_str()).unwrap().build().unwrap());
+        // polkitd asks the agent (this call only returns once the user has answered)
+        let begin = |cookie: &'static str, msg: &'static str| {
+            let (c2, name2) = (client.clone(), name.clone());
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut details = HashMap::new();
+                details.insert("program", "/usr/bin/fdisk");
+                let mut id = HashMap::new();
+                id.insert("uid", Value::U32(uid));
+                let r = c2.call_method(Some(name2.as_str()), crate::polkit::AGENT_PATH, Some("org.freedesktop.PolicyKit1.AuthenticationAgent"), "BeginAuthentication", &("org.freedesktop.policykit.exec", msg, "", details, cookie, vec![("unix-user", id)]));
+                tx.send(r.is_ok()).ok();
+            });
+            rx
+        };
+        let pump = |s: &mut Harness, n: usize| {
+            for _ in 0..n {
+                s.d.poll_services();
+                s.frame();
+                std::thread::sleep(std::time::Duration::from_millis(4));
+            }
+        };
+        let r1 = begin("cookie-1", "Authentication is required to run fdisk as root");
+        pump(s, 40);
+        s.check("a request from polkit opens the dialog, which owns the keyboard and pointer", s.d.polkit_open() && s.d.input_captured() && s.d.polkit_dialog.as_ref().is_some_and(|d| d.req.message.contains("fdisk") && d.req.identities.len() == 1), "dialog".into());
+        s.shot(None, "x");
+        // typing goes to the dialog: shortcuts do nothing
+        s.d.super_shortcut("d");
+        s.d.toggle_launcher();
+        s.check("shortcuts are off while the dialog is up", !s.d.launcher_open, "off".into());
+        s.type_str("nope");
+        s.d.key_enter();
+        pump(s, 150);
+        s.check("a wrong password shows an error and keeps the dialog (polkit is not answered)", s.d.polkit_open() && s.d.polkit_dialog.as_ref().is_some_and(|d| d.msg.as_ref().is_some_and(|m| m.1)) && r1.try_recv().is_err(), format!("{:?}", s.d.polkit_dialog.as_ref().map(|d| d.msg.clone())));
+        for _ in 0..80 {
+            s.frame();
+        }
+        s.type_str("sesame");
+        s.d.key_enter();
+        pump(s, 150);
+        s.check("the right password (checked by the helper) closes the dialog and tells polkit it worked", !s.d.polkit_open() && r1.recv_timeout(std::time::Duration::from_secs(3)) == Ok(true), "authenticated".into());
+        // the Cancel button
+        let r2 = begin("cookie-2", "Authentication is required to mount a disk");
+        pump(s, 40);
+        s.frame();
+        let cb = s.d.polkit_rect("polkit cancel").expect("cancel button");
+        s.click(cb.x + cb.w / 2.0, cb.y + cb.h / 2.0);
+        pump(s, 20);
+        s.check("Cancel closes the dialog and polkit is told it was cancelled", !s.d.polkit_open() && r2.recv_timeout(std::time::Duration::from_secs(3)) == Ok(false), "cancelled".into());
+        // polkitd cancels the request itself (the app gave up)
+        let r3 = begin("cookie-3", "Authentication is required to install a package");
+        pump(s, 40);
+        let opened = s.d.polkit_open();
+        let _ = client.call_method(Some(name.as_str()), crate::polkit::AGENT_PATH, Some("org.freedesktop.PolicyKit1.AuthenticationAgent"), "CancelAuthentication", &("cookie-3",));
+        pump(s, 40);
+        s.check("a request polkit cancels takes its dialog away", opened && !s.d.polkit_open() && r3.recv_timeout(std::time::Duration::from_secs(3)) == Ok(false), "withdrawn".into());
+        // two at once: the second waits its turn
+        let (r4, r5) = (begin("cookie-4", "First request"), begin("cookie-5", "Second request"));
+        pump(s, 50);
+        let first = s.d.polkit_dialog.as_ref().map(|d| d.req.message.clone()).unwrap_or_default();
+        s.d.key_escape();
+        pump(s, 40);
+        let second = s.d.polkit_dialog.as_ref().map(|d| d.req.message.clone()).unwrap_or_default();
+        s.check("requests are shown one at a time, in order (Esc cancels the one on screen)", (first == "First request" && second == "Second request") || (first == "Second request" && second == "First request"), format!("{first} / {second}"));
+        s.d.key_escape();
+        pump(s, 20);
+        let _ = (r4.recv_timeout(std::time::Duration::from_secs(3)), r5.recv_timeout(std::time::Duration::from_secs(3)));
+        let _ = std::fs::remove_file(&helper);
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
 }

@@ -31,6 +31,9 @@ mod widgets;
 mod desktops;
 #[path = "lock.rs"]
 pub(crate) mod lock;
+#[path = "polkit_ui.rs"]
+mod polkit_ui;
+pub use polkit_ui::PolkitDialog;
 #[path = "accounts_ui.rs"]
 pub mod accounts_ui;
 pub use lock::LockState;
@@ -221,6 +224,11 @@ pub struct Desktop {
     pub widgets: WidgetLayer,
     /// The notification service (set by real sessions): other apps' notifications arrive through it.
     pub notifyd: Option<crate::notifyd::Daemon>,
+    /// The polkit agent (set by real sessions) and the dialog it is showing, with the requests waiting behind it.
+    pub polkit: Option<crate::polkit::Agent>,
+    pub polkit_dialog: Option<PolkitDialog>,
+    pub polkit_queue: Vec<crate::polkit::Request>,
+    polkit_rects: Vec<(String, Rect)>,
     /// Windows of the other virtual desktops (index = desktop; the current desktop's entry is empty).
     pub parked: Vec<Vec<Window>>,
     pub cur_desk: usize,
@@ -414,6 +422,10 @@ impl Desktop {
             history: vec![],
             widgets: WidgetLayer::new(),
             notifyd: None,
+            polkit: None,
+            polkit_dialog: None,
+            polkit_queue: vec![],
+            polkit_rects: vec![],
             parked: vec![],
             cur_desk: 0,
             overview: false,
@@ -543,6 +555,9 @@ impl Desktop {
         if self.locked {
             return self.lock_key_text(s);
         }
+        if self.polkit_dialog.is_some() {
+            return self.polkit_key_text(s);
+        }
         if s == " " && self.ui.focus.is_some() {
             self.ui.activate = true;
         } else {
@@ -553,10 +568,13 @@ impl Desktop {
         if self.locked {
             return self.lock_key_backspace();
         }
+        if self.polkit_dialog.is_some() {
+            return self.polkit_key_backspace();
+        }
         self.ui.backspace = true;
     }
     pub fn key_tab(&mut self) {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return;
         }
         self.ui.tab = true;
@@ -565,12 +583,15 @@ impl Desktop {
         if self.locked {
             return self.lock_submit();
         }
+        if self.polkit_dialog.is_some() {
+            return self.polkit_submit();
+        }
         self.ui.activate = true;
         self.ui.typed.push('\n');
     }
     /// F4: Quick Settings (Wi-Fi, sound, Bluetooth, power).
     pub fn key_quick_settings(&mut self) {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return;
         }
         self.toggle_quick_settings();
@@ -579,6 +600,9 @@ impl Desktop {
     pub fn key_escape(&mut self) {
         if self.locked {
             return self.lock_key_escape();
+        }
+        if self.polkit_dialog.is_some() {
+            return self.polkit_cancel();
         }
         if self.set_search_focus || !self.set_query.is_empty() {
             self.set_query.clear();
@@ -664,37 +688,37 @@ impl Desktop {
         changed
     }
     pub fn key_up(&mut self) {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return;
         }
         self.ui.nav_up = true;
     }
     pub fn key_down(&mut self) {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return;
         }
         self.ui.nav_down = true;
     }
     pub fn key_left(&mut self) {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return;
         }
         self.ui.nav_left = true;
     }
     pub fn key_right(&mut self) {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return;
         }
         self.ui.nav_right = true;
     }
     pub fn key_home(&mut self) {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return;
         }
         self.ui.nav_home = true;
     }
     pub fn key_end(&mut self) {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return;
         }
         self.ui.nav_end = true;
@@ -870,7 +894,7 @@ impl Desktop {
     }
     /// Alt+F10: maximize or restore the top window.
     pub fn key_toggle_maximize(&mut self) {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return;
         }
         if let Some(i) = self.top_index() {
@@ -883,7 +907,7 @@ impl Desktop {
     }
     /// Alt+F9: minimize the top window (it waits in the dock).
     pub fn key_minimize_window(&mut self) {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return;
         }
         if let Some(i) = self.top_index() {
@@ -892,7 +916,7 @@ impl Desktop {
     }
     /// F2: move keyboard focus into the dock (arrows choose, Enter opens, Esc leaves).
     pub fn key_dock_focus(&mut self) {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return;
         }
         self.launcher_open = false;
@@ -903,7 +927,7 @@ impl Desktop {
     }
     /// Ctrl+W: close the top window (external clients are asked to close).
     pub fn key_close_window(&mut self) {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return;
         }
         let Some(i) = self.top_index() else { return };
@@ -914,7 +938,7 @@ impl Desktop {
     }
     /// Alt+Tab / F3: bring the bottom-most window to the front.
     pub fn key_cycle_window(&mut self) {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return;
         }
         if let Some(i) = self.windows.iter().position(|w| !w.closing && !w.minimized) {
@@ -926,7 +950,7 @@ impl Desktop {
     }
     /// Alt+arrows: move the top window.
     pub fn key_move_window(&mut self, dx: f32, dy: f32) {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return;
         }
         if let Some(i) = self.top_index() {
@@ -938,7 +962,7 @@ impl Desktop {
     }
     /// Alt+Shift+arrows: resize the top window (clamped to the minimum size).
     pub fn key_resize_window(&mut self, dw: f32, dh: f32) {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return;
         }
         let Some(i) = self.top_index() else { return };
@@ -957,7 +981,7 @@ impl Desktop {
     }
     /// Ctrl+S: save the focused Notes window.
     pub fn key_save(&mut self) {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return;
         }
         if let Some(i) = self.windows.iter().rposition(|w| !w.closing) {
@@ -1171,7 +1195,7 @@ impl Desktop {
     pub fn external_under(&self, x: f32, y: f32) -> Option<(u32, f32, f32)> {
         // the taskbar only takes the pointer where it is actually drawn (not over a fullscreen app, not in a kiosk)
         let dock_hit = !self.kiosk && self.fullscreen_top().is_none() && self.bar_contains(x, y);
-        if self.locked || self.modal_overlay() || self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.switcher.is_some() || dock_hit {
+        if self.input_captured() || self.modal_overlay() || self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.switcher.is_some() || dock_hit {
             return None;
         }
         if let Some(p) = self.or_under(x, y).or_else(|| self.popup_under(x, y)) {
@@ -1242,7 +1266,7 @@ impl Desktop {
     }
 
     pub fn toggle_launcher(&mut self) {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return;
         }
         self.launcher_open = !self.launcher_open;
@@ -1346,7 +1370,7 @@ impl Desktop {
 
     fn handle_pointer(&mut self) {
         let (mx, my) = (self.ui.mx, self.ui.my);
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             self.rclicked = false;
             return;
         }
@@ -1855,6 +1879,7 @@ impl Desktop {
         animating |= self.draw_osd(c, dt_ms);
         animating |= std::mem::take(&mut self.settings_busy);
         animating |= self.draw_desk_osd(c, dt_ms);
+        self.draw_polkit(c, dt_ms);
         self.draw_lock_warning(c);
         self.check_battery();
         // game mode: no pop-ups over a fullscreen window (they wait in the notification centre)

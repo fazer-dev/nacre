@@ -242,7 +242,7 @@ impl Desktop {
     }
     /// F11 / Super+F: toggle fullscreen of the top window (hosted apps; built-in windows maximize instead).
     pub fn key_toggle_fullscreen(&mut self) {
-        if self.locked || self.kiosk {
+        if self.input_captured() || self.kiosk {
             return;
         }
         let Some(i) = self.top_index() else { return };

@@ -911,7 +911,7 @@ impl Compositor {
         }
         self.desktop.idle_inhibit = self.idle_inhibited();
         let animating = self.desktop.frame(dt_ms, &mut self.canvas);
-        if self.desktop.locked {
+        if self.desktop.input_captured() {
             // while locked no client keeps the pointer (it may have been over one when the lock started)
             if let Some(ptr) = self.state.seat.get_pointer() {
                 if ptr.current_focus().is_some() {
@@ -932,7 +932,7 @@ impl Compositor {
             self.canvas.end_layer();
         }
         self.was_animating = animating;
-        let want = if self.desktop.launcher_open || self.desktop.locked { None } else { self.state.grabbed_popups.last().copied().or_else(|| self.desktop.top_external()) };
+        let want = if self.desktop.launcher_open || self.desktop.input_captured() { None } else { self.state.grabbed_popups.last().copied().or_else(|| self.desktop.top_external()) };
         if want != self.state.kbd_focus {
             let surface = want.and_then(|id| self.state.surface_of(id));
             // X11 windows also need to be told they are active
@@ -985,7 +985,7 @@ impl Compositor {
     /// under the pointer get a Wayland axis event.
     pub fn wheel(&mut self, lines: f32) {
         self.desktop.note_activity();
-        if self.desktop.locked {
+        if self.desktop.input_captured() {
             return;
         }
         self.dirty = true;
@@ -1006,7 +1006,7 @@ impl Compositor {
     pub fn pointer_button_code(&mut self, code: u32, down: bool) {
         self.dirty = true;
         self.desktop.note_activity();
-        if self.desktop.locked {
+        if self.desktop.input_captured() {
             return; // clients get no input while the screen is locked
         }
         let t = self.state.time_ms();
@@ -1019,7 +1019,7 @@ impl Compositor {
     pub fn pointer_button(&mut self, down: bool) {
         self.dirty = true;
         self.desktop.note_activity();
-        if self.desktop.locked {
+        if self.desktop.input_captured() {
             self.desktop.pointer_button(down);
             return;
         }
@@ -1055,7 +1055,7 @@ impl Compositor {
     pub fn pointer_motion_relative(&mut self, dx: f64, dy: f64) {
         self.dirty = true;
         self.desktop.note_activity();
-        if self.desktop.locked {
+        if self.desktop.input_captured() {
             let sc = self.desktop.scale as f64;
             let (x, y) = ((self.last_ptr.0 as f64 + dx / sc).clamp(0.0, self.desktop.w as f64 - 1.0), (self.last_ptr.1 as f64 + dy / sc).clamp(0.0, self.desktop.h as f64 - 1.0));
             self.pointer_move((x * sc) as f32, (y * sc) as f32);
@@ -1168,7 +1168,7 @@ impl Compositor {
     }
     /// True when the keyboard should go to a client rather than the shell.
     pub fn keyboard_goes_to_client(&self) -> bool {
-        !self.desktop.locked && !self.desktop.launcher_open && self.desktop.top_external().is_some()
+        !self.desktop.input_captured() && !self.desktop.launcher_open && self.desktop.top_external().is_some()
     }
     pub fn display_handle(&self) -> &DisplayHandle {
         &self.state.dh

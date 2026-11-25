@@ -132,7 +132,7 @@ impl Compositor {
         let Some(kbd) = self.state.seat.get_keyboard() else { return };
         let t = self.state.time_ms();
         self.desktop.note_activity();
-        let ctx = Ctx { pressed, goes_to_client: self.keyboard_goes_to_client() && self.desktop.dock_focus.is_none(), logo: self.logo_down, locked: self.desktop.locked, kiosk: self.desktop.kiosk };
+        let ctx = Ctx { pressed, goes_to_client: self.keyboard_goes_to_client() && self.desktop.dock_focus.is_none(), logo: self.logo_down, locked: self.desktop.input_captured(), kiosk: self.desktop.kiosk };
         let st = if pressed { KeyState::Pressed } else { KeyState::Released };
         let mut seen_sym = 0u32;
         let dec = kbd.input(&mut self.state, Keycode::new(evdev + 8), st, SERIAL_COUNTER.next_serial(), t, |_, mods, h| {
