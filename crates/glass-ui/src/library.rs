@@ -34,10 +34,13 @@ pub fn dirs() -> Vec<PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(bin) = exe.parent() {
             v.push(bin.join("../share/glass-desktop/wallpapers"));
-            // the source tree (development builds)
-            v.push(bin.join("../../assets/wallpapers"));
+            // the source tree (development builds): walk up from the binary
+            for a in exe.ancestors().skip(1).take(6) {
+                v.push(a.join("assets/wallpapers"));
+            }
         }
     }
+    v.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/wallpapers"));
     v.push(user_dir());
     v
 }

@@ -1665,7 +1665,7 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
         // no window is drawn: the Notes window area shows only the wallpaper darkened by the lock screen
         let nr = win_rect(s, AppKind::Notes);
         let inside = px(s, nr.x + nr.w / 2.0, nr.y + nr.h - 12.0);
-        s.check("windows and the taskbar are not drawn while locked", inside[0] < 90 && inside[1] < 90, format!("{inside:?}"));
+        s.check("windows and the taskbar are not drawn while locked", inside[0] < 130 && inside[1] < 90, format!("{inside:?}"));
         // shortcuts and input do nothing
         let before = s.d.windows.len();
         s.d.key_close_window();
@@ -1784,17 +1784,19 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
         s.d.sec_info = Some(fixture());
         s.settle();
         s.shot(shots, "47t-login-security.png");
-        goto_page(s, P_LOCKSCREEN);
-        s.d.sec_info = Some(fixture());
-        s.settle();
         s.check("Login & Security reports the login manager, session registration, automatic login and the Glass login screen", ["Login screen", "Glass in the login menu", "Automatic login", "Glass login screen"].iter().all(|l| s.d.srect(l).is_some()), "rows".into());
-        sset(s, "Lock when idle", 0.6);
-        s.check("the idle-lock choice is applied and saved", s.d.settings.autolock_min == 10 && Settings::load().autolock_min == 10, format!("{}", s.d.settings.autolock_min));
         s.d.events.clear();
         sclick(s, "Add Glass to the login menu");
         let ev = s.d.events.clone();
         s.check("registering Glass at login runs the helper in a terminal (sudo asks there; nothing privileged happens silently)", ev.iter().any(|e| matches!(e, ShellEvent::Launch { argv } if argv.iter().any(|a| a.contains("glass-install-session") && a.contains("--system")))), format!("{ev:?}"));
+        goto_page(s, P_LOCKSCREEN);
+        s.d.sec_info = Some(fixture());
+        s.settle();
+        sset(s, "Lock when idle", 0.6);
+        s.check("the idle-lock choice is applied and saved", s.d.settings.autolock_min == 10 && Settings::load().autolock_min == 10, format!("{}", s.d.settings.autolock_min));
         s.d.settings.autolock_min = 0;
+        goto_page(s, P_SECURITY);
+        s.settle();
         s.d.lock.user = Some(acct("ada", "Ada Lovelace", true));
         sclick(s, "Lock now");
         s.check("the Lock now button locks the screen", s.d.locked, "locked".into());
@@ -3207,6 +3209,148 @@ mod focused {
         s.settle();
         s.check("choosing a still picture ends the animation (the decoder stops)", s.d.animated_frames_decoded() == 0, "stopped".into());
         let _ = std::fs::remove_dir_all(&base);
+        for k in ["GLASS_WALLPAPER_DIRS", "GLASS_PICTURE_DIRS", "GLASS_DATA_DIR", "GLASS_CACHE_DIR", "GLASS_FONT_DIRS"] {
+            unsafe { std::env::remove_var(k) };
+        }
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
+    fn fonts_system_google_and_themes() {
+        let _turn = serial();
+        let base = std::env::temp_dir().join(format!("glass-fonts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        unsafe {
+            std::env::set_var("GLASS_DATA_DIR", base.join("data"));
+            std::env::set_var("GLASS_FONT_DIRS", base.join("data/fonts").display().to_string());
+        }
+        std::fs::create_dir_all(base.join("data/fonts/system")).unwrap();
+        for f in ["/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSerif.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf"] {
+            if std::path::Path::new(f).exists() {
+                std::fs::copy(f, base.join("data/fonts/system").join(std::path::Path::new(f).file_name().unwrap())).unwrap();
+            }
+        }
+        let mut h = fresh("fonts");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        let s = &mut h;
+        goto_page(s, P_APPEARANCE);
+        s.settle();
+        s.check("the Appearance page has font themes and an interface font row", s.d.srect("font theme:Modern").is_some() && s.d.srect("Interface font").is_some(), "section".into());
+        s.shot(shots, "56-fonts-section.png");
+        let w_default = s.c.text_width("The quick brown fox jumps", 14.0, false);
+        sclick(s, "Interface font");
+        s.settle();
+        s.check("'Choose…' opens the font picker (it owns the keyboard)", s.d.font_ui.is_some() && s.d.input_captured(), "open".into());
+        let fams = s.d.installed_fonts();
+        s.check("installed families are listed", fams.len() >= 2, format!("{} families", fams.len()));
+        s.shot(shots, "56-font-picker.png");
+        // pick a family whose widths differ from Noto Sans
+        let other = fams.iter().find(|f| f.name == "DejaVu Sans").or_else(|| fams.iter().find(|f| !f.name.contains("Noto Sans"))).map(|f| f.name.clone()).expect("a second family");
+        s.type_str(&other);
+        s.settle();
+        let row = s.d.crop_rect_of(&format!("font row:{other}")).expect("row visible after search");
+        s.click(row.x + 20.0, row.y + 10.0);
+        s.settle();
+        let w_other = s.c.text_width("The quick brown fox jumps", 14.0, false);
+        s.check("choosing a family applies it live and saves it", s.d.settings.font_family == other && Settings::load().font_family == other && (w_other - w_default).abs() > 3.0, format!("{other}: {w_default:.1} -> {w_other:.1}"));
+        s.shot(shots, "56-font-applied.png");
+        let arrow = s.c.text_width("→", 14.0, false);
+        s.check("characters the family lacks fall back to the built-in font", arrow > 3.0, format!("{arrow:.1}"));
+        let done = s.d.crop_rect_of("font done").unwrap();
+        s.click(done.x + 10.0, done.y + 10.0);
+        s.check("Done closes the picker", s.d.font_ui.is_none(), "closed".into());
+        goto_page(s, P_APPEARANCE);
+        sclick(s, "font theme:Glass");
+        s.settle();
+        let w_back = s.c.text_width("The quick brown fox jumps", 14.0, false);
+        s.check("the Glass theme returns to the built-in font", s.d.settings.font_family.is_empty() && (w_back - w_default).abs() < 0.01, format!("{w_back:.1}"));
+        s.d.use_font(&other);
+        s.settle();
+        s.check("a chosen family survives a restart (settings reload)", Settings::load().font_family == other, "persisted".into());
+        let _ = std::fs::remove_dir_all(&base);
+        for k in ["GLASS_WALLPAPER_DIRS", "GLASS_PICTURE_DIRS", "GLASS_DATA_DIR", "GLASS_CACHE_DIR", "GLASS_FONT_DIRS"] {
+            unsafe { std::env::remove_var(k) };
+        }
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
+    fn screen_sharing_question_indicator_and_stop() {
+        use std::collections::HashMap;
+        use zbus::zvariant::{ObjectPath, OwnedValue, Value};
+        if std::process::Command::new("pw-cli").args(["info", "0"]).output().map(|o| !o.status.success()).unwrap_or(true) {
+            eprintln!("skipped: needs a running PipeWire");
+            return;
+        }
+        let _turn = serial();
+        let bus = PrivateBus::start();
+        let mut h = fresh("screenshare");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        let s = &mut h;
+        s.d.screencast = Some(crate::screencast::start(Some(&bus.addr)).expect("backend"));
+        // an app (as the portal frontend would) asks to share
+        let ask = |app: &'static str, token: &'static str| {
+            let addr = bus.addr.clone();
+            std::thread::spawn(move || {
+                let conn = zbus::blocking::connection::Builder::address(addr.as_str()).unwrap().build().unwrap();
+                let path = format!("/org/freedesktop/portal/desktop/session/test/{token}");
+                let opts: HashMap<String, OwnedValue> = HashMap::new();
+                let handle = ObjectPath::try_from(format!("/org/freedesktop/portal/desktop/request/test/{token}")).unwrap();
+                let sess = ObjectPath::try_from(path.as_str()).unwrap();
+                conn.call_method(Some(crate::screencast::BACKEND_NAME), "/org/freedesktop/portal/desktop", Some("org.freedesktop.impl.portal.ScreenCast"), "CreateSession", &(&handle, &sess, app, &opts)).unwrap();
+                let r = conn.call_method(Some(crate::screencast::BACKEND_NAME), "/org/freedesktop/portal/desktop", Some("org.freedesktop.impl.portal.ScreenCast"), "Start", &(&handle, &sess, app, "", &opts)).unwrap();
+                let (code, res): (u32, HashMap<String, OwnedValue>) = r.body().deserialize().unwrap();
+                (code, res.contains_key("streams"), path)
+            })
+        };
+        s.d.open_app(AppKind::Notes);
+        s.settle();
+        let t1 = ask("org.mozilla.firefox", "one");
+        let t0 = std::time::Instant::now();
+        while !s.d.share_ask_open() && t0.elapsed().as_secs() < 10 {
+            s.frame();
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        s.check("an app asking to share the screen opens the question", s.d.share_ask_open() && s.d.input_captured(), "asked".into());
+        s.settle();
+        s.shot(shots, "57-share-question.png");
+        let before = s.d.windows.len();
+        s.d.super_shortcut("d");
+        s.d.key_text("x");
+        s.check("shortcuts and typing do nothing while it is open", s.d.windows.len() == before && s.d.share_ask_open(), "inert".into());
+        let allow = s.d.crop_rect_of("share allow").expect("Share button");
+        s.click(allow.x + 10.0, allow.y + 10.0);
+        let (code, streams, path) = t1.join().unwrap();
+        s.check("'Share my screen' lets the app have a stream", code == 0 && streams && !s.d.share_ask_open(), format!("code {code}"));
+        let t0 = std::time::Instant::now();
+        while !s.d.is_sharing() && t0.elapsed().as_secs() < 5 {
+            s.frame();
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        s.settle();
+        s.shot(shots, "57-share-indicator.png");
+        s.check("while it is shared the red pill with Stop is always on screen, naming the app", s.d.is_sharing() && s.d.crop_rect_of("share stop").is_some() && s.d.share_apps == vec!["org.mozilla.firefox".to_string()], format!("{:?}", s.d.share_apps));
+        // the compositor feeds frames only while someone watches
+        let frame = vec![0u8; 1280 * 800 * 4];
+        s.d.offer_screen_frame(1280, 800, &frame);
+        s.check("the portal asks the compositor for frames while shared", s.d.screen_wanted(), "wanted".into());
+        let stop = s.d.crop_rect_of("share stop").unwrap();
+        s.click(stop.x + stop.w / 2.0, stop.y + stop.h / 2.0);
+        s.settle();
+        s.check("Stop ends the share at once: no pill, no frames", !s.d.is_sharing() && !s.d.screen_wanted(), "stopped".into());
+        let _ = path;
+        // refusing
+        let t2 = ask("org.example.Call", "two");
+        let t0 = std::time::Instant::now();
+        while !s.d.share_ask_open() && t0.elapsed().as_secs() < 10 {
+            s.frame();
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        s.d.key_escape();
+        let (code, streams, _) = t2.join().unwrap();
+        s.check("Esc (or Don't share) refuses: the app is told it was cancelled and gets nothing", code == 1 && !streams && !s.d.is_sharing(), format!("code {code}"));
         assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
     }
 }

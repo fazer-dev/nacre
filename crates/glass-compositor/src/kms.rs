@@ -195,6 +195,9 @@ impl Runner {
             self.flip_frame(None);
             return;
         };
+        if self.comp.desktop.screen_wanted() || self.comp.desktop.screencast.is_some() {
+            self.comp.desktop.offer_screen_frame(self.size.0 as u32, self.size.1 as u32, &frame);
+        }
         self.last_frame = frame;
         let f = std::mem::take(&mut self.last_frame);
         self.flip_frame(Some(&f));

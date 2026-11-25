@@ -33,6 +33,10 @@ mod desktops;
 pub(crate) mod lock;
 #[path = "polkit_ui.rs"]
 mod polkit_ui;
+#[path = "share_ui.rs"]
+mod share_ui;
+#[path = "fonts_ui.rs"]
+pub(crate) mod fonts_ui;
 #[path = "wallpaper_ui.rs"]
 pub(crate) mod wallpaper_ui;
 pub use wallpaper_ui::{AddPicker, CropEditor};
@@ -237,6 +241,16 @@ pub struct Desktop {
     pub crop_ui: Option<CropEditor>,
     pub add_ui: Option<AddPicker>,
     pub wp_group: usize,
+    /// Screen sharing: the portal backend (set by real sessions), the question being asked, the ones waiting, who is watching.
+    pub screencast: Option<crate::screencast::Portal>,
+    pub share_ask: Option<(u64, String)>,
+    share_queue: Vec<(u64, String)>,
+    pub share_apps: Vec<String>,
+    share_last: std::time::Instant,
+    pub font_ui: Option<fonts_ui::FontPicker>,
+    pub font_job: Option<fonts_ui::Job>,
+    pub font_msg: Option<String>,
+    pub fonts_cache: Option<Vec<glass_ui::fonts::Family>>,
     pub wp_remove_armed: Option<String>,
     polkit_rects_extra: Vec<(String, Rect)>,
     /// The polkit agent (set by real sessions) and the dialog it is showing, with the requests waiting behind it.
@@ -452,6 +466,15 @@ impl Desktop {
             crop_ui: None,
             add_ui: None,
             wp_group: 0,
+            screencast: None,
+            share_ask: None,
+            share_queue: vec![],
+            share_apps: vec![],
+            share_last: std::time::Instant::now(),
+            font_ui: None,
+            font_job: None,
+            font_msg: None,
+            fonts_cache: None,
             wp_remove_armed: None,
             polkit_rects_extra: vec![],
             polkit: None,
@@ -598,6 +621,12 @@ impl Desktop {
         if self.add_ui.is_some() {
             return self.add_key_text(s);
         }
+        if self.share_ask.is_some() {
+            return;
+        }
+        if self.font_ui.is_some() {
+            return self.font_key_text(s);
+        }
         if s == " " && self.ui.focus.is_some() {
             self.ui.activate = true;
         } else {
@@ -613,6 +642,9 @@ impl Desktop {
         }
         if self.add_ui.is_some() {
             return self.add_key_backspace();
+        }
+        if self.font_ui.is_some() {
+            return self.font_key_backspace();
         }
         self.ui.backspace = true;
     }
@@ -631,6 +663,9 @@ impl Desktop {
         }
         if self.add_ui.is_some() {
             return self.add_submit_path();
+        }
+        if self.share_ask.is_some() || self.font_ui.is_some() {
+            return;
         }
         if self.crop_ui.is_some() {
             return self.crop_apply();
@@ -655,6 +690,13 @@ impl Desktop {
         }
         if self.add_ui.is_some() {
             self.add_ui = None;
+            return;
+        }
+        if self.share_ask.is_some() {
+            return self.share_answer(false);
+        }
+        if self.font_ui.is_some() {
+            self.font_ui = None;
             return;
         }
         if self.crop_ui.is_some() {
@@ -1616,6 +1658,9 @@ impl Desktop {
     // ---- frame ----
     /// Process pending input, advance animation by dt_ms, and draw. Returns true while animating.
     pub fn frame(&mut self, dt_ms: f32, c: &mut Canvas) -> bool {
+        self.poll_font_job();
+        self.poll_screencast();
+        c.set_font_family(&self.settings.font_family);
         // physical canvas -> UI scale -> logical size the layout works in
         self.phys = (c.pm.width(), c.pm.height());
         self.display.width = self.phys.0;
@@ -1941,6 +1986,8 @@ impl Desktop {
         self.draw_polkit(c, dt_ms);
         self.draw_cropper(c);
         self.draw_add_picker(c);
+        self.draw_font_picker(c);
+        self.draw_share(c);
         self.draw_lock_warning(c);
         self.check_battery();
         // game mode: no pop-ups over a fullscreen window (they wait in the notification centre)

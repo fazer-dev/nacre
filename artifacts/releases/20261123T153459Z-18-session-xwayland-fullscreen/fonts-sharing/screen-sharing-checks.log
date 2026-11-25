@@ -1,0 +1,7 @@
+[PASS] an app asking to share the screen opens the question — asked
+[PASS] shortcuts and typing do nothing while it is open — inert
+[PASS] 'Share my screen' lets the app have a stream — code 0
+[PASS] while it is shared the red pill with Stop is always on screen, naming the app — ["org.mozilla.firefox"]
+[PASS] the portal asks the compositor for frames while shared — wanted
+[PASS] Stop ends the share at once: no pill, no frames — stopped
+[PASS] Esc (or Don't share) refuses: the app is told it was cancelled and gets nothing — code 1

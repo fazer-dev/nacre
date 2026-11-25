@@ -127,7 +127,7 @@ impl Desktop {
     }
     /// Scroll the Settings page under the pointer. Returns true if something there consumed the wheel.
     pub fn wheel(&mut self, lines: f32) -> bool {
-        if self.crop_wheel(lines) {
+        if self.crop_wheel(lines) || self.font_wheel(lines) {
             return true;
         }
         if self.locked || self.input_captured() {
@@ -758,6 +758,7 @@ impl Desktop {
             self.settings.wallpaper = k;
         }
         self.wallpaper_library_ui(c);
+        self.font_section(c);
         self.caption(c, "Accent colour");
         self.card(c, row_h());
         let r = self.row_begin(c, "Accent colour", ACCENTS[self.settings.accent.min(3)].0, row_h());
@@ -2103,6 +2104,45 @@ impl Desktop {
                 let v = self.row_toggle(c, "Pause the animation on battery", "It also pauses behind maximized windows, full-screen apps and the lock screen", self.settings.wallpaper_pause_battery);
                 self.settings.wallpaper_pause_battery = v;
             }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------- fonts (Appearance page)
+impl Desktop {
+    fn font_section(&mut self, c: &mut Canvas) {
+        let t = self.tokens.clone();
+        self.caption(c, "Font");
+        let card = self.card(c, 52.0);
+        let cur = self.current_font_theme();
+        let mut x = card.x + 12.0;
+        let mut pick = None;
+        for (i, (name, _, _)) in glass_ui::fonts::THEMES.iter().enumerate() {
+            let bw = c.text_width(name, 12.5, true) + 26.0;
+            let b = Rect::new(x, card.y + 10.0, bw, 32.0);
+            let id = self.nid();
+            self.reg(&format!("font theme:{name}"), b);
+            if self.ui.button(c, &t, id, b, name, cur == Some(i)) {
+                pick = Some(i);
+            }
+            x += bw + 6.0;
+        }
+        if let Some(i) = pick {
+            self.apply_font_theme(i);
+        }
+        let fam = self.settings.font_family.clone();
+        let sub = if let Some(j) = &self.font_job {
+            format!("Downloading {}…", j.name)
+        } else if let Some(m) = &self.font_msg {
+            m.clone()
+        } else if fam.is_empty() {
+            "Noto Sans (built in); pick a theme, or choose any installed or Google font".to_string()
+        } else {
+            format!("{fam}; text in other scripts falls back to Noto Sans")
+        };
+        self.card(c, row_h());
+        if self.row_button(c, "Interface font", &sub, "Choose…", false) {
+            self.open_font_picker();
         }
     }
 }

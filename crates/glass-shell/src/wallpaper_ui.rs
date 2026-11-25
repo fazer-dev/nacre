@@ -358,7 +358,7 @@ impl Desktop {
         }
         self.settings_busy = true;
     }
-    fn reg_crop(&mut self, label: &str, r: Rect) {
+    pub(super) fn reg_crop(&mut self, label: &str, r: Rect) {
         self.polkit_rects_extra.retain(|(l, _)| l != label);
         self.polkit_rects_extra.push((label.to_string(), r));
     }

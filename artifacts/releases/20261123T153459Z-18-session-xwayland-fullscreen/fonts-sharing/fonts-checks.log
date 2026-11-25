@@ -1,0 +1,8 @@
+[PASS] the Appearance page has font themes and an interface font row — section
+[PASS] 'Choose…' opens the font picker (it owns the keyboard) — open
+[PASS] installed families are listed — 3 families
+[PASS] choosing a family applies it live and saves it — DejaVu Sans: 177.8 -> 189.2
+[PASS] characters the family lacks fall back to the built-in font — 11.7
+[PASS] Done closes the picker — closed
+[PASS] the Glass theme returns to the built-in font — 177.8
+[PASS] a chosen family survives a restart (settings reload) — persisted

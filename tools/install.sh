@@ -59,7 +59,7 @@ fi
 # ---- install
 for b in $BINS; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - build first: cargo build --release"; done
 DOCS_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-declare -a FILES=("bin/glass-shell" "bin/glass-session" "bin/glass-files" "share/applications/glass-desktop.desktop" "share/applications/glass-files.desktop" "share/doc/glass-desktop/README.md" "share/doc/glass-desktop/UX.md" "bin/glass-start" "bin/glass-useradd" "bin/glass-install-session" "share/wayland-sessions/glass.desktop")
+declare -a FILES=("bin/glass-shell" "bin/glass-session" "bin/glass-files" "share/applications/glass-desktop.desktop" "share/applications/glass-files.desktop" "share/doc/glass-desktop/README.md" "share/doc/glass-desktop/UX.md" "bin/glass-start" "bin/glass-useradd" "bin/glass-install-session" "share/wayland-sessions/glass.desktop" "share/xdg-desktop-portal/portals/glass.portal" "share/xdg-desktop-portal/glass-portals.conf")
 # the 4K wallpapers that ship with Glass (the user adds their own under ~/.local/share/glass-desktop/wallpapers)
 WALLS=()
 if [ -d "$DOCS_SRC/assets/wallpapers" ]; then
@@ -95,6 +95,10 @@ sed "s|@BINDIR@|$PREFIX/bin|" "$DOCS_SRC/packaging/applications/glass-files.desk
 chmod 0644 "$PREFIX/share/applications/glass-files.desktop"
 install -m 0644 "$DOCS_SRC/README.md" "$PREFIX/share/doc/glass-desktop/README.md"
 install -m 0644 "$DOCS_SRC/docs/UX.md" "$PREFIX/share/doc/glass-desktop/UX.md"
+# screen sharing: tell xdg-desktop-portal that Glass provides the ScreenCast portal
+mk "$PREFIX/share/xdg-desktop-portal/portals"
+install -m 0644 "$DOCS_SRC/packaging/portal/glass.portal" "$PREFIX/share/xdg-desktop-portal/portals/glass.portal"
+install -m 0644 "$DOCS_SRC/packaging/portal/glass-portals.conf" "$PREFIX/share/xdg-desktop-portal/glass-portals.conf"
 for f in "${WALLS[@]}"; do
   mk "$PREFIX/share/glass-desktop/wallpapers/$(dirname "$f")"
   install -m 0644 "$DOCS_SRC/assets/wallpapers/$f" "$PREFIX/share/glass-desktop/wallpapers/$f"

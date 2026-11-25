@@ -7,6 +7,10 @@ use tiny_skia::*;
 pub struct Fonts {
     pub regular: fontdue::Font,
     pub medium: fontdue::Font,
+    /// The built-in fonts, used for any character the chosen family does not have (arrows, symbols, other scripts).
+    pub fallback: fontdue::Font,
+    pub fallback_medium: fontdue::Font,
+    pub family: String,
 }
 fn load_font(paths: &[&str]) -> Option<fontdue::Font> {
     for p in paths {
@@ -31,7 +35,23 @@ impl Fonts {
             "/usr/share/fonts/TTF/DejaVuSans.ttf",
         ])
         .unwrap_or_else(|| load_font(&["/usr/share/fonts/TTF/DejaVuSans.ttf"]).unwrap());
-        Fonts { regular: reg, medium: med }
+        Fonts { fallback: reg.clone(), fallback_medium: med.clone(), regular: reg, medium: med, family: String::new() }
+    }
+    /// Switch to an installed family (empty or unknown = the built-in one). Returns whether the family is in use.
+    pub fn use_family(&mut self, name: &str) -> bool {
+        if name.is_empty() {
+            self.regular = self.fallback.clone();
+            self.medium = self.fallback_medium.clone();
+            self.family.clear();
+            return true;
+        }
+        let Some(f) = crate::fonts::find(name) else { return false };
+        let rd = |p: &std::path::Path| std::fs::read(p).ok().and_then(|b| fontdue::Font::from_bytes(b, fontdue::FontSettings::default()).ok());
+        let Some(reg) = rd(&f.regular) else { return false };
+        self.medium = f.medium.as_deref().and_then(rd).unwrap_or_else(|| reg.clone());
+        self.regular = reg;
+        self.family = f.name;
+        true
     }
 }
 
@@ -624,12 +644,21 @@ impl Canvas {
         }
         self.mask = Some(m);
     }
-    fn font(&self, medium: bool) -> &fontdue::Font {
-        if medium {
-            &self.fonts.medium
-        } else {
-            &self.fonts.regular
+    fn font(&self, medium: bool, ch: char) -> &fontdue::Font {
+        let (main, back) = if medium { (&self.fonts.medium, &self.fonts.fallback_medium) } else { (&self.fonts.regular, &self.fonts.fallback) };
+        if self.fonts.family.is_empty() || main.lookup_glyph_index(ch) != 0 || ch == ' ' { main } else { back }
+    }
+    /// Use another font family for all text (empty = built-in). Cached glyphs are dropped.
+    pub fn set_font_family(&mut self, name: &str) -> bool {
+        if self.fonts.family == name {
+            return true;
         }
+        let ok = self.fonts.use_family(name);
+        self.glyphs.clear();
+        ok
+    }
+    pub fn font_family(&self) -> &str {
+        &self.fonts.family
     }
     /// `s` shortened with an ellipsis so that it fits `max_w` pixels.
     fn ellipsize_p(&mut self, s: &str, size: f32, medium: bool, max_w: f32) -> String {
@@ -648,8 +677,7 @@ impl Canvas {
     }
     fn text_width_p(&mut self, s: &str, size: f32, medium: bool) -> f32 {
         let size = size * self.text_scale;
-        let f = self.font(medium);
-        s.chars().map(|c| f.metrics(c, size).advance_width).sum()
+        s.chars().map(|c| self.font(medium, c).metrics(c, size).advance_width).sum()
     }
     /// Draw text with its baseline at `y`. Returns advance width.
     fn text_p(&mut self, x: f32, y: f32, s: &str, size: f32, medium: bool, c: Rgba) -> f32 {
@@ -663,7 +691,7 @@ impl Canvas {
         for ch in s.chars() {
             let key = (ch, key_size, medium);
             if !self.glyphs.contains_key(&key) {
-                let g = self.font(medium).rasterize(ch, size);
+                let g = self.font(medium, ch).rasterize(ch, size);
                 self.glyphs.insert(key, g);
             }
             let (m, bmp) = &self.glyphs[&key];

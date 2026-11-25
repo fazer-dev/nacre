@@ -90,7 +90,9 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 6.9 | Privacy: camera/mic/location indicators | M W | ⬜ | |
 | 6.10 | Gaming: game mode, VRR, tearing | W K | ▶ | |
 | 6.11 | Colour tint for glass and solid surfaces, tinted icons | — | ✅ | Settings → Appearance → Colour tint (13 colours, strength, saturation); luminance-matched so text stays AA on every hue |
-| 6.12 | Wallpaper pictures | M K W | 🟡 | built-in pack of 16 (every colour family + 3 grays, generated with ChatGPT); no custom picture chooser yet |
+| 6.12 | Wallpaper library | M K W | ✅ | 52 ChatGPT designs upscaled to 4K with Real-ESRGAN (colours, minimal, mesh/glass, scenes, abstract), group chips + thumbnails; smart automatic crop for any aspect ratio; interactive cropper (drag, zoom, shapes); add your own pictures and videos; animated wallpapers (ffmpeg, pause when hidden/locked/on battery). docs/WALLPAPERS.md. Not: per-monitor, slideshow, time-of-day |
+| 6.13 | Fonts | M K W | ✅ | system font picker, 7 font themes, Google Fonts download (40 families), glyph fallback. docs/FONTS.md. Not: hosted apps' fonts, weights/sizes, variable axes |
+| 6.14 | Screen sharing | K | 🟡 | xdg-desktop-portal ScreenCast backend + PipeWire stream, 'Share your screen?' question, red Stop pill; tested with the real portal frontend and a PipeWire consumer. Whole screen only; untested with a real browser/OBS in a live session. docs/SCREEN_SHARING.md |
 
 ## 7. Files and apps
 | # | Feature | Src | Status | Note |

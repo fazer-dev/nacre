@@ -22,3 +22,7 @@
 - artifacts/releases/20261123T153459Z-18-session-xwayland-fullscreen/display-scale/: Displays page, 4K at 200%, title bar at 64 px, scenario log. Notes in that release's release-notes.md.
 - artifacts/releases/20261123T153459Z-18-session-xwayland-fullscreen/widgets/: widget screenshots and scenario log.
 - artifacts/releases/20261123T153459Z-18-session-xwayland-fullscreen/login-security/: lock screen, Settings pages, greeter (docs/LOGIN.md).
+
+## Round 22 (wallpapers, fonts, screen sharing)
+- artifacts/releases/20261123T153459Z-18-session-xwayland-fullscreen/wallpapers2/: ChatGPT contact sheets, AI-upscale comparison, wallpaper UI.
+- artifacts/releases/20261123T153459Z-18-session-xwayland-fullscreen/fonts-sharing/: font picker/themes and screen-sharing question/indicator screenshots, check logs, real-portal end-to-end test log.

@@ -140,6 +140,16 @@ fn main() {
                 Err(_) => eprintln!("polkit: no XDG_SESSION_ID (not started by a login manager), so no authentication agent"),
             }
         }
+        if !o.kiosk && std::env::var("GLASS_NO_SCREENCAST").is_err() {
+            // screen sharing for browsers, calls and recorders: this session is its own xdg-desktop-portal ScreenCast backend
+            match glass_shell::screencast::start(None) {
+                Ok(p) => {
+                    println!("screen sharing: ScreenCast portal backend ready");
+                    comp.desktop.screencast = Some(p);
+                }
+                Err(e) => eprintln!("screen sharing: {e}"),
+            }
+        }
         if !o.kiosk && std::env::var("GLASS_NO_NOTIFYD").is_err() {
             // other apps' notifications (notify-send, browsers, chat apps): this session owns the notification service
             match glass_shell::notifyd::start(None) {

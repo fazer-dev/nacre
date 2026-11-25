@@ -58,6 +58,8 @@ pub struct Settings {
     pub wallpaper_crops: std::collections::BTreeMap<String, crate::wallpaper::Crop>,
     /// Frames per second of an animated wallpaper, and whether it pauses on battery.
     pub wallpaper_fps: u32,
+    /// Interface font family (empty = the built-in Noto Sans). Any installed family or a downloaded Google font.
+    pub font_family: String,
     pub wallpaper_pause_battery: bool,
     /// Window frame: corner radius px, border strength 0..1, padding between frame and app content px.
     pub win_radius: f32,
@@ -196,6 +198,7 @@ impl Default for Settings {
             wallpaper_id: String::new(),
             wallpaper_crops: Default::default(),
             wallpaper_fps: 24,
+            font_family: String::new(),
             wallpaper_pause_battery: true,
             win_radius: 14.0,
             win_border: 0.3,
