@@ -171,6 +171,8 @@ impl Desktop {
                 c.text(r.x + 42.0, r.y + item_h / 2.0 + 5.0, PAGE_TITLES[p], 14.0, sel, if sel { [255, 255, 255, 255] } else { t.text });
                 if (hov && self.ui.clicked) || (self.ui.focus == Some(id) && self.ui.activate) {
                     self.windows[i].page = p;
+                    self.set_query.clear();
+                    self.set_search_focus = false;
                 }
                 self.srects.push((format!("sidebar:{}", PAGE_TITLES[p]), r));
                 y += pitch;
@@ -189,9 +191,13 @@ impl Desktop {
         let top = view.y + 18.0 - self.set_scroll;
         self.sp = Pane { view, x: view.x + 24.0, w: view.w - 48.0, y: top, ry: top, first: true, next_id: base + 100 };
         let (px, py) = (self.sp.x, self.sp.y);
-        c.text(px, py + 22.0, PAGE_TITLES[page], 24.0, true, t.text);
+        let searching = !self.set_query.trim().is_empty();
+        c.text(px, py + 22.0, if searching { "Search" } else { PAGE_TITLES[page] }, 24.0, true, t.text);
         self.sp.y += 44.0;
+        let is_top = self.top_index() == Some(i);
+        self.draw_search_box(c, view, is_top);
         match page {
+            _ if searching => self.page_search_results(c, i),
             P_NETWORK => self.page_network(c, i),
             P_BLUETOOTH => self.page_bluetooth(c),
             P_SOUND => self.page_sound(c),
@@ -209,6 +215,7 @@ impl Desktop {
             _ => self.page_software(c),
         }
         self.set_content_h = self.sp.y - top + 24.0;
+        self.follow_search_jump(c, view, page);
         let max = (self.set_content_h - view.h).max(0.0);
         self.set_scroll = self.set_scroll.clamp(0.0, max);
         // scrollbar
@@ -1152,5 +1159,260 @@ impl Desktop {
     fn avatar_image(&mut self, path: Option<&std::path::Path>) -> Option<std::sync::Arc<Pixmap>> {
         let p = path?.to_path_buf();
         self.icon_cache.entry(format!("avatar:{}", p.to_string_lossy())).or_insert_with(|| crate::desktop::iconload::load(&p, 128).map(std::sync::Arc::new)).clone()
+    }
+}
+
+// ---------------------------------------------------------------------- Settings search
+/// One searchable setting: the page it lives on, its label and the other words that should find it.
+#[derive(Clone, Debug)]
+pub struct SearchEntry {
+    pub page: usize,
+    pub label: String,
+    pub keys: String,
+}
+
+/// Words people type that are not in the label: (word, the label it should find).
+const SYNONYMS: [(&str, &str); 24] = [
+    ("dark mode", "Mode"), ("theme", "Mode"), ("night", "Mode"), ("wifi", "Wi-Fi"), ("internet", "Wi-Fi"), ("network", "Wi-Fi"),
+    ("sound", "Output volume"), ("audio", "Output volume"), ("mute", "Sound on"), ("brightness", "Screen brightness"),
+    ("resolution", "Resolution"), ("hidpi", "Scale mode"), ("zoom", "Scale mode"), ("blur", "Frost"), ("transparency", "Tint"),
+    ("screen lock", "Lock when idle"), ("autolock", "Lock when idle"), ("sleep", "Lock when idle"), ("password", "Password"),
+    ("clock", "24-hour clock"), ("animation", "Reduce motion"), ("font", "Text size"), ("dock", "Position"), ("panel", "Position"),
+];
+
+fn matches_query(q: &str, entry: &SearchEntry) -> Option<u32> {
+    let hay = format!("{} {} {}", entry.label, PAGE_TITLES[entry.page], entry.keys).to_lowercase();
+    let label = entry.label.to_lowercase();
+    let words: Vec<&str> = q.split_whitespace().collect();
+    if words.is_empty() || !words.iter().all(|w| hay.contains(w)) {
+        // a synonym can still make it match
+        let ql = q.trim().to_lowercase();
+        return SYNONYMS.iter().find(|(k, l)| ql.len() >= 3 && k.contains(ql.as_str()) && entry.label == *l).map(|_| 40);
+    }
+    let first = words[0];
+    Some(if label == q.trim() { 0 } else if label.starts_with(first) { 5 } else if label.contains(first) { 10 } else if entry.keys.to_lowercase().contains(first) { 20 } else { 30 })
+}
+
+impl Desktop {
+    /// Collect every setting's label by drawing each page once, off-screen (so the index can never go stale).
+    fn build_search_index(&mut self) -> Vec<SearchEntry> {
+        let saved = (std::mem::take(&mut self.srects), std::mem::take(&mut self.sp), self.set_content_h, self.settings.clone(), self.settings_dirty, self.sec_info.clone());
+        let (smx, smy, sclk) = (self.ui.mx, self.ui.my, self.ui.clicked);
+        let ids = std::mem::take(&mut self.ui.ids);
+        self.ui.mx = -1000.0;
+        self.ui.my = -1000.0;
+        self.ui.clicked = false;
+        let mut scratch = Canvas::new(32, 32);
+        let mut out: Vec<SearchEntry> = vec![];
+        for p in 0..N_PAGES {
+            self.srects.clear();
+            let view = Rect::new(0.0, 0.0, 640.0, 1.0e6);
+            self.sp = Pane { view, x: 0.0, w: 560.0, y: 0.0, ry: 0.0, first: true, next_id: 0 };
+            match p {
+                P_NETWORK => self.page_network(&mut scratch, 0),
+                P_BLUETOOTH => self.page_bluetooth(&mut scratch),
+                P_SOUND => self.page_sound(&mut scratch),
+                P_POWER => self.page_power(&mut scratch),
+                P_GENERAL => self.page_general(&mut scratch),
+                P_APPEARANCE => self.page_appearance(&mut scratch),
+                P_GLASS => self.page_glass(&mut scratch),
+                P_TASKBAR => self.page_taskbar(&mut scratch),
+                P_NOTIFICATIONS => self.page_notifications(&mut scratch),
+                P_ACCESSIBILITY => self.page_accessibility(&mut scratch),
+                P_DISPLAYS => self.page_displays(&mut scratch),
+                P_WIDGETS => self.page_widgets(&mut scratch),
+                P_ACCOUNTS => self.page_accounts(&mut scratch),
+                P_SECURITY => self.page_security(&mut scratch),
+                _ => self.page_software(&mut scratch),
+            }
+            for (l, _) in self.srects.clone() {
+                if l.starts_with("sidebar:") || l.starts_with("result:") {
+                    continue;
+                }
+                let (label, opt) = match l.split_once(':') {
+                    Some((a, b)) => (a.to_string(), b.to_string()),
+                    None => (l.clone(), String::new()),
+                };
+                match out.iter_mut().find(|e| e.page == p && e.label == label) {
+                    Some(e) => {
+                        if !opt.is_empty() && !e.keys.contains(&opt) {
+                            e.keys.push(' ');
+                            e.keys.push_str(&opt);
+                        }
+                    }
+                    None => out.push(SearchEntry { page: p, label, keys: opt }),
+                }
+            }
+        }
+        // restore everything the off-screen drawing touched
+        self.srects = saved.0;
+        self.sp = saved.1;
+        self.set_content_h = saved.2;
+        self.settings = saved.3;
+        self.settings_dirty = saved.4;
+        self.sec_info = saved.5;
+        self.ui.ids = ids;
+        self.ui.mx = smx;
+        self.ui.my = smy;
+        self.ui.clicked = sclk;
+        out
+    }
+
+    /// Ranked results for a query.
+    pub fn search_settings(&mut self, q: &str) -> Vec<SearchEntry> {
+        if self.search_index.is_none() {
+            self.search_index = Some(self.build_search_index());
+        }
+        let q = q.trim().to_lowercase();
+        let mut hits: Vec<(u32, usize, SearchEntry)> = self.search_index.as_ref().unwrap().iter().enumerate().filter_map(|(i, e)| matches_query(&q, e).map(|s| (s, i, e.clone()))).collect();
+        // page titles match too ("taskbar" lists the Desktop & Taskbar page itself first)
+        hits.sort_by_key(|(s, i, _)| (*s, *i));
+        hits.into_iter().map(|(_, _, e)| e).take(14).collect()
+    }
+
+    fn draw_search_box(&mut self, c: &mut Canvas, view: Rect, is_top: bool) {
+        let t = self.tokens.clone();
+        let r = Rect::new(view.right() - 24.0 - 230.0, view.y + 14.0, 230.0, 32.0);
+        self.reg("search", r);
+        let hov = self.ui.hover(r);
+        if self.ui.clicked {
+            self.set_search_focus = hov;
+        }
+        if is_top && self.set_search_focus {
+            // typing, Backspace, Enter, Up/Down
+            let typed: String = self.ui.typed.chars().filter(|ch| !ch.is_control()).collect();
+            if !typed.is_empty() {
+                if self.set_query.is_empty() {
+                    self.search_index = None; // a fresh search sees the current labels
+                }
+                self.set_query.push_str(&typed);
+                self.search_sel = 0;
+            }
+            if self.ui.backspace {
+                self.set_query.pop();
+                self.search_sel = 0;
+            }
+            if self.ui.nav_down {
+                self.search_sel += 1;
+            }
+            if self.ui.nav_up {
+                self.search_sel = self.search_sel.saturating_sub(1);
+            }
+            self.ui.typed.clear();
+            self.ui.backspace = false;
+        }
+        let focused = self.set_search_focus;
+        c.fill_rrect(r, 16.0, t.wash(if focused { 26 } else { 16 }));
+        c.stroke_rrect(r.inset(0.5), 16.0, if focused { 2.0 } else { 1.0 }, if focused { t.accent } else { t.wash(34) });
+        // magnifier
+        let (mx, my) = (r.x + 17.0, r.y + 15.0);
+        c.stroke_rrect(Rect::new(mx - 5.5, my - 5.5, 11.0, 11.0), 5.5, 1.6, t.text_dim);
+        c.line(mx + 4.0, my + 4.0, mx + 8.0, my + 8.0, 1.8, t.text_dim);
+        if self.set_query.is_empty() {
+            c.text(r.x + 34.0, r.y + 21.0, "Search settings", 13.5, false, t.text_dim);
+        } else {
+            let shown = c.ellipsize(&self.set_query, 13.5, false, r.w - 70.0);
+            let w = c.text(r.x + 34.0, r.y + 21.0, &shown, 13.5, false, t.text);
+            if focused && (self.clock_ms / 530.0) as u32 % 2 == 0 {
+                c.fill_rrect(Rect::new(r.x + 35.0 + w, r.y + 8.0, 1.6, 16.0), 0.8, t.text);
+            }
+            // clear button
+            let x = Rect::new(r.right() - 26.0, r.y + 6.0, 20.0, 20.0);
+            let xh = x.contains(self.ui.mx, self.ui.my);
+            c.fill_circle(x.x + 10.0, x.y + 10.0, 8.0, t.wash(if xh { 60 } else { 34 }));
+            c.line(x.x + 6.5, x.y + 6.5, x.x + 13.5, x.y + 13.5, 1.5, t.text);
+            c.line(x.x + 13.5, x.y + 6.5, x.x + 6.5, x.y + 13.5, 1.5, t.text);
+            if xh && self.ui.clicked {
+                self.set_query.clear();
+                self.set_search_focus = true;
+            }
+        }
+        if focused {
+            self.settings_busy = true; // keep the caret blinking
+        }
+    }
+
+    fn page_search_results(&mut self, c: &mut Canvas, win: usize) {
+        let t = self.tokens.clone();
+        let q = self.set_query.clone();
+        let hits = self.search_settings(&q);
+        if hits.is_empty() {
+            c.text(self.sp.x + 4.0, self.sp.y + 24.0, &format!("No settings match \"{}\"", q.trim()), 15.0, false, t.text_dim);
+            self.sp.y += 60.0;
+            return;
+        }
+        self.search_sel = self.search_sel.min(hits.len() - 1);
+        let row_h = 52.0;
+        let card = self.card(c, hits.len() as f32 * row_h);
+        let mut go: Option<SearchEntry> = None;
+        for (k, e) in hits.iter().enumerate() {
+            let r = Rect::new(card.x + 6.0, card.y + k as f32 * row_h + 2.0, card.w - 12.0, row_h - 4.0);
+            self.reg(&format!("result:{}", e.label), r);
+            let hov = self.ui.hover(r);
+            if hov || k == self.search_sel {
+                c.fill_rrect(r, 10.0, t.wash(if k == self.search_sel { 30 } else { 20 }));
+            }
+            glyph_page_icon(c, Rect::new(r.x + 10.0, r.y + (r.h - 26.0) / 2.0, 26.0, 26.0), e.page);
+            c.text(r.x + 48.0, r.y + 22.0, &e.label, 15.0, true, t.text);
+            c.text(r.x + 48.0, r.y + 40.0, PAGE_TITLES[e.page], 12.0, false, t.text_dim);
+            if hov && self.ui.clicked {
+                go = Some(e.clone());
+            }
+        }
+        if self.ui.activate && self.set_search_focus {
+            go = hits.get(self.search_sel).cloned();
+        }
+        if let Some(e) = go {
+            self.windows[win].page = e.page;
+            self.set_query.clear();
+            self.set_search_focus = false;
+            self.search_goto = Some((e.label.clone(), e.page, false));
+            self.search_flash = (e.label, 0.0);
+            self.set_scroll = 0.0;
+            self.ui.clicked = false;
+            self.settings_busy = true;
+        }
+    }
+
+    /// After a jump from the search results: scroll until the setting is on screen, then flash it.
+    fn follow_search_jump(&mut self, c: &mut Canvas, view: Rect, page: usize) {
+        let t = self.tokens.clone();
+        let find = |s: &Desktop, label: &str| s.srects.iter().find(|(l, _)| l == label || l.strip_prefix(label).is_some_and(|r| r.starts_with(':'))).map(|(_, r)| *r);
+        // the frame that starts the jump still shows the results list: wait one frame for the real page
+        if let Some(g) = self.search_goto.as_mut() {
+            if !g.2 {
+                g.2 = true;
+                self.settings_busy = true;
+                return;
+            }
+        }
+        if let Some((label, _, _)) = self.search_goto.clone().filter(|(_, p, _)| *p == page && self.set_query.trim().is_empty()) {
+            self.settings_busy = true;
+            match find(self, &label) {
+                Some(r) => {
+                    // centre it a third of the way down
+                    self.set_scroll = (self.set_scroll + (r.y - (view.y + view.h / 3.0))).max(0.0);
+                    self.search_goto = None;
+                    self.search_flash.1 = 1.0;
+                }
+                None => {
+                    let max = (self.set_content_h - view.h).max(0.0);
+                    if self.set_scroll >= max {
+                        self.search_goto = None; // not on this page after all
+                    } else {
+                        self.set_scroll = (self.set_scroll + view.h * 0.6).min(max);
+                    }
+                }
+            }
+        }
+        if self.search_flash.1 > 0.0 && self.search_goto.is_none() {
+            let label = self.search_flash.0.clone();
+            if let Some(r) = find(self, &label) {
+                let a = (self.search_flash.1 * 255.0) as u8;
+                c.stroke_rrect(r.inset(-4.0), 12.0, 3.0, [t.accent[0], t.accent[1], t.accent[2], a]);
+            }
+            self.search_flash.1 = (self.search_flash.1 - 0.012).max(0.0);
+            self.settings_busy = true;
+        }
     }
 }

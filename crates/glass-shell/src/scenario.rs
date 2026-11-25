@@ -1266,7 +1266,7 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
                 s.settle();
                 let t = s.d.tokens.clone();
                 let win = s.d.windows.last().unwrap().rect;
-                let blank = Rect::new(win.right() - 260.0, win.y + 70.0, 200.0, 24.0); // right of the page title: no text there
+                let blank = Rect::new(win.x + 395.0, win.y + 70.0, 140.0, 24.0); // between the page title and the search box: no text there
                 let mut y = blank.y;
                 while y < blank.bottom() {
                     let mut x = blank.x;
@@ -2308,4 +2308,81 @@ fn section_17(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
     m.d.settings.reduced_motion = true;
     m.settle();
     s.failures += m.failures;
+}
+
+#[cfg(test)]
+mod focused {
+    //! Fast tests that start from a fresh desktop instead of the long scripted scenario.
+    use super::*;
+
+    fn fresh(tag: &str) -> Harness {
+        let dir = std::env::temp_dir().join(format!("glass-focused-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        unsafe { std::env::set_var("GLASS_CONFIG_DIR", &dir) };
+        let mut s = Harness { d: Desktop::new(1280, 800, Settings::default()), c: Canvas::new(1280, 800), frame_ms: vec![], log: vec![], failures: 0 };
+        s.d.settings.reduced_motion = true;
+        s.d.open_app(AppKind::Settings);
+        s.settle();
+        s
+    }
+
+    #[test]
+    fn settings_search() {
+        let mut h = fresh("search");
+        // GLASS_SHOTS=dir saves the screenshots of a focused test
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        goto_page(&mut h, P_APPEARANCE);
+        let s = &mut h;
+        goto_page(s, P_APPEARANCE);
+        s.settle();
+        let sb = s.d.srect("search").expect("search box");
+        s.click(sb.x + 40.0, sb.y + 16.0);
+        s.check("clicking the search box gives it the keyboard", s.d.set_search_focus, "focused".into());
+        s.type_str("radius");
+        s.settle();
+        s.shot(shots, "47w-settings-search.png");
+        let n_radius = s.d.search_settings("radius").len();
+        s.check("typing 'radius' lists the matching settings (title bar, taskbar, windows...)", s.d.set_query == "radius" && s.d.srect("result:Corner radius").is_some() && n_radius >= 1, format!("{n_radius} results"));
+        let idx = s.d.search_index.clone().unwrap_or_default();
+        s.check("the index covers every page, built from the pages themselves", (0..N_PAGES).all(|p| idx.iter().any(|e| e.page == p)) && idx.len() > 60, format!("{} entries", idx.len()));
+        // pick the Taskbar one and be taken there
+        let taskbar_hit = s.d.search_settings("radius").into_iter().find(|e| e.page == P_TASKBAR);
+        let both = taskbar_hit.is_some() && s.d.search_settings("radius").iter().any(|e| e.page == P_APPEARANCE);
+        s.check("'radius' finds both the window and the taskbar corner radius", both, "both pages".into());
+        let r = s.d.srect("result:Corner radius").unwrap();
+        s.d.pointer_move(r.x + 60.0, r.y + 20.0);
+        s.frame();
+        s.d.pointer_button(true);
+        s.frame();
+        s.d.pointer_button(false);
+        for _ in 0..8 {
+            s.frame();
+        }
+        let win = win_rect(s, AppKind::Settings);
+        let page = s.d.windows.iter().find(|w| w.app == AppKind::Settings).unwrap().page;
+        s.check("clicking a result opens that page and clears the search", s.d.set_query.is_empty() && (page == P_APPEARANCE || page == P_TASKBAR), format!("page {page}"));
+        let target = s.d.srect("Corner radius");
+        let view = s.d.settings_view(win);
+        s.check("the setting is scrolled into view and highlighted", target.is_some_and(|t| t.y >= view.y && t.bottom() <= view.bottom()) && s.d.search_flash.1 > 0.0, format!("{target:?} view {view:?} flash {:.2}", s.d.search_flash.1));
+        s.settle();
+        s.shot(shots, "47x-settings-search-jump.png");
+        // other queries
+        for (q, label) in [("wifi", "Wi-Fi"), ("dark", "Mode"), ("lock", "Lock when idle"), ("brightness", "Screen brightness"), ("password", "Password")] {
+            let hits = s.d.search_settings(q);
+            s.check(&format!("searching '{q}' finds '{label}'"), hits.iter().any(|e| e.label == label), format!("{:?}", hits.iter().map(|e| e.label.as_str()).collect::<Vec<_>>()));
+        }
+        let none = s.d.search_settings("zzqxj").is_empty();
+        s.check("a nonsense query finds nothing", none, "none".into());
+        // Esc clears the box
+        let sb = s.d.srect("search").unwrap();
+        s.click(sb.x + 40.0, sb.y + 16.0);
+        s.type_str("blur");
+        s.settle();
+        s.d.key_escape();
+        s.settle();
+        s.check("Escape clears the search", s.d.set_query.is_empty() && !s.d.set_search_focus, "cleared".into());
+        let _ = shots;
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
 }

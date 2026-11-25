@@ -11,7 +11,7 @@ mod taskbar;
 pub use taskbar::{bar_margin, clock_strings, clock_text};
 #[path = "settings_ui.rs"]
 mod settings_ui;
-pub use settings_ui::{preset_matches, sidebar_pos, GROUPS, N_PAGES, PAGE_TITLES, PRESETS, P_ACCESSIBILITY, P_APPEARANCE, P_BLUETOOTH, P_DISPLAYS, P_WIDGETS, P_ACCOUNTS, P_SECURITY, P_GENERAL, P_GLASS, P_NETWORK, P_NOTIFICATIONS, P_POWER, P_SOFTWARE, P_SOUND, P_TASKBAR, row_h as settings_row_h, SET_SIDEBAR_W};
+pub use settings_ui::{SearchEntry, preset_matches, sidebar_pos, GROUPS, N_PAGES, PAGE_TITLES, PRESETS, P_ACCESSIBILITY, P_APPEARANCE, P_BLUETOOTH, P_DISPLAYS, P_WIDGETS, P_ACCOUNTS, P_SECURITY, P_GENERAL, P_GLASS, P_NETWORK, P_NOTIFICATIONS, P_POWER, P_SOFTWARE, P_SOUND, P_TASKBAR, row_h as settings_row_h, SET_SIDEBAR_W};
 #[path = "iconload.rs"]
 pub mod iconload;
 #[path = "fullscreen.rs"]
@@ -286,6 +286,15 @@ pub struct Desktop {
     wallpaper_key: (u32, u32, bool, usize, usize, usize),
     /// Small previews of the wallpaper pictures for Settings (made a few per frame).
     pub wp_thumbs: Vec<Option<std::sync::Arc<Pixmap>>>,
+    /// Settings search: the text, whether the box has the keyboard, the index of every setting, the chosen result, a pending
+    /// jump to a setting and the highlight that follows it.
+    pub set_query: String,
+    pub set_search_focus: bool,
+    pub search_index: Option<Vec<settings_ui::SearchEntry>>,
+    pub search_sel: usize,
+    pub search_goto: Option<(String, usize, bool)>,
+    pub search_flash: (String, f32),
+    pub settings_busy: bool,
     pub saves: u32,
     pub toasts: Vec<Toast>,
 }
@@ -450,6 +459,13 @@ impl Desktop {
             wallpaper: None,
             wallpaper_key: (0, 0, false, 0, 0, 0),
             wp_thumbs: vec![],
+            set_query: String::new(),
+            set_search_focus: false,
+            search_index: None,
+            search_sel: 0,
+            search_goto: None,
+            search_flash: (String::new(), 0.0),
+            settings_busy: false,
             saves: 0,
             toasts: vec![],
         }
@@ -544,7 +560,10 @@ impl Desktop {
         if self.locked {
             return self.lock_key_escape();
         }
-        if self.overview {
+        if self.set_search_focus || !self.set_query.is_empty() {
+            self.set_query.clear();
+            self.set_search_focus = false;
+        } else if self.overview {
             self.overview = false;
         } else if self.widgets.edit {
             self.toggle_widget_edit();
@@ -1742,6 +1761,7 @@ impl Desktop {
         }
         self.draw_switcher(c);
         animating |= self.draw_osd(c, dt_ms);
+        animating |= std::mem::take(&mut self.settings_busy);
         animating |= self.draw_desk_osd(c, dt_ms);
         self.check_battery();
         // game mode: no pop-ups over a fullscreen window (they wait in the notification centre)

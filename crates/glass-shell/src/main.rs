@@ -169,6 +169,14 @@ fn main() {
         let _ = std::fs::remove_dir_all(&cfg);
         unsafe { std::env::set_var("GLASS_CONFIG_DIR", &cfg) };
         let mut s = glass_shell::scenario::run(1280, 800, Some(&out));
+        // `headless OUT --quick`: only the scripted checks (no viewport sweep, no motion clip): for fast iteration
+        let quick = args.iter().any(|a| a == "--quick");
+        if quick {
+            let _ = std::fs::remove_dir_all(&cfg);
+            std::fs::write(out.join("scenario.log"), s.log.join("\n") + "\n").ok();
+            println!("{} checks logged, {} failed (quick run)", s.log.iter().filter(|l| l.starts_with("[PASS]") || l.starts_with("[FAIL]")).count(), s.failures);
+            std::process::exit(if s.failures == 0 { 0 } else { 1 });
+        }
         for l in glass_shell::scenario::viewport_sweep(Some(&out.join("viewports"))) {
             println!("{l}");
             if l.contains("[FAIL]") {
