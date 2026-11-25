@@ -1205,3 +1205,56 @@ fn a_fullscreen_app_gets_the_pointer_over_the_taskbar_strip_too() {
     assert!(run_until(&mut c, 5, |_| cl.has("POINTER_ENTER")), "a fullscreen game must get clicks at the bottom edge: {:?}", cl.lines);
     log_line("[PASS] a fullscreen app receives the pointer along the bottom edge (the hidden taskbar no longer swallows it)");
 }
+
+fn notes_text_of(c: &Compositor) -> String {
+    c.desktop.windows.iter().find(|w| w.app == AppKind::Notes).map(|w| w.text.clone()).unwrap_or_default()
+}
+fn tap(c: &mut Compositor, code: u32) {
+    c.key_event(code, true);
+    c.key_event(code, false);
+    frames(c, 2);
+}
+
+#[test]
+fn keyboard_layout_caps_lock_and_switching_apply_live() {
+    let mut c = hidpi_compositor("kbd", 1.0);
+    frames(&mut c, 3);
+    c.desktop.open_app(AppKind::Notes);
+    frames(&mut c, 4);
+    const KEY_Y: u32 = 21; // the key labelled Y on a US keyboard (Z on a German one)
+    tap(&mut c, KEY_Y);
+    assert_eq!(notes_text_of(&c), "y", "US layout");
+    // switch the layout in Settings: it applies without a restart
+    c.desktop.settings.kb_layouts = vec!["de".into()];
+    frames(&mut c, 4);
+    tap(&mut c, KEY_Y);
+    assert_eq!(notes_text_of(&c), "yz", "the same key now types z (German QWERTZ)");
+    log_line("[PASS] changing the layout to German in Settings changes what the keys type, immediately");
+    // two layouts and a switching shortcut: Alt+Shift toggles
+    c.desktop.settings.kb_layouts = vec!["us".into(), "de".into()];
+    c.desktop.settings.kb_switch = 0;
+    frames(&mut c, 4);
+    tap(&mut c, KEY_Y);
+    assert_eq!(notes_text_of(&c), "yzy", "first layout is US");
+    c.key_event(56, true); // Alt
+    c.key_event(42, true); // Shift
+    c.key_event(42, false);
+    c.key_event(56, false);
+    frames(&mut c, 2);
+    tap(&mut c, KEY_Y);
+    assert_eq!(notes_text_of(&c), "yzyz", "Alt+Shift switched to the German layout");
+    log_line("[PASS] with two layouts, Alt+Shift switches between them");
+    // Caps Lock as Escape: on the lock screen Escape clears the password box
+    c.desktop.settings.kb_layouts = vec!["us".into()];
+    c.desktop.settings.kb_caps = 1;
+    frames(&mut c, 4);
+    c.desktop.lock.user = Some(glass_auth::accounts::Account { name: "ada".into(), uid: 1000, gid: 1000, full_name: "Ada".into(), home: "/home/ada".into(), shell: "/bin/bash".into(), admin: false, groups: vec![] });
+    c.desktop.lock_now();
+    frames(&mut c, 3);
+    c.desktop.lock_key_text_for_test("abc");
+    assert_eq!(c.desktop.lock.typed_len(), 3);
+    tap(&mut c, 58); // Caps Lock
+    assert_eq!(c.desktop.lock.typed_len(), 0, "Caps Lock acted as Escape");
+    log_line("[PASS] 'Caps Lock acts as Escape' works");
+    c.desktop.unlock_for_test();
+}

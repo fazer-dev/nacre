@@ -29,9 +29,11 @@ pub const P_WIDGETS: usize = 12;
 pub const P_ACCOUNTS: usize = 13;
 pub const P_SECURITY: usize = 14;
 pub const P_LOCKSCREEN: usize = 15;
-pub const N_PAGES: usize = 16;
+pub const P_KEYBOARD: usize = 16;
+pub const P_MOUSE: usize = 17;
+pub const N_PAGES: usize = 18;
 
-pub const PAGE_TITLES: [&str; N_PAGES] = ["Wi-Fi & Network", "Bluetooth", "Sound", "Power & Battery", "General", "Appearance", "Glass", "Desktop & Taskbar", "Notifications", "Accessibility", "Software", "Displays", "Widgets", "Users & Accounts", "Login & Security", "Lock Screen"];
+pub const PAGE_TITLES: [&str; N_PAGES] = ["Wi-Fi & Network", "Bluetooth", "Sound", "Power & Battery", "General", "Appearance", "Glass", "Desktop & Taskbar", "Notifications", "Accessibility", "Software", "Displays", "Widgets", "Users & Accounts", "Login & Security", "Lock Screen", "Keyboard", "Mouse & Touchpad"];
 const GLYPHS: [SettingsGlyph; N_PAGES] = [
     SettingsGlyph::Network,
     SettingsGlyph::Bluetooth,
@@ -49,9 +51,11 @@ const GLYPHS: [SettingsGlyph; N_PAGES] = [
     SettingsGlyph::Accounts,
     SettingsGlyph::Security,
     SettingsGlyph::LockScreen,
+    SettingsGlyph::Keyboard,
+    SettingsGlyph::Mouse,
 ];
 /// Sidebar groups (like System Settings): connectivity, hardware, personalisation, system.
-pub const GROUPS: [&[usize]; 4] = [&[P_NETWORK, P_BLUETOOTH], &[P_DISPLAYS, P_SOUND, P_POWER], &[P_GENERAL, P_APPEARANCE, P_GLASS, P_TASKBAR, P_WIDGETS], &[P_ACCOUNTS, P_SECURITY, P_LOCKSCREEN, P_NOTIFICATIONS, P_ACCESSIBILITY, P_SOFTWARE]];
+pub const GROUPS: [&[usize]; 4] = [&[P_NETWORK, P_BLUETOOTH], &[P_DISPLAYS, P_SOUND, P_POWER, P_KEYBOARD, P_MOUSE], &[P_GENERAL, P_APPEARANCE, P_GLASS, P_TASKBAR, P_WIDGETS], &[P_ACCOUNTS, P_SECURITY, P_LOCKSCREEN, P_NOTIFICATIONS, P_ACCESSIBILITY, P_SOFTWARE]];
 
 /// Glass style presets: refraction, dispersion, frost (blur px), bezel, tint, clarity, vibrancy, depth, edge highlight.
 /// "Clean" (the default) is a quiet modern material: hairline edge, thin bezel, almost no rim glow. "Liquid" is the
@@ -90,7 +94,7 @@ const GROUP_GAP: f32 = 12.0;
 fn sidebar_metrics(h: f32) -> (f32, f32) {
     let rows: usize = GROUPS.iter().map(|g| g.len()).sum();
     let avail = h - 24.0 - GROUPS.len() as f32 * GROUP_GAP;
-    let pitch = (avail / rows as f32).clamp(28.0, 40.0);
+    let pitch = (avail / rows as f32).clamp(25.0, 40.0);
     (pitch, (pitch - 4.0).min(36.0))
 }
 fn glyph_page_icon(c: &mut Canvas, r: Rect, page: usize) {
@@ -168,7 +172,7 @@ impl Desktop {
                 if self.ui.focus == Some(id) {
                     c.stroke_rrect(r.inset(-1.0), 11.0, 2.0, t.text);
                 }
-                let ic = (item_h - 10.0).clamp(18.0, 24.0);
+                let ic = (item_h - 8.0).clamp(16.0, 24.0);
                 glyph_page_icon(c, Rect::new(r.x + 8.0, r.y + (item_h - ic) / 2.0, ic, ic), p);
                 c.text(r.x + 42.0, r.y + item_h / 2.0 + 5.0, PAGE_TITLES[p], 14.0, sel, if sel { [255, 255, 255, 255] } else { t.text });
                 if (hov && self.ui.clicked) || (self.ui.focus == Some(id) && self.ui.activate) {
@@ -215,6 +219,8 @@ impl Desktop {
             P_ACCOUNTS => self.page_accounts(c),
             P_SECURITY => self.page_security(c),
             P_LOCKSCREEN => self.page_lockscreen(c),
+            P_KEYBOARD => self.page_keyboard(c),
+            P_MOUSE => self.page_mouse(c),
             _ => self.page_software(c),
         }
         self.set_content_h = self.sp.y - top + 24.0;
@@ -1397,6 +1403,8 @@ impl Desktop {
                 P_ACCOUNTS => self.page_accounts(&mut scratch),
                 P_SECURITY => self.page_security(&mut scratch),
                 P_LOCKSCREEN => self.page_lockscreen(&mut scratch),
+                P_KEYBOARD => self.page_keyboard(&mut scratch),
+                P_MOUSE => self.page_mouse(&mut scratch),
                 _ => self.page_software(&mut scratch),
             }
             for (l, _) in self.srects.clone() {
@@ -1684,5 +1692,198 @@ impl Desktop {
         }
         c.pop_clip();
         c.stroke_rrect(r.inset(0.5), 12.0, 1.0, [255, 255, 255, 60]);
+    }
+}
+
+// ---------------------------------------------------------------------- Keyboard and Mouse & Touchpad pages
+impl Desktop {
+    /// Is the Settings window the one with the keyboard?
+    fn settings_has_keyboard(&self) -> bool {
+        self.top_index().is_some_and(|i| self.windows[i].app == AppKind::Settings)
+    }
+
+    /// A one-line text box inside a settings row; returns true when it has the keyboard.
+    fn text_box(&mut self, c: &mut Canvas, r: Rect, text: &str, placeholder: &str, focus: bool) {
+        let t = self.tokens.clone();
+        c.fill_rrect(r, 10.0, if t.opaque { t.opaque_field } else { t.wash(if focus { 26 } else { 16 }) });
+        c.stroke_rrect(r.inset(0.5), 10.0, if focus { 2.0 } else { 1.0 }, if focus { t.accent } else if t.opaque { t.opaque_edge } else { t.wash(34) });
+        if text.is_empty() {
+            c.text(r.x + 12.0, r.y + r.h / 2.0 + 5.0, placeholder, 13.5, false, t.text_dim);
+        } else {
+            let shown = c.ellipsize(text, 14.0, false, r.w - 28.0);
+            let w = c.text(r.x + 12.0, r.y + r.h / 2.0 + 5.0, &shown, 14.0, false, t.text);
+            if focus && (self.clock_ms / 530.0) as u32 % 2 == 0 {
+                c.fill_rrect(Rect::new(r.x + 13.0 + w, r.y + 7.0, 1.6, r.h - 14.0), 0.8, t.text);
+            }
+        }
+        if focus {
+            self.settings_busy = true;
+        }
+    }
+
+    fn page_keyboard(&mut self, c: &mut Canvas) {
+        let t = self.tokens.clone();
+        let all = glass_ui::input::available_layouts();
+        let name_of = |code: &str| all.iter().find(|(k, _)| k == code).map(|(_, n)| n.clone()).unwrap_or_else(|| code.to_string());
+        self.caption(c, "Layouts");
+        let layouts = self.settings.kb_layouts.clone();
+        self.card(c, row_h() * (layouts.len() as f32 + 1.0));
+        let mut remove = None;
+        let mut make_default = None;
+        for (i, code) in layouts.iter().enumerate() {
+            let r = self.row_begin(c, &name_of(code), if i == 0 { "Default" } else { "" }, row_h());
+            let mut x = r.right() - 16.0;
+            if layouts.len() > 1 {
+                let b = Rect::new(x - 84.0, r.y + (r.h - 30.0) / 2.0, 84.0, 30.0);
+                let id = self.nid();
+                self.reg(&format!("layout remove:{code}"), b);
+                if self.ui.button(c, &t, id, b, "Remove", false) {
+                    remove = Some(i);
+                }
+                x -= 92.0;
+            }
+            if i > 0 {
+                let b = Rect::new(x - 104.0, r.y + (r.h - 30.0) / 2.0, 104.0, 30.0);
+                let id = self.nid();
+                self.reg(&format!("layout default:{code}"), b);
+                if self.ui.button(c, &t, id, b, "Make default", false) {
+                    make_default = Some(i);
+                }
+            }
+        }
+        if let Some(i) = remove {
+            self.settings.kb_layouts.remove(i);
+        }
+        if let Some(i) = make_default {
+            let l = self.settings.kb_layouts.remove(i);
+            self.settings.kb_layouts.insert(0, l);
+            self.settings.kb_variant.clear();
+        }
+        if self.settings.kb_layouts.len() < 4 {
+            if self.row_button(c, "Add a layout", "Up to four; switch between them with a shortcut", if self.kb_picker { "Close" } else { "Add…" }, false) {
+                self.kb_picker = !self.kb_picker;
+                self.kb_filter.clear();
+            }
+        } else {
+            self.row_info(c, "Add a layout", "Four layouts is the most");
+        }
+        if self.kb_picker && self.settings.kb_layouts.len() < 4 {
+            self.caption(c, "Choose a layout");
+            let have = self.settings.kb_layouts.clone();
+            let q = self.kb_filter.to_lowercase();
+            let hits: Vec<&(String, String)> = all.iter().filter(|(k, n)| !have.contains(k) && (q.is_empty() || k.to_lowercase().contains(&q) || n.to_lowercase().contains(&q))).take(7).collect();
+            let card = self.card(c, 48.0 + hits.len() as f32 * 38.0 + 6.0);
+            let box_r = Rect::new(card.x + 12.0, card.y + 8.0, card.w - 24.0, 32.0);
+            self.reg("layout filter", box_r);
+            if self.ui.clicked {
+                self.kb_test_focus = false;
+            }
+            if self.settings_has_keyboard() && !self.kb_test_focus {
+                let typed: String = self.ui.typed.chars().filter(|ch| !ch.is_control()).collect();
+                self.kb_filter.push_str(&typed);
+                if self.ui.backspace {
+                    self.kb_filter.pop();
+                }
+                self.ui.typed.clear();
+                self.ui.backspace = false;
+            }
+            let f = self.kb_filter.clone();
+            self.text_box(c, box_r, &f, "Type to filter: German, fr, Japanese…", !self.kb_test_focus);
+            for (k, (code, name)) in hits.iter().enumerate() {
+                let r = Rect::new(card.x + 8.0, card.y + 48.0 + k as f32 * 38.0, card.w - 16.0, 36.0);
+                self.reg(&format!("layout:{code}"), r);
+                let hov = self.ui.hover(r);
+                if hov {
+                    c.fill_rrect(r, 8.0, t.wash(24));
+                }
+                c.text(r.x + 12.0, r.y + 23.0, name, 14.0, false, t.text);
+                let cw = c.text_width(code, 12.0, false);
+                c.text(r.right() - 12.0 - cw, r.y + 23.0, code, 12.0, false, t.text_dim);
+                if hov && self.ui.clicked {
+                    self.settings.kb_layouts.push(code.clone());
+                    self.kb_picker = false;
+                    self.ui.clicked = false;
+                }
+            }
+        }
+        if self.settings.kb_layouts.len() > 1 {
+            self.card(c, row_h());
+            let sw = self.settings.kb_switch.min(3) as usize;
+            if let Some(k) = self.row_segmented(c, "Switch layouts", "", &["Alt+Shift", "Ctrl+Shift", "Super+Space", "Caps Lock"], sw) {
+                self.settings.kb_switch = k as u8;
+            }
+        }
+        self.caption(c, "Keys");
+        self.card(c, row_h() * 2.0);
+        let caps = self.settings.kb_caps.min(3) as usize;
+        if let Some(k) = self.row_segmented(c, "Caps Lock key", ["Caps Lock", "Acts as Escape", "Acts as Ctrl", "Does nothing"][caps], &["Normal", "Esc", "Ctrl", "Off"], caps) {
+            self.settings.kb_caps = k as u8;
+        }
+        let cm = self.settings.kb_compose.min(2) as usize;
+        if let Some(k) = self.row_segmented(c, "Compose key", ["Off", "Right Alt, to type é, ñ, ©…", "Menu key, to type é, ñ, ©…"][cm], &["Off", "Right Alt", "Menu"], cm) {
+            self.settings.kb_compose = k as u8;
+        }
+        self.caption(c, "Key repeat");
+        self.card(c, row_h() * 2.0);
+        let d = self.settings.kb_repeat_delay as f32;
+        self.settings.kb_repeat_delay = self.row_slider(c, "Delay until repeat", &format!("{d:.0} ms"), d, 150.0, 1000.0).round() as u32;
+        let rt = self.settings.kb_repeat_rate as f32;
+        self.settings.kb_repeat_rate = self.row_slider(c, "Repeat rate", &format!("{rt:.0} per second"), rt, 5.0, 60.0).round() as u32;
+        self.caption(c, "Try it");
+        let card = self.card(c, 66.0);
+        let box_r = Rect::new(card.x + 12.0, card.y + 17.0, card.w - 24.0, 32.0);
+        self.reg("layout test", box_r);
+        if self.ui.clicked {
+            self.kb_test_focus = self.ui.hover(box_r);
+        }
+        if self.kb_test_focus && self.settings_has_keyboard() {
+            let typed: String = self.ui.typed.chars().filter(|ch| !ch.is_control()).collect();
+            self.kb_test.push_str(&typed);
+            if self.ui.backspace {
+                self.kb_test.pop();
+            }
+            if self.kb_test.chars().count() > 200 {
+                self.kb_test.clear();
+            }
+            self.ui.typed.clear();
+            self.ui.backspace = false;
+        }
+        let tx = self.kb_test.clone();
+        let f = self.kb_test_focus;
+        self.text_box(c, box_r, &tx, "Click here and type to try your layout and keys", f);
+    }
+
+    fn page_mouse(&mut self, c: &mut Canvas) {
+        self.caption(c, "Mouse");
+        self.card(c, row_h() * 4.0);
+        let v = self.settings.mouse_speed;
+        self.settings.mouse_speed = self.row_slider(c, "Pointer speed", &format!("{:+.0}%", v * 100.0), v, -1.0, 1.0);
+        let v = self.row_toggle(c, "Flat pointer response", "Moves exactly as far as the mouse does (no acceleration)", self.settings.mouse_flat);
+        self.settings.mouse_flat = v;
+        let v = self.row_toggle(c, "Natural scrolling", "Content follows your fingers (the wheel scrolls the other way)", self.settings.mouse_natural);
+        self.settings.mouse_natural = v;
+        let v = self.row_toggle(c, "Left-handed", "Swap the left and right buttons", self.settings.mouse_left);
+        self.settings.mouse_left = v;
+        self.caption(c, "Touchpad");
+        self.card(c, row_h() * 6.0);
+        let v = self.row_toggle(c, "Tap to click", "A light tap on the pad is a click", self.settings.tp_tap);
+        self.settings.tp_tap = v;
+        let v = self.row_toggle(c, "Touchpad natural scrolling", "Content follows your fingers", self.settings.tp_natural);
+        self.settings.tp_natural = v;
+        let sp = self.settings.tp_speed;
+        self.settings.tp_speed = self.row_slider(c, "Touchpad speed", &format!("{:+.0}%", sp * 100.0), sp, -1.0, 1.0);
+        let v = self.row_toggle(c, "Ignore the pad while typing", "Stops your palm from moving the pointer", self.settings.tp_dwt);
+        self.settings.tp_dwt = v;
+        let tf = self.settings.tp_two_finger as usize;
+        if let Some(k) = self.row_segmented(c, "Scrolling", ["Along the right edge", "With two fingers"][tf], &["Edge", "Two fingers"], tf) {
+            self.settings.tp_two_finger = k == 1;
+        }
+        let fc = self.settings.tp_finger_click as usize;
+        if let Some(k) = self.row_segmented(c, "Clicking", ["Pad corners are buttons", "One, two or three fingers"][fc], &["Corners", "Fingers"], fc) {
+            self.settings.tp_finger_click = k == 1;
+        }
+        self.caption(c, "About");
+        self.card(c, row_h() - 6.0);
+        self.row_info(c, "Applies to", if self.external_launch { "This session's mice and touchpads" } else { "The Glass session (a nested window follows the host)" });
     }
 }

@@ -62,6 +62,31 @@ pub struct Settings {
     pub dock_autohide: bool,
     /// Centre the app icons along the taskbar (they never run into the status area).
     pub dock_center: bool,
+    /// Keyboard: layouts (xkb names, first is the default), the variant of the first, how to switch, Caps Lock and Compose
+    /// behaviour, and key repeat.
+    pub kb_layouts: Vec<String>,
+    pub kb_variant: String,
+    /// 0 Alt+Shift, 1 Ctrl+Shift, 2 Super+Space, 3 Caps Lock.
+    pub kb_switch: u8,
+    /// 0 normal, 1 acts as Escape, 2 acts as Ctrl, 3 disabled.
+    pub kb_caps: u8,
+    /// 0 off, 1 Right Alt, 2 Menu key.
+    pub kb_compose: u8,
+    pub kb_repeat_delay: u32,
+    pub kb_repeat_rate: u32,
+    /// Mouse: pointer speed (-1..1), no acceleration, reversed scrolling, left-handed.
+    pub mouse_speed: f32,
+    pub mouse_flat: bool,
+    pub mouse_natural: bool,
+    pub mouse_left: bool,
+    /// Touchpad: tap to click, reversed (natural) scrolling, speed, ignore while typing, two-finger scrolling (else edge),
+    /// click with 1/2/3 fingers (else with the pad's corners).
+    pub tp_tap: bool,
+    pub tp_natural: bool,
+    pub tp_speed: f32,
+    pub tp_dwt: bool,
+    pub tp_two_finger: bool,
+    pub tp_finger_click: bool,
     /// Colour tint for glass and solid surfaces.
     pub tint_on: bool,
     pub tint_hue: f32,
@@ -189,6 +214,23 @@ impl Default for Settings {
             win_buttons_left: false,
             dock_autohide: false,
             dock_center: false,
+            kb_layouts: vec!["us".into()],
+            kb_variant: String::new(),
+            kb_switch: 0,
+            kb_caps: 0,
+            kb_compose: 0,
+            kb_repeat_delay: 400,
+            kb_repeat_rate: 30,
+            mouse_speed: 0.0,
+            mouse_flat: false,
+            mouse_natural: false,
+            mouse_left: false,
+            tp_tap: true,
+            tp_natural: true,
+            tp_speed: 0.0,
+            tp_dwt: true,
+            tp_two_finger: true,
+            tp_finger_click: true,
             tint_on: false,
             tint_hue: 210.0,
             tint_sat: 0.6,
@@ -263,6 +305,20 @@ impl Settings {
         let fix = |v: f32, lo: f32, hi: f32, dflt: f32| if v.is_finite() { v.clamp(lo, hi) } else { dflt };
         self.desktops = self.desktops.clamp(1, 8);
         self.bar_style = self.bar_style.min(4);
+        self.kb_layouts.retain(|l| !l.is_empty() && l.len() <= 24 && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
+        self.kb_layouts.dedup();
+        self.kb_layouts.truncate(4);
+        if self.kb_layouts.is_empty() {
+            self.kb_layouts = d.kb_layouts.clone();
+        }
+        self.kb_variant.retain(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        self.kb_switch = self.kb_switch.min(3);
+        self.kb_caps = self.kb_caps.min(3);
+        self.kb_compose = self.kb_compose.min(2);
+        self.kb_repeat_delay = self.kb_repeat_delay.clamp(150, 1000);
+        self.kb_repeat_rate = self.kb_repeat_rate.clamp(5, 60);
+        self.mouse_speed = fix(self.mouse_speed, -1.0, 1.0, 0.0);
+        self.tp_speed = fix(self.tp_speed, -1.0, 1.0, 0.0);
         self.tint_hue = if self.tint_hue.is_finite() { self.tint_hue.rem_euclid(360.0) } else { d.tint_hue };
         self.tint_sat = fix(self.tint_sat, 0.0, 1.0, d.tint_sat);
         self.tint_amount = fix(self.tint_amount, 0.0, 1.0, d.tint_amount);

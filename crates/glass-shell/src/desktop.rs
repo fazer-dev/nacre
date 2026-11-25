@@ -11,7 +11,7 @@ mod taskbar;
 pub use taskbar::{bar_margin, clock_strings, clock_text};
 #[path = "settings_ui.rs"]
 mod settings_ui;
-pub use settings_ui::{SearchEntry, preset_matches, sidebar_pos, GROUPS, N_PAGES, PAGE_TITLES, PRESETS, P_ACCESSIBILITY, P_APPEARANCE, P_BLUETOOTH, P_DISPLAYS, P_WIDGETS, P_ACCOUNTS, P_SECURITY, P_LOCKSCREEN, P_GENERAL, P_GLASS, P_NETWORK, P_NOTIFICATIONS, P_POWER, P_SOFTWARE, P_SOUND, P_TASKBAR, row_h as settings_row_h, SET_SIDEBAR_W};
+pub use settings_ui::{SearchEntry, preset_matches, sidebar_pos, GROUPS, N_PAGES, PAGE_TITLES, PRESETS, P_ACCESSIBILITY, P_APPEARANCE, P_BLUETOOTH, P_DISPLAYS, P_WIDGETS, P_ACCOUNTS, P_SECURITY, P_LOCKSCREEN, P_KEYBOARD, P_MOUSE, P_GENERAL, P_GLASS, P_NETWORK, P_NOTIFICATIONS, P_POWER, P_SOFTWARE, P_SOUND, P_TASKBAR, row_h as settings_row_h, SET_SIDEBAR_W};
 #[path = "iconload.rs"]
 pub mod iconload;
 #[path = "fullscreen.rs"]
@@ -293,6 +293,11 @@ pub struct Desktop {
     /// jump to a setting and the highlight that follows it.
     pub set_query: String,
     pub set_search_focus: bool,
+    /// Keyboard page: the layout picker, its filter text and the box for trying the layout out.
+    pub kb_picker: bool,
+    pub kb_filter: String,
+    pub kb_test: String,
+    pub kb_test_focus: bool,
     pub search_index: Option<Vec<settings_ui::SearchEntry>>,
     pub search_sel: usize,
     pub search_goto: Option<(String, usize, bool)>,
@@ -472,6 +477,10 @@ impl Desktop {
             wp_thumbs: vec![],
             set_query: String::new(),
             set_search_focus: false,
+            kb_picker: false,
+            kb_filter: String::new(),
+            kb_test: String::new(),
+            kb_test_focus: false,
             search_index: None,
             search_sel: 0,
             search_goto: None,

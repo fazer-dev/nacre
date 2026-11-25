@@ -21,7 +21,7 @@ use smithay::{
             control::{self, connector, crtc, dumbbuffer::DumbMapping, framebuffer, Device as ControlDevice, Mode, ModeTypeFlags, PageFlipFlags},
             Device as DrmDevice,
         },
-        input::{DeviceCapability, Libinput},
+        input::{AccelProfile, ClickMethod, Device, DeviceCapability, Libinput, ScrollMethod},
         rustix::fs::OFlags,
     },
 };
@@ -75,6 +75,9 @@ struct Runner {
     modeset_done: bool,
     session: LibSeatSession,
     libinput: Libinput,
+    /// Pointer devices seen so far, so changed settings can be applied to all of them.
+    pointers: Vec<Device>,
+    applied_input: String,
     ctrl: bool,
     alt: bool,
     quit: bool,
@@ -86,7 +89,51 @@ const ARROW: [&str; 19] = [
     "X           ", "XX          ", "X.X         ", "X..X        ", "X...X       ", "X....X      ", "X.....X     ", "X......X    ", "X.......X   ", "X........X  ", "X.........X ", "X......XXXXX", "X...X..X    ", "X..X X..X   ", "X.X  X..X   ", "XX    X..X  ", "X     X..X  ", "       X..X ", "       XXX  ",
 ];
 
+/// Apply the mouse / touchpad settings to one libinput device (only the options the device actually has).
+fn apply_pointer_settings(d: &mut Device, st: &glass_ui::Settings) {
+    let touchpad = d.config_tap_finger_count() > 0;
+    let cfg = if touchpad { glass_ui::input::touchpad_cfg(st) } else { glass_ui::input::mouse_cfg(st) };
+    if d.config_accel_is_available() {
+        let _ = d.config_accel_set_speed(cfg.speed);
+        let _ = d.config_accel_set_profile(if cfg.flat { AccelProfile::Flat } else { AccelProfile::Adaptive });
+    }
+    if d.config_scroll_has_natural_scroll() {
+        let _ = d.config_scroll_set_natural_scroll_enabled(cfg.natural_scroll);
+    }
+    if d.config_left_handed_is_available() {
+        let _ = d.config_left_handed_set(cfg.left_handed);
+    }
+    if touchpad {
+        if let Some(t) = cfg.tap {
+            let _ = d.config_tap_set_enabled(t);
+        }
+        if d.config_dwt_is_available() {
+            if let Some(w) = cfg.dwt {
+                let _ = d.config_dwt_set_enabled(w);
+            }
+        }
+        if let Some(two) = cfg.two_finger {
+            let _ = d.config_scroll_set_method(if two { ScrollMethod::TwoFinger } else { ScrollMethod::Edge });
+        }
+        if let Some(f) = cfg.finger_click {
+            let _ = d.config_click_set_method(if f { ClickMethod::Clickfinger } else { ClickMethod::ButtonAreas });
+        }
+    }
+}
+
 impl Runner {
+    /// Changed mouse / touchpad settings reach every pointer device straight away.
+    fn apply_input_settings(&mut self) {
+        let st = &self.comp.desktop.settings;
+        let key = format!("{:?}{:?}", glass_ui::input::mouse_cfg(st), glass_ui::input::touchpad_cfg(st));
+        if key != self.applied_input {
+            let st = self.comp.desktop.settings.clone();
+            for d in self.pointers.iter_mut() {
+                apply_pointer_settings(d, &st);
+            }
+            self.applied_input = key;
+        }
+    }
     /// Switch to another mode of the connected display (asked for in Settings > Displays).
     fn switch_mode(&mut self, w: u32, h: u32, hz: u32) {
         let modes = match self.card.get_connector(self.conn, false) {
@@ -190,8 +237,12 @@ impl Runner {
         match ev {
             InputEvent::DeviceAdded { mut device } => {
                 if device.has_capability(DeviceCapability::Pointer) {
-                    let _ = device.config_tap_set_enabled(true); // touchpads: tap to click
+                    apply_pointer_settings(&mut device, &self.comp.desktop.settings);
+                    self.pointers.push(device);
                 }
+            }
+            InputEvent::DeviceRemoved { device } => {
+                self.pointers.retain(|d| d.sysname() != device.sysname());
             }
             InputEvent::Keyboard { event } => {
                 let code = event.key_code().raw() - 8; // xkb keycode -> evdev
@@ -386,7 +437,7 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
     libinput.udev_assign_seat(&seat).map_err(|_| "libinput: cannot assign the seat")?;
     let backend = LibinputInputBackend::new(libinput.clone());
     let drm_fd = card.0.try_clone().map_err(|e| format!("dup drm fd: {e}"))?;
-    let mut runner = Runner { comp, card, crtc, conn, mode, bufs, front: 0, flip_pending: false, active: session.is_active(), modeset_done: false, session, libinput, ctrl: false, alt: false, quit: false, last_frame: vec![], size: (mw, mh) };
+    let mut runner = Runner { comp, card, crtc, conn, mode, bufs, front: 0, flip_pending: false, active: session.is_active(), modeset_done: false, session, libinput, pointers: vec![], applied_input: String::new(), ctrl: false, alt: false, quit: false, last_frame: vec![], size: (mw, mh) };
     let mut el: EventLoop<Runner> = EventLoop::try_new().map_err(|e| format!("event loop: {e}"))?;
     let h = el.handle();
     h.insert_source(backend, |ev, _, r: &mut Runner| r.input(ev)).map_err(|e| format!("input source: {e}"))?;
@@ -434,6 +485,7 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
         if let Some((w, h, hz)) = runner.comp.take_mode_request() {
             runner.switch_mode(w, h, hz);
         }
+        runner.apply_input_settings();
         runner.present(dt.min(50.0), &mut gpu);
         if !spawned && runner.modeset_done && !opts.spawn.is_empty() {
             spawned = true;

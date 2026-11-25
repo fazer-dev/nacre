@@ -89,6 +89,8 @@ pub enum SettingsGlyph {
     Accounts,
     Security,
     LockScreen,
+    Keyboard,
+    Mouse,
 }
 
 fn arc(c: &mut Canvas, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, w: f32, col: [u8; 4]) {
@@ -122,6 +124,8 @@ pub fn settings_icon(c: &mut Canvas, r: Rect, g: SettingsGlyph) {
         Accounts => ([150, 175, 205, 255], [85, 110, 145, 255]),
         Security => ([110, 215, 150, 255], [30, 150, 95, 255]),
         LockScreen => ([120, 140, 255, 255], [70, 80, 200, 255]),
+        Keyboard => ([160, 170, 190, 255], [90, 100, 125, 255]),
+        Mouse => ([255, 170, 90, 255], [235, 110, 40, 255]),
     };
     c.vgradient_rrect(r, r.w * 0.24, top, bot);
     c.stroke_rrect(r.inset(0.5), r.w * 0.24, 1.0, [255, 255, 255, 60]);
@@ -129,6 +133,23 @@ pub fn settings_icon(c: &mut Canvas, r: Rect, g: SettingsGlyph) {
     let w = [255, 255, 255, 245];
     let lw = (u * 0.075).max(1.4);
     match g {
+        Keyboard => {
+            // a keyboard: a body with rows of keys and a space bar
+            c.stroke_rrect(Rect::new(cx - u * 0.28, cy - u * 0.17, u * 0.56, u * 0.34), u * 0.05, lw, w);
+            for row in 0..2 {
+                for k in 0..4 {
+                    c.fill_rrect(Rect::new(cx - u * 0.21 + k as f32 * u * 0.11, cy - u * 0.1 + row as f32 * u * 0.08, u * 0.07, u * 0.05), u * 0.01, w);
+                }
+            }
+            c.fill_rrect(Rect::new(cx - u * 0.13, cy + u * 0.07, u * 0.26, u * 0.04), u * 0.01, w);
+        }
+        Mouse => {
+            // a mouse: an egg-shaped body, a button split and a wheel
+            c.stroke_rrect(Rect::new(cx - u * 0.14, cy - u * 0.24, u * 0.28, u * 0.48), u * 0.14, lw, w);
+            c.line(cx, cy - u * 0.24, cx, cy - u * 0.04, lw * 0.8, w);
+            c.line(cx - u * 0.14, cy - u * 0.04, cx + u * 0.14, cy - u * 0.04, lw * 0.8, w);
+            c.fill_rrect(Rect::new(cx - u * 0.02, cy - u * 0.15, u * 0.04, u * 0.07), u * 0.02, w);
+        }
         LockScreen => {
             // a screen with a padlock on it
             c.stroke_rrect(Rect::new(cx - u * 0.27, cy - u * 0.24, u * 0.54, u * 0.36), u * 0.04, lw, w);

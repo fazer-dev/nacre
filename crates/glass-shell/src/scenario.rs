@@ -2839,4 +2839,57 @@ mod focused {
         s.check("notify-send (what scripts and many apps use) works", out.map(|o| o.status.success()).unwrap_or(false) && s.d.toasts.iter().any(|t| t.title == "Build finished" && t.app == "Terminal"), format!("{:?}", s.d.toasts.last().map(|t| (&t.title, &t.app))));
         assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
     }
+
+    #[test]
+    fn keyboard_and_mouse_pages() {
+        let _turn = serial();
+        let mut h = fresh("inputpages");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        let s = &mut h;
+        goto_page(s, P_KEYBOARD);
+        s.settle();
+        s.shot(shots, "53-keyboard.png");
+        let kb_rows = ["Add a layout", "Caps Lock key", "Compose key", "Delay until repeat", "Repeat rate", "layout test"];
+        let found = kb_rows.iter().filter(|l| s.d.search_settings(l).iter().any(|e| e.page == P_KEYBOARD)).count();
+        s.check("the Keyboard page lists the layouts, Caps Lock, Compose, repeat and a test box", found == kb_rows.len(), format!("{found} of {}", kb_rows.len()));
+        sclick(s, "Add a layout");
+        s.check("'Add…' opens the layout picker", s.d.kb_picker, "open".into());
+        s.type_str("german");
+        s.settle();
+        s.shot(shots, "53-keyboard-picker.png");
+        s.check("typing filters the list of layouts", s.d.srect("layout:de").is_some() && s.d.srect("layout:fr").is_none(), format!("filter '{}'", s.d.kb_filter));
+        sclick(s, "layout:de");
+        s.check("choosing German adds it and shows how to switch between layouts", s.d.settings.kb_layouts == ["us", "de"] && !s.d.kb_picker && s.d.srect("Switch layouts:Ctrl+Shift").is_some(), format!("{:?}", s.d.settings.kb_layouts));
+        sclick(s, "Switch layouts:Super+Space");
+        s.check("the switching shortcut is a choice", s.d.settings.kb_switch == 2, format!("{}", s.d.settings.kb_switch));
+        sclick(s, "layout default:de");
+        s.check("a layout can be made the default", s.d.settings.kb_layouts == ["de", "us"], format!("{:?}", s.d.settings.kb_layouts));
+        sclick(s, "layout remove:us");
+        s.check("and removed (never the last one)", s.d.settings.kb_layouts == ["de"] && s.d.srect("layout remove:de").is_none(), format!("{:?}", s.d.settings.kb_layouts));
+        sclick(s, "Caps Lock key:Esc");
+        sclick(s, "Compose key:Right Alt");
+        s.check("Caps Lock and Compose behaviour can be chosen and are saved", s.d.settings.kb_caps == 1 && s.d.settings.kb_compose == 1 && Settings::load().kb_caps == 1, "set".into());
+        sset(s, "Delay until repeat", 0.0);
+        sset(s, "Repeat rate", 1.0);
+        s.check("key repeat delay and rate are sliders", s.d.settings.kb_repeat_delay == 150 && s.d.settings.kb_repeat_rate == 60, format!("{} {}", s.d.settings.kb_repeat_delay, s.d.settings.kb_repeat_rate));
+        let tb = s.d.srect("layout test").unwrap();
+        s.click(tb.x + 30.0, tb.y + 16.0);
+        s.type_str("hello");
+        s.check("the test box shows what you type", s.d.kb_test == "hello", format!("'{}'", s.d.kb_test));
+        // ---- mouse
+        goto_page(s, P_MOUSE);
+        s.settle();
+        s.shot(shots, "53-mouse.png");
+        sset(s, "Pointer speed", 1.0);
+        sclick(s, "Flat pointer response");
+        sclick(s, "Natural scrolling");
+        sclick(s, "Left-handed");
+        sclick(s, "Tap to click");
+        sclick(s, "Scrolling:Edge");
+        s.check("mouse and touchpad options are toggles and sliders that save", s.d.settings.mouse_speed > 0.95 && s.d.settings.mouse_flat && s.d.settings.mouse_natural && s.d.settings.mouse_left && !s.d.settings.tp_tap && !s.d.settings.tp_two_finger && Settings::load().mouse_flat, "saved".into());
+        let all_found = ["Pointer speed", "Natural scrolling", "Tap to click", "Layouts", "Caps Lock key", "Compose key"].iter().filter(|l| !s.d.search_settings(l).is_empty()).count();
+        s.check("keyboard and mouse settings are found by search", all_found >= 5, format!("{all_found}/6"));
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
 }

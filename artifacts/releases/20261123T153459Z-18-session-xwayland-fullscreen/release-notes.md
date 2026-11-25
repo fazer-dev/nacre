@@ -86,3 +86,8 @@
 ## Notifications from other apps
 - A real `org.freedesktop.Notifications` service (`glass-shell::notifyd`, zbus): notify-send, browsers, chat apps and scripts now show as Glass pop-ups (with the app's name) and in the notification centre. Replace-in-place (same id), close by the app, per-notification timeouts, persistent (0) and critical (urgency 2: shown even in Do not disturb), markup stripped, `NotificationClosed` sent back (expired / dismissed / closed). Started only in a real Glass session that owns its own bus (never inside another desktop, whose service would conflict); tested on a private D-Bus with the real `notify-send` (11 checks).
 - Not done: notification action buttons (ActionInvoked), images in notifications.
+
+## Keyboard and mouse / touchpad settings
+- **Keyboard** page: up to four layouts from the system's xkb list (filterable picker), default/remove, switching shortcut (Alt+Shift, Ctrl+Shift, Super+Space, Caps Lock), Caps Lock as Escape / Ctrl / off, Compose key, key repeat delay and rate, and a box to try the layout. Applied **live** in the compositor (no restart): e2e test proves the same key types `y` then `z` after switching to German, Alt+Shift toggles two layouts, and Caps-as-Escape works.
+- **Mouse & Touchpad** page: pointer speed, flat response, natural scrolling, left-handed; touchpad tap-to-click, natural scrolling, speed, ignore-while-typing, edge vs two-finger scrolling, finger vs corner clicking. Applied to every libinput device in the bare-metal session as it appears and when changed (settings-to-config mapping is unit-tested; the libinput calls themselves can only run on real hardware, so they are untested here).
+- The Settings sidebar adapts to 18 pages. Evidence: `input-settings/`.

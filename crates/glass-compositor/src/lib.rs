@@ -650,6 +650,8 @@ pub struct Compositor {
     quit: bool,
     mode_request: Option<(u32, u32, u32)>,
     out_scale: i32,
+    /// The keyboard settings last applied (layout, variant, options, repeat delay, rate).
+    kb_applied: Option<(glass_ui::input::XkbSpec, u32, u32)>,
 }
 
 impl Compositor {
@@ -740,7 +742,7 @@ impl Compositor {
             Box::new(glass_shell::services::SystemBackend::new())
         };
         desktop.attach_services(glass_shell::services::Services::start(backend));
-        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop: EventLoop::try_new().map_err(|e| format!("event loop: {e}"))?, canvas: Canvas::new(w, h), dirty: true, was_animating: false, frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1 })
+        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop: EventLoop::try_new().map_err(|e| format!("event loop: {e}"))?, canvas: Canvas::new(w, h), dirty: true, was_animating: false, frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None })
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -768,6 +770,7 @@ impl Compositor {
         let _ = self.display.dispatch_clients(&mut self.state);
         let _ = self.event_loop.dispatch(Some(std::time::Duration::ZERO), &mut self.state);
         self.dirty |= self.desktop.poll_services();
+        self.apply_keyboard_settings();
         let events: Vec<ClientEvent> = self.state.events.drain(..).collect();
         self.dirty |= !events.is_empty();
         for ev in events {
@@ -1115,6 +1118,24 @@ impl Compositor {
     /// The UI scale in effect.
     pub fn scale(&self) -> f32 {
         self.desktop.scale
+    }
+    /// Apply the keyboard settings (layouts, Caps Lock / Compose behaviour, key repeat) when they changed.
+    pub fn apply_keyboard_settings(&mut self) {
+        let st = &self.desktop.settings;
+        let want = (glass_ui::input::xkb_spec(st), st.kb_repeat_delay, st.kb_repeat_rate);
+        if self.kb_applied.as_ref() == Some(&want) {
+            return;
+        }
+        let Some(kbd) = self.state.seat.get_keyboard() else { return };
+        let cfg = XkbConfig { layout: &want.0.layout, variant: &want.0.variant, options: if want.0.options.is_empty() { None } else { Some(want.0.options.clone()) }, ..XkbConfig::default() };
+        match kbd.set_xkb_config(&mut self.state, cfg) {
+            Ok(()) => {}
+            Err(e) => {
+                eprintln!("keyboard: cannot use layout '{}' ({e:?}); keeping the previous one", want.0.layout);
+            }
+        }
+        kbd.change_repeat_info(want.2 as i32, want.1 as i32);
+        self.kb_applied = Some(want);
     }
     /// Force the next frame to be drawn (used when the shell state changed outside a normal input path).
     pub fn mark_dirty(&mut self) {

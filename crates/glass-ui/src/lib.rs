@@ -4,6 +4,7 @@ pub mod anim;
 pub mod canvas;
 pub mod display;
 pub mod icons;
+pub mod input;
 pub mod settings;
 pub mod tokens;
 pub mod wallpaper;
