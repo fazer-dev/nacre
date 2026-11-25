@@ -1645,6 +1645,162 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
         goto_page(s, P_APPEARANCE);
     }
 
+    // ---- the lock screen
+    {
+        use glass_auth::accounts::Account;
+        use glass_auth::pam::FixedPassword;
+        s.d.windows.clear();
+        s.d.widgets.items.clear();
+        s.d.lock.user = Some(Account { name: "ada".into(), uid: 1000, gid: 1000, full_name: "Ada Lovelace".into(), home: "/home/ada".into(), shell: "/bin/bash".into(), admin: true, groups: vec!["wheel".into()] });
+        s.d.lock.auth = std::sync::Arc::new(FixedPassword("sesame open".into()));
+        s.d.open_app(AppKind::Notes);
+        s.settle();
+        s.type_str("my unsaved draft");
+        let draft = notes_text(s);
+        s.check("(setup) a Notes window with unsaved text is open", draft == "my unsaved draft", draft.clone());
+        s.d.lock_now();
+        s.settle();
+        s.check("Super+L / the Lock button lock the screen", s.d.locked, "locked".into());
+        s.shot(shots, "47q-lock-screen.png");
+        // no window is drawn: the Notes window area shows only the wallpaper darkened by the lock screen
+        let nr = win_rect(s, AppKind::Notes);
+        let inside = px(s, nr.x + nr.w / 2.0, nr.y + nr.h - 12.0);
+        s.check("windows and the taskbar are not drawn while locked", inside[0] < 90 && inside[1] < 90, format!("{inside:?}"));
+        // shortcuts and input do nothing
+        let before = s.d.windows.len();
+        s.d.key_close_window();
+        s.d.super_shortcut("d");
+        s.d.toggle_launcher();
+        s.d.key_snap_arrow('l');
+        s.d.key_switcher(true);
+        s.d.toggle_calendar();
+        s.d.key_quick_settings();
+        s.d.key_dock_focus();
+        s.frame();
+        s.check("shortcuts (close, show desktop, launcher, snap, switcher, calendar, Quick Settings) are all dead while locked", s.d.windows.len() == before && s.d.windows.iter().all(|w| !w.minimized && !w.closing) && !s.d.launcher_open && !s.d.calendar_open && !s.d.qs_open && s.d.switcher.is_none() && s.d.dock_focus.is_none(), "unchanged".into());
+        // clicks on where the dock and windows were do nothing
+        let ic = center(s.d.dock_item(0));
+        s.click(ic.0, ic.1);
+        s.d.pointer_move(nr.x + 40.0, nr.y + 10.0);
+        s.d.pointer_button_right(true);
+        s.frame();
+        s.check("clicks and right-clicks reach nothing (no launcher, no menu)", !s.d.launcher_open && s.d.ctx.is_none(), "inert".into());
+        // typing goes to the password box, never to Notes
+        s.type_str("hunter2");
+        s.check("typing fills the password box and does not reach the app underneath", s.d.lock.typed_len() == 7 && notes_text(s) == draft, format!("typed {} notes '{}'", s.d.lock.typed_len(), notes_text(s)));
+        s.d.key_backspace();
+        s.check("Backspace edits the password", s.d.lock.typed_len() == 6, format!("{}", s.d.lock.typed_len()));
+        s.d.key_escape();
+        s.check("Esc clears the box", s.d.lock.typed_len() == 0, "cleared".into());
+        // wrong password
+        s.type_str("not the password");
+        s.d.key_enter();
+        for _ in 0..400 {
+            s.frame();
+            if !s.d.lock.busy() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        s.check("a wrong password keeps the screen locked and says so", s.d.locked && s.d.lock.fails == 1 && s.d.lock.msg.as_ref().is_some_and(|m| m.1 && m.0.contains("Incorrect")) && s.d.lock.typed_len() == 0, format!("{:?}", s.d.lock.msg));
+        // right after a failure input is paused, so guessing is slowed down
+        s.type_str("sesame open");
+        s.d.key_enter();
+        s.frame();
+        s.check("right after a failure the box ignores input (rate limit)", s.d.locked && s.d.lock.typed_len() == 0 && !s.d.lock.busy(), format!("locked={} typed={} busy={} fails={} msg={:?}", s.d.locked, s.d.lock.typed_len(), s.d.lock.busy(), s.d.lock.fails, s.d.lock.msg));
+        s.shot(shots, "47r-lock-wrong-password.png");
+        for _ in 0..90 {
+            s.frame();
+        }
+        // correct password
+        s.type_str("sesame open");
+        s.check("after the pause typing works again", s.d.lock.typed_len() == 11, format!("{}", s.d.lock.typed_len()));
+        s.d.key_enter();
+        for _ in 0..400 {
+            s.frame();
+            if !s.d.locked {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        s.settle();
+        s.check("the right password unlocks and the session is exactly as it was", !s.d.locked && notes_text(s) == draft && s.d.windows.len() == before, format!("notes '{}'", notes_text(s)));
+        s.check("the typed password is gone from memory afterwards", s.d.lock.typed_len() == 0, "wiped".into());
+        // idle lock
+        s.d.settings.autolock_min = 1;
+        s.d.idle_ms = 0.0;
+        for _ in 0..2 {
+            s.d.frame(20_000.0, &mut s.c);
+        }
+        s.check("with 'lock after 1 minute' it does not lock after 40 s", !s.d.locked, format!("idle {:.0} ms", s.d.idle_ms));
+        s.d.frame(20_000.0, &mut s.c);
+        s.d.frame(20_000.0, &mut s.c);
+        s.check("... but does after 80 s of nothing", s.d.locked, format!("idle {:.0} ms", s.d.idle_ms));
+        s.d.lock.auth = std::sync::Arc::new(FixedPassword("x".into()));
+        s.d.locked = false;
+        // not while a client asked for the screen to stay on (video, games)
+        s.d.idle_ms = 0.0;
+        s.d.idle_inhibit = true;
+        for _ in 0..4 {
+            s.d.frame(20_000.0, &mut s.c);
+        }
+        s.check("an idle inhibitor (video, game) prevents the idle lock", !s.d.locked, "stays unlocked".into());
+        s.d.idle_inhibit = false;
+        s.d.settings.autolock_min = 0;
+        s.d.idle_ms = 0.0;
+        s.d.windows.clear();
+        s.d.open_app(AppKind::Settings);
+        s.settle();
+        goto_page(s, P_APPEARANCE);
+    }
+
+    // ---- Users & Accounts and Login & Security pages
+    {
+        use crate::desktop::accounts_ui::SecInfo;
+        use glass_auth::accounts::Account;
+        unsafe { std::env::set_var("TERMINAL", "env") };
+        let acct = |name: &str, full: &str, admin: bool| Account { name: name.into(), uid: 1000, gid: 1000, full_name: full.into(), home: format!("/home/{name}").into(), shell: "/bin/bash".into(), admin, groups: if admin { vec![name.into(), "wheel".into()] } else { vec![name.into()] } };
+        let fixture = || SecInfo { me: Some(acct("ada", "Ada Lovelace", true)), others: vec![acct("bob", "Bob Builder", false)], avatar_path: None, login_manager: "sddm".into(), glass_entry: None, autologin: "Off".into(), glass_greeter: "Not installed".into(), useradd: Some("/opt/glass/glass-useradd".into()), install_session: Some("/opt/glass/glass-install-session".into()) };
+        // every page fits in the sidebar, even at this window size
+        let win = win_rect(s, AppKind::Settings);
+        let cr = content_rect(win);
+        let fit = (0..N_PAGES).all(|p| { let r = s.d.sidebar_item_rect(win, p); r.h > 20.0 && r.y >= cr.y && r.bottom() <= cr.bottom() });
+        s.check("all 15 Settings pages fit in the sidebar (spacing adapts to the window height)", fit, format!("last {:?}", s.d.sidebar_item_rect(win, P_SECURITY)));
+        goto_page(s, P_ACCOUNTS);
+        s.d.sec_info = Some(fixture());
+        s.settle();
+        s.shot(shots, "47s-accounts.png");
+        s.check("Users & Accounts shows the account: name, type, home, shell, groups", ["User name", "Account type", "Home folder", "Login shell", "Groups"].iter().all(|l| s.d.srect(l).is_some()), "rows".into());
+        s.check("and the other accounts on this computer", s.d.srect("Bob Builder").is_some(), "bob listed".into());
+        s.d.events.clear();
+        sclick(s, "Password");
+        let ev = s.d.events.clone();
+        s.check("'Change password' opens a terminal running passwd (the password is typed there, never into Glass)", ev.iter().any(|e| matches!(e, ShellEvent::Launch { argv } if argv.iter().any(|a| a.contains("passwd")))), format!("{ev:?}"));
+        s.d.events.clear();
+        sclick(s, "New user");
+        let ev = s.d.events.clone();
+        s.check("'Add a user' runs the interactive glass-useradd helper in a terminal", ev.iter().any(|e| matches!(e, ShellEvent::Launch { argv } if argv.iter().any(|a| a.contains("glass-useradd")))), format!("{ev:?}"));
+        goto_page(s, P_SECURITY);
+        s.d.sec_info = Some(fixture());
+        s.settle();
+        s.shot(shots, "47t-login-security.png");
+        s.check("Login & Security reports the login manager, session registration, automatic login and the Glass login screen", ["Login screen", "Glass in the login menu", "Automatic login", "Glass login screen"].iter().all(|l| s.d.srect(l).is_some()), "rows".into());
+        sset(s, "Lock when idle", 0.6);
+        s.check("the idle-lock choice is applied and saved", s.d.settings.autolock_min == 10 && Settings::load().autolock_min == 10, format!("{}", s.d.settings.autolock_min));
+        s.d.events.clear();
+        sclick(s, "Add Glass to the login menu");
+        let ev = s.d.events.clone();
+        s.check("registering Glass at login runs the helper in a terminal (sudo asks there; nothing privileged happens silently)", ev.iter().any(|e| matches!(e, ShellEvent::Launch { argv } if argv.iter().any(|a| a.contains("glass-install-session") && a.contains("--system")))), format!("{ev:?}"));
+        s.d.settings.autolock_min = 0;
+        s.d.lock.user = Some(acct("ada", "Ada Lovelace", true));
+        sclick(s, "Lock now");
+        s.check("the Lock now button locks the screen", s.d.locked, "locked".into());
+        s.d.locked = false;
+        s.d.sec_info = None;
+        s.settle();
+        goto_page(s, P_APPEARANCE);
+    }
+
     // ---- window frame settings
     s.d.windows.clear();
     s.d.open_app(AppKind::Settings);

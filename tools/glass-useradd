@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Add a local user account, interactively. Run from Settings -> Users & Accounts -> Add an account (it opens a terminal),
+# or by hand. Every step that needs administrator rights goes through sudo, which asks for YOUR password here in the
+# terminal: Glass never sees or stores it.
+set -u
+say() { printf '%s\n' "$*"; }
+if ! command -v sudo >/dev/null 2>&1 && [ "$(id -u)" -ne 0 ]; then say "sudo is not installed and you are not root: cannot add an account."; exit 1; fi
+SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
+
+say "Add a user account"
+say "------------------"
+read -r -p "User name (lowercase letters, digits, - and _): " name
+case "$name" in
+  ""|[0-9-]*|*[!a-z0-9_-]*) say "That is not a valid user name."; exit 1 ;;
+esac
+if getent passwd "$name" >/dev/null; then say "The user '$name' already exists."; exit 1; fi
+if [ "${#name}" -gt 32 ]; then say "A user name is at most 32 characters."; exit 1; fi
+read -r -p "Full name (optional): " full
+case "$full" in *:*|*,*) say "The full name may not contain ':' or ','."; exit 1 ;; esac
+read -r -p "Make '$name' an administrator (can use sudo)? [y/N] " adm
+groups=""
+if [ "$adm" = "y" ] || [ "$adm" = "Y" ]; then
+  for g in wheel sudo; do getent group "$g" >/dev/null && { groups="$g"; break; }; done
+  [ -z "$groups" ] && say "(no wheel or sudo group on this system: creating a standard user)"
+fi
+shell="$(command -v bash || echo /bin/sh)"
+say ""
+say "Creating '$name'${groups:+ (administrator via $groups)} ..."
+if [ -n "$groups" ]; then $SUDO useradd -m -c "$full" -s "$shell" -G "$groups" "$name" || exit 1
+else $SUDO useradd -m -c "$full" -s "$shell" "$name" || exit 1; fi
+say "Now set a password for '$name':"
+$SUDO passwd "$name" || { say "No password was set: the account cannot log in until you run 'sudo passwd $name'."; exit 1; }
+say ""
+say "Done. '$name' can now log in."

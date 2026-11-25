@@ -26,9 +26,11 @@ pub const P_ACCESSIBILITY: usize = 9;
 pub const P_SOFTWARE: usize = 10;
 pub const P_DISPLAYS: usize = 11;
 pub const P_WIDGETS: usize = 12;
-pub const N_PAGES: usize = 13;
+pub const P_ACCOUNTS: usize = 13;
+pub const P_SECURITY: usize = 14;
+pub const N_PAGES: usize = 15;
 
-pub const PAGE_TITLES: [&str; N_PAGES] = ["Wi-Fi & Network", "Bluetooth", "Sound", "Power & Battery", "General", "Appearance", "Glass", "Desktop & Taskbar", "Notifications", "Accessibility", "Software", "Displays", "Widgets"];
+pub const PAGE_TITLES: [&str; N_PAGES] = ["Wi-Fi & Network", "Bluetooth", "Sound", "Power & Battery", "General", "Appearance", "Glass", "Desktop & Taskbar", "Notifications", "Accessibility", "Software", "Displays", "Widgets", "Users & Accounts", "Login & Security"];
 const GLYPHS: [SettingsGlyph; N_PAGES] = [
     SettingsGlyph::Network,
     SettingsGlyph::Bluetooth,
@@ -43,9 +45,11 @@ const GLYPHS: [SettingsGlyph; N_PAGES] = [
     SettingsGlyph::Software,
     SettingsGlyph::Displays,
     SettingsGlyph::Widgets,
+    SettingsGlyph::Accounts,
+    SettingsGlyph::Security,
 ];
 /// Sidebar groups (like System Settings): connectivity, hardware, personalisation, system.
-pub const GROUPS: [&[usize]; 4] = [&[P_NETWORK, P_BLUETOOTH], &[P_DISPLAYS, P_SOUND, P_POWER], &[P_GENERAL, P_APPEARANCE, P_GLASS, P_TASKBAR, P_WIDGETS], &[P_NOTIFICATIONS, P_ACCESSIBILITY, P_SOFTWARE]];
+pub const GROUPS: [&[usize]; 4] = [&[P_NETWORK, P_BLUETOOTH], &[P_DISPLAYS, P_SOUND, P_POWER], &[P_GENERAL, P_APPEARANCE, P_GLASS, P_TASKBAR, P_WIDGETS], &[P_ACCOUNTS, P_SECURITY, P_NOTIFICATIONS, P_ACCESSIBILITY, P_SOFTWARE]];
 
 /// Glass style presets: refraction, dispersion, frost (blur px), bezel, tint, clarity, vibrancy, depth, edge highlight.
 /// "Clean" (the default) is a quiet modern material: hairline edge, thin bezel, almost no rim glow. "Liquid" is the
@@ -79,6 +83,14 @@ pub struct Pane {
     next_id: u32,
 }
 
+const GROUP_GAP: f32 = 12.0;
+/// (row pitch, row height) of the sidebar: 40/36 when there is room, tighter so every page always fits.
+fn sidebar_metrics(h: f32) -> (f32, f32) {
+    let rows: usize = GROUPS.iter().map(|g| g.len()).sum();
+    let avail = h - 24.0 - GROUPS.len() as f32 * GROUP_GAP;
+    let pitch = (avail / rows as f32).clamp(28.0, 40.0);
+    (pitch, (pitch - 4.0).min(36.0))
+}
 fn glyph_page_icon(c: &mut Canvas, r: Rect, page: usize) {
     settings_icon(c, r, GLYPHS[page]);
 }
@@ -94,20 +106,24 @@ impl Desktop {
     }
     pub fn sidebar_item_rect(&self, win: Rect, page: usize) -> Rect {
         let c = content_rect(win);
+        let (pitch, item_h) = sidebar_metrics(c.h);
         let mut y = c.y + 12.0;
         for g in GROUPS.iter() {
             for &p in g.iter() {
                 if p == page {
-                    return Rect::new(c.x + 10.0, y, SET_SIDEBAR_W - 20.0, 36.0);
+                    return Rect::new(c.x + 10.0, y, SET_SIDEBAR_W - 20.0, item_h);
                 }
-                y += 40.0;
+                y += pitch;
             }
-            y += 12.0;
+            y += GROUP_GAP;
         }
         Rect::new(0.0, 0.0, 0.0, 0.0)
     }
     /// Scroll the Settings page under the pointer. Returns true if something there consumed the wheel.
     pub fn wheel(&mut self, lines: f32) -> bool {
+        if self.locked {
+            return false;
+        }
         let (mx, my) = (self.ui.mx, self.ui.my);
         if let Some(i) = self.topmost_at(mx, my) {
             if self.windows[i].app == AppKind::Settings && self.settings_view(self.windows[i].rect).contains(mx, my) {
@@ -128,14 +144,16 @@ impl Desktop {
         if page != self.set_page_prev {
             self.set_page_prev = page;
             self.set_scroll = 0.0;
+            self.sec_info = None; // account / login facts are read again when a page opens
         }
         // sidebar
         c.fill_rrect(Rect::new(content.x, content.y, SET_SIDEBAR_W, content.h), 0.0, t.wash(8));
         c.fill_rrect(Rect::new(content.x + SET_SIDEBAR_W - 1.0, content.y + 8.0, 1.0, content.h - 16.0), 0.0, t.wash(26));
+        let (pitch, item_h) = sidebar_metrics(content.h);
         let mut y = content.y + 12.0;
         for g in GROUPS.iter() {
             for &p in g.iter() {
-                let r = Rect::new(content.x + 10.0, y, SET_SIDEBAR_W - 20.0, 36.0);
+                let r = Rect::new(content.x + 10.0, y, SET_SIDEBAR_W - 20.0, item_h);
                 let id = base + 20 + p as u32;
                 self.ui.ids.push(id);
                 let sel = page == p;
@@ -148,15 +166,16 @@ impl Desktop {
                 if self.ui.focus == Some(id) {
                     c.stroke_rrect(r.inset(-1.0), 11.0, 2.0, t.text);
                 }
-                glyph_page_icon(c, Rect::new(r.x + 8.0, r.y + 6.0, 24.0, 24.0), p);
-                c.text(r.x + 42.0, r.y + 23.0, PAGE_TITLES[p], 14.0, sel, if sel { [255, 255, 255, 255] } else { t.text });
+                let ic = (item_h - 10.0).clamp(18.0, 24.0);
+                glyph_page_icon(c, Rect::new(r.x + 8.0, r.y + (item_h - ic) / 2.0, ic, ic), p);
+                c.text(r.x + 42.0, r.y + item_h / 2.0 + 5.0, PAGE_TITLES[p], 14.0, sel, if sel { [255, 255, 255, 255] } else { t.text });
                 if (hov && self.ui.clicked) || (self.ui.focus == Some(id) && self.ui.activate) {
                     self.windows[i].page = p;
                 }
                 self.srects.push((format!("sidebar:{}", PAGE_TITLES[p]), r));
-                y += 40.0;
+                y += pitch;
             }
-            y += 12.0;
+            y += GROUP_GAP;
         }
         // page
         let view = Rect::new(content.x + SET_SIDEBAR_W, content.y, content.w - SET_SIDEBAR_W, content.h - 4.0);
@@ -185,6 +204,8 @@ impl Desktop {
             P_ACCESSIBILITY => self.page_accessibility(c),
             P_DISPLAYS => self.page_displays(c),
             P_WIDGETS => self.page_widgets(c),
+            P_ACCOUNTS => self.page_accounts(c),
+            P_SECURITY => self.page_security(c),
             _ => self.page_software(c),
         }
         self.set_content_h = self.sp.y - top + 24.0;
@@ -943,5 +964,139 @@ impl Desktop {
                 }
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------- Users & Accounts, Login & Security
+use crate::desktop::accounts_ui::SecInfo;
+
+impl Desktop {
+    fn sec(&mut self) -> SecInfo {
+        if self.sec_info.is_none() {
+            self.sec_info = Some(crate::desktop::accounts_ui::load());
+        }
+        self.sec_info.clone().unwrap_or_default()
+    }
+    /// Run a command in a terminal emulator and keep the window open until Enter, so its output can be read.
+    /// Used for everything that needs administrator rights: the password is typed into the terminal, never into Glass.
+    fn run_in_terminal(&mut self, shell_line: &str) {
+        let argv: Vec<String> = vec!["sh".into(), "-c".into(), format!("{shell_line}; echo; printf 'Press Enter to close this window.'; read _")];
+        let wrapped = crate::apps::terminal_wrap(&argv, &|p| crate::apps::in_path(p));
+        if wrapped == argv {
+            self.notify("No terminal found", "Install a terminal emulator (kitty, foot, konsole, ...) or run the command yourself.");
+        } else {
+            self.events.push(ShellEvent::Launch { argv: wrapped });
+        }
+    }
+    fn role(a: &glass_auth::accounts::Account) -> &'static str {
+        if a.admin { "Administrator" } else { "Standard user" }
+    }
+
+    fn page_accounts(&mut self, c: &mut Canvas) {
+        let t = self.tokens.clone();
+        let info = self.sec();
+        self.caption(c, "Your account");
+        let Some(me) = info.me.clone() else {
+            self.card(c, row_h());
+            self.row_info(c, "Account", "The current user could not be found");
+            return;
+        };
+        // header card: avatar, name, role
+        let card = self.card(c, 92.0);
+        let (ar, ax, ay) = (28.0, card.x + 24.0 + 28.0, card.y + 46.0);
+        let avatar = self.avatar_image(info.avatar_path.as_deref());
+        match avatar {
+            Some(pm) => {
+                let k = (2.0 * ar) * c.scale() / pm.width() as f32;
+                c.draw_image_k(ax - ar, ay - ar, &pm, k, ar);
+            }
+            None => {
+                c.vgradient_rrect(Rect::new(ax - ar, ay - ar, 2.0 * ar, 2.0 * ar), ar, crate::desktop::lock::hsl(me.hue(), 0.55, 0.62), crate::desktop::lock::hsl(me.hue() + 24.0, 0.6, 0.42));
+                let ini = me.initials();
+                let w = c.text_width(&ini, 20.0, true);
+                c.text(ax - w / 2.0, ay + 7.0, &ini, 20.0, true, [255, 255, 255, 255]);
+            }
+        }
+        c.text(ax + ar + 18.0, ay - 4.0, me.display(), 18.0, true, t.text);
+        c.text(ax + ar + 18.0, ay + 18.0, &format!("{} · {}", Self::role(&me), me.name), 13.0, false, t.text_dim);
+        self.card(c, row_h() * 5.0 - 30.0);
+        self.row_info(c, "User name", &me.name);
+        self.row_info(c, "Account type", Self::role(&me));
+        self.row_info(c, "Home folder", &me.home.to_string_lossy());
+        self.row_info(c, "Login shell", &me.shell);
+        self.row_info(c, "Groups", &me.groups.join(", "));
+        self.caption(c, "Password and details");
+        self.card(c, row_h() * 3.0);
+        if self.row_button(c, "Password", "Opens a terminal: you type the new password there", "Change…", false) {
+            self.run_in_terminal("passwd");
+        }
+        if self.row_button(c, "Login shell", "Choose another shell for your terminal and console logins", "Change…", false) {
+            self.run_in_terminal("chsh");
+        }
+        if self.row_button(c, "Full name", "Shown on the lock screen and in the login screen", "Change…", false) {
+            self.run_in_terminal("chfn");
+        }
+        if !info.others.is_empty() {
+            self.caption(c, "Other accounts");
+            self.card(c, info.others.len() as f32 * (row_h() - 6.0));
+            for a in &info.others {
+                self.row_info(c, a.display(), Self::role(a));
+            }
+        }
+        self.caption(c, "Add an account");
+        self.card(c, row_h());
+        if self.row_button(c, "New user", "Needs administrator rights: sudo asks for your password in the terminal", "Add…", false) {
+            match &info.useradd {
+                Some(p) => self.run_in_terminal(&format!("'{}'", p.to_string_lossy())),
+                None => {
+                    self.notify("Add an account", "Run:  sudo useradd -m -G wheel -s /bin/bash NAME  then  sudo passwd NAME");
+                }
+            }
+        }
+    }
+
+    fn page_security(&mut self, c: &mut Canvas) {
+        let info = self.sec();
+        self.caption(c, "Screen lock");
+        self.card(c, row_h() * 3.0 - 6.0);
+        let mins = [0u32, 1, 5, 10, 15, 30];
+        let cur = mins.iter().position(|&m| m == self.settings.autolock_min).unwrap_or(0);
+        let (label, sub) = if self.settings.autolock_min == 0 { ("Never".to_string(), "The screen never locks by itself".to_string()) } else { (String::new(), format!("After {} minute{} without activity (not during video or full-screen games)", self.settings.autolock_min, if self.settings.autolock_min == 1 { "" } else { "s" })) };
+        let _ = label;
+        let k = self.row_slider(c, "Lock when idle", &sub, cur as f32, 0.0, (mins.len() - 1) as f32);
+        self.settings.autolock_min = mins[(k.round() as usize).min(mins.len() - 1)];
+        if self.row_button(c, "Lock now", "Super+L. Your password unlocks it; nothing else does", "Lock", false) {
+            self.lock_now();
+        }
+        self.row_info(c, "Password check", &format!("PAM ({})", glass_auth::pam::service()));
+        self.caption(c, "Signing in");
+        self.card(c, row_h() * 5.0 - 24.0);
+        self.row_info(c, "Login screen", &if info.login_manager.is_empty() { "None (text console)".to_string() } else { info.login_manager.to_uppercase() });
+        self.row_info(c, "Glass in the login menu", &match &info.glass_entry {
+            Some(p) => format!("Yes ({})", p.to_string_lossy()),
+            None => "Not registered".into(),
+        });
+        self.row_info(c, "Automatic login", &info.autologin);
+        self.row_info(c, "Glass login screen", &info.glass_greeter);
+        let reg = info.glass_entry.is_none();
+        if self.row_button(c, "Add Glass to the login menu", if reg { "Needs administrator rights: sudo asks in the terminal" } else { "Already there" }, if reg { "Register…" } else { "Registered" }, false) && reg {
+            match &info.install_session {
+                Some(p) => self.run_in_terminal(&format!("'{}' --system --prefix \"$HOME/.local\"", p.to_string_lossy())),
+                None => {
+                    self.notify("Add Glass to the login menu", "Run:  sudo tools/install-session.sh --system --prefix ~/.local  (from the Glass source folder)");
+                }
+            }
+        }
+        self.caption(c, "This account");
+        self.card(c, row_h() * 2.0 - 12.0);
+        let role = info.me.as_ref().map(Self::role).unwrap_or("Unknown");
+        self.row_info(c, "Account type", role);
+        self.row_info(c, "Session", &format!("{} on {}", std::env::var("XDG_SESSION_TYPE").unwrap_or_else(|_| "Wayland".into()), if self.external_launch { "Glass session" } else { "a nested window" }));
+    }
+
+    /// The avatar picture, loaded once (None when there is none).
+    fn avatar_image(&mut self, path: Option<&std::path::Path>) -> Option<std::sync::Arc<Pixmap>> {
+        let p = path?.to_path_buf();
+        self.icon_cache.entry(format!("avatar:{}", p.to_string_lossy())).or_insert_with(|| crate::desktop::iconload::load(&p, 128).map(std::sync::Arc::new)).clone()
     }
 }

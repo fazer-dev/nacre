@@ -242,6 +242,9 @@ impl Desktop {
     }
     /// F11 / Super+F: toggle fullscreen of the top window (hosted apps; built-in windows maximize instead).
     pub fn key_toggle_fullscreen(&mut self) {
+        if self.locked || self.kiosk {
+            return;
+        }
         let Some(i) = self.top_index() else { return };
         match self.windows[i].app {
             AppKind::External(_) => {
@@ -301,6 +304,9 @@ impl Desktop {
     }
     /// Conditions for the fast path, evaluated each frame.
     pub(super) fn compute_direct(&self) -> bool {
+        if self.locked {
+            return false; // the lock screen must always be drawn
+        }
         let Some(i) = self.fullscreen_top() else { return false };
         let AppKind::External(id) = self.windows[i].app else { return false };
         let Some(e) = self.externals.get(&id) else { return false };

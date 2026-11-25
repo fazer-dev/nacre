@@ -1072,3 +1072,136 @@ fn an_app_that_asks_for_client_side_decorations_gets_them_and_the_default_keeps_
     assert!(!c2.desktop.externals.values().next().unwrap().csd);
     log_line("[PASS] the default (server-side) keeps the Glass frame");
 }
+
+#[test]
+fn a_locked_screen_gives_no_input_to_any_client_and_shows_none_of_them() {
+    use glass_auth::accounts::Account;
+    let mut c = hidpi_compositor("lock", 1.0);
+    c.desktop.lock.user = Some(Account { name: "ada".into(), uid: 1000, gid: 1000, full_name: "Ada".into(), home: "/home/ada".into(), shell: "/bin/bash".into(), admin: false, groups: vec![] });
+    c.desktop.lock.auth = std::sync::Arc::new(glass_auth::pam::FixedPassword("open sesame".into()));
+    frames(&mut c, 3);
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let mut cl = Client::spawn(Command::new(bin), &c.socket_name);
+    assert!(run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some())), "no buffer; {:?}", cl.lines);
+    frames(&mut c, 8);
+    let r = ext_rect(&c);
+    let (ox, oy) = (r.x + ext_pad(), r.y + title_h());
+    // the app is focused and gets input before the lock
+    c.pointer_move(ox + 100.0, oy + 100.0);
+    frames(&mut c, 3);
+    assert!(run_until(&mut c, 5, |_| cl.has("POINTER_ENTER")) && cl.has("KB_ENTER"), "{:?}", cl.lines);
+    c.key_event(30, true); // 'a'
+    c.key_event(30, false);
+    frames(&mut c, 4);
+    assert!(run_until(&mut c, 5, |_| cl.has("KEY 30")), "the unlocked app receives keys: {:?}", cl.lines);
+    log_line("[PASS] (setup) before locking the app gets keyboard and pointer input");
+    // lock
+    c.desktop.lock_now();
+    frames(&mut c, 6);
+    assert!(c.desktop.locked);
+    assert!(run_until(&mut c, 5, |_| cl.has("KB_LEAVE")), "keyboard focus is taken away from the app at once: {:?}", cl.lines);
+    assert!(run_until(&mut c, 5, |_| cl.has("POINTER_LEAVE")), "and so is the pointer: {:?}", cl.lines);
+    log_line("[PASS] locking takes keyboard and pointer focus away from the app immediately");
+    cl.has("-");
+    let n_before = cl.lines.len();
+    // type, click, wheel, shortcuts: none of it may reach the app
+    for code in [30u32, 48, 46, 28 /* enter */, 14 /* backspace */, 1 /* esc */] {
+        c.key_event(code, true);
+        c.key_event(code, false);
+    }
+    c.key_event(125, true); // Super
+    c.key_event(38, true); // Super+L
+    c.key_event(38, false);
+    c.key_event(125, false);
+    c.pointer_move(ox + 120.0, oy + 90.0);
+    c.pointer_button(true);
+    c.pointer_button(false);
+    c.pointer_button_code(0x112, true);
+    c.pointer_button_code(0x112, false);
+    c.wheel(3.0);
+    frames(&mut c, 10);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    cl.has("-");
+    let new: Vec<&String> = cl.lines.iter().skip(n_before).filter(|l| l.starts_with("KEY ") || l.starts_with("BUTTON") || l.starts_with("POINTER") || l.starts_with("KB_ENTER")).collect();
+    assert!(new.is_empty(), "a locked screen must not leak input to clients: {new:?}");
+    log_line("[PASS] keys, clicks, middle-click, wheel and shortcuts while locked reach no client");
+    // what is on screen: no window pixels at all
+    let p = px(&c, ox as i32 + 100, oy as i32 + 100);
+    assert_ne!(p, [220, 40, 40, 255], "the app's content must not be drawn while locked");
+    assert!(c.desktop.windows.iter().all(|w| !w.closing), "the app was not closed by the keys");
+    log_line("[PASS] the app's pixels are not on screen while locked");
+    // the keys typed above went to the password box (a wrong guess: 'abc' + Enter), which pauses further attempts
+    assert!(c.desktop.lock.fails >= 1, "the stray keys were a (wrong) password attempt");
+    frames(&mut c, 100); // the retry pause is counted in frames (about 17 ms each)
+    for code in [1u32] {
+        c.key_event(code, true);
+        c.key_event(code, false);
+    }
+    c.desktop.lock_key_text_for_test("open sesame");
+    c.key_event(28, true);
+    c.key_event(28, false);
+    assert!(run_until(&mut c, 10, |c| !c.desktop.locked), "the right password unlocks");
+    frames(&mut c, 6);
+    assert!(run_until(&mut c, 5, |_| cl.lines.iter().rev().take(8).any(|l| l == "KB_ENTER")), "focus comes back to the app after unlocking: {:?}", cl.lines);
+    log_line("[PASS] after unlocking the app is focused again and nothing it received during the lock");
+}
+
+#[test]
+fn a_kiosk_session_has_no_shell_ui_and_gives_every_key_and_click_to_the_one_app() {
+    let mut c = hidpi_compositor("kiosk", 1.0);
+    c.desktop.kiosk = true;
+    frames(&mut c, 3);
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let mut cmd = Command::new(bin);
+    cmd.arg("--fullscreen");
+    let mut cl = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some())), "no buffer; {:?}", cl.lines);
+    frames(&mut c, 10);
+    // pointer in the strip where the taskbar would be: it reaches the app (a login screen's buttons live there)
+    let (w, h) = (c.desktop.w, c.desktop.h);
+    c.pointer_move(w / 2.0, h - 12.0);
+    frames(&mut c, 3);
+    assert!(run_until(&mut c, 5, |_| cl.has("POINTER_ENTER")), "the bottom strip must reach the app in a kiosk: {:?}", cl.lines);
+    log_line("[PASS] in a kiosk the pointer reaches the app even where the taskbar would be");
+    // Super+L, Super+Tab, Ctrl+W, F1, Alt+Tab: none does anything in the shell
+    for (mods, key) in [(vec![125u32], 38u32), (vec![125], 15), (vec![29], 17), (vec![], 59), (vec![56], 15)] {
+        for m in &mods {
+            c.key_event(*m, true);
+        }
+        c.key_event(key, true);
+        c.key_event(key, false);
+        for m in mods.iter().rev() {
+            c.key_event(*m, false);
+        }
+    }
+    frames(&mut c, 6);
+    assert!(!c.desktop.locked && !c.desktop.overview && !c.desktop.launcher_open && c.desktop.switcher.is_none(), "no shell shortcut may fire in a kiosk");
+    assert!(c.desktop.windows.iter().all(|w| !w.closing), "Ctrl+W must not close the login screen");
+    assert!(run_until(&mut c, 5, |_| cl.has("KEY 38") && cl.has("KEY 17")), "the keys go to the app instead: {:?}", cl.lines);
+    log_line("[PASS] Super+L, Super+Tab, Ctrl+W, F1 and Alt+Tab do nothing in the shell in a kiosk; the app gets the keys");
+    // right-click and a click on the (undrawn) taskbar do not open anything
+    c.pointer_button_right(true);
+    c.pointer_button(true);
+    c.pointer_button(false);
+    frames(&mut c, 3);
+    assert!(c.desktop.ctx.is_none() && !c.desktop.launcher_open);
+    log_line("[PASS] no context menu or launcher can be opened in a kiosk");
+}
+
+#[test]
+fn a_fullscreen_app_gets_the_pointer_over_the_taskbar_strip_too() {
+    let mut c = hidpi_compositor("fsbottom", 1.0);
+    frames(&mut c, 3);
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let mut cmd = Command::new(bin);
+    cmd.arg("--fullscreen");
+    let mut cl = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some())), "no buffer; {:?}", cl.lines);
+    frames(&mut c, 10);
+    assert!(c.desktop.windows.iter().any(|w| w.fs_restore.is_some()), "the app is fullscreen");
+    let (w, h) = (c.desktop.w, c.desktop.h);
+    c.pointer_move(w / 2.0, h - 12.0);
+    frames(&mut c, 3);
+    assert!(run_until(&mut c, 5, |_| cl.has("POINTER_ENTER")), "a fullscreen game must get clicks at the bottom edge: {:?}", cl.lines);
+    log_line("[PASS] a fullscreen app receives the pointer along the bottom edge (the hidden taskbar no longer swallows it)");
+}

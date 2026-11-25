@@ -59,7 +59,7 @@ fi
 # ---- install
 for b in $BINS; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - build first: cargo build --release"; done
 DOCS_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-declare -a FILES=("bin/glass-shell" "bin/glass-session" "bin/glass-files" "share/applications/glass-desktop.desktop" "share/applications/glass-files.desktop" "share/doc/glass-desktop/README.md" "share/doc/glass-desktop/UX.md" "bin/glass-start" "share/wayland-sessions/glass.desktop")
+declare -a FILES=("bin/glass-shell" "bin/glass-session" "bin/glass-files" "share/applications/glass-desktop.desktop" "share/applications/glass-files.desktop" "share/doc/glass-desktop/README.md" "share/doc/glass-desktop/UX.md" "bin/glass-start" "bin/glass-useradd" "bin/glass-install-session" "share/wayland-sessions/glass.desktop")
 
 # refuse to overwrite anything that is not ours
 for rel in "${FILES[@]}"; do
@@ -81,6 +81,8 @@ install -m 0755 "$SRC/glass-shell" "$PREFIX/bin/glass-shell"
 install -m 0755 "$SRC/glass-session" "$PREFIX/bin/glass-session"
 install -m 0755 "$SRC/glass-files" "$PREFIX/bin/glass-files"
 install -m 0755 "$DOCS_SRC/tools/glass-start" "$PREFIX/bin/glass-start"
+install -m 0755 "$DOCS_SRC/tools/glass-useradd" "$PREFIX/bin/glass-useradd"
+install -m 0755 "$DOCS_SRC/tools/install-session.sh" "$PREFIX/bin/glass-install-session"
 sed "s|@BINDIR@|$PREFIX/bin|g" "$DOCS_SRC/packaging/wayland-sessions/glass.desktop" > "$PREFIX/share/wayland-sessions/glass.desktop"
 chmod 0644 "$PREFIX/share/wayland-sessions/glass.desktop"
 # Files is a separate package: its desktop entry comes from packaging/ with the real binary path filled in

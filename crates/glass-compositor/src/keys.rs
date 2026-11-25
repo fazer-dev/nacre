@@ -34,6 +34,8 @@ struct Ctx {
     pressed: bool,
     goes_to_client: bool,
     logo: bool,
+    locked: bool,
+    kiosk: bool,
 }
 
 fn decide(c: &Ctx, mods: &ModifiersState, sym: Keysym) -> FilterResult<Dec> {
@@ -45,6 +47,23 @@ fn decide(c: &Ctx, mods: &ModifiersState, sym: Keysym) -> FilterResult<Dec> {
         return if c.goes_to_client { FilterResult::Forward } else { FilterResult::Intercept(Dec::Nothing) };
     }
     let shell = |d: Dec| FilterResult::Intercept(d);
+    if c.kiosk {
+        // a kiosk session (the login screen): every key belongs to the one app; no shell shortcut exists
+        return if c.goes_to_client { FilterResult::Forward } else { shell(Dec::Nothing) };
+    }
+    if c.locked {
+        // the screen is locked: only typing the password (and volume/brightness keys) does anything; nothing is
+        // forwarded to a client and no shortcut works
+        return match raw {
+            ks::KEY_XF86AudioRaiseVolume => shell(Dec::Volume(5)),
+            ks::KEY_XF86AudioLowerVolume => shell(Dec::Volume(-5)),
+            ks::KEY_XF86AudioMute => shell(Dec::Mute),
+            ks::KEY_XF86MonBrightnessUp => shell(Dec::Brightness(1)),
+            ks::KEY_XF86MonBrightnessDown => shell(Dec::Brightness(-1)),
+            _ if is_mod || mods.alt || c.logo => shell(Dec::Nothing),
+            _ => shell(Dec::Text { sym: raw, ch: sym.key_char(), ctrl: false }),
+        };
+    }
     if c.logo {
         let d = match raw {
             ks::KEY_Left if mods.ctrl => Some(Dec::Super(if mods.shift { "movedesk-" } else { "desk-" }.into())),
@@ -112,7 +131,8 @@ impl Compositor {
         self.dirty = true;
         let Some(kbd) = self.state.seat.get_keyboard() else { return };
         let t = self.state.time_ms();
-        let ctx = Ctx { pressed, goes_to_client: self.keyboard_goes_to_client() && self.desktop.dock_focus.is_none(), logo: self.logo_down };
+        self.desktop.note_activity();
+        let ctx = Ctx { pressed, goes_to_client: self.keyboard_goes_to_client() && self.desktop.dock_focus.is_none(), logo: self.logo_down, locked: self.desktop.locked, kiosk: self.desktop.kiosk };
         let st = if pressed { KeyState::Pressed } else { KeyState::Released };
         let mut seen_sym = 0u32;
         let dec = kbd.input(&mut self.state, Keycode::new(evdev + 8), st, SERIAL_COUNTER.next_serial(), t, |_, mods, h| {

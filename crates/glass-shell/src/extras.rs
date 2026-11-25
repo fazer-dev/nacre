@@ -66,6 +66,9 @@ impl Desktop {
     }
     /// Alt+Tab (forward) / Alt+Shift+Tab (backward): open the switcher or move the selection.
     pub fn key_switcher(&mut self, forward: bool) {
+        if self.locked || self.kiosk {
+            return;
+        }
         let n = self.switcher_list().len();
         if n < 2 {
             return;
@@ -251,6 +254,9 @@ impl Desktop {
         }
     }
     pub fn toggle_calendar(&mut self) {
+        if self.locked || self.kiosk {
+            return;
+        }
         self.calendar_open = !self.calendar_open;
         self.cal_month = 0;
         self.qs_open = false;
@@ -425,6 +431,9 @@ impl Desktop {
     // ------------------------------------------------------------------ Super-key shortcuts
     /// Super+Left / Right: snap the top window to a half. Super+Up maximizes; Super+Down restores, then minimizes.
     pub fn key_snap_arrow(&mut self, dir: char) {
+        if self.locked || self.kiosk {
+            return;
+        }
         let Some(i) = self.top_index() else { return };
         match dir {
             'l' => self.snap_window(i, 0, 0),
@@ -449,6 +458,9 @@ impl Desktop {
     }
     /// Super+<letter>. Returns true when the combination is ours.
     pub fn super_shortcut(&mut self, key: &str) -> bool {
+        if self.locked || self.kiosk {
+            return true; // swallowed: no shortcut works on the lock screen or in a kiosk session
+        }
         match key.to_ascii_lowercase().as_str() {
             "d" => self.toggle_show_desktop(),
             "e" => {
@@ -469,7 +481,7 @@ impl Desktop {
             "movedesk+" => self.move_top_window_desktop(1),
             d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() && d != "0" && ((d.as_bytes()[0] - b'1') as usize) < self.desktop_count() => self.switch_desktop((d.as_bytes()[0] - b'1') as usize),
             " " => self.toggle_launcher(),
-            "l" => self.svc(Cmd::Power(crate::services::PowerAction::Lock)),
+            "l" => self.lock_now(),
             _ => return false,
         }
         true

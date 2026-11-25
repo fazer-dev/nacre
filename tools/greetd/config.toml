@@ -1,0 +1,9 @@
+# greetd configuration for the Glass login screen. Installed to /etc/greetd/config.toml by tools/install-greeter.sh.
+# greetd starts a tiny Glass session (the greeter's own compositor) that shows the login screen; once you sign in, greetd
+# starts the session you picked as you.
+[terminal]
+vt = 1
+
+[default_session]
+command = "@BINDIR@/glass-session --drm --kiosk --spawn @BINDIR@/glass-greeter"
+user = "greeter"

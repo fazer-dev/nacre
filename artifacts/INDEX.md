@@ -21,3 +21,4 @@
 ## Round 19 (title bar, displays, UI scale)
 - artifacts/releases/20261123T153459Z-18-session-xwayland-fullscreen/display-scale/: Displays page, 4K at 200%, title bar at 64 px, scenario log. Notes in that release's release-notes.md.
 - artifacts/releases/20261123T153459Z-18-session-xwayland-fullscreen/widgets/: widget screenshots and scenario log.
+- artifacts/releases/20261123T153459Z-18-session-xwayland-fullscreen/login-security/: lock screen, Settings pages, greeter (docs/LOGIN.md).

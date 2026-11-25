@@ -504,7 +504,7 @@ impl Desktop {
 fn pad2(n: u32) -> String {
     format!("{n:02}")
 }
-fn time_text(now: DateTime<Local>, h24: bool) -> String {
+pub(super) fn time_text(now: DateTime<Local>, h24: bool) -> String {
     if h24 {
         format!("{}:{}", pad2(now.hour()), pad2(now.minute()))
     } else {

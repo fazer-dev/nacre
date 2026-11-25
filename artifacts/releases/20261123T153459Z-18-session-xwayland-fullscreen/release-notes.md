@@ -59,3 +59,11 @@
 
 ## Apps decide their own decorations
 - An app that explicitly asks for client-side decorations through xdg-decoration is now granted them (and gets no Glass frame), like one that never negotiates; an app that asks for server-side decoration, or has no preference, keeps the Glass frame (the default). The decision follows the app if it changes its mind. New e2e test (23 pass); full workspace suite passed on the preceding commit state.
+
+## Login, lock screen, accounts
+- **Lock screen** (Super+L, Quick Settings, Settings, or after N idle minutes): PAM-checked, rate-limited, shows avatar/name/clock; while locked nothing else is drawn and **no client receives any input** (e2e-verified with a real client, which caught and fixed a pointer-enter leak); fullscreen direct paths cannot bypass it.
+- **Settings → Users & Accounts / Login & Security**: account facts, change password/shell/name and add users through a terminal (no passwords in Glass), login manager / session registration / auto-login / greeter status, idle-lock slider, Lock now. The Settings sidebar now adapts its spacing so all 15 pages fit.
+- **Glass login screen for greetd** (`glass-greeter`) + **kiosk session** (`glass-session --kiosk`: no shell UI or shortcuts, ends with its client) + `tools/install-greeter.sh` (backs up, never switches your login manager) + docs/LOGIN.md. The `glass-auth` crate holds accounts, PAM and the greetd protocol.
+- Also fixed: a hidden taskbar no longer swallows the pointer along the bottom edge of a fullscreen app.
+- Tests: glass-auth 10, glass-greeter 5, e2e +3 (26), scenario +27 checks (290), installer script tests. Evidence: `login-security/`.
+- Not verified: successful PAM unlock with a real password, greetd + KMS on real hardware.

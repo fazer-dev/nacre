@@ -759,9 +759,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "glass-auth"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "glass-compositor"
 version = "0.1.0"
 dependencies = [
+ "glass-auth",
  "glass-gpu",
  "glass-shell",
  "glass-ui",
@@ -800,6 +809,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "glass-greeter"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "glass-auth",
+ "glass-ui",
+ "softbuffer",
+ "tiny-skia 0.12.0",
+ "winit",
+]
+
+[[package]]
 name = "glass-installer"
 version = "0.1.0"
 dependencies = [
@@ -826,6 +847,7 @@ name = "glass-shell"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "glass-auth",
  "glass-ui",
  "resvg",
  "serde_json",

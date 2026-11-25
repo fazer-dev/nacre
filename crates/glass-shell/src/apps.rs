@@ -123,7 +123,7 @@ pub fn autostart(dirs: &[PathBuf]) -> Vec<Vec<String>> {
     out.iter().map(launch_argv).collect()
 }
 
-fn in_path(prog: &str) -> bool {
+pub fn in_path(prog: &str) -> bool {
     if prog.contains('/') {
         return Path::new(prog).exists();
     }

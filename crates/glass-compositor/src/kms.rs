@@ -47,6 +47,8 @@ pub struct KmsOpts {
     pub screenshot: Option<PathBuf>,
     /// A program to start (with the compositor's environment) once the display is up.
     pub spawn: Vec<String>,
+    /// End the session when the spawned program exits (a login screen handing over to greetd).
+    pub exit_with_child: bool,
     /// Preferred mode, e.g. (1920, 1080, Some(60)).
     pub mode: Option<(u32, u32, Option<u32>)>,
 }
@@ -439,6 +441,9 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
             glass_shell::links::apply_env(&mut cmd);
             cmd.args(&opts.spawn[1..]).env("WAYLAND_DISPLAY", &runner.comp.socket_name).env_remove("DISPLAY").envs(runner.comp.x_display().map(|n| ("DISPLAY", format!(":{n}"))));
             child = cmd.spawn().ok();
+        }
+        if opts.exit_with_child && child.as_mut().is_some_and(|c| c.try_wait().ok().flatten().is_some()) {
+            break;
         }
         if runner.comp.take_screenshot_request() {
             let dir = glass_shell::desktop::pictures_dir();

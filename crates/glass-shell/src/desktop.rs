@@ -11,7 +11,7 @@ mod taskbar;
 pub use taskbar::{bar_margin, clock_strings, clock_text};
 #[path = "settings_ui.rs"]
 mod settings_ui;
-pub use settings_ui::{preset_matches, sidebar_pos, GROUPS, N_PAGES, PAGE_TITLES, PRESETS, P_ACCESSIBILITY, P_APPEARANCE, P_BLUETOOTH, P_DISPLAYS, P_WIDGETS, P_GENERAL, P_GLASS, P_NETWORK, P_NOTIFICATIONS, P_POWER, P_SOFTWARE, P_SOUND, P_TASKBAR, row_h as settings_row_h, SET_SIDEBAR_W};
+pub use settings_ui::{preset_matches, sidebar_pos, GROUPS, N_PAGES, PAGE_TITLES, PRESETS, P_ACCESSIBILITY, P_APPEARANCE, P_BLUETOOTH, P_DISPLAYS, P_WIDGETS, P_ACCOUNTS, P_SECURITY, P_GENERAL, P_GLASS, P_NETWORK, P_NOTIFICATIONS, P_POWER, P_SOFTWARE, P_SOUND, P_TASKBAR, row_h as settings_row_h, SET_SIDEBAR_W};
 #[path = "iconload.rs"]
 pub mod iconload;
 #[path = "fullscreen.rs"]
@@ -29,6 +29,11 @@ mod panels;
 mod widgets;
 #[path = "desktops.rs"]
 mod desktops;
+#[path = "lock.rs"]
+pub(crate) mod lock;
+#[path = "accounts_ui.rs"]
+pub mod accounts_ui;
+pub use lock::LockState;
 pub use desktops::DeskOsd;
 pub use widgets::{Placed, Registry, Stats, Widget, WidgetAction, WidgetCtx, WidgetLayer};
 pub use panels::QsLayout;
@@ -217,6 +222,17 @@ pub struct Desktop {
     pub parked: Vec<Vec<Window>>,
     pub cur_desk: usize,
     pub overview: bool,
+    /// The screen is locked: only the lock screen is drawn and nothing else gets input.
+    pub locked: bool,
+    /// A kiosk session (the login screen): no taskbar, menus or shortcuts; keys and pointer go to the one fullscreen app.
+    pub kiosk: bool,
+    /// Accounts / login information for Settings, loaded when the page opens.
+    pub sec_info: Option<crate::desktop::accounts_ui::SecInfo>,
+    pub lock: LockState,
+    /// Milliseconds since the last input, for the idle lock; and whether a client asked for the screen to stay on.
+    pub idle_ms: f32,
+    idle_ptr: (f32, f32),
+    pub idle_inhibit: bool,
     pub desk_osd: Option<DeskOsd>,
     pub tip: (Option<usize>, f32),
     low_batt_warned: bool,
@@ -374,6 +390,13 @@ impl Desktop {
             parked: vec![],
             cur_desk: 0,
             overview: false,
+            locked: false,
+            kiosk: false,
+            sec_info: None,
+            lock: LockState::new(),
+            idle_ms: 0.0,
+            idle_ptr: (0.0, 0.0),
+            idle_inhibit: false,
             desk_osd: None,
             tip: (None, 0.0),
             low_batt_warned: false,
@@ -478,6 +501,9 @@ impl Desktop {
         self.ui.down = down;
     }
     pub fn key_text(&mut self, s: &str) {
+        if self.locked {
+            return self.lock_key_text(s);
+        }
         if s == " " && self.ui.focus.is_some() {
             self.ui.activate = true;
         } else {
@@ -485,21 +511,36 @@ impl Desktop {
         }
     }
     pub fn key_backspace(&mut self) {
+        if self.locked {
+            return self.lock_key_backspace();
+        }
         self.ui.backspace = true;
     }
     pub fn key_tab(&mut self) {
+        if self.locked || self.kiosk {
+            return;
+        }
         self.ui.tab = true;
     }
     pub fn key_enter(&mut self) {
+        if self.locked {
+            return self.lock_submit();
+        }
         self.ui.activate = true;
         self.ui.typed.push('\n');
     }
     /// F4: Quick Settings (Wi-Fi, sound, Bluetooth, power).
     pub fn key_quick_settings(&mut self) {
+        if self.locked || self.kiosk {
+            return;
+        }
         self.toggle_quick_settings();
         self.ui.focus = None;
     }
     pub fn key_escape(&mut self) {
+        if self.locked {
+            return self.lock_key_escape();
+        }
         if self.overview {
             self.overview = false;
         } else if self.widgets.edit {
@@ -538,21 +579,39 @@ impl Desktop {
         true
     }
     pub fn key_up(&mut self) {
+        if self.locked || self.kiosk {
+            return;
+        }
         self.ui.nav_up = true;
     }
     pub fn key_down(&mut self) {
+        if self.locked || self.kiosk {
+            return;
+        }
         self.ui.nav_down = true;
     }
     pub fn key_left(&mut self) {
+        if self.locked || self.kiosk {
+            return;
+        }
         self.ui.nav_left = true;
     }
     pub fn key_right(&mut self) {
+        if self.locked || self.kiosk {
+            return;
+        }
         self.ui.nav_right = true;
     }
     pub fn key_home(&mut self) {
+        if self.locked || self.kiosk {
+            return;
+        }
         self.ui.nav_home = true;
     }
     pub fn key_end(&mut self) {
+        if self.locked || self.kiosk {
+            return;
+        }
         self.ui.nav_end = true;
     }
     /// Area a maximized window occupies: clear of the taskbar.
@@ -722,6 +781,9 @@ impl Desktop {
     }
     /// Alt+F10: maximize or restore the top window.
     pub fn key_toggle_maximize(&mut self) {
+        if self.locked || self.kiosk {
+            return;
+        }
         if let Some(i) = self.top_index() {
             self.toggle_maximize_at(i);
         }
@@ -732,12 +794,18 @@ impl Desktop {
     }
     /// Alt+F9: minimize the top window (it waits in the dock).
     pub fn key_minimize_window(&mut self) {
+        if self.locked || self.kiosk {
+            return;
+        }
         if let Some(i) = self.top_index() {
             self.minimize_at(i);
         }
     }
     /// F2: move keyboard focus into the dock (arrows choose, Enter opens, Esc leaves).
     pub fn key_dock_focus(&mut self) {
+        if self.locked || self.kiosk {
+            return;
+        }
         self.launcher_open = false;
         self.dock_focus = if self.dock_focus.is_some() { None } else { Some(0) };
     }
@@ -746,6 +814,9 @@ impl Desktop {
     }
     /// Ctrl+W: close the top window (external clients are asked to close).
     pub fn key_close_window(&mut self) {
+        if self.locked || self.kiosk {
+            return;
+        }
         let Some(i) = self.top_index() else { return };
         match self.windows[i].app {
             AppKind::External(id) => self.events.push(ShellEvent::Close { id }),
@@ -754,6 +825,9 @@ impl Desktop {
     }
     /// Alt+Tab / F3: bring the bottom-most window to the front.
     pub fn key_cycle_window(&mut self) {
+        if self.locked || self.kiosk {
+            return;
+        }
         if let Some(i) = self.windows.iter().position(|w| !w.closing && !w.minimized) {
             if self.windows.iter().filter(|w| !w.closing && !w.minimized).count() > 1 {
                 let w = self.windows.remove(i);
@@ -763,6 +837,9 @@ impl Desktop {
     }
     /// Alt+arrows: move the top window.
     pub fn key_move_window(&mut self, dx: f32, dy: f32) {
+        if self.locked || self.kiosk {
+            return;
+        }
         if let Some(i) = self.top_index() {
             let top = self.top_inset();
             let r = &mut self.windows[i].rect;
@@ -772,6 +849,9 @@ impl Desktop {
     }
     /// Alt+Shift+arrows: resize the top window (clamped to the minimum size).
     pub fn key_resize_window(&mut self, dw: f32, dh: f32) {
+        if self.locked || self.kiosk {
+            return;
+        }
         let Some(i) = self.top_index() else { return };
         let w = &mut self.windows[i];
         w.rect.w = (w.rect.w + dw).max(MIN_W);
@@ -788,6 +868,9 @@ impl Desktop {
     }
     /// Ctrl+S: save the focused Notes window.
     pub fn key_save(&mut self) {
+        if self.locked || self.kiosk {
+            return;
+        }
         if let Some(i) = self.windows.iter().rposition(|w| !w.closing) {
             if self.windows[i].app == AppKind::Notes {
                 let _ = self.save_notes(i);
@@ -997,7 +1080,9 @@ impl Desktop {
     }
     /// If the pointer is over an external window's content: (client id, surface-local x, y).
     pub fn external_under(&self, x: f32, y: f32) -> Option<(u32, f32, f32)> {
-        if self.modal_overlay() || self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.switcher.is_some() || self.dock_rect().contains(x, y) {
+        // the taskbar only takes the pointer where it is actually drawn (not over a fullscreen app, not in a kiosk)
+        let dock_hit = !self.kiosk && self.fullscreen_top().is_none() && self.dock_rect().contains(x, y);
+        if self.locked || self.modal_overlay() || self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.switcher.is_some() || dock_hit {
             return None;
         }
         if let Some(p) = self.or_under(x, y).or_else(|| self.popup_under(x, y)) {
@@ -1068,6 +1153,9 @@ impl Desktop {
     }
 
     pub fn toggle_launcher(&mut self) {
+        if self.locked || self.kiosk {
+            return;
+        }
         self.launcher_open = !self.launcher_open;
         self.query.clear();
         self.launcher_sel = 0;
@@ -1169,6 +1257,10 @@ impl Desktop {
 
     fn handle_pointer(&mut self) {
         let (mx, my) = (self.ui.mx, self.ui.my);
+        if self.locked || self.kiosk {
+            self.rclicked = false;
+            return;
+        }
         self.handle_right_click();
         if self.modal_overlay() {
             return; // the widget editor / overview own the pointer
@@ -1393,6 +1485,8 @@ impl Desktop {
         }
         self.poll_services();
         self.ensure_desks();
+        let fs_now = self.fullscreen_top().is_some();
+        self.idle_lock(dt_ms, fs_now);
         let mut hide_anim = self.update_autohide(dt_ms, instant);
         c.text_scale = [0.9, 1.0, 1.15][self.settings.text_scale.min(2)];
         for t in self.toasts.iter_mut() {
@@ -1487,8 +1581,17 @@ impl Desktop {
             sv.set_paused(fs.is_some()); // game mode: no background polling while a window is fullscreen
         }
         self.direct_ok = self.compute_direct();
-        if fs.is_none() {
+        if fs.is_none() || self.locked {
             self.draw_wallpaper(c);
+        }
+        if self.locked {
+            // locked: the wallpaper and the lock screen, nothing else
+            self.ui.ids.clear();
+            let a = self.draw_lock(c, dt_ms);
+            self.ui.end_frame();
+            return a;
+        }
+        if fs.is_none() && !self.kiosk {
             animating |= self.draw_widgets(c, dt_ms);
         }
 
@@ -1568,7 +1671,7 @@ impl Desktop {
         self.windows.retain(|w| !(w.closing && w.open.x <= 0.004));
 
         // dock
-        if fs.is_none() {
+        if fs.is_none() && !self.kiosk {
             self.draw_taskbar(c, dt_ms, instant);
         }
         if fs.is_none() && self.widgets.edit {
@@ -1639,7 +1742,7 @@ impl Desktop {
         animating |= self.draw_desk_osd(c, dt_ms);
         self.check_battery();
         // game mode: no pop-ups over a fullscreen window (they wait in the notification centre)
-        if fs.is_none() {
+        if fs.is_none() && !self.kiosk {
             self.draw_toasts(c, instant);
         }
         animating |= !self.toasts.is_empty();

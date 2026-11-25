@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+glass-auth = { version = "0.1.0", path = "../glass-auth" }
 glass-ui = { version = "0.1.0", path = "../glass-ui" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde_json = "1.0.154"

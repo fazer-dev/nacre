@@ -42,10 +42,12 @@ struct Opts {
     /// List displays and exit.
     probe: bool,
     mode: Option<(u32, u32, Option<u32>)>,
+    /// Kiosk session for a login screen: no shell UI or shortcuts, and the session ends when the spawned program exits.
+    kiosk: bool,
 }
 
 fn parse() -> Opts {
-    let mut o = Opts { gfx: GfxChoice::Auto, headless: false, socket: None, seconds: None, screenshot: None, spawn: vec![], drm: false, probe: false, mode: None };
+    let mut o = Opts { gfx: GfxChoice::Auto, headless: false, socket: None, seconds: None, screenshot: None, spawn: vec![], drm: false, probe: false, mode: None, kiosk: false };
     let mut a = std::env::args().skip(1);
     while let Some(x) = a.next() {
         match x.as_str() {
@@ -54,6 +56,7 @@ fn parse() -> Opts {
             "--cpu" => o.gfx = GfxChoice::Cpu,
             "--reset-settings" | "--no-xwayland" => {}
             "--drm" => o.drm = true,
+            "--kiosk" => o.kiosk = true,
             "--probe" => o.probe = true,
             "--mode" => {
                 // WxH or WxH@R
@@ -123,7 +126,8 @@ fn main() {
         }
     }
     if o.drm {
-        let opts = glass_compositor::kms::KmsOpts { seconds: o.seconds, screenshot: o.screenshot.clone(), spawn: o.spawn.clone(), mode: o.mode };
+        comp.desktop.kiosk = o.kiosk;
+        let opts = glass_compositor::kms::KmsOpts { seconds: o.seconds, screenshot: o.screenshot.clone(), spawn: o.spawn.clone(), mode: o.mode, exit_with_child: o.kiosk };
         // GPU composition (read back into the scanout buffer) unless --cpu; falls back to the CPU renderer
         let gpu: Option<glass_compositor::kms::GpuFrame> = if o.gfx == GfxChoice::Cpu {
             None
@@ -154,6 +158,7 @@ fn main() {
         return;
     }
     if o.headless {
+        comp.desktop.kiosk = o.kiosk;
         let mut child = spawn_client(&comp, &o.spawn);
         let mut gpu = if o.gfx == GfxChoice::Cpu { None } else { headless_gpu(o.gfx == GfxChoice::Gpu, (1280, 800)) };
         if gpu.is_none() {
@@ -161,6 +166,9 @@ fn main() {
         }
         let end = Instant::now() + Duration::from_secs_f64(o.seconds.unwrap_or(10.0));
         while Instant::now() < end {
+            if o.kiosk && child.as_mut().is_some_and(|c| c.try_wait().ok().flatten().is_some()) {
+                break; // the greeter has finished: the session ends
+            }
             comp.pump();
             match gpu.as_mut() {
                 Some(r) => {
@@ -508,6 +516,22 @@ impl ApplicationHandler for App {
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => self.comp.pointer_button(state == ElementState::Pressed),
             WindowEvent::KeyboardInput { event, .. } => {
                 let pressed = event.state == ElementState::Pressed;
+                self.comp.desktop.note_activity();
+                if self.comp.desktop.locked {
+                    // locked: only the password box listens; nothing reaches a client and no shortcut works
+                    if pressed {
+                        let d = &mut self.comp.desktop;
+                        match &event.logical_key {
+                            Key::Named(NamedKey::Enter) => d.key_enter(),
+                            Key::Named(NamedKey::Backspace) => d.key_backspace(),
+                            Key::Named(NamedKey::Escape) => d.key_escape(),
+                            Key::Named(NamedKey::Space) => d.key_text(" "),
+                            Key::Character(c) if !self.ctrl && !self.logo => d.key_text(c.as_str()),
+                            _ => {}
+                        }
+                    }
+                    return;
+                }
                 // shell-level keys are never forwarded
                 if pressed {
                     if self.logo {

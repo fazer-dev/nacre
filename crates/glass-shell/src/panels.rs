@@ -184,7 +184,8 @@ impl Desktop {
             return;
         }
         if self.ui.button(c, &t, 9011, l.lock, "Lock", false) {
-            self.svc(Cmd::Power(PowerAction::Lock));
+            self.qs_open = false;
+            self.lock_now();
             self.qs_open = false;
         }
         let power_label = if self.power_menu { "Cancel" } else { "Power" };

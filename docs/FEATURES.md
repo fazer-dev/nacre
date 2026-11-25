@@ -11,7 +11,7 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 1.2 | Runs on bare KMS (no host compositor) | K | 🟡 | `glass-session --drm`: libseat + libinput + KMS dumb buffers, vsynced page flips, VT switching, software cursor; `--probe` lists displays. Refuses cleanly inside another desktop; not yet run on a bare console |
 | 1.3 | Session start script (env, D-Bus, logging, crash fallback) | K | ✅ | `tools/glass-start` (env, session bus, log + previous log, args override, tested) |
 | 1.4 | Log out / restart / shut down | K M W | ✅ | Quick Settings power menu (logind) and desktop-menu Log out / Ctrl+Alt+Backspace |
-| 1.5 | Lock screen | K M W | ⬜ | ▶ `ext-session-lock` + our own unlock UI (PAM needs a helper) |
+| 1.5 | Lock screen | K M W | ✅ | Super+L / Quick Settings / idle timer; PAM password check; no input reaches any client while locked (e2e-tested). See docs/LOGIN.md. Not: loginctl lock-session signal, DPMS blanking, other auth factors; a successful real-PAM unlock is untested |
 | 1.6 | Autostart apps | K W | ✅ | XDG autostart (user + /etc/xdg; Hidden / OnlyShowIn / TryExec / X-GNOME-Autostart-enabled honoured, user file overrides system one); started once when a session begins |
 | 1.7 | Multi-monitor | K M W | ⬜ | one output today |
 | 1.8 | HiDPI / fractional scaling | K M W | ✅ | automatic scale from the panel's pixel density (EDID size) or resolution, 25% steps; Settings > Displays: Automatic (+ adjust 70–150%) or Manual 75–300%; layout stays ≥960 units wide; outputs advertise the integer scale, HiDPI-aware apps render 1:1, other apps are enlarged; pointer/cursor scale. Fractional per-app rendering (wp-fractional-scale) not yet |
@@ -86,7 +86,7 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 6.5 | Display: resolution, refresh rate, scale, arrangement | M K W | 🟡 | Displays page: info (size, ppi), resolution + refresh switching on KMS, scale auto/manual. No multi-monitor arrangement yet |
 | 6.6 | Keyboard layouts, repeat rate, shortcuts editor | M K W | ⬜ | |
 | 6.7 | Mouse/touchpad: speed, natural scroll, tap | M K W | ⬜ | |
-| 6.8 | Users, language, time zone, date format | M K W | ⬜ | |
+| 6.8 | Users, language, time zone, date format | M K W | 🟡 | Users & Accounts page (info, password/shell/name via terminal, add user helper); Login & Security page. No language, time zone or date format yet |
 | 6.9 | Privacy: camera/mic/location indicators | M W | ⬜ | |
 | 6.10 | Gaming: game mode, VRR, tearing | W K | ▶ | |
 

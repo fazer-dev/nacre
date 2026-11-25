@@ -1,0 +1,371 @@
+[PASS] visiting every settings page without input writes nothing — saves=0 file_exists=false
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/01-desktop.png
+[PASS] dock launcher button opens launcher — launcher_open=true
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/02-launcher.png
+[PASS] launcher search filters apps — query='not' matches=1
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/03-launcher-search.png
+[PASS] Enter in launcher opens Notes and closes launcher — windows=1 launcher_open=false
+[PASS] Notes accepts typed text — 48 chars
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/04-notes.png
+[PASS] dock opens Settings on top — windows=2
+[PASS] taskbar icon toggles minimize/restore and never duplicates the window — windows=2 parked=true
+[PASS] window moves by title-bar drag — (206,80) -> (306,120)
+[PASS] window resizes by grip drag — 800x600 -> 860x640
+[PASS] resize clamps to minimum size — 860x640
+[PASS] Opaque toggle changes live setting — opaque=true
+[PASS] setting written to disk — saves=1 file=/home/fazer_/.claude/jobs/791bcc83/tmp/sc17/.config-test/settings.json
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/05-settings-opaque.png
+[PASS] Opaque toggle reverts — glass restored
+[PASS] accent swatch selects Mint — accent=2
+[PASS] taskbar icon-size slider changes value — dock_icon=60.4
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/06-settings-taskbar-mint.png
+[PASS] Tab+Space toggles Reduce motion (keyboard) — reduced_motion=true
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/07-keyboard-focus.png
+[PASS] settings persist across restart — Settings { opaque: false, reduced_motion: true, accent: 2, blur: 18.0, dock_icon: 39.879997, dnd: false, text_scale: 1, high_contrast: false, refraction: 0.45, chromatic: 0.2, bezel: 14.0, glass_opacity: 0.2, dock_pos: 0, clock_24h: false, clock_show_date: true, legibility: true, dock_pins: ["glass-files.desktop"], specular: 0.18, clarity: 0.55, vibrancy: 0.25, depth: 0.15, light_angle: 225.0, theme: 1, dark_style: 0, light_style: 0, wallpaper: 0, win_radius: 14.0, win_border: 0.3, win_pad: 4.0, win_buttons_left: false, dock_autohide: false, dock_center: false, bar_radius: 14.0, widgets_show: true, desktops: 4, autolock_min: 0, scale_auto: true, ui_scale: 1.0, scale_adjust: 1.0, title_height: 38.0, density: 1, default_browser: "", extra: {} }
+[PASS] close removes window (reduced motion, no animation) — windows=1
+[PASS] close animates then removes window — windows=1
+[PASS] Settings reopened for notifications/accessibility checks — windows=2
+[PASS] DND toggle persists — dnd=true
+[PASS] DND suppresses notifications — toasts=0
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/08-settings-notifications-dnd.png
+[PASS] Send test button shows a toast — toasts=1
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/09-notification-toasts.png
+[PASS] clicking a toast dismisses it — toasts=1
+[PASS] toast stack capped at 4 — toasts=4
+[PASS] toasts auto-dismiss after 5 s — toasts=0
+[PASS] text size Large persists — text_scale=2
+[PASS] text scale applied to canvas — scale=1.15
+[PASS] high contrast persists and changes tokens — ok
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/10-settings-accessibility-large-hc.png
+[PASS] accessibility settings revert — defaults
+[PASS] refraction slider persists — refraction=1.00
+[PASS] dispersion slider changes tokens — chromatic=0.90
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/11-settings-glass-optics.png
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/12-settings-glass-optics-off.png
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/17-glass-page.png
+[PASS] preset 'Crystal' applies and persists — refraction=1.00 blur=6 tint=0.08 clarity=0.90
+[PASS] 'Crystal' tint strength reaches the material — glass tint alpha=55
+[PASS] preset 'Frosted' applies and persists — refraction=0.30 blur=34 tint=0.50 clarity=0.10
+[PASS] 'Frosted' tint strength reaches the material — glass tint alpha=135
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/18-preset-frosted.png
+[PASS] preset 'Clean' is the shipped default — Clean preset == shipped defaults
+[PASS] tint slider to 0 gives the clearest tint — tint=0.00 alpha=40
+[PASS] clarity slider persists — clarity=1.00
+[PASS] taskbar moves to the left edge, vertical — bar=(7, 7, 56, 786)
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/19-taskbar-left.png
+[PASS] left taskbar opens apps — top=Some(Notes)
+[PASS] taskbar on the Top edge — bar=(7, 7, 1266, 56)
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/19b-taskbar-top.png
+[PASS] windows stay clear of the Top taskbar — inside the work area
+[PASS] taskbar on the Right edge — bar=(1217, 7, 56, 786)
+[PASS] windows stay clear of the Right taskbar — inside the work area
+[PASS] taskbar on the Bottom edge — bar=(7, 737, 1266, 56)
+[PASS] windows stay clear of the Bottom taskbar — inside the work area
+[PASS] clock is 12-hour with AM/PM by default — 12h='10:41 AM' 24h='10:41'
+[PASS] 24-hour clock switch persists — on
+[PASS] date can be hidden — date off
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/17b-general-page.png
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/41-appearance-dark.png
+[PASS] Light mode switches tokens, text colour and wallpaper — wallpaper luminance dark 0.07 -> light 0.67
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/42-appearance-light.png
+[PASS] all 8 palettes keep dim text at AA (>=4.5:1) on glass and on solid surfaces — worst 4.99:1 (Blush glass)
+[PASS] Auto mode resolves to light or dark — dark=false
+[PASS] Silk, Aurora and Solid wallpapers are different images — [[17, 23, 55], [107, 58, 117], [27, 22, 82]]
+[PASS] right-click on a running app offers Pin to taskbar — ["Pin to taskbar", "Close window"]
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/43-taskbar-context-menu.png
+[PASS] Pin to taskbar pins it and saves the setting — ["glass-files.desktop"]
+[PASS] right-click on a pinned app offers Unpin from taskbar — ["Unpin from taskbar", "Close window"]
+[PASS] Unpin removes the pin (the running app keeps its own slot) — []
+[PASS] Software page: Pin to taskbar button pins — ["glass-files.desktop"]
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/44-software-pin-buttons.png
+[PASS] Software page: the same button now unpins — []
+[PASS] snap flyout does not open instantly — closed right after entering
+[PASS] hovering the maximize button opens the snap flyout — snap_win=Some(8)
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/45-snap-flyout.png
+[PASS] the flyout stays open while the pointer travels into it — open
+[PASS] clicking a zone snaps the window to it — (10, 10, 837, 710) vs (10, 10, 837, 710)
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/46-snapped-left-two-thirds.png
+[PASS] all 6 snap layouts tile the work area without overlap — 6 layouts
+[PASS] the maximize button still maximizes/restores after a snap — restore rect kept
+[PASS] Density changes title bar and taskbar sizes (compact < comfortable < spacious) — title 33/38/45  bar 54/56/59
+[PASS] Density is saved — 2
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/47b-density-spacious.png
+[PASS] Comfortable is the default size — back to base
+[PASS] the title bar height slider makes the bar taller (up to 64 px) and the buttons stay centred inside it — 38 -> 64
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/47e-title-bar-64.png
+[PASS] and shorter (down to 24 px) — 24
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/47f-displays-page.png
+[PASS] the Displays page shows the display name, resolution and refresh rate — rows present
+[PASS] every supported resolution is offered once — three resolutions
+[PASS] choosing a resolution asks the backend to switch (keeping the refresh rate when possible) — [SetMode { w: 1280, h: 720, hz: 60 }]
+[PASS] the scale is automatic by default — scale=1
+[PASS] Manual keeps the current scale as the starting point — ui_scale=1.00
+[PASS] a manual scale never leaves less than 960 layout units across — scale=1.35 layout=948x592
+[PASS] the scale choice is saved — 3.00
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/47g-displays-scaled.png
+[PASS] automatic mode can be nudged: +50% on 100% is capped by the 960-unit minimum too — adjust=1.50 scale=1.35
+[PASS] back to automatic restores 100% on this display — 1 1280x800
+[PASS] the Widgets page offers every built-in widget — four rows
+[PASS] adding from Settings places each widget on the grid — ["clock", "calendar", "system", "notifications"]
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/47h-widgets-settings.png
+[PASS] widgets sit inside the work area without overlapping — [Rect { x: 1078.0, y: 14.0, w: 188.0, h: 188.0 }, Rect { x: 978.0, y: 214.0, w: 288.0, h: 288.0 }, Rect { x: 1078.0, y: 514.0, w: 188.0, h: 188.0 }, Rect { x: 778.0, y: 14.0, w: 288.0, h: 188.0 }]
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/47i-widgets-desktop.png
+[PASS] 'Show widgets' off removes them from the desktop — [69, 48, 74] vs [112, 48, 108]
+[PASS] right-clicking a widget opens its own menu — ["Make medium", "Remove widget", "Edit widgets"]
+[PASS] a clock can be made wider (3x2) without overlapping neighbours — Rect { x: 478.0, y: 14.0, w: 288.0, h: 188.0 }
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/47j-widget-clock-wide.png
+[PASS] the calendar widget's arrows page through months — [80, 52, 85]
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/47k-widget-calendar-next.png
+[PASS] Super+W enters widget edit mode and the gallery is shown — edit
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/47l-widget-edit.png
+[PASS] dragging a widget in edit mode moves it to the nearest free cell — (0, 5) -> (1, 5)
+[PASS] dropping onto another widget is refused — unchanged
+[PASS] the x handle removes a widget — 4 -> 3
+[PASS] Escape leaves edit mode — left
+[PASS] there are 4 virtual desktops and we start on the first — 4
+[PASS] a window's menu offers moving it to the other desktops — ["Maximize", "Minimize", "Snap left", "Snap right", "Move to Desktop 2", "Move to Desktop 3", "Move to Desktop 4", "Close"]
+[PASS] moving Notes to Desktop 2 takes it off this desktop — on Some(1)
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/47n-desktop-1.png
+[PASS] Super+Ctrl+Right switches to Desktop 2 where Notes is, and Settings is gone — desk 1
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/47o-desktop-2.png
+[PASS] switching back restores the first desktop's windows — back
+[PASS] switching wraps around (1 -> 4) — 3
+[PASS] Super+2 jumps to Desktop 2 — 1
+[PASS] Super+Ctrl+Shift+Right sends the active window to the next desktop and follows — desk 1
+[PASS] Super+Tab opens the overview — open
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/47p-overview.png
+[PASS] clicking a desktop's card in the overview goes there and closes it — desk 1 overview false
+[PASS] Escape closes the overview — closed
+[PASS] reducing the number of desktops folds their windows into the remaining one — total 2, here 2
+[PASS] (setup) a Notes window with unsaved text is open — my unsaved draft
+[PASS] Super+L / the Lock button lock the screen — locked
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/47q-lock-screen.png
+[PASS] windows and the taskbar are not drawn while locked — [84, 52, 99]
+[PASS] shortcuts (close, show desktop, launcher, snap, switcher, calendar, Quick Settings) are all dead while locked — unchanged
+[PASS] clicks and right-clicks reach nothing (no launcher, no menu) — inert
+[PASS] typing fills the password box and does not reach the app underneath — typed 7 notes 'my unsaved draft'
+[PASS] Backspace edits the password — 6
+[PASS] Esc clears the box — cleared
+[PASS] a wrong password keeps the screen locked and says so — Some(("Incorrect password", true))
+[PASS] right after a failure the box ignores input (rate limit) — locked=true typed=0 busy=false fails=1 msg=Some(("Incorrect password", true))
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/47r-lock-wrong-password.png
+[PASS] after the pause typing works again — 11
+[PASS] the right password unlocks and the session is exactly as it was — notes 'my unsaved draft'
+[PASS] the typed password is gone from memory afterwards — wiped
+[PASS] with 'lock after 1 minute' it does not lock after 40 s — idle 40000 ms
+[PASS] ... but does after 80 s of nothing — idle 80000 ms
+[PASS] an idle inhibitor (video, game) prevents the idle lock — stays unlocked
+[PASS] all 15 Settings pages fit in the sidebar (spacing adapts to the window height) — last Rect { x: 160.0, y: 485.33328, w: 194.0, h: 28.666668 }
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/47s-accounts.png
+[PASS] Users & Accounts shows the account: name, type, home, shell, groups — rows
+[PASS] and the other accounts on this computer — bob listed
+[PASS] 'Change password' opens a terminal running passwd (the password is typed there, never into Glass) — [Launch { argv: ["env", "-e", "sh", "-c", "passwd; echo; printf 'Press Enter to close this window.'; read _"] }]
+[PASS] 'Add a user' runs the interactive glass-useradd helper in a terminal — [Launch { argv: ["env", "-e", "sh", "-c", "'/opt/glass/glass-useradd'; echo; printf 'Press Enter to close this window.'; read _"] }]
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/47t-login-security.png
+[PASS] Login & Security reports the login manager, session registration, automatic login and the Glass login screen — rows
+[PASS] the idle-lock choice is applied and saved — 10
+[PASS] registering Glass at login runs the helper in a terminal (sudo asks there; nothing privileged happens silently) — [Launch { argv: ["env", "-e", "sh", "-c", "'/opt/glass/glass-install-session' --system --prefix \"$HOME/.local\"; echo; printf 'Press Enter to close this window.'; read _"] }]
+[PASS] the Lock now button locks the screen — locked
+[PASS] corner radius setting reaches the frame — radius=32
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/47-frame-radius-32.png
+[PASS] window corners can be made fully square (0 px) — radius=0 panel=0
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/47c-square-corners.png
+[PASS] taskbar corner radius slider reaches the bar (up to 32 px) — bar_radius=32
+[PASS] the taskbar can be square (0 px) — 0
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/47d-square-taskbar.png
+[PASS] 'Center icons' puts the app icons in the middle of the taskbar, clear of the status area — first 551 (was 15) mid 640 bar mid 640
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/47m-centered-taskbar.png
+[PASS] the hover target follows the centred icon — hit
+[PASS] on a side taskbar the icons are centred top to bottom — 400 vs 400
+[PASS] turning it off restores the left-aligned layout — restored
+[PASS] hosted glass-aware app: its background is keyed out (glass shows through, not a flat key colour) — inner pixel [75, 57, 97]
+[PASS] hosted app's own pixels are still drawn — toolbar pixel [200, 40, 40]
+[PASS] the app surface has rounded corners (corner pixel is not app content) — corner pixel [30, 36, 76]
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/48-hosted-app-glass.png
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/49-hosted-app-glass-light.png
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/50-hosted-app-opaque.png
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/51-glass-page-opaque.png
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/52-taskbar-glass-off-dark.png
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/53-taskbar-opaque-light.png
+[PASS] choosing a default browser saves it — otherfox.desktop
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/54-default-browser.png
+[PASS] opening a link launches the chosen browser with the URL — [Launch { argv: ["otherfox", "https://example.org/page?a=1&b=2"] }]
+[PASS] only http(s) links are handed to the browser — []
+[PASS] a missing chosen browser falls back to the first installed browser — [Launch { argv: ["testfox", "--new-window", "https://example.org/"] }]
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/55-desktop-silk-dark.png
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/56-desktop-silk-light.png
+[PASS] calendar grid: Feb 2024 has 29 days and starts on a Thursday — days=29 first_col=4
+[PASS] month navigation wraps years — Jan-1 = Dec prev year; Dec+1 = Jan next year
+[PASS] the notification centre keeps notifications even while Do not disturb hides the pop-ups — history=2 toasts=0
+[PASS] clicking the clock opens the calendar (not Quick Settings) — calendar=true qs=false
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/57-calendar-notification-centre.png
+[PASS] the calendar fits on screen — (921, 111, 352, 620)
+[PASS] the next-month arrow changes the month — offset=1
+[PASS] the dot button returns to today — offset 0
+[PASS] Clear all empties the notification list — history=0
+[PASS] clicking outside closes the calendar — closed
+[PASS] Esc closes the calendar — closed
+[PASS] hovering a taskbar icon for half a second shows its name — tip=(Some(1), 656.6666) text=Some("Settings")
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/58-taskbar-tooltip.png
+[PASS] the tooltip disappears when the pointer leaves — hidden
+[PASS] volume key shows the pop-up and sends the new volume — Some(Osd { kind: Volume, value: 0.5, muted: false, age: 0.0 })
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/59-volume-popup.png
+[PASS] the mute key shows the muted pop-up — Some(Osd { kind: Volume, value: 0.5, muted: true, age: 0.0 })
+[PASS] brightness keys show the brightness pop-up — Some(Osd { kind: Brightness, value: 0.65, muted: false, age: 0.0 })
+[PASS] pop-ups fade away by themselves — gone after 2 s
+[PASS] the volume command reached the backend — SetVolume (debounced)
+[PASS] low battery (<=15%, unplugged) warns exactly once — alerts=1
+[PASS] the warning re-arms after charging — second alert
+[PASS] Alt+Tab opens the switcher on the previous window — sel=Some(1)
+[PASS] repeated Tab moves forward — sel=Some(2)
+[PASS] Shift+Tab moves back — sel=Some(1)
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/60-alt-tab-switcher.png
+[PASS] releasing Alt activates the chosen window — top=Some(1) want=1
+[PASS] Esc cancels the switcher without switching — unchanged
+[PASS] Super+Left snaps the window to the left half — (10, 626, 714)
+[PASS] Super+Right snaps it to the right half — (644, 626)
+[PASS] Super+Up maximizes — (1268, 722)
+[PASS] Super+Down restores first — restored
+[PASS] Super+Down again minimizes — minimized
+[PASS] Super+D toggles show desktop — all minimized
+[PASS] Super+N opens the notification centre, Super+A Quick Settings — panels exclusive
+[PASS] an unknown Super combination is not swallowed — left alone
+[PASS] dragging a window to the left edge previews the left half — Some(Rect { x: 10.0, y: 10.0, w: 626.0, h: 714.0 })
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/61-edge-snap-preview.png
+[PASS] releasing there snaps the window — (10, 626)
+[PASS] dragging a snapped window away restores its size and moves it — (297, 480) was 480
+[PASS] the top edge previews maximize — maximize preview
+[PASS] releasing on the top edge maximizes — maximized
+[PASS] a top corner previews a quarter — Some(Rect { x: 644.0, y: 10.0, w: 626.0, h: 353.0 })
+[PASS] right-clicking the desktop opens a menu — ["New note", "Edit widgets", "Appearance…", "Switch to light mode", "Taskbar settings…", "Settings", "Log out"]
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/62-desktop-menu.png
+[PASS] the desktop menu switches to light mode — dark=false
+[PASS] right-clicking a title bar offers Maximize / Minimize / Snap / Close — ["Maximize", "Minimize", "Snap left", "Snap right", "Move to Desktop 2", "Move to Desktop 3", "Move to Desktop 4", "Close"]
+[PASS] the title-bar menu minimizes — minimized
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/63-quick-settings-dark-mode.png
+[PASS] Quick Settings has a Dark mode switch — dark true -> false
+[PASS] buttons are on the right by default — close.x=596
+[PASS] buttons move to the left (macOS order: close, minimize, zoom) — (162, 190, 218)
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/64-mac-style-buttons.png
+[PASS] the title never runs under the buttons — title 282..616
+[PASS] the left-side zoom button maximizes — maximized
+[PASS] the left-side close button closes — closed
+[PASS] typing a sum in the launcher answers it — Some("2+3*4 = 14")
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/66-launcher-calculator.png
+[PASS] choosing the answer shows it as a notification and closes the launcher — Some("= 14")
+[PASS] typing a web address offers to open it — Some("Open example.org/docs")
+[PASS] Enter opens the address in the default browser — [Launch { argv: ["fox", "https://example.org/docs"] }]
+[PASS] ordinary words still search applications only — no calc/url entries
+[PASS] auto-hide (bottom): the bar slides off screen and windows may use the whole display — bar=(7, 806) work=(1268, 788)
+[PASS] auto-hide (bottom): touching the screen edge reveals the bar — bar=(7, 741, 1266, 52)
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/65-autohide-revealed.png
+[PASS] auto-hide (left): the bar slides off screen and windows may use the whole display — bar=(-58, 7) work=(1268, 788)
+[PASS] auto-hide (left): touching the screen edge reveals the bar — bar=(7, 7, 52, 786)
+[PASS] auto-hide (top): the bar slides off screen and windows may use the whole display — bar=(7, -58) work=(1268, 788)
+[PASS] auto-hide (top): touching the screen edge reveals the bar — bar=(7, 7, 1266, 52)
+[PASS] auto-hide (right): the bar slides off screen and windows may use the whole display — bar=(1286, 7) work=(1268, 788)
+[PASS] auto-hide (right): touching the screen edge reveals the bar — bar=(1221, 7, 52, 786)
+[PASS] window open spring overshoots slightly then settles — peak=1.029 final=1.0000
+[PASS] window open has no per-frame jumps — max per-frame step=0.197 (frames at 16.7 ms)
+[PASS] mid-animation frame is partially visible — x at frame 4 = 0.652
+[PASS] interrupting open->close keeps motion continuous — x 0.652->0.657, v0=9.85, removed=true
+[PASS] dock hover spring magnifies and returns — peak=1.079 up=1.000 down=0.000
+[PASS] reduced motion snaps springs — x=1
+[PERF] steady-state glass desktop, 2 windows, 1280x800 (CPU): 120 frames, avg 50.24 ms, p95 51.69 ms, max 52.90 ms
+[PERF] launcher open animation + steady frames: 20 frames, avg 76.76 ms, p95 78.85 ms, max 78.85 ms
+[PASS] a text file opens in Notes — text='alpha'
+[PASS] opening never modifies files — 3 files unchanged
+[PASS] typing appends at caret and marks dirty — 'alphaX'
+[PASS] Left moves caret; insert in the middle — 'alphYaX'
+[PASS] Home/End move to line start/end — '<alphYaX>'
+[PASS] Backspace deletes before caret — '<alphYaX' caret=8
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/15-notes-editing.png
+[PASS] Save button writes the file and clears dirty — on disk='<alphYaX'
+[PASS] Save shows a toast — toasts=1
+[PASS] atomic write leaves no temp file — []
+[PASS] only the saved file changed on disk — ["Documents/a.txt"]
+[PASS] unicode text saved byte-exact — 44 bytes
+[PASS] save then reopen round-trips unicode — 31 chars
+[PASS] opening a file never clobbers unsaved edits — toast='Notes has unsaved changes. Save first.'
+[PASS] binary file is refused with an explanation — toast='Not a UTF-8 text file.'
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/16-notes-binary-refused.png
+[PASS] untitled note saves under the data dir — /tmp/glass-data-958930/notes/Untitled.txt
+[PASS] top bar shows a clock and status icons — clock='10:46 AM Wed, Nov 25' cluster width=124
+[PASS] clicking the status cluster opens Quick Settings — open
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/33-quick-settings.png
+[PASS] Quick Settings Wi-Fi switch turns Wi-Fi off — wifi_on=false
+[PASS] and on again, reconnecting nothing by surprise — wifi_on=true
+[PASS] Quick Settings volume slider sets the system volume — volume=85
+[PASS] sound switch mutes — Some((85, true))
+[PASS] Restart asks 'Sure?' first and does nothing yet — armed
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/34-quick-settings-power-confirm.png
+[PASS] the second click confirms and sends the restart (fake backend: nothing really restarts) — Reboot logged
+[PASS] Esc closes Quick Settings; F4 reopens it — ok
+[PASS] Settings opens on Wi-Fi & Network and lists the networks — ["Home Network", "Cafe Guest", "Neighbour 5G", "Library"]
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/37-network-page.png
+[PASS] an open network connects with one click — Some("Cafe Guest")
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/35-network-password.png
+[PASS] a wrong password shows the error and keeps the old connection — error=Some("Secrets were required, but not provided (wrong password?)")
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/36-network-wrong-password.png
+[PASS] the right password connects and clears the error — Some("Neighbour 5G")
+[PASS] the password reached the backend with the connect command — sent
+[PASS] the password field is emptied after sending — cleared
+[PASS] Disconnect works — None
+[PASS] the Wi-Fi switch on the page turns it off and hides the list — on=false
+[PASS] Sound page switches the output device — [("Built-in Speakers", false), ("USB Headset", true)]
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/38-sound-page.png
+[PASS] Bluetooth page connects a paired device — [true, true]
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/39-bluetooth-page.png
+[PASS] Shut down needs a second click — armed
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/40-power-page.png
+[PASS] an armed power action disarms after 5 seconds (no accidental shutdown) — still not sent
+[PASS] Lock is immediate — Lock logged
+[PASS] minimize button hides the window (its taskbar icon stays, dimmed) — minimized
+[PASS] a minimized window no longer takes focus or clicks — top is Notes
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/31-window-minimized-in-taskbar.png
+[PASS] clicking the taskbar icon restores the window on top — restored
+[PASS] show-desktop minimizes everything and brings it back — all_min=true
+[PASS] maximize fills the work area (clear of the taskbar) — (6, 6, 1268, 722) vs (6, 6, 1268, 722)
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/32-window-maximized.png
+[PASS] a maximized window cannot be resized or dragged — unchanged
+[PASS] maximize button again restores the previous size and place — restored
+[PASS] double-click on the title bar maximizes, and again restores — maxed=true
+[PASS] Alt+F10 maximizes/restores and Alt+F9 minimizes — kmax=true
+[PASS] Alt+Tab only cycles visible windows and never un-parks a minimized one — minimized [2] -> [2]
+[PASS] a maximized window follows a smaller display and a left dock — (72, 6, 946, 588)
+[PASS] F2 puts keyboard focus in the dock — Some(0)
+[PASS] arrows move the dock focus — Some(1)
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/28-dock-keyboard-focus.png
+[PASS] Enter opens the focused dock item and leaves dock mode — top=Some(Settings)
+[PASS] Esc leaves dock mode — ok
+[PASS] Notes opened by keyboard only — windows=2
+[PASS] Alt+Tab cycles windows — Settings then Notes
+[PASS] Alt+arrows move the window — (206,80) -> (254,104)
+[PASS] Alt+Shift+arrows resize, clamped to the minimum — 480x360 -> 528x384 -> 320x200
+[PASS] Ctrl+W closes the top window — windows=1
+[PASS] Tab reaches all 15 controls on Settings page 'Wi-Fi & Network' — reached 15 of 15
+[PASS] Tab reaches all 15 controls on Settings page 'Bluetooth' — reached 15 of 15
+[PASS] Tab reaches all 15 controls on Settings page 'Sound' — reached 15 of 15
+[PASS] Tab reaches all 19 controls on Settings page 'Power & Battery' — reached 19 of 19
+[PASS] Tab reaches all 18 controls on Settings page 'General' — reached 18 of 18
+[PASS] Tab reaches all 43 controls on Settings page 'Appearance' — reached 43 of 43
+[PASS] Tab reaches all 31 controls on Settings page 'Glass' — reached 31 of 31
+[PASS] Tab reaches all 29 controls on Settings page 'Desktop & Taskbar' — reached 29 of 29
+[PASS] Tab reaches all 17 controls on Settings page 'Notifications' — reached 17 of 17
+[PASS] Tab reaches all 21 controls on Settings page 'Accessibility' — reached 21 of 21
+[PASS] Tab reaches all 17 controls on Settings page 'Software' — reached 17 of 17
+[PASS] Tab reaches all 18 controls on Settings page 'Displays' — reached 18 of 18
+[PASS] Tab reaches all 21 controls on Settings page 'Widgets' — reached 21 of 21
+[PASS] Tab reaches all 19 controls on Settings page 'Users & Accounts' — reached 19 of 19
+[PASS] Tab reaches all 18 controls on Settings page 'Login & Security' — reached 18 of 18
+[PASS] reduced motion snaps launcher, toast, dock hover and window springs in one frame — launcher=1 toast=1 hover=1 window=1
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/29-clear-glass-legibility-off.png
+[SHOT] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/30-clear-glass-legibility-on.png
+[PASS] viewport 1024x600: layout stays on screen, 79.1 ms/frame (CPU)
+[PASS] viewport 1280x720: layout stays on screen, 88.0 ms/frame (CPU)
+[PASS] viewport 1366x768: layout stays on screen, 89.5 ms/frame (CPU)
+[PASS] viewport 1920x1080: layout stays on screen, 100.8 ms/frame (CPU)
+[PASS] viewport 2560x1440: layout stays on screen, 163.5 ms/frame (CPU)
+[PASS] viewport 3840x2160: layout stays on screen, 400.3 ms/frame (CPU)
+[CLIP] /home/fazer_/.claude/jobs/791bcc83/tmp/sc17/motion-window-launcher-toast.mp4 (170 frames @ 60 fps virtual clock)
+290 checks logged, 0 failed

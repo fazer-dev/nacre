@@ -73,6 +73,8 @@ pub enum SettingsGlyph {
     Software,
     Displays,
     Widgets,
+    Accounts,
+    Security,
 }
 
 fn arc(c: &mut Canvas, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, w: f32, col: [u8; 4]) {
@@ -103,6 +105,8 @@ pub fn settings_icon(c: &mut Canvas, r: Rect, g: SettingsGlyph) {
         Software => ([255, 195, 80, 255], [245, 135, 20, 255]),
         Displays => ([95, 200, 255, 255], [30, 125, 230, 255]),
         Widgets => ([255, 150, 190, 255], [225, 70, 130, 255]),
+        Accounts => ([150, 175, 205, 255], [85, 110, 145, 255]),
+        Security => ([110, 215, 150, 255], [30, 150, 95, 255]),
     };
     c.vgradient_rrect(r, r.w * 0.24, top, bot);
     c.stroke_rrect(r.inset(0.5), r.w * 0.24, 1.0, [255, 255, 255, 60]);
@@ -110,6 +114,18 @@ pub fn settings_icon(c: &mut Canvas, r: Rect, g: SettingsGlyph) {
     let w = [255, 255, 255, 245];
     let lw = (u * 0.075).max(1.4);
     match g {
+        Accounts => {
+            // a person: head and shoulders
+            c.stroke_rrect(Rect::new(cx - u * 0.085, cy - u * 0.25, u * 0.17, u * 0.17), u * 0.085, lw, w);
+            arc(c, cx, cy + u * 0.27, u * 0.22, 205.0, 335.0, lw, w);
+        }
+        Security => {
+            // a padlock: body and shackle
+            c.fill_rrect(Rect::new(cx - u * 0.19, cy - u * 0.02, u * 0.38, u * 0.28), u * 0.05, w);
+            arc(c, cx, cy - u * 0.02, u * 0.12, 180.0, 360.0, lw, w);
+            c.line(cx - u * 0.12, cy - u * 0.02, cx - u * 0.12, cy - u * 0.08, lw, w);
+            c.line(cx + u * 0.12, cy - u * 0.02, cx + u * 0.12, cy - u * 0.08, lw, w);
+        }
         Widgets => {
             // four cards, one of them tilted into place
             let s = u * 0.2;
