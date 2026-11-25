@@ -30,3 +30,7 @@ bluez
 bluez-utils
 brightnessctl
 xdg-utils
+sddm
+qt6-declarative
+qt6-svg
+xorg-server

@@ -122,6 +122,9 @@ install -Dm755 "$ROOT/tools/glass-start" "$AIR/usr/local/bin/glass-start"
 sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/wayland-sessions/glass.desktop" | install -Dm644 /dev/stdin "$AIR/usr/share/wayland-sessions/glass.desktop"
 sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/applications/glass-files.desktop" | install -Dm644 /dev/stdin "$AIR/usr/share/applications/glass-files.desktop"
 install -Dm644 "$ROOT/README.md" "$AIR/usr/share/doc/glass-desktop/README.md"
+# the Glass theme for the SDDM login screen (the installed system uses it)
+mkdir -p "$AIR/usr/share/sddm/themes"
+cp -r "$ROOT/packaging/sddm/glass" "$AIR/usr/share/sddm/themes/glass"
 # what the installer copies into the new system
 mkdir -p "$AIR/usr/share/glass-installer"
 cat > "$AIR/usr/share/glass-installer/glass-files.txt" <<'LIST'
@@ -132,6 +135,7 @@ usr/local/bin/glass-start
 usr/share/wayland-sessions/glass.desktop
 usr/share/applications/glass-files.desktop
 usr/share/doc/glass-desktop/README.md
+usr/share/sddm/themes/glass
 LIST
 cp "$ROOT/crates/glass-installer/packages-target.txt" "$AIR/usr/share/glass-installer/packages-target.txt"
 

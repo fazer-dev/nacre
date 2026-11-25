@@ -35,6 +35,7 @@ enum Hit {
     Field(usize),
     Disk(usize),
     Autologin,
+    LoginScreen,
     Confirm,
     Back,
     Next,
@@ -48,6 +49,7 @@ struct Installer {
     /// hostname, username, password, confirm, timezone, locale
     fields: [String; 6],
     autologin: bool,
+    login_screen: bool,
     confirmed: bool,
     focus: usize,
     error: String,
@@ -78,6 +80,7 @@ impl Installer {
             disk_sel: None,
             fields: ["glass-pc".into(), "".into(), "".into(), "".into(), "UTC".into(), "en_US.UTF-8".into()],
             autologin: true,
+            login_screen: true,
             confirmed: false,
             focus: 0,
             error: String::new(),
@@ -102,7 +105,7 @@ impl Installer {
     }
     fn config(&self) -> Option<Config> {
         let disk = self.disks.get(self.disk_sel?)?.path.clone();
-        Some(Config { disk, hostname: self.fields[0].clone(), username: self.fields[1].clone(), password: self.fields[2].clone(), timezone: self.fields[4].clone(), locale: self.fields[5].clone(), autologin: self.autologin, firmware: self.firmware, serial_console: std::fs::read_to_string("/proc/cmdline").map(|c| c.contains("console=ttyS0")).unwrap_or(false) })
+        Some(Config { disk, hostname: self.fields[0].clone(), username: self.fields[1].clone(), password: self.fields[2].clone(), timezone: self.fields[4].clone(), locale: self.fields[5].clone(), autologin: self.autologin, firmware: self.firmware, serial_console: std::fs::read_to_string("/proc/cmdline").map(|c| c.contains("console=ttyS0")).unwrap_or(false), login_screen: self.login_screen })
     }
     fn goto(&mut self, p: Page) {
         self.page = p;
@@ -230,6 +233,7 @@ impl Installer {
                 self.error.clear();
             }
             Hit::Autologin => self.autologin = !self.autologin,
+            Hit::LoginScreen => self.login_screen = !self.login_screen,
             Hit::Confirm => self.confirmed = !self.confirmed,
             Hit::Restart => {
                 self.note("reboot requested");
@@ -288,7 +292,7 @@ impl Installer {
                     }
                 }
             },
-            Some(h @ (Hit::Autologin | Hit::Confirm)) if matches!(k, Key::Named(NamedKey::Space)) => self.activate(h),
+            Some(h @ (Hit::Autologin | Hit::Confirm | Hit::LoginScreen)) if matches!(k, Key::Named(NamedKey::Space)) => self.activate(h),
             _ => {}
         }
     }
@@ -366,6 +370,8 @@ impl Installer {
                 }
                 let r = Rect::new(x, y + 46.0 + 6.0 * 58.0, cw, 34.0);
                 self.check(c, r, "Log in automatically", self.autologin, Hit::Autologin);
+                let r2 = Rect::new(x, y + 46.0 + 6.0 * 58.0 + 36.0, cw, 34.0);
+                self.check(c, r2, "Graphical login screen (SDDM with the Glass theme)", self.login_screen, Hit::LoginScreen);
                 self.buttons(c, x, h, cw, Some("Back"), Some("Next"), true);
             }
             Page::Review => {
@@ -377,7 +383,7 @@ impl Installer {
                     ("User", self.fields[1].clone()),
                     ("Time zone", self.fields[4].clone()),
                     ("Language", self.fields[5].clone()),
-                    ("Login", if self.autologin { "Automatic".into() } else { "Ask for the password".into() }),
+                    ("Login", format!("{}, {}", if self.login_screen { "Glass login screen" } else { "text console" }, if self.autologin { "automatic" } else { "asks for the password" })),
                     ("Boot", if self.firmware == Firmware::Uefi { "UEFI (GRUB)".into() } else { "BIOS (GRUB)".into() }),
                 ];
                 for (i, (k, v)) in rows.iter().enumerate() {
@@ -592,7 +598,7 @@ fn main() {
         return;
     }
     if flag("--plan") {
-        let cfg = Config { disk: value("--disk").unwrap_or_else(|| "/dev/vda".into()), hostname: "glass-pc".into(), username: "user".into(), password: "********".into(), timezone: "UTC".into(), locale: "en_US.UTF-8".into(), autologin: true, firmware: if flag("--bios") { Firmware::Bios } else { Firmware::Uefi }, serial_console: flag("--serial") };
+        let cfg = Config { disk: value("--disk").unwrap_or_else(|| "/dev/vda".into()), hostname: "glass-pc".into(), username: "user".into(), password: "********".into(), timezone: "UTC".into(), locale: "en_US.UTF-8".into(), autologin: true, firmware: if flag("--bios") { Firmware::Bios } else { Firmware::Uefi }, serial_console: flag("--serial"), login_screen: !flag("--no-login-screen") };
         print!("{}", describe(&plan(&cfg, &package_list(DEFAULT_PACKAGES), "/mnt")));
         return;
     }

@@ -1,0 +1,13 @@
+[SddmGreeterTheme]
+Name=Glass
+Description=The Glass desktop login screen: a blurred wallpaper, a big clock, frosted-glass controls
+Author=Glass Desktop
+License=MIT
+Type=sddm-theme
+Version=0.1
+Screenshot=preview.jpg
+MainScript=Main.qml
+ConfigFile=theme.conf
+TranslationsDirectory=translations
+Theme-Id=glass
+Theme-API=2.0

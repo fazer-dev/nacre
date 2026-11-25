@@ -36,6 +36,21 @@ pub struct Config {
     /// Also use the first serial port as a kernel/login console (set when the live system was started that way: VMs, servers).
     #[serde(default)]
     pub serial_console: bool,
+    /// Install SDDM with the Glass theme as the graphical login screen (instead of logging in on the text console).
+    #[serde(default = "yes")]
+    pub login_screen: bool,
+}
+fn yes() -> bool {
+    true
+}
+
+/// SDDM's configuration for the Glass login screen.
+pub fn sddm_conf(user: &str, autologin: bool) -> String {
+    let mut s = String::from("[Theme]\nCurrent=glass\n\n[General]\nHaltCommand=/usr/bin/systemctl poweroff\nRebootCommand=/usr/bin/systemctl reboot\n");
+    if autologin {
+        s.push_str(&format!("\n[Autologin]\nUser={user}\nSession=glass.desktop\nRelogin=false\n"));
+    }
+    s
 }
 
 // ---------------------------------------------------------------------------------------------------------------- validation
@@ -244,15 +259,22 @@ pub fn plan(cfg: &Config, packages: &[String], root: &str) -> Vec<Step> {
         Op::Run { prog: "chpasswd".into(), args: vec![], chroot: true, stdin: Some(format!("{}:{}\n", u, cfg.password)), stdout_append: None },
         chroot("passwd", &["-l", "root"]),
         Op::Write { path: "/etc/sudoers.d/10-wheel".into(), content: "%wheel ALL=(ALL:ALL) ALL\n".into(), mode: 0o440 },
-        Op::Write {
+        chroot("systemctl", &["enable", "NetworkManager", "systemd-timesyncd"]),
+    ];
+    if cfg.login_screen {
+        // the graphical login screen: SDDM with the Glass theme; picking the Glass session (or logging in automatically) starts the desktop
+        conf.push(Op::Write { path: "/etc/sddm.conf.d/10-glass.conf".into(), content: sddm_conf(u, cfg.autologin), mode: 0o644 });
+        conf.push(chroot("systemctl", &["enable", "sddm"]));
+    } else {
+        // no login manager: logging in on the first console starts the desktop
+        conf.push(Op::Write {
             path: format!("/home/{u}/.bash_profile"),
             content: "# Start the Glass desktop when logging in on the first console\n[ -f ~/.bashrc ] && . ~/.bashrc\nif [ -z \"$WAYLAND_DISPLAY\" ] && [ \"$(tty)\" = /dev/tty1 ]; then\n  exec glass-start\nfi\n".into(),
             mode: 0o644,
-        },
-        chroot("chown", &[&format!("{u}:{u}"), &format!("/home/{u}/.bash_profile")]),
-        chroot("systemctl", &["enable", "NetworkManager", "systemd-timesyncd"]),
-    ];
-    if cfg.autologin {
+        });
+        conf.push(chroot("chown", &[&format!("{u}:{u}"), &format!("/home/{u}/.bash_profile")]));
+    }
+    if cfg.autologin && !cfg.login_screen {
         conf.push(Op::Write {
             path: "/etc/systemd/system/getty@tty1.service.d/autologin.conf".into(),
             content: format!("[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin {u} --noclear %I $TERM\n"),
@@ -403,7 +425,7 @@ mod tests {
     use super::*;
 
     fn cfg(disk: &str, fw: Firmware) -> Config {
-        Config { disk: disk.into(), hostname: "glass-pc".into(), username: "sam".into(), password: "s3cret!".into(), timezone: "Europe/Berlin".into(), locale: "en_US.UTF-8".into(), autologin: true, firmware: fw, serial_console: false }
+        Config { disk: disk.into(), hostname: "glass-pc".into(), username: "sam".into(), password: "s3cret!".into(), timezone: "Europe/Berlin".into(), locale: "en_US.UTF-8".into(), autologin: true, firmware: fw, serial_console: false, login_screen: true }
     }
 
     #[test]
@@ -471,9 +493,32 @@ mod tests {
         assert!(text.contains("mount /dev/vda1 /mnt/boot") && text.contains("grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=Glass --removable"));
         assert!(text.contains("genfstab -U /mnt") && text.contains(">> /mnt/etc/fstab"));
         assert!(text.contains("useradd -m -G wheel,video,input,audio -s /bin/bash sam"));
-        assert!(text.contains("autologin.conf"), "autologin requested");
+        assert!(text.contains("/etc/sddm.conf.d/10-glass.conf") && text.contains("systemctl enable sddm"), "the graphical login screen is the default");
+        assert!(!text.contains("autologin.conf") && !text.contains(".bash_profile"), "no text-console login when SDDM does the login");
         // the disk is only touched by the first steps: nothing after them mentions another device
         assert!(!text.contains("/dev/sda"));
+    }
+
+    #[test]
+    fn the_login_screen_is_sddm_with_the_glass_theme_and_can_be_left_out() {
+        let c = cfg("/dev/vda", Firmware::Uefi);
+        let text = describe(&plan(&c, &[], "/mnt"));
+        // the theme travels with the Glass files and SDDM is enabled in the new system, after the account exists
+        assert!(text.contains("/etc/sddm.conf.d/10-glass.conf"), "{text}");
+        let (user, sddm) = (text.find("useradd").unwrap(), text.find("systemctl enable sddm").unwrap());
+        assert!(user < sddm);
+        let conf = sddm_conf("sam", true);
+        assert!(conf.contains("[Theme]\nCurrent=glass") && conf.contains("[Autologin]\nUser=sam\nSession=glass.desktop"), "{conf}");
+        let manual = sddm_conf("sam", false);
+        assert!(manual.contains("Current=glass") && !manual.contains("[Autologin]"), "no automatic login unless asked: {manual}");
+        // without the login screen: the old console login, with the autologin override when asked
+        let t2 = describe(&plan(&Config { login_screen: false, ..c.clone() }, &[], "/mnt"));
+        assert!(!t2.contains("sddm") && t2.contains(".bash_profile") && t2.contains("autologin.conf"), "{t2}");
+        let t3 = describe(&plan(&Config { login_screen: false, autologin: false, ..c }, &[], "/mnt"));
+        assert!(!t3.contains("autologin.conf") && t3.contains(".bash_profile"));
+        // the package list brings SDDM and what its theme needs
+        let pk = package_list(DEFAULT_PACKAGES);
+        assert!(["sddm", "qt6-declarative", "xorg-server"].iter().all(|p| pk.iter().any(|x| x == p)), "{pk:?}");
     }
 
     #[test]

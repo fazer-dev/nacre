@@ -91,3 +91,8 @@
 - **Keyboard** page: up to four layouts from the system's xkb list (filterable picker), default/remove, switching shortcut (Alt+Shift, Ctrl+Shift, Super+Space, Caps Lock), Caps Lock as Escape / Ctrl / off, Compose key, key repeat delay and rate, and a box to try the layout. Applied **live** in the compositor (no restart): e2e test proves the same key types `y` then `z` after switching to German, Alt+Shift toggles two layouts, and Caps-as-Escape works.
 - **Mouse & Touchpad** page: pointer speed, flat response, natural scrolling, left-handed; touchpad tap-to-click, natural scrolling, speed, ignore-while-typing, edge vs two-finger scrolling, finger vs corner clicking. Applied to every libinput device in the bare-metal session as it appears and when changed (settings-to-config mapping is unit-tested; the libinput calls themselves can only run on real hardware, so they are untested here).
 - The Settings sidebar adapts to 18 pages. Evidence: `input-settings/`.
+
+## SDDM login screen with a Glass theme, and the installer
+- `packaging/sddm/glass`: a Qt Quick SDDM theme in the Glass look (blurred dimmed wallpaper, big clock, avatars, frosted password pill with shake on failure, session chooser, Sleep / Restart / Shut Down), rendered here by the real `sddm-greeter-qt6 --test-mode` inside Glass's own compositor (`sddm/`; the host's account name is blurred in the evidence).
+- The installer now installs and enables SDDM with the theme by default (plan unit-tested: 9 tests; a GUI checkbox opts out; autologin goes through SDDM). `tools/install-sddm-theme.sh` puts the theme on an existing SDDM safely (tested in a scratch root).
+- Not verified: a full ISO build + VM install and boot with SDDM.
