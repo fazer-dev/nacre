@@ -1801,6 +1801,33 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
         goto_page(s, P_APPEARANCE);
     }
 
+    // ---- the wallpaper picture pack
+    {
+        goto_page(s, P_APPEARANCE);
+        s.settle();
+        s.check("the Appearance page has a thumbnail for every built-in wallpaper picture", glass_ui::wallpaper::PICTURES.iter().all(|(n, _)| s.d.srect(&format!("wallpaper:{n}")).is_some()), "16 thumbnails".into());
+        s.shot(shots, "47u-wallpaper-pictures.png");
+        sclick(s, "wallpaper:Red");
+        s.settle();
+        s.d.windows.clear();
+        s.settle();
+        let red = px(s, s.d.w / 2.0, s.d.h / 3.0);
+        s.check("choosing Red shows the red picture (and saves the choice)", s.d.settings.wallpaper == 3 && red[0] > red[1] + 40 && red[0] > red[2] + 40 && Settings::load().wallpaper_pic == 0, format!("{red:?}"));
+        s.shot(shots, "47v-wallpaper-red.png");
+        s.d.settings.wallpaper_pic = 8;
+        s.settle();
+        let blue = px(s, s.d.w / 2.0, s.d.h / 3.0);
+        s.check("and Blue shows the blue one", blue[2] > blue[0] + 40, format!("{blue:?}"));
+        s.d.settings.wallpaper_pic = 15;
+        s.settle();
+        let gray = px(s, s.d.w / 2.0, s.d.h / 3.0);
+        s.check("the grayscale pictures are neutral", (gray[0] as i32 - gray[1] as i32).abs() < 10 && (gray[1] as i32 - gray[2] as i32).abs() < 10, format!("{gray:?}"));
+        s.d.settings.wallpaper = 0;
+        s.d.open_app(AppKind::Settings);
+        s.settle();
+        goto_page(s, P_APPEARANCE);
+    }
+
     // ---- window frame settings
     s.d.windows.clear();
     s.d.open_app(AppKind::Settings);

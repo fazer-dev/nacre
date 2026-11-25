@@ -283,7 +283,9 @@ pub struct Desktop {
     drag: Option<Drag>,
     settings_dirty: bool,
     wallpaper: Option<Pixmap>,
-    wallpaper_key: (u32, u32, bool, usize, usize),
+    wallpaper_key: (u32, u32, bool, usize, usize, usize),
+    /// Small previews of the wallpaper pictures for Settings (made a few per frame).
+    pub wp_thumbs: Vec<Option<std::sync::Arc<Pixmap>>>,
     pub saves: u32,
     pub toasts: Vec<Toast>,
 }
@@ -446,7 +448,8 @@ impl Desktop {
             drag: None,
             settings_dirty: false,
             wallpaper: None,
-            wallpaper_key: (0, 0, false, 0, 0),
+            wallpaper_key: (0, 0, false, 0, 0, 0),
+            wp_thumbs: vec![],
             saves: 0,
             toasts: vec![],
         }
@@ -1765,7 +1768,7 @@ impl Desktop {
     fn ensure_wallpaper(&mut self) {
         let dark = self.tokens.dark;
         let style = if dark { self.settings.dark_style } else { self.settings.light_style };
-        let key = (self.phys.0, self.phys.1, dark, style, self.settings.wallpaper);
+        let key = (self.phys.0, self.phys.1, dark, style, self.settings.wallpaper, if self.settings.wallpaper == 3 { self.settings.wallpaper_pic } else { 0 });
         if self.wallpaper.is_none() || key != self.wallpaper_key {
             self.wallpaper_key = key;
             let (w, h) = (key.0, key.1);
@@ -1781,6 +1784,7 @@ impl Desktop {
                     pm
                 }
                 2 => glass_ui::wallpaper::solid(w, h, dark, style),
+                3 => glass_ui::wallpaper::picture(w, h, key.5),
                 _ => glass_ui::wallpaper::silk(w, h, dark, style),
             });
         }

@@ -688,10 +688,11 @@ impl Desktop {
         }
         self.caption(c, "Wallpaper");
         self.card(c, row_h());
-        let wp = self.settings.wallpaper.min(2);
-        if let Some(k) = self.row_segmented(c, "Wallpaper", ["Silk follows the mode and palette", "Soft colour blobs", "A single palette colour"][wp], &["Silk", "Aurora", "Solid"], wp) {
+        let wp = self.settings.wallpaper.min(3);
+        if let Some(k) = self.row_segmented(c, "Wallpaper", ["Silk, follows the palette", "Soft colour blobs", "One palette colour", glass_ui::wallpaper::PICTURES[self.settings.wallpaper_pic.min(15)].0][wp], &["Silk", "Aurora", "Solid", "Picture"], wp) {
             self.settings.wallpaper = k;
         }
+        self.wallpaper_grid(c);
         self.caption(c, "Accent colour");
         self.card(c, row_h());
         let r = self.row_begin(c, "Accent colour", ACCENTS[self.settings.accent.min(3)].0, row_h());
@@ -732,6 +733,59 @@ impl Desktop {
             self.settings.win_buttons_left = k == 1;
         }
         self.settings.win_pad = self.row_slider(c, "Content padding", "Space between the frame and the app", st.win_pad, 0.0, 14.0);
+    }
+
+    /// The built-in picture pack as a grid of thumbnails under the wallpaper row.
+    fn wallpaper_grid(&mut self, c: &mut Canvas) {
+        let t = self.tokens.clone();
+        let n = glass_ui::wallpaper::PICTURES.len();
+        let (cols, gap) = (8usize, 8.0f32);
+        let tw = ((self.sp.w - 32.0 - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+        let th = (tw * 9.0 / 16.0).floor();
+        let rows = n.div_ceil(cols);
+        let card = self.card(c, rows as f32 * (th + gap) + gap + 22.0);
+        // make a few previews per frame so opening the page never stalls
+        if self.wp_thumbs.len() != n {
+            self.wp_thumbs = vec![None; n];
+        }
+        let mut budget = 4;
+        for i in 0..n {
+            if self.wp_thumbs[i].is_none() && budget > 0 {
+                budget -= 1;
+                let (pw, ph) = ((tw * 2.0) as u32, (th * 2.0) as u32);
+                self.wp_thumbs[i] = Some(std::sync::Arc::new(glass_ui::wallpaper::thumbnail(i, pw, ph)));
+            }
+        }
+        c.text(card.x + 16.0, card.y + 18.0, "Pictures", 12.0, true, t.text_dim);
+        for i in 0..n {
+            let (col, row) = (i % cols, i / cols);
+            let r = Rect::new(card.x + 16.0 + col as f32 * (tw + gap), card.y + 28.0 + row as f32 * (th + gap), tw, th);
+            let id = self.nid();
+            self.ui.ids.push(id);
+            let name = glass_ui::wallpaper::PICTURES[i].0;
+            self.reg(&format!("wallpaper:{name}"), r);
+            match &self.wp_thumbs[i] {
+                Some(pm) => {
+                    let k = tw * c.scale() / pm.width() as f32;
+                    c.draw_image_k(r.x, r.y, pm, k, 6.0);
+                }
+                None => c.fill_rrect(r, 6.0, t.wash(20)),
+            }
+            let sel = self.settings.wallpaper == 3 && self.settings.wallpaper_pic == i;
+            let hov = self.ui.hover(r);
+            if sel {
+                c.stroke_rrect(r.inset(-1.5), 7.5, 2.5, t.accent);
+            } else if hov {
+                c.stroke_rrect(r.inset(-1.0), 7.0, 1.5, t.wash(140));
+            }
+            if self.ui.focus == Some(id) {
+                c.stroke_rrect(r.inset(-3.0), 9.0, 2.0, t.text);
+            }
+            if (hov && self.ui.clicked) || (self.ui.focus == Some(id) && self.ui.activate) {
+                self.settings.wallpaper = 3;
+                self.settings.wallpaper_pic = i;
+            }
+        }
     }
 
     fn page_glass(&mut self, c: &mut Canvas) {

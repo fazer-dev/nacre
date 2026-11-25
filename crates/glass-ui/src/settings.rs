@@ -50,6 +50,8 @@ pub struct Settings {
     pub light_style: usize,
     /// Wallpaper: 0 Silk (follows mode and palette), 1 Aurora (soft colour blobs), 2 Solid (palette colour).
     pub wallpaper: usize,
+    /// Which built-in picture when `wallpaper` is 3 (Picture).
+    pub wallpaper_pic: usize,
     /// Window frame: corner radius px, border strength 0..1, padding between frame and app content px.
     pub win_radius: f32,
     pub win_border: f32,
@@ -112,6 +114,7 @@ impl Default for Settings {
             dark_style: 0,
             light_style: 0,
             wallpaper: 0,
+            wallpaper_pic: 8,
             win_radius: 14.0,
             win_border: 0.3,
             win_pad: 4.0,
@@ -151,6 +154,8 @@ impl Settings {
         let d = Settings::default();
         let fix = |v: f32, lo: f32, hi: f32, dflt: f32| if v.is_finite() { v.clamp(lo, hi) } else { dflt };
         self.desktops = self.desktops.clamp(1, 8);
+        self.wallpaper = self.wallpaper.min(3);
+        self.wallpaper_pic = self.wallpaper_pic.min(15);
         self.autolock_min = self.autolock_min.min(240);
         self.blur = fix(self.blur, 0.0, 40.0, d.blur);
         self.dock_icon = fix(self.dock_icon, 28.0, 64.0, d.dock_icon);

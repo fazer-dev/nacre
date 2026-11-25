@@ -212,3 +212,107 @@ pub fn solid(w: u32, h: u32, dark: bool, style: usize) -> Pixmap {
     pm.fill_rect(tiny_skia::Rect::from_xywh(0.0, 0.0, w as f32, h as f32).unwrap(), &p, Transform::identity(), None);
     pm
 }
+
+// ---------------------------------------------------------------------- the picture pack
+/// Built-in wallpaper pictures: silky waves in every colour family plus three grays, made to sit under frosted glass.
+pub const PICTURES: [(&str, &[u8]); 16] = [
+    ("Red", include_bytes!("../assets/wallpapers/00-red.jpg")),
+    ("Orange", include_bytes!("../assets/wallpapers/01-orange.jpg")),
+    ("Amber", include_bytes!("../assets/wallpapers/02-amber.jpg")),
+    ("Yellow", include_bytes!("../assets/wallpapers/03-yellow.jpg")),
+    ("Lime", include_bytes!("../assets/wallpapers/04-lime.jpg")),
+    ("Green", include_bytes!("../assets/wallpapers/05-green.jpg")),
+    ("Teal", include_bytes!("../assets/wallpapers/06-teal.jpg")),
+    ("Cyan", include_bytes!("../assets/wallpapers/07-cyan.jpg")),
+    ("Blue", include_bytes!("../assets/wallpapers/08-blue.jpg")),
+    ("Indigo", include_bytes!("../assets/wallpapers/09-indigo.jpg")),
+    ("Violet", include_bytes!("../assets/wallpapers/10-violet.jpg")),
+    ("Magenta", include_bytes!("../assets/wallpapers/11-magenta.jpg")),
+    ("Pink", include_bytes!("../assets/wallpapers/12-pink.jpg")),
+    ("Silver", include_bytes!("../assets/wallpapers/13-silver.jpg")),
+    ("Graphite", include_bytes!("../assets/wallpapers/14-graphite.jpg")),
+    ("Charcoal", include_bytes!("../assets/wallpapers/15-charcoal.jpg")),
+];
+
+fn decode_picture(i: usize) -> Option<Pixmap> {
+    let (_, bytes) = PICTURES.get(i)?;
+    let mut d = jpeg_decoder::Decoder::new(*bytes);
+    let px = d.decode().ok()?;
+    let info = d.info()?;
+    let (w, h) = (info.width as u32, info.height as u32);
+    let mut pm = Pixmap::new(w, h)?;
+    let out = pm.data_mut();
+    match info.pixel_format {
+        jpeg_decoder::PixelFormat::RGB24 => {
+            for (o, p) in out.chunks_exact_mut(4).zip(px.chunks_exact(3)) {
+                o.copy_from_slice(&[p[0], p[1], p[2], 255]);
+            }
+        }
+        jpeg_decoder::PixelFormat::L8 => {
+            for (o, p) in out.chunks_exact_mut(4).zip(px.iter()) {
+                o.copy_from_slice(&[*p, *p, *p, 255]);
+            }
+        }
+        _ => return None,
+    }
+    Some(pm)
+}
+
+/// Picture `i` scaled to cover a `w` x `h` screen (centred, smooth).
+pub fn picture(w: u32, h: u32, i: usize) -> Pixmap {
+    let mut out = Pixmap::new(w.max(1), h.max(1)).unwrap();
+    let Some(src) = decode_picture(i) else { return solid(w.max(1), h.max(1), true, 0) };
+    let s = (w as f32 / src.width() as f32).max(h as f32 / src.height() as f32);
+    let (dw, dh) = (src.width() as f32 * s, src.height() as f32 * s);
+    let t = Transform::from_row(s, 0.0, 0.0, s, (w as f32 - dw) / 2.0, (h as f32 - dh) / 2.0);
+    let mut paint = PixmapPaint::default();
+    paint.quality = tiny_skia::FilterQuality::Bicubic;
+    out.draw_pixmap(0, 0, src.as_ref(), &paint, t, None);
+    out
+}
+
+/// A small preview (cover-fitted to `tw` x `th`).
+pub fn thumbnail(i: usize, tw: u32, th: u32) -> Pixmap {
+    picture(tw, th, i)
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+
+    #[test]
+    fn every_picture_decodes_and_covers_any_screen_shape() {
+        for i in 0..PICTURES.len() {
+            for (w, h) in [(1920u32, 1080u32), (800, 1280), (3440, 1440)] {
+                let pm = picture(w, h, i);
+                assert_eq!((pm.width(), pm.height()), (w, h));
+                // fully opaque and not flat
+                let d = pm.data();
+                assert!(d.chunks_exact(4).all(|p| p[3] == 255), "{} has transparent pixels", PICTURES[i].0);
+                let (mn, mx) = d.chunks_exact(4).fold((255u8, 0u8), |(a, b), p| (a.min(p[0]), b.max(p[0])));
+                assert!(mx - mn > 20, "{} looks flat", PICTURES[i].0);
+            }
+        }
+    }
+    #[test]
+    fn the_colours_are_what_their_names_say() {
+        let avg = |i: usize| {
+            let pm = thumbnail(i, 64, 36);
+            let n = (pm.width() * pm.height()) as f32;
+            let s = pm.data().chunks_exact(4).fold([0f32; 3], |a, p| [a[0] + p[0] as f32, a[1] + p[1] as f32, a[2] + p[2] as f32]);
+            [s[0] / n, s[1] / n, s[2] / n]
+        };
+        let name = |n: &str| PICTURES.iter().position(|p| p.0 == n).unwrap();
+        let red = avg(name("Red"));
+        assert!(red[0] > red[1] + 40.0 && red[0] > red[2] + 40.0, "{red:?}");
+        let blue = avg(name("Blue"));
+        assert!(blue[2] > blue[0] + 40.0, "{blue:?}");
+        let green = avg(name("Green"));
+        assert!(green[1] > green[0] && green[1] > green[2], "{green:?}");
+        for g in ["Silver", "Graphite", "Charcoal"] {
+            let a = avg(name(g));
+            assert!((a[0] - a[1]).abs() < 8.0 && (a[1] - a[2]).abs() < 8.0, "{g} is not neutral: {a:?}");
+        }
+        assert!(avg(name("Silver"))[0] > avg(name("Graphite"))[0] && avg(name("Graphite"))[0] > avg(name("Charcoal"))[0]);
+    }
+}
