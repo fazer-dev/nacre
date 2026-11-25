@@ -19,6 +19,7 @@ use wayland_protocols::wp::{
     pointer_constraints::zv1::client::{zwp_locked_pointer_v1, zwp_pointer_constraints_v1::{self, ZwpPointerConstraintsV1}},
     relative_pointer::zv1::client::{zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1, zwp_relative_pointer_v1},
 };
+use wayland_protocols::xdg::decoration::zv1::client::{zxdg_decoration_manager_v1::ZxdgDecorationManagerV1, zxdg_toplevel_decoration_v1::{self, ZxdgToplevelDecorationV1}};
 use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base};
 
 /// What this client does besides painting its pattern (flags on the command line).
@@ -33,6 +34,8 @@ struct Mode {
     shadow: bool,
     /// Honour the output scale like a HiDPI-aware app: draw scale x bigger and set the buffer scale.
     hidpi: bool,
+    /// Do not negotiate decorations: the app draws its own (like GTK apps such as Firefox).
+    csd: bool,
 }
 
 struct App {
@@ -192,12 +195,18 @@ delegate_noop!(App: ignore ZwpPointerConstraintsV1);
 delegate_noop!(App: ignore ZwpRelativePointerManagerV1);
 delegate_noop!(App: ignore ZwpIdleInhibitManagerV1);
 delegate_noop!(App: ignore ZwpIdleInhibitorV1);
+delegate_noop!(App: ignore ZxdgDecorationManagerV1);
+delegate_noop!(App: ignore ZxdgToplevelDecorationV1);
 
 impl Dispatch<wayland_client::protocol::wl_output::WlOutput, ()> for App {
-    fn event(app: &mut Self, _: &wayland_client::protocol::wl_output::WlOutput, e: wayland_client::protocol::wl_output::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(app: &mut Self, _: &wayland_client::protocol::wl_output::WlOutput, e: wayland_client::protocol::wl_output::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
         if let wayland_client::protocol::wl_output::Event::Scale { factor } = e {
+            let changed = app.out_scale != factor;
             app.out_scale = factor;
             say(format!("OUTPUT_SCALE {factor}"));
+            if changed && app.mode.hidpi && app.drawn.is_some() {
+                app.draw(qh); // a HiDPI-aware app redraws when the scale changes
+            }
         }
     }
 }
@@ -330,7 +339,7 @@ fn main() {
     let wm: xdg_wm_base::XdgWmBase = globals.bind(&qh, 1..=2, ()).expect("xdg_wm_base");
     let _seat: wl_seat::WlSeat = globals.bind(&qh, 1..=5, ()).expect("wl_seat");
     let args: Vec<String> = std::env::args().collect();
-    let mode = Mode { fullscreen: args.iter().any(|a| a == "--fullscreen"), popup: args.iter().any(|a| a == "--popup"), subsurface: args.iter().any(|a| a == "--subsurface"), lock: args.iter().any(|a| a == "--lock"), inhibit: args.iter().any(|a| a == "--inhibit"), shadow: args.iter().any(|a| a == "--shadow"), hidpi: args.iter().any(|a| a == "--hidpi") };
+    let mode = Mode { fullscreen: args.iter().any(|a| a == "--fullscreen"), popup: args.iter().any(|a| a == "--popup"), subsurface: args.iter().any(|a| a == "--subsurface"), lock: args.iter().any(|a| a == "--lock"), inhibit: args.iter().any(|a| a == "--inhibit"), shadow: args.iter().any(|a| a == "--shadow"), hidpi: args.iter().any(|a| a == "--hidpi"), csd: args.iter().any(|a| a == "--csd") };
     let subcompositor: Option<WlSubcompositor> = globals.bind(&qh, 1..=1, ()).ok();
     let constraints: Option<ZwpPointerConstraintsV1> = globals.bind(&qh, 1..=1, ()).ok();
     let relative: Option<ZwpRelativePointerManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
@@ -344,6 +353,15 @@ fn main() {
         top.set_fullscreen(None);
     }
     let mut keep: Vec<Box<dyn std::any::Any>> = vec![];
+    if !mode.csd {
+        // a well-behaved client asks for server-side decorations (winit and Qt do)
+        let dm: Option<ZxdgDecorationManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
+        if let Some(dm) = dm {
+            let d = dm.get_toplevel_decoration(&top, &qh, ());
+            d.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+            keep.push(Box::new(d));
+        }
+    }
     if mode.inhibit {
         if let Some(m) = &inhibit_mgr {
             keep.push(Box::new(m.create_inhibitor(&surface, &qh, ())));

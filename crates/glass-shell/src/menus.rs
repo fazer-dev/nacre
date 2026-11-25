@@ -120,7 +120,7 @@ impl Desktop {
         }
         if !self.dock_rect().contains(mx, my) {
             match self.topmost_at(mx, my) {
-                Some(i) if my < self.windows[i].rect.y + title_h() => {
+                Some(i) if my < self.windows[i].rect.y + self.title_height_of(i) => {
                     let wid = self.windows[i].id;
                     self.title_menu(wid, mx, my);
                 }
@@ -296,7 +296,7 @@ impl Desktop {
     pub(super) fn update_snap(&mut self, dt: f32, instant: bool) -> bool {
         let (mx, my) = (self.ui.mx, self.ui.my);
         let blocked = self.launcher_open || self.qs_open || self.ctx.is_some() || self.drag.is_some();
-        let hovered = if blocked { None } else { self.topmost_at(mx, my).filter(|&i| self.windows[i].fs_restore.is_none() && my < self.windows[i].rect.y + title_h() && maximize_rect(self.windows[i].rect).contains(mx, my)) };
+        let hovered = if blocked { None } else { self.topmost_at(mx, my).filter(|&i| self.windows[i].fs_restore.is_none() && my < self.windows[i].rect.y + self.title_height_of(i) && maximize_rect(self.windows[i].rect).contains(mx, my)) };
         match (hovered, self.snap_win) {
             (Some(i), _) => {
                 let id = self.windows[i].id;

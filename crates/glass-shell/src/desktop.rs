@@ -92,6 +92,8 @@ pub struct ExtSurface {
     /// An X11 (Xwayland) client: the shell reports its screen position to the compositor.
     pub x11: bool,
     pub placed: (i32, i32, u32, u32),
+    /// The app draws its own title bar and borders (client-side decorations, e.g. Firefox): the shell adds no frame.
+    pub csd: bool,
     /// Content size last sent to the client as a configure.
     pub configured: (u32, u32),
 }
@@ -282,7 +284,19 @@ pub fn ext_pad() -> f32 {
 pub const GLASS_KEY: [u8; 3] = glass_ui::tokens::GLASS_KEY;
 /// Content size for a client, given the window rect.
 pub fn ext_size(r: Rect) -> (u32, u32) {
-    ((r.w - 2.0 * ext_pad()).max(1.0) as u32, (r.h - title_h() - ext_pad()).max(1.0) as u32)
+    ext_size_c(r, false)
+}
+/// Like `ext_size`; an app with client-side decorations gets the whole window rect.
+pub fn ext_size_c(r: Rect, csd: bool) -> (u32, u32) {
+    if csd {
+        (r.w.max(1.0) as u32, r.h.max(1.0) as u32)
+    } else {
+        ((r.w - 2.0 * ext_pad()).max(1.0) as u32, (r.h - title_h() - ext_pad()).max(1.0) as u32)
+    }
+}
+/// (side/bottom padding, title bar height) the shell adds around this window's content.
+pub fn deco(csd: bool) -> (f32, f32) {
+    if csd { (0.0, 0.0) } else { (ext_pad(), title_h()) }
 }
 /// Sidebar display order (page indices): essentials first.
 
@@ -425,7 +439,7 @@ impl Desktop {
             if fitted != self.windows[i].rect {
                 self.windows[i].rect = fitted;
                 if let AppKind::External(id) = self.windows[i].app {
-                    let size = ext_size(fitted);
+                    let size = ext_size_c(fitted, self.externals.get(&id).is_some_and(|e| e.csd));
                     if let Some(ext) = self.externals.get_mut(&id) {
                         if ext.configured != size {
                             ext.configured = size;
@@ -665,7 +679,7 @@ impl Desktop {
     }
     fn notify_resized(&mut self, i: usize) {
         if let AppKind::External(id) = self.windows[i].app {
-            let size = ext_size(self.windows[i].rect);
+            let size = ext_size_c(self.windows[i].rect, self.externals.get(&id).is_some_and(|e| e.csd));
             if let Some(ext) = self.externals.get_mut(&id) {
                 if ext.configured != size {
                     ext.configured = size;
@@ -740,7 +754,7 @@ impl Desktop {
         w.rect.w = (w.rect.w + dw).max(MIN_W);
         w.rect.h = (w.rect.h + dh).max(MIN_H);
         if let AppKind::External(id) = w.app {
-            let size = ext_size(w.rect);
+            let size = ext_size_c(w.rect, self.externals.get(&id).is_some_and(|e| e.csd));
             if let Some(ext) = self.externals.get_mut(&id) {
                 if ext.configured != size {
                     ext.configured = size;
@@ -838,14 +852,14 @@ impl Desktop {
     pub fn add_external(&mut self, id: u32, title: &str) {
         let n = self.windows.len() as f32;
         let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, self.work_bounds().y + 40.0 + n * 40.0, 480.0 + 2.0 * ext_pad(), 320.0 + title_h() + ext_pad()));
-        self.externals.insert(id, ExtSurface { title: title.into(), app_id: String::new(), pm: None, keyed: None, popups: vec![], bscale: 1.0, auto_fs: false, x11: false, placed: (i32::MIN, 0, 0, 0), configured: ext_size(rect) });
+        self.externals.insert(id, ExtSurface { title: title.into(), app_id: String::new(), pm: None, keyed: None, popups: vec![], bscale: 1.0, auto_fs: false, x11: false, placed: (i32::MIN, 0, 0, 0), csd: false, configured: ext_size(rect) });
         self.windows.push(Window { id: self.next_id, app: AppKind::External(id), rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, minimized: false, restore: None, fs_restore: None });
         self.next_id += 1;
     }
     /// The content size to configure a new client with.
     pub fn external_content_size(&self, id: u32) -> Option<(u32, u32)> {
         let w = self.windows.iter().find(|w| w.app == AppKind::External(id))?;
-        Some(ext_size(w.rect))
+        Some(ext_size_c(w.rect, self.externals.get(&id).is_some_and(|e| e.csd)))
     }
     /// A client committed a new buffer (premultiplied RGBA, tightly packed).
     pub fn update_external(&mut self, id: u32, w: u32, h: u32, rgba: Vec<u8>) {
@@ -857,6 +871,8 @@ impl Desktop {
         let first = ext.pm.is_none();
         let bs = bscale.max(1) as f32;
         ext.bscale = bs;
+        let csd = ext.csd;
+        let (dpad, dtitle) = deco(csd);
         // everything below works in logical units
         let (w, h) = (((pw as f32 / bs).round() as u32).max(1), ((ph as f32 / bs).round() as u32).max(1));
         ext.pm = tiny_skia::IntSize::from_wh(pw, ph).and_then(|sz| Pixmap::from_vec(rgba, sz));
@@ -867,9 +883,9 @@ impl Desktop {
             // the window takes the size of the client's first frame (kept on screen)
             if let Some(i) = self.windows.iter().position(|x| x.app == AppKind::External(id)) {
                 let r = self.windows[i].rect;
-                let want = Rect::new(r.x, r.y, w as f32 + 2.0 * ext_pad(), h as f32 + title_h() + ext_pad());
+                let want = Rect::new(r.x, r.y, w as f32 + 2.0 * dpad, h as f32 + dtitle + dpad);
                 self.windows[i].rect = self.fit_rect(want);
-                let size = ext_size(self.windows[i].rect);
+                let size = ext_size_c(self.windows[i].rect, csd);
                 if let Some(ext) = self.externals.get_mut(&id) {
                     ext.configured = size;
                 }
@@ -885,9 +901,9 @@ impl Desktop {
                 let busy = matches!(&self.drag, Some(d) if d.id == self.windows[i].id);
                 if (w, h) != configured && !busy && self.windows[i].restore.is_none() && self.windows[i].fs_restore.is_none() && !screen_sized {
                     let r = self.windows[i].rect;
-                    let want = Rect::new(r.x, r.y, w as f32 + 2.0 * ext_pad(), h as f32 + title_h() + ext_pad());
+                    let want = Rect::new(r.x, r.y, w as f32 + 2.0 * dpad, h as f32 + dtitle + dpad);
                     self.windows[i].rect = self.fit_rect(want);
-                    let size = ext_size(self.windows[i].rect);
+                    let size = ext_size_c(self.windows[i].rect, csd);
                     if let Some(e) = self.externals.get_mut(&id) {
                         e.configured = size;
                     }
@@ -896,6 +912,51 @@ impl Desktop {
         }
         // a screen-sized buffer means borderless fullscreen; a smaller one after that leaves it again
         self.auto_borderless(id, w, h);
+    }
+    /// The client draws its own decorations (or stopped doing so): the window rect becomes the content rect.
+    pub fn set_external_csd(&mut self, id: u32, on: bool) {
+        let Some(e) = self.externals.get_mut(&id) else { return };
+        if e.csd == on {
+            return;
+        }
+        e.csd = on;
+        if let Some(i) = self.windows.iter().position(|x| x.app == AppKind::External(id)) {
+            // keep the content size: swap the frame for no frame (or back)
+            let r = self.windows[i].rect;
+            let (cw, ch) = ext_size_c(r, !on);
+            let (pad, th) = deco(on);
+            let want = Rect::new(r.x, r.y, cw as f32 + 2.0 * pad, ch as f32 + th + pad);
+            self.windows[i].rect = self.fit_rect(want);
+        }
+    }
+    /// A client-decorated app asked to be moved (the user pressed on its own title bar).
+    pub fn begin_client_move(&mut self, id: u32) {
+        if !self.ui.down {
+            return;
+        }
+        if let Some(i) = self.windows.iter().position(|x| x.app == AppKind::External(id)) {
+            let w = &self.windows[i];
+            if w.fs_restore.is_some() {
+                return;
+            }
+            let (wid, r) = (w.id, w.rect);
+            self.drag = Some(if w.restore.is_none() {
+                Drag { id: wid, kind: DragKind::Move { off_x: self.ui.mx - r.x, off_y: self.ui.my - r.y } }
+            } else {
+                Drag { id: wid, kind: DragKind::UnmaxMove { sx: self.ui.mx, sy: self.ui.my } }
+            });
+        }
+    }
+    /// A client-decorated app asked to be resized (edges are approximated by the bottom-right corner grip).
+    pub fn begin_client_resize(&mut self, id: u32) {
+        if !self.ui.down {
+            return;
+        }
+        if let Some(w) = self.windows.iter().find(|x| x.app == AppKind::External(id)) {
+            if w.restore.is_none() && w.fs_restore.is_none() {
+                self.drag = Some(Drag { id: w.id, kind: DragKind::Resize { start_w: w.rect.w, start_h: w.rect.h, mx: self.ui.mx, my: self.ui.my } });
+            }
+        }
     }
     pub fn set_external_title(&mut self, id: u32, title: &str) {
         if let Some(e) = self.externals.get_mut(&id) {
@@ -925,7 +986,10 @@ impl Desktop {
         }
         let w = &self.windows[self.topmost_at(x, y)?];
         match w.app {
-            AppKind::External(id) if y >= w.rect.y + title_h() => Some((id, x - (w.rect.x + ext_pad()), y - (w.rect.y + title_h()))),
+            AppKind::External(id) => {
+                let (pad, th) = deco(self.externals.get(&id).is_some_and(|e| e.csd));
+                (y >= w.rect.y + th).then(|| (id, x - (w.rect.x + pad), y - (w.rect.y + th)))
+            }
             _ => None,
         }
     }
@@ -1066,6 +1130,13 @@ impl Desktop {
         self.next_id += 1;
     }
 
+    /// Height of the shell's title bar on window `i` (zero for apps with client-side decorations).
+    pub(super) fn title_height_of(&self, i: usize) -> f32 {
+        match self.windows[i].app {
+            AppKind::External(id) if self.externals.get(&id).is_some_and(|e| e.csd) => 0.0,
+            _ => title_h(),
+        }
+    }
     fn topmost_at(&self, x: f32, y: f32) -> Option<usize> {
         (0..self.windows.len()).rev().find(|&i| !self.windows[i].closing && !self.windows[i].minimized && self.windows[i].rect.contains(x, y))
     }
@@ -1117,7 +1188,7 @@ impl Desktop {
                         win.rect.w = (start_w + mx - sx).max(MIN_W);
                         win.rect.h = (start_h + my - sy).max(MIN_H);
                         if let AppKind::External(eid) = win.app {
-                            let size = ext_size(win.rect);
+                            let size = ext_size_c(win.rect, self.externals.get(&eid).is_some_and(|e| e.csd));
                             if let Some(ext) = self.externals.get_mut(&eid) {
                                 if ext.configured != size {
                                     ext.configured = size;
@@ -1199,11 +1270,11 @@ impl Desktop {
             let win = self.windows.remove(i);
             let r = win.rect;
             let id = win.id;
-            let is_fs = win.fs_restore.is_some();
+            let is_fs = win.fs_restore.is_some() || matches!(win.app, AppKind::External(eid) if self.externals.get(&eid).is_some_and(|e| e.csd));
             self.windows.push(win);
             let top = self.windows.len() - 1;
             if is_fs {
-                // fullscreen: no title bar, buttons or grips; the click belongs to the app
+                // fullscreen or client-side decorations: no shell title bar, buttons or grips; the click belongs to the app
             } else if minimize_rect(r).contains(mx, my) && my < r.y + title_h() {
                 self.minimize_at(top);
                 self.ui.clicked = false;
@@ -1277,7 +1348,7 @@ impl Desktop {
             // the content area changed: tell every hosted app its new size
             for w in self.windows.iter().filter(|w| matches!(w.app, AppKind::External(_))) {
                 if let AppKind::External(id) = w.app {
-                    let size = ext_size(w.rect);
+                    let size = ext_size_c(w.rect, self.externals.get(&id).is_some_and(|e| e.csd));
                     if let Some(e) = self.externals.get_mut(&id) {
                         e.configured = size;
                     }
@@ -1706,6 +1777,19 @@ impl Desktop {
         let mut r = self.windows[i].rect;
         r.y += (1.0 - e) * 14.0;
         let app = self.windows[i].app;
+        if let AppKind::External(id) = app {
+            if self.externals.get(&id).is_some_and(|e| e.csd) && self.windows[i].fs_restore.is_none() {
+                // the app draws its own frame: just a soft shadow and its pixels
+                c.soft_shadow(r, 10.0, if is_top { 26.0 } else { 14.0 }, if is_top { 0.8 } else { 0.45 });
+                if let Some(ext) = self.externals.get(&id) {
+                    if let Some(pm) = ext.pm.as_ref() {
+                        let (pm, k) = (pm.clone(), c.scale() / ext.bscale);
+                        c.draw_image_k(r.x, r.y, &pm, k, 0.0);
+                    }
+                }
+                return;
+            }
+        }
         c.soft_shadow(r, t.radius_window, if is_top { 30.0 } else { 16.0 }, if is_top { 0.9 } else { 0.5 });
         c.glass(r, t.radius_window, &t);
         // titlebar

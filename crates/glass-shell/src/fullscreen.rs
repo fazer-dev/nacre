@@ -64,7 +64,7 @@ impl Desktop {
                 continue;
             }
             let (ox, oy) = self.ext_origin(w);
-            let (cw, ch) = if w.fs_restore.is_some() { e.pm.as_ref().map(|p| ((p.width() as f32 / e.bscale) as u32, (p.height() as f32 / e.bscale) as u32)).unwrap_or((self.w as u32, self.h as u32)) } else { ext_size(w.rect) };
+            let (cw, ch) = if w.fs_restore.is_some() { e.pm.as_ref().map(|p| ((p.width() as f32 / e.bscale) as u32, (p.height() as f32 / e.bscale) as u32)).unwrap_or((self.w as u32, self.h as u32)) } else { ext_size_c(w.rect, e.csd) };
             let now = (ox as i32, oy as i32, cw, ch);
             if e.placed != now {
                 out.push((id, now));
@@ -99,7 +99,11 @@ impl Desktop {
             let (cw, ch) = self.fs_content_size(w);
             (((self.w - cw) / 2.0).max(0.0).floor(), ((self.h - ch) / 2.0).max(0.0).floor())
         } else {
-            (w.rect.x + ext_pad(), w.rect.y + title_h())
+            let (pad, th) = match w.app {
+                AppKind::External(id) => deco(self.externals.get(&id).is_some_and(|e| e.csd)),
+                _ => deco(false),
+            };
+            (w.rect.x + pad, w.rect.y + th)
         }
     }
     fn fs_content_size(&self, w: &Window) -> (f32, f32) {
@@ -221,7 +225,7 @@ impl Desktop {
         } else if !on {
             if let Some(prev) = self.windows[i].fs_restore.take() {
                 self.windows[i].rect = self.fit_rect(prev);
-                let size = ext_size(self.windows[i].rect);
+                let size = ext_size_c(self.windows[i].rect, self.externals.get(&id).is_some_and(|e| e.csd));
                 if let Some(e) = self.externals.get_mut(&id) {
                     e.configured = size;
                     e.auto_fs = false;

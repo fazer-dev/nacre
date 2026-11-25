@@ -76,6 +76,10 @@ enum ClientEvent {
     AppId { id: u32, app_id: String },
     Buffer { id: u32, w: u32, h: u32, rgba: Vec<u8>, scale: i32 },
     Gone { id: u32 },
+    /// The window draws its own decorations (it never asked for server-side ones).
+    Csd { id: u32, on: bool },
+    MoveRequest { id: u32 },
+    ResizeRequest { id: u32 },
     Fullscreen { id: u32, on: bool },
     Maximize { id: u32, on: bool },
     Minimize { id: u32 },
@@ -142,6 +146,9 @@ pub struct State {
     grabbed_popups: Vec<u32>,
     /// Pixels of every surface that has a buffer (root surfaces, subsurfaces, popups, cursor images).
     pix: HashMap<ObjectId, Pix>,
+    /// Toplevels that created an xdg-decoration object (the others decorate themselves).
+    deco: std::collections::HashSet<ObjectId>,
+    csd_sent: HashMap<u32, bool>,
     cursor: CursorImageStatus,
     xwm: Option<X11Wm>,
     xwayland_shell_state: XWaylandShellState,
@@ -229,6 +236,11 @@ impl State {
     }
     /// After any commit below `toplevel`: send its image and the images of its popups to the shell.
     fn publish(&mut self, id: u32, root: &WlSurface) {
+        let csd = !self.deco.contains(&root.id());
+        if self.csd_sent.get(&id) != Some(&csd) {
+            self.csd_sent.insert(id, csd);
+            self.events.push(ClientEvent::Csd { id, on: csd });
+        }
         // subsurfaces are ingested first (their state may have been applied by the parent's commit)
         for (s, _) in tree_bottom_up(root) {
             self.ingest(&s);
@@ -464,6 +476,16 @@ impl XdgShellHandler for State {
         }
         surface.send_pending_configure();
     }
+    fn move_request(&mut self, surface: ToplevelSurface, _seat: smithay::reexports::wayland_server::protocol::wl_seat::WlSeat, _serial: smithay::utils::Serial) {
+        if let Some(id) = self.id_of(surface.wl_surface()) {
+            self.events.push(ClientEvent::MoveRequest { id });
+        }
+    }
+    fn resize_request(&mut self, surface: ToplevelSurface, _seat: smithay::reexports::wayland_server::protocol::wl_seat::WlSeat, _serial: smithay::utils::Serial, _edges: xdg_toplevel::ResizeEdge) {
+        if let Some(id) = self.id_of(surface.wl_surface()) {
+            self.events.push(ClientEvent::ResizeRequest { id });
+        }
+    }
     fn minimize_request(&mut self, surface: ToplevelSurface) {
         if let Some(id) = self.id_of(surface.wl_surface()) {
             self.events.push(ClientEvent::Minimize { id });
@@ -510,6 +532,7 @@ impl XdgShellHandler for State {
 impl XdgDecorationHandler for State {
     /// Glass draws the window frame, so clients are asked to leave theirs out.
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {
+        self.deco.insert(toplevel.wl_surface().id());
         toplevel.with_pending_state(|s| s.decoration_mode = Some(DecoMode::ServerSide));
     }
     fn request_mode(&mut self, toplevel: ToplevelSurface, _mode: DecoMode) {
@@ -667,6 +690,8 @@ impl Compositor {
             popup_list: vec![],
             grabbed_popups: vec![],
             pix: HashMap::new(),
+            deco: Default::default(),
+            csd_sent: HashMap::new(),
             cursor: CursorImageStatus::default_named(),
             xwm: None,
             xwayland_shell_state: XWaylandShellState::new::<State>(&dh),
@@ -738,6 +763,9 @@ impl Compositor {
                 ClientEvent::AppId { id, app_id } => self.desktop.set_external_app_id(id, &app_id),
                 ClientEvent::Buffer { id, w, h, rgba, scale } => self.desktop.update_external_scaled(id, w, h, rgba, scale.max(1) as u32),
                 ClientEvent::Gone { id } => self.desktop.remove_external(id),
+                ClientEvent::Csd { id, on } => self.desktop.set_external_csd(id, on),
+                ClientEvent::MoveRequest { id } => self.desktop.begin_client_move(id),
+                ClientEvent::ResizeRequest { id } => self.desktop.begin_client_resize(id),
                 ClientEvent::Fullscreen { id, on } => self.desktop.set_external_fullscreen(id, on),
                 ClientEvent::Maximize { id, on } => self.desktop.set_external_maximized(id, on),
                 ClientEvent::Minimize { id } => self.desktop.minimize_external(id),

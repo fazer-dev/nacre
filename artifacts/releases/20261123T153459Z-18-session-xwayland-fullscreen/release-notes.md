@@ -45,3 +45,8 @@
 
 ## Centered taskbar icons
 - Settings → Desktop & Taskbar → **Center icons**: app icons sit in the middle of the bar (horizontally, or top-to-bottom on a side bar) and never run into the status area; off by default. Scenario: 251 checks, 0 failed. Evidence: `widgets/47m-centered-taskbar.png`.
+
+## Client-side decorations (Firefox and other GTK apps)
+- Apps that never negotiate xdg-decoration (GTK/Firefox) draw their own title bar; the shell now adds no frame, title bar or padding for them (window rect = app content, input has no title offset), keeps a soft shadow, and honours the app's own move requests (drag its title area; snapping works) and resize requests (approximated by the corner grip). Apps that negotiate server-side decoration (winit, Qt, Glass apps) keep the Glass frame.
+- Evidence: `csd/firefox-single-titlebar.png` (real Firefox, one set of window controls). e2e: new `apps_with_client_side_decorations_get_no_shell_frame`; the test client now negotiates decoration like a normal client (`--csd` opts out) and HiDPI redraws on scale change. 22 e2e tests pass.
+- Limits: edge/corner-specific resize from the app's border and the app's window menu request are not mapped yet.

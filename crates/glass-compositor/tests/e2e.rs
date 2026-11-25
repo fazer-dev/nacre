@@ -1013,3 +1013,37 @@ fn the_taskbar_and_launcher_are_laid_out_in_logical_units_at_any_scale() {
         log_line(&format!("[PASS] at {:.0}% the layout is {lw}x{lh} units; a physical click on the launcher button opens it", scale * 100.0));
     }
 }
+
+#[test]
+fn apps_with_client_side_decorations_get_no_shell_frame() {
+    let mut c = hidpi_compositor("csd", 1.0);
+    frames(&mut c, 3);
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let mut cmd = Command::new(bin);
+    cmd.arg("--csd");
+    let mut cl = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some())), "no buffer; {:?}", cl.lines);
+    frames(&mut c, 8);
+    let e = c.desktop.externals.values().next().unwrap();
+    assert!(e.csd, "an app that never asked for server-side decoration decorates itself");
+    log_line("[PASS] a client that does not negotiate decorations is recognised as drawing its own");
+    let r = ext_rect(&c);
+    assert_eq!((r.w as i32, r.h as i32), (300, 200), "the window is exactly the app's 300x200: no title bar, no padding");
+    assert_eq!(px(&c, r.x as i32 + 100, r.y as i32 + 100), [220, 40, 40, 255], "its pixels start at the window corner");
+    assert_eq!(px(&c, r.x as i32 + 10, r.y as i32 + 10), [40, 220, 80, 255]);
+    log_line("[PASS] the window rect is the app's content; its pixels are drawn at the corner with no shell frame");
+    // the shell title bar does not exist: a pointer on the top rows goes to the app
+    c.pointer_move(r.x + 100.0, r.y + 5.0);
+    frames(&mut c, 3);
+    assert!(run_until(&mut c, 5, |_| cl.has("POINTER_ENTER 100.0 5.0")), "no title offset for the app; {:?}", cl.lines);
+    log_line("[PASS] pointer at the very top of the window reaches the app (the shell has no title bar there)");
+    // a normal (negotiating) client right after still gets the Glass frame
+    let mut c2 = hidpi_compositor("csd2", 1.0);
+    frames(&mut c2, 3);
+    let cl2 = Client::spawn(Command::new(bin), &c2.socket_name);
+    assert!(run_until(&mut c2, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some())), "no buffer; {:?}", cl2.lines);
+    frames(&mut c2, 8);
+    assert!(!c2.desktop.externals.values().next().unwrap().csd);
+    save(&c, "client-side-decorations.png");
+    log_line("[PASS] a client that negotiates server-side decoration keeps the Glass frame");
+}
