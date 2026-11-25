@@ -341,6 +341,11 @@ fn main() {
     let wm: xdg_wm_base::XdgWmBase = globals.bind(&qh, 1..=2, ()).expect("xdg_wm_base");
     let _seat: wl_seat::WlSeat = globals.bind(&qh, 1..=5, ()).expect("wl_seat");
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--list-globals") {
+        for g in globals.contents().clone_list() {
+            println!("GLOBAL {}", g.interface);
+        }
+    }
     let mode = Mode { fullscreen: args.iter().any(|a| a == "--fullscreen"), popup: args.iter().any(|a| a == "--popup"), subsurface: args.iter().any(|a| a == "--subsurface"), lock: args.iter().any(|a| a == "--lock"), inhibit: args.iter().any(|a| a == "--inhibit"), shadow: args.iter().any(|a| a == "--shadow"), hidpi: args.iter().any(|a| a == "--hidpi"), csd: args.iter().any(|a| a == "--csd"), want_client_side: args.iter().any(|a| a == "--csd-request") };
     let subcompositor: Option<WlSubcompositor> = globals.bind(&qh, 1..=1, ()).ok();
     let constraints: Option<ZwpPointerConstraintsV1> = globals.bind(&qh, 1..=1, ()).ok();

@@ -130,6 +130,13 @@ pub struct State {
     relative_pointer_state: RelativePointerManagerState,
     constraints_state: PointerConstraintsState,
     idle_inhibit_state: IdleInhibitManagerState,
+    /// Input methods (IBus, Fcitx...): text-input-v3 for apps, input-method-v2 for the engine, virtual-keyboard for engines that type for you.
+    #[allow(dead_code)]
+    input_method_state: smithay::wayland::input_method::InputMethodManagerState,
+    #[allow(dead_code)]
+    text_input_state: smithay::wayland::text_input::TextInputManagerState,
+    #[allow(dead_code)]
+    virtual_keyboard_state: smithay::wayland::virtual_keyboard::VirtualKeyboardManagerState,
     activation_state: XdgActivationState,
     cursor_shape_state: CursorShapeManagerState,
     dmabuf_state: DmabufState,
@@ -534,6 +541,15 @@ impl XdgShellHandler for State {
         }
     }
 }
+/// The engine's popup (the candidate list) is accepted but not drawn yet: composing text works, a candidate window does not.
+impl smithay::wayland::input_method::InputMethodHandler for State {
+    fn new_popup(&mut self, _surface: smithay::wayland::input_method::PopupSurface) {}
+    fn dismiss_popup(&mut self, _surface: smithay::wayland::input_method::PopupSurface) {}
+    fn popup_repositioned(&mut self, _surface: smithay::wayland::input_method::PopupSurface) {}
+    fn parent_geometry(&self, _parent: &WlSurface) -> smithay::utils::Rectangle<i32, smithay::utils::Logical> {
+        smithay::utils::Rectangle::default()
+    }
+}
 impl XdgDecorationHandler for State {
     /// Glass draws the window frame, so clients are asked to leave theirs out.
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {
@@ -626,6 +642,9 @@ delegate_output!(State);
 delegate_relative_pointer!(State);
 delegate_pointer_constraints!(State);
 delegate_idle_inhibit!(State);
+smithay::delegate_input_method_manager!(State);
+smithay::delegate_text_input_manager!(State);
+smithay::delegate_virtual_keyboard_manager!(State);
 delegate_xdg_activation!(State);
 delegate_cursor_shape!(State);
 delegate_xwayland_shell!(State);
@@ -695,6 +714,9 @@ impl Compositor {
             relative_pointer_state: RelativePointerManagerState::new::<State>(&dh),
             constraints_state: PointerConstraintsState::new::<State>(&dh),
             idle_inhibit_state: IdleInhibitManagerState::new::<State>(&dh),
+            input_method_state: smithay::wayland::input_method::InputMethodManagerState::new::<State, _>(&dh, |_| true),
+            text_input_state: smithay::wayland::text_input::TextInputManagerState::new::<State>(&dh),
+            virtual_keyboard_state: smithay::wayland::virtual_keyboard::VirtualKeyboardManagerState::new::<State, _>(&dh, |_| true),
             activation_state: XdgActivationState::new::<State>(&dh),
             cursor_shape_state: CursorShapeManagerState::new::<State>(&dh),
             dmabuf_state,

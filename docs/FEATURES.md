@@ -69,7 +69,7 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | # | Feature | Src | Status | Note |
 |---|---|---|---|---|
 | 5.1 | Toasts, Do not disturb, history, calendar | K M W | ✅ | |
-| 5.2 | Notifications from other apps (freedesktop.Notifications) | K M W | ▶ | D-Bus service |
+| 5.2 | Notifications from other apps (freedesktop.Notifications) | K M W | ✅ | D-Bus service: pop-ups with the app name, replace / close / timeouts / critical, Do not disturb; no action buttons or images yet |
 | 5.3 | Quick settings (Wi-Fi, Bluetooth, volume, brightness, dark mode) | M W K | ✅ | |
 | 5.4 | Volume/brightness pop-ups and media keys | M W K | ✅ | |
 | 5.5 | Night light / colour temperature | K M W | ⬜ | |
@@ -84,8 +84,8 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 6.3 | Network, Bluetooth, Sound, Power | M K W | ✅ | |
 | 6.4 | Default apps (browser ✅, mail, files, terminal) | W K | 🟡 | browser only |
 | 6.5 | Display: resolution, refresh rate, scale, arrangement | M K W | 🟡 | Displays page: info (size, ppi), resolution + refresh switching on KMS, scale auto/manual. No multi-monitor arrangement yet |
-| 6.6 | Keyboard layouts, repeat rate, shortcuts editor | M K W | ⬜ | |
-| 6.7 | Mouse/touchpad: speed, natural scroll, tap | M K W | ⬜ | |
+| 6.6 | Keyboard layouts, repeat rate, shortcuts editor | M K W | 🟡 | up to 4 xkb layouts with a filterable picker and switching shortcut, Caps Lock / Compose behaviour, key repeat, try-it box, applied live; no shortcuts editor |
+| 6.7 | Mouse/touchpad: speed, natural scroll, tap | M K W | ✅ | pointer speed, flat response, natural scrolling, left-handed; touchpad tap, scrolling, clicking, ignore-while-typing (libinput, bare-metal session; untested on real devices) |
 | 6.8 | Users, language, time zone, date format | M K W | 🟡 | Users & Accounts page (info, password/shell/name via terminal, add user helper); Login & Security page. No language, time zone or date format yet |
 | 6.9 | Privacy: camera/mic/location indicators | M W | ⬜ | |
 | 6.10 | Gaming: game mode, VRR, tearing | W K | ▶ | |
@@ -130,3 +130,15 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 9.4 | Sticky/slow/bounce keys, on-screen keyboard | M W K | ⬜ | |
 | 9.5 | Colour filters / colour-blind modes | W M | ⬜ | |
 | 9.6 | Captions, dictation | M W | ⬜ | |
+
+## 10. Added in rounds 19–21 (not in the original KDE/macOS/Windows lists)
+| # | Feature | Status | Note |
+|---|---|---|---|
+| 10.1 | Polkit authentication agent ("Authentication required") | ✅ | dialog + polkit's own helper checks the password; tested on a private bus with a fake polkitd (not against the real one) |
+| 10.2 | Input methods (IBus / Fcitx) | 🟡 | text-input-v3, input-method-v2 and virtual-keyboard are offered to clients; the engine's candidate popup is not drawn yet; untested with a real engine |
+| 10.3 | Screen sharing / recording | ⬜ | needs a capture protocol (wlr-screencopy or ext-image-copy-capture, not in smithay) and an xdg-desktop-portal ScreenCast backend over PipeWire |
+| 10.4 | Bluetooth device details, game controllers | ✅ | type / battery / auto-connect / forget; controller list, battery and live tester; no pairing UI, rumble or remapping |
+| 10.5 | Login screen: SDDM theme, greetd greeter, installer integration | 🟡 | theme rendered by the real SDDM greeter; installer plan unit-tested; full ISO build + VM boot not re-run |
+| 10.6 | Settings search | ✅ | live index of every setting |
+| 10.7 | Wallpaper pack, colour tint, solid-mode palettes | ✅ | |
+

@@ -105,3 +105,9 @@
 - Bluetooth page: each device says what it is (headphones, keyboard, game controller, ...) and its battery; click one for details: type, battery, **Connect automatically** (BlueZ trust), **Forget** (asks twice). New commands `BtTrust` / `BtForget` through bluetoothctl; `bluetoothctl info` parsing is unit-tested.
 - **Game controllers** section: controllers the kernel exposes (joystick handler; motion-sensor and touchpad twins filtered out), connection type, battery from the matching power supply, and a **live test** (two sticks and a button grid) read from `/dev/input/jsN`. Device listing, battery lookup and the joystick event decoding are unit-tested; the test view is exercised with a recorded event file (no real gamepad was available here).
 - Not done: pairing new devices from Settings (bluetoothctl still), rumble test, button remapping. Evidence: `bluetooth/`.
+
+## Input method protocols
+- The compositor now offers `zwp_text_input_manager_v3` (apps), `zwp_input_method_manager_v2` and `zwp_virtual_keyboard_manager_v1` (IBus / Fcitx engines), verified by an e2e test that lists the globals a client sees. **Not done:** drawing the engine's candidate popup, and no real IBus/Fcitx run (neither was available to drive here). Any local client can bind these protocols, as on other Wayland compositors without a sandbox.
+
+## Not built in this round
+- **Screen sharing**: smithay has no screen-capture protocol, so it needs a hand-written wlr-screencopy / ext-image-copy-capture implementation plus an `xdg-desktop-portal` ScreenCast backend and a PipeWire stream. Nothing of that exists yet; until it does, screen sharing in browsers, OBS and chat apps will not work in a Glass session.

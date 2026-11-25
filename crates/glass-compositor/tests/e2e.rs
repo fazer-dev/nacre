@@ -1258,3 +1258,18 @@ fn keyboard_layout_caps_lock_and_switching_apply_live() {
     log_line("[PASS] 'Caps Lock acts as Escape' works");
     c.desktop.unlock_for_test();
 }
+
+#[test]
+fn input_method_protocols_are_offered_to_clients() {
+    let mut c = hidpi_compositor("ime", 1.0);
+    frames(&mut c, 3);
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let mut cmd = Command::new(bin);
+    cmd.arg("--list-globals");
+    let mut cl = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 20, |_| cl.has("GLOBAL zwp_text_input_manager_v3")), "{:?}", cl.lines);
+    for g in ["zwp_text_input_manager_v3", "zwp_input_method_manager_v2", "zwp_virtual_keyboard_manager_v1"] {
+        assert!(cl.has(&format!("GLOBAL {g}")), "{g} missing: {:?}", cl.lines);
+    }
+    log_line("[PASS] apps can use text-input-v3 and an input method (IBus / Fcitx) can bind input-method-v2 and virtual-keyboard");
+}
