@@ -2731,4 +2731,112 @@ mod focused {
         s.check("unless that option is off", !s.d.locked, "unlocked".into());
         assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
     }
+
+    /// A private session bus for the notification tests (never the user's own bus, which already has a notification service).
+    struct PrivateBus {
+        child: std::process::Child,
+        addr: String,
+    }
+    impl PrivateBus {
+        fn start() -> PrivateBus {
+            use std::io::{BufRead, BufReader};
+            let mut child = std::process::Command::new("dbus-daemon").args(["--session", "--nofork", "--print-address"]).stdout(std::process::Stdio::piped()).spawn().expect("dbus-daemon");
+            let mut line = String::new();
+            BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+            PrivateBus { child, addr: line.trim().to_string() }
+        }
+    }
+    impl Drop for PrivateBus {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    #[test]
+    fn other_apps_notifications_arrive_replace_close_and_respect_do_not_disturb() {
+        use std::collections::HashMap;
+        use zbus::zvariant::Value;
+        let _turn = serial();
+        let bus = PrivateBus::start();
+        let mut h = fresh("notifyd");
+        let s = &mut h;
+        s.d.toasts.clear();
+        s.d.history.clear();
+        s.d.notifyd = Some(crate::notifyd::start(Some(&bus.addr)).expect("service starts on the private bus"));
+        let client = zbus::blocking::connection::Builder::address(bus.addr.as_str()).unwrap().build().unwrap();
+        let call = |app: &str, replaces: u32, summary: &str, body: &str, hints: HashMap<&str, Value>, timeout: i32| -> u32 {
+            client.call_method(Some(crate::notifyd::NAME), crate::notifyd::PATH, Some(crate::notifyd::NAME), "Notify", &(app, replaces, "", summary, body, Vec::<String>::new(), hints, timeout)).unwrap().body().deserialize().unwrap()
+        };
+        let pump = |s: &mut Harness| {
+            for _ in 0..30 {
+                s.d.poll_services();
+                s.frame();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        let info: (String, String, String, String) = client.call_method(Some(crate::notifyd::NAME), crate::notifyd::PATH, Some(crate::notifyd::NAME), "GetServerInformation", &()).unwrap().body().deserialize().unwrap();
+        s.check("the service identifies itself", info.0 == "Glass" && info.3 == "1.2", format!("{info:?}"));
+        let caps: Vec<String> = client.call_method(Some(crate::notifyd::NAME), crate::notifyd::PATH, Some(crate::notifyd::NAME), "GetCapabilities", &()).unwrap().body().deserialize().unwrap();
+        s.check("and says it shows a body", caps.iter().any(|c| c == "body"), format!("{caps:?}"));
+        let id = call("Chat app", 0, "New message <b>from Ada</b>", "Hello &amp; welcome", HashMap::new(), -1);
+        pump(s);
+        let t = s.d.toasts.last().map(|t| (t.title.clone(), t.body.clone(), t.app.clone(), t.ext_id));
+        s.check("a notification from another app becomes a pop-up with the app's name, markup stripped", id > 0 && t.as_ref().is_some_and(|t| t.0 == "New message from Ada" && t.1 == "Hello & welcome" && t.2 == "Chat app" && t.3 == Some(id)), format!("{t:?}"));
+        s.check("and an entry in the notification centre", s.d.history.iter().any(|h| h.title == "New message from Ada" && h.app == "Chat app"), "history".into());
+        let id2 = call("Chat app", id, "Edited message", "Updated", HashMap::new(), -1);
+        pump(s);
+        s.check("replacing a notification (same id) updates it instead of stacking another", id2 == id && s.d.toasts.iter().filter(|t| t.ext_id == Some(id)).count() == 1 && s.d.toasts.last().is_some_and(|t| t.title == "Edited message") && s.d.history.iter().filter(|h| h.ext_id == Some(id)).count() == 1, format!("{} toasts", s.d.toasts.len()));
+        let id3 = call("Mail", 0, "Third", "x", HashMap::new(), -1);
+        s.check("every new notification gets a new id", id3 > id, format!("{id} {id3}"));
+        pump(s);
+        let _: () = client.call_method(Some(crate::notifyd::NAME), crate::notifyd::PATH, Some(crate::notifyd::NAME), "CloseNotification", &(id3,)).unwrap().body().deserialize().unwrap();
+        pump(s);
+        s.check("the app can close its notification", s.d.toasts.iter().all(|t| t.ext_id != Some(id3)), "closed".into());
+        // do not disturb: kept in the centre, no pop-up; critical ones still show
+        s.d.toasts.clear();
+        s.d.settings.dnd = true;
+        call("Backup", 0, "Quiet one", "silent", HashMap::new(), -1);
+        pump(s);
+        let quiet = s.d.toasts.is_empty() && s.d.history.iter().any(|h| h.title == "Quiet one");
+        s.check("Do not disturb keeps a notification in the centre without a pop-up", quiet, "silent".into());
+        let mut crit = HashMap::new();
+        crit.insert("urgency", Value::U8(2));
+        call("Battery", 0, "Critical!", "battery is low", crit, -1);
+        pump(s);
+        s.check("a critical notification still shows", s.d.toasts.iter().any(|t| t.title == "Critical!"), "shown".into());
+        s.d.settings.dnd = false;
+        // a short timeout expires and the app is told (NotificationClosed, reason 1)
+        s.d.toasts.clear();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let addr = bus.addr.clone();
+        std::thread::spawn(move || {
+            let c = zbus::blocking::connection::Builder::address(addr.as_str()).unwrap().build().unwrap();
+            let proxy = zbus::blocking::Proxy::new(&c, crate::notifyd::NAME, crate::notifyd::PATH, crate::notifyd::NAME).unwrap();
+            let mut sig = proxy.receive_signal("NotificationClosed").unwrap();
+            tx.send(()).unwrap();
+            if let Some(m) = sig.next() {
+                let (id, reason): (u32, u32) = m.body().deserialize().unwrap();
+                tx.send(()).ok();
+                let _ = (id, reason);
+                std::fs::write(std::env::temp_dir().join(format!("glass-closed-{}", std::process::id())), format!("{id} {reason}")).ok();
+            }
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let short = call("Timer", 0, "Brief", "gone soon", HashMap::new(), 400);
+        pump(s);
+        for _ in 0..60 {
+            s.d.frame(100.0, &mut s.c);
+        }
+        let _ = rx.recv_timeout(std::time::Duration::from_secs(3));
+        let told = std::fs::read_to_string(std::env::temp_dir().join(format!("glass-closed-{}", std::process::id()))).unwrap_or_default();
+        s.check("a pop-up with a short timeout expires and the app is told why (reason 1 = expired)", s.d.toasts.iter().all(|t| t.ext_id != Some(short)) && told == format!("{short} 1"), format!("told '{told}'"));
+        let _ = std::fs::remove_file(std::env::temp_dir().join(format!("glass-closed-{}", std::process::id())));
+        // the real client most apps use
+        let out = std::process::Command::new("notify-send").args(["-a", "Terminal", "Build finished", "42 tests passed"]).env("DBUS_SESSION_BUS_ADDRESS", &bus.addr).output();
+        pump(s);
+        s.check("notify-send (what scripts and many apps use) works", out.map(|o| o.status.success()).unwrap_or(false) && s.d.toasts.iter().any(|t| t.title == "Build finished" && t.app == "Terminal"), format!("{:?}", s.d.toasts.last().map(|t| (&t.title, &t.app))));
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
 }

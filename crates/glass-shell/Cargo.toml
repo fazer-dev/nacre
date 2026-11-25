@@ -12,3 +12,4 @@ softbuffer = "0.4.8"
 tiny-skia = "0.12.0"
 winit = "0.30.13"
 resvg = { version = "0.50.0", default-features = false }
+zbus = "5"

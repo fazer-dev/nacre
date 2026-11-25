@@ -5,3 +5,4 @@ pub use desktop::iconload;
 pub mod scenario;
 pub mod services;
 pub mod links;
+pub mod notifyd;

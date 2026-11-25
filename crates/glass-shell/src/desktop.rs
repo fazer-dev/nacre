@@ -219,6 +219,8 @@ pub struct Desktop {
     pub history: Vec<HistItem>,
     /// Desktop widgets (clock, calendar, ...) and their edit mode.
     pub widgets: WidgetLayer,
+    /// The notification service (set by real sessions): other apps' notifications arrive through it.
+    pub notifyd: Option<crate::notifyd::Daemon>,
     /// Windows of the other virtual desktops (index = desktop; the current desktop's entry is empty).
     pub parked: Vec<Vec<Window>>,
     pub cur_desk: usize,
@@ -303,6 +305,12 @@ pub struct Desktop {
 pub struct Toast {
     pub title: String,
     pub body: String,
+    /// The app that sent it (empty for the shell's own).
+    pub app: String,
+    /// The id an app was given for it, so it can be replaced or closed.
+    pub ext_id: Option<u32>,
+    /// How long it stays, in ms (f32::MAX until dismissed).
+    pub ttl: f32,
     pub age: f32,
     pub pos: Spring,
 }
@@ -400,6 +408,7 @@ impl Desktop {
             osd: None,
             history: vec![],
             widgets: WidgetLayer::new(),
+            notifyd: None,
             parked: vec![],
             cur_desk: 0,
             overview: false,
@@ -588,19 +597,62 @@ impl Desktop {
     }
     /// Show a toast unless Do-not-disturb is on. Returns whether it was shown.
     pub fn notify(&mut self, title: &str, body: &str) -> bool {
+        self.push_notification(title, body, "", None, TOAST_MS, false)
+    }
+    /// The one place a notification enters: the history, and a pop-up unless Do not disturb hides it (critical ones still show).
+    pub(super) fn push_notification(&mut self, title: &str, body: &str, app: &str, ext_id: Option<u32>, ttl: f32, critical: bool) -> bool {
+        // a notification an app asked to replace: the old pop-up and history entry go away first
+        if let Some(id) = ext_id {
+            self.toasts.retain(|t| t.ext_id != Some(id));
+            self.history.retain(|h| h.ext_id != Some(id));
+        }
         // the notification centre keeps everything, even while Do not disturb hides the pop-ups
-        self.history.push(HistItem { title: title.into(), body: body.into(), at: chrono::Local::now() });
+        self.history.push(HistItem { title: title.into(), body: body.into(), app: app.into(), ext_id, at: chrono::Local::now() });
         if self.history.len() > extras::HISTORY_MAX {
             self.history.remove(0);
         }
-        if self.settings.dnd {
+        if self.settings.dnd && !critical {
             return false;
         }
-        self.toasts.push(Toast { title: title.into(), body: body.into(), age: 0.0, pos: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) } });
+        self.toasts.push(Toast { title: title.into(), body: body.into(), app: app.into(), ext_id, ttl, age: 0.0, pos: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) } });
         while self.toasts.len() > MAX_TOASTS {
-            self.toasts.remove(0);
+            let old = self.toasts.remove(0);
+            self.tell_closed(old.ext_id, 1);
         }
         true
+    }
+    /// Tell the app that sent a notification that it is gone.
+    pub(super) fn tell_closed(&self, id: Option<u32>, reason: u32) {
+        if let (Some(id), Some(d)) = (id, &self.notifyd) {
+            d.closed(id, reason);
+        }
+    }
+    /// Notifications from other apps (the D-Bus service): pop-ups and history entries; requests to close one.
+    pub(super) fn poll_notifyd(&mut self) -> bool {
+        let mut changed = false;
+        let (mut incoming, mut closes) = (vec![], vec![]);
+        if let Some(d) = &self.notifyd {
+            incoming.extend(d.rx.try_iter());
+            closes.extend(d.close_rx.try_iter());
+        }
+        for n in incoming {
+            changed = true;
+            let title = if n.summary.is_empty() { n.app.clone() } else { n.summary.clone() };
+            let ttl = match n.timeout_ms {
+                0 => f32::MAX,
+                t if t > 0 => t as f32,
+                _ if n.urgency == 0 => 3500.0,
+                _ if n.urgency == 2 => 12_000.0,
+                _ => TOAST_MS,
+            };
+            self.push_notification(&title, &n.body, &n.app, Some(n.id), ttl, n.urgency == 2);
+        }
+        for id in closes {
+            changed = true;
+            self.toasts.retain(|t| t.ext_id != Some(id));
+            self.tell_closed(Some(id), 3);
+        }
+        changed
     }
     pub fn key_up(&mut self) {
         if self.locked || self.kiosk {
@@ -1353,7 +1405,8 @@ impl Desktop {
             return;
         }
         if let Some(k) = (0..self.toasts.len()).find(|&k| self.toast_rect(k).contains(mx, my)) {
-            self.toasts.remove(k);
+            let gone = self.toasts.remove(k);
+            self.tell_closed(gone.ext_id, 2);
             self.ui.clicked = false;
             return;
         }
@@ -1540,7 +1593,11 @@ impl Desktop {
             t.age += dt_ms;
             t.pos.step(dt_ms, instant);
         }
-        self.toasts.retain(|t| t.age < TOAST_MS);
+        let expired: Vec<Option<u32>> = self.toasts.iter().filter(|t| t.age >= t.ttl).map(|t| t.ext_id).collect();
+        self.toasts.retain(|t| t.age < t.ttl);
+        for id in expired {
+            self.tell_closed(id, 1);
+        }
         // keyboard routing for launcher
         if self.launcher_open {
             let before = self.query.clone();
@@ -2089,8 +2146,16 @@ impl Desktop {
             let maxw = r.w - 28.0 - 16.0;
             let title = c.ellipsize(&title, 14.0, true, maxw);
             let body = c.ellipsize(&body, 13.0, false, maxw);
-            c.text(r.x + 28.0, r.y + 28.0, &title, 14.0, true, t.text);
-            c.text(r.x + 28.0, r.y + 50.0, &body, 13.0, false, t.text_dim);
+            if self.toasts[k].app.is_empty() {
+                c.text(r.x + 28.0, r.y + 28.0, &title, 14.0, true, t.text);
+                c.text(r.x + 28.0, r.y + 50.0, &body, 13.0, false, t.text_dim);
+            } else {
+                // from another app: its name small above the summary
+                let app = c.ellipsize(&self.toasts[k].app, 11.0, false, maxw);
+                c.text(r.x + 28.0, r.y + 21.0, &app, 11.0, false, t.text_dim);
+                c.text(r.x + 28.0, r.y + 39.0, &title, 14.0, true, t.text);
+                c.text(r.x + 28.0, r.y + 57.0, &body, 12.0, false, t.text_dim);
+            }
             c.end_layer();
         }
     }

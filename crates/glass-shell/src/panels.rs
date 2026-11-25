@@ -19,7 +19,7 @@ impl Desktop {
     /// Pull the latest service snapshot and the clock. Returns true when something visible changed
     /// (so a compositor that skips idle frames knows to redraw).
     pub fn poll_services(&mut self) -> bool {
-        let mut changed = false;
+        let mut changed = self.poll_notifyd();
         if let Some(s) = &self.services {
             let st = s.state();
             if st != self.sys {

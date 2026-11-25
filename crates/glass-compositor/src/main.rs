@@ -127,6 +127,16 @@ fn main() {
     }
     if o.drm {
         comp.desktop.kiosk = o.kiosk;
+        if !o.kiosk && std::env::var("GLASS_NO_NOTIFYD").is_err() {
+            // other apps' notifications (notify-send, browsers, chat apps): this session owns the notification service
+            match glass_shell::notifyd::start(None) {
+                Ok(d) => {
+                    println!("notifications: serving org.freedesktop.Notifications");
+                    comp.desktop.notifyd = Some(d);
+                }
+                Err(e) => eprintln!("notifications: {e}"),
+            }
+        }
         let opts = glass_compositor::kms::KmsOpts { seconds: o.seconds, screenshot: o.screenshot.clone(), spawn: o.spawn.clone(), mode: o.mode, exit_with_child: o.kiosk };
         // GPU composition (read back into the scanout buffer) unless --cpu; falls back to the CPU renderer
         let gpu: Option<glass_compositor::kms::GpuFrame> = if o.gfx == GfxChoice::Cpu {

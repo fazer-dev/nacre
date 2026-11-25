@@ -82,3 +82,7 @@
 - **Lock screen**: new **Lock Screen** page: macOS layout (date over a big clock, you and the password pill below, Sleep / Restart / Shut Down), Centered and Minimal; clock size/weight, date, wallpaper blur and dim (blurred once, not per frame), user, power buttons, battery/Wi-Fi; locking options: idle lock, **dim-and-warn before locking**, **password grace** (any key unlocks for N seconds, default off), **lock before sleep**. Restart/Shut Down on the lock screen ask twice.
 - 6 fast focused tests (`cargo test -p glass-shell --lib focused`) + the long scenario (288 checks, 0 failed on the taskbar build). Evidence: `taskbar-styles/`, `tint-solid/`, `lock-screen/`.
 - Not done: a custom wallpaper picker, per-style extras like window titles on the Windows taskbar, a separate wallpaper for the lock screen.
+
+## Notifications from other apps
+- A real `org.freedesktop.Notifications` service (`glass-shell::notifyd`, zbus): notify-send, browsers, chat apps and scripts now show as Glass pop-ups (with the app's name) and in the notification centre. Replace-in-place (same id), close by the app, per-notification timeouts, persistent (0) and critical (urgency 2: shown even in Do not disturb), markup stripped, `NotificationClosed` sent back (expired / dismissed / closed). Started only in a real Glass session that owns its own bus (never inside another desktop, whose service would conflict); tested on a private D-Bus with the real `notify-send` (11 checks).
+- Not done: notification action buttons (ActionInvoked), images in notifications.

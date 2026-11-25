@@ -24,6 +24,8 @@ pub const OSD_MS: f32 = 1700.0;
 pub struct HistItem {
     pub title: String,
     pub body: String,
+    pub app: String,
+    pub ext_id: Option<u32>,
     pub at: chrono::DateTime<Local>,
 }
 pub const HISTORY_MAX: usize = 50;
