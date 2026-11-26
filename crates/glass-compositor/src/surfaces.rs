@@ -19,8 +19,13 @@ pub struct Pix {
     pub scale: i32,
 }
 
+/// Glass's own apps draw see-through surfaces but their toolkit only offers opaque (X) buffers, so they put premultiplied
+/// alpha in the unused X byte, and it is honoured for them only.
+pub const ALPHA_IN_X_APPS: [&str; 2] = ["glass-installer", "glass-files"];
+
 /// Copy a wl_shm buffer into premultiplied RGBA (Argb8888 / Xrgb8888 and the 8-bit-per-channel variants).
-pub fn read_shm(buf: &WlBuffer) -> Option<Pix> {
+/// `x_is_alpha`: treat the X byte of an X format as alpha (see [`ALPHA_IN_X_APPS`]).
+pub fn read_shm(buf: &WlBuffer, x_is_alpha: bool) -> Option<Pix> {
     with_buffer_contents(buf, |ptr, len, d| {
         let (w, h, stride, off) = (d.width.max(0) as usize, d.height.max(0) as usize, d.stride.max(0) as usize, d.offset.max(0) as usize);
         if w == 0 || h == 0 || off + stride * (h - 1) + w * 4 > len {
@@ -34,6 +39,7 @@ pub fn read_shm(buf: &WlBuffer) -> Option<Pix> {
             wl_shm::Format::Xbgr8888 => (0, 1, 2, 3, true),
             _ => return None,
         };
+        let opaque = opaque && !x_is_alpha;
         let src = unsafe { std::slice::from_raw_parts(ptr, len) };
         let mut out = vec![0u8; w * h * 4];
         for y in 0..h {

@@ -203,7 +203,7 @@ impl State {
             Some(BufferAssignment::NewBuffer(buf)) => {
                 let pix = match smithay::wayland::dmabuf::get_dmabuf(&buf) {
                     Ok(d) => read_dmabuf(d),
-                    Err(_) => read_shm(&buf),
+                    Err(_) => read_shm(&buf, surfaces::ALPHA_IN_X_APPS.contains(&State::app_id_of(&root_of(surface)).as_str())),
                 };
                 buf.release();
                 match pix {

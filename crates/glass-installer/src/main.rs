@@ -11,7 +11,6 @@ use std::io::Write;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use glass_ui::tokens::Rgba;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, WindowEvent};
@@ -74,16 +73,6 @@ struct Installer {
 /// The scale at which the whole installer layout fits a `w` x `h` pixel window.
 fn fit_zoom(w: f32, h: f32) -> f32 {
     (w / 940.0).min(h / 660.0).clamp(0.25, 4.0)
-}
-
-fn mix(a: Rgba, b: Rgba, k: f32) -> Rgba {
-    let m = |i: usize| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * k).round() as u8;
-    [m(0), m(1), m(2), 255]
-}
-/// A control's fill, `a` (0-255) towards the text colour. The window's background is a colour key the desktop turns into
-/// glass, so a see-through fill would blend with the key and come out black: controls are solid.
-fn surface(t: &Tokens, a: u8) -> Rgba {
-    mix(t.opaque_card, [t.ink[0], t.ink[1], t.ink[2], 255], a as f32 / 255.0 * if t.dark { 0.8 } else { 0.4 })
 }
 
 const FIELD_LABELS: [&str; 6] = ["Computer name", "User name", "Password", "Confirm password", "Time zone", "Language (locale)"];
@@ -333,8 +322,8 @@ impl Installer {
         self.zoom = fit_zoom(c.width(), c.height());
         c.set_scale(self.zoom);
         let (w, h) = c.logical_size();
-        let key = glass_ui::tokens::GLASS_KEY;
-        let bg = if t.opaque || t.high_contrast { t.opaque_surface } else { [key[0], key[1], key[2], 255] };
+        let bg = if t.opaque || t.high_contrast { t.opaque_surface } else { [0, 0, 0, 0] };
+        c.clear();
         c.fill_rrect(Rect::new(0.0, 0.0, w, h), 0.0, bg);
         self.hits.clear();
         self.order.clear();
@@ -423,12 +412,12 @@ impl Installer {
                 let (i, n, title) = self.step.clone();
                 c.text(x, y + 52.0, &format!("Step {} of {}: {}", i, n, title), 14.0, true, t.text);
                 let bar = Rect::new(x, y + 66.0, cw, 10.0);
-                c.fill_rrect(bar, 5.0, surface(&t, 40));
+                c.fill_rrect(bar, 5.0, t.wash(40));
                 if n > 0 {
                     c.fill_rrect(Rect::new(bar.x, bar.y, (bar.w * (i.saturating_sub(1)) as f32 / n as f32).max(10.0), 10.0), 5.0, t.accent);
                 }
                 let lr = Rect::new(x, y + 96.0, cw, h - y - 140.0);
-                c.fill_rrect(lr, 10.0, surface(&t, 14));
+                c.fill_rrect(lr, 10.0, t.wash(14));
                 let rows = ((lr.h - 16.0) / 17.0) as usize;
                 let start = self.log.len().saturating_sub(rows);
                 for (k, l) in self.log[start..].iter().enumerate() {
@@ -449,7 +438,7 @@ impl Installer {
                 let fail = c.ellipsize(&self.failure, 13.0, false, cw);
                 c.text(x, y + 52.0, &fail, 13.0, false, t.text);
                 let lr = Rect::new(x, y + 72.0, cw, h - y - 140.0);
-                c.fill_rrect(lr, 10.0, surface(&t, 14));
+                c.fill_rrect(lr, 10.0, t.wash(14));
                 let rows = ((lr.h - 16.0) / 17.0) as usize;
                 let start = self.log.len().saturating_sub(rows);
                 for (k, l) in self.log[start..].iter().enumerate() {
@@ -469,7 +458,7 @@ impl Installer {
         self.order.push(hit);
         let focused = self.order.len() - 1 == self.focus;
         let hov = r.contains(self.mouse.0, self.mouse.1);
-        c.fill_rrect(r, 12.0, if selected { mix(surface(&t, 14), t.accent, 0.3) } else { surface(&t, if hov { 26 } else { 14 }) });
+        c.fill_rrect(r, 12.0, if selected { [t.accent[0], t.accent[1], t.accent[2], 70] } else if hov { t.wash(26) } else { t.wash(14) });
         c.stroke_rrect(r.inset(0.5), 12.0, if selected || focused { 2.0 } else { 1.0 }, if selected { t.accent } else if focused { t.text } else { t.wash(30) });
         self.hits.push((r, hit));
     }
@@ -481,7 +470,7 @@ impl Installer {
         self.hits.push((r, hit));
         c.text(r.x + 2.0, r.y + 13.0, FIELD_LABELS[i], 12.0, false, t.text_dim);
         let box_r = Rect::new(r.x, r.y + 18.0, r.w, 32.0);
-        c.fill_rrect(box_r, 9.0, surface(&t, 20));
+        c.fill_rrect(box_r, 9.0, t.wash(20));
         c.stroke_rrect(box_r.inset(0.5), 9.0, if focused { 2.0 } else { 1.0 }, if focused { t.accent } else { t.wash(34) });
         let shown = if mask { "•".repeat(self.fields[i].chars().count()) } else { self.fields[i].clone() };
         let shown = c.ellipsize(&shown, 14.0, false, box_r.w - 28.0);
@@ -496,7 +485,7 @@ impl Installer {
         let focused = self.order.len() - 1 == self.focus;
         self.hits.push((r, hit));
         let b = Rect::new(r.x + 2.0, r.y + 6.0, 22.0, 22.0);
-        c.fill_rrect(b, 6.0, if on { t.accent } else { surface(&t, 30) });
+        c.fill_rrect(b, 6.0, if on { t.accent } else { t.wash(20) });
         c.stroke_rrect(b.inset(0.5), 6.0, if focused { 2.0 } else { 1.0 }, if focused { t.text } else { t.wash(40) });
         if on {
             c.polyline(&[(b.x + 5.0, b.y + 11.5), (b.x + 9.5, b.y + 16.0), (b.x + 17.0, b.y + 6.5)], 2.2, [255, 255, 255, 255]);
@@ -511,7 +500,7 @@ impl Installer {
             self.hits.push((r, hit));
         }
         let hov = enabled && r.contains(self.mouse.0, self.mouse.1);
-        let fill = if !enabled { surface(&t, 12) } else if primary { if hov { [t.accent[0].saturating_add(20), t.accent[1].saturating_add(20), t.accent[2].saturating_add(20), 255] } else { t.accent } } else { surface(&t, if hov { 60 } else { 34 }) };
+        let fill = if !enabled { t.wash(12) } else if primary { if hov { [t.accent[0].saturating_add(20), t.accent[1].saturating_add(20), t.accent[2].saturating_add(20), 255] } else { t.accent } } else if hov { t.control_hover } else { t.control_fill };
         c.fill_rrect(r, 11.0, fill);
         if focused {
             c.stroke_rrect(r.inset(-1.0), 12.0, 2.0, t.text);
@@ -570,7 +559,8 @@ impl ApplicationHandler for App {
                     s.resize(w, h).ok();
                     if let Ok(mut buf) = s.buffer_mut() {
                         for (dst, px) in buf.iter_mut().zip(self.canvas.pm.data().chunks_exact(4)) {
-                            *dst = (px[0] as u32) << 16 | (px[1] as u32) << 8 | px[2] as u32;
+                            // the top byte carries alpha: Glass shows its glass through the see-through parts
+                            *dst = (px[3] as u32) << 24 | (px[0] as u32) << 16 | (px[1] as u32) << 8 | px[2] as u32;
                         }
                         buf.present().ok();
                     }

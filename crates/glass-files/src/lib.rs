@@ -229,15 +229,15 @@ impl Files {
     pub fn render(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
         let (w, h) = (self.w, self.h);
-        // Background: the glass key colour (the shell shows the glass through it) unless glass is off or contrast is maxed.
+        // Background: nothing (the shell's glass shows through) unless glass is off or contrast is maxed.
         let panel = if t.high_contrast {
             if t.dark { [0, 0, 0, 255] } else { [255, 255, 255, 255] }
         } else if t.opaque {
             t.opaque_surface
         } else {
-            let k = glass_ui::tokens::GLASS_KEY;
-            [k[0], k[1], k[2], 255]
+            [0, 0, 0, 0]
         };
+        c.clear();
         c.fill_rrect(Rect::new(0.0, 0.0, w, h), 0.0, panel);
         // sidebar (hidden in narrow windows)
         let sw = self.sidebar_w();

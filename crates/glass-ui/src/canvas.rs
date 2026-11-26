@@ -157,6 +157,10 @@ impl Canvas {
     pub fn height(&self) -> f32 {
         self.pm.height() as f32
     }
+    /// Make the whole picture see-through.
+    pub fn clear(&mut self) {
+        self.pm.fill(Color::TRANSPARENT);
+    }
     pub fn resize(&mut self, w: u32, h: u32) {
         if w > 0 && h > 0 && (w != self.pm.width() || h != self.pm.height()) {
             self.pm = Pixmap::new(w, h).unwrap();
