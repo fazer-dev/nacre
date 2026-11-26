@@ -167,13 +167,16 @@ fn main() {
         } else {
             headless_gpu(o.gfx == GfxChoice::Gpu, (1280, 800)).map(|mut r| {
                 println!("renderer: GPU ({})", r.gpu.describe());
+                let mut timing: (u32, Duration, Duration, Duration) = Default::default();
                 Box::new(move |comp: &mut Compositor, dt: f32| -> Option<Vec<u8>> {
                     let (w, h) = (comp.canvas.width() as u32, comp.canvas.height() as u32);
                     if r.size() != (w, h) {
                         r.resize((w, h));
                         comp.invalidate();
                     }
+                    let started = std::time::Instant::now();
                     comp.render_scene(dt)?;
+                    let scene = started.elapsed();
                     let layers = comp.take_layers();
                     if let Some(pm) = comp.desktop.fullscreen_direct() {
                         return Some(pm.data().to_vec());
@@ -182,7 +185,18 @@ fn main() {
                         r.wallpaper_changed();
                     }
                     r.render(comp.desktop.wallpaper_image(), &layers, None);
-                    Some(r.read_fb())
+                    let sent = started.elapsed();
+                    let frame = r.read_fb();
+                    timing.0 += 1;
+                    timing.1 += scene;
+                    timing.2 += sent - scene;
+                    timing.3 += started.elapsed() - sent;
+                    if timing.0 == 200 {
+                        let ms = |d: Duration| d.as_secs_f32() * 1000.0 / 200.0;
+                        println!("gpu: per frame: scene {:.1} ms, send {:.1} ms, read back {:.1} ms ({} layers)", ms(timing.1), ms(timing.2), ms(timing.3), layers.len());
+                        timing = Default::default();
+                    }
+                    Some(frame)
                 }) as glass_compositor::kms::GpuFrame
             })
         };

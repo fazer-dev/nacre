@@ -97,7 +97,7 @@ pub fn start(address: Option<&str>, session_id: &str) -> Result<Agent, String> {
     let mut subject: HashMap<&str, Value> = HashMap::new();
     subject.insert("session-id", Value::from(session_id));
     let locale = std::env::var("LANG").unwrap_or_else(|_| "en_US.UTF-8".into());
-    conn.call_method(Some(AUTHORITY), AUTHORITY_PATH, Some("org.freedesktop.PolicyKit1.Authority"), "RegisterAuthenticationAgent", &(("unix-session", subject), locale, zbus::zvariant::ObjectPath::try_from(AGENT_PATH).map_err(|e| e.to_string())?))
+    conn.call_method(Some(AUTHORITY), AUTHORITY_PATH, Some("org.freedesktop.PolicyKit1.Authority"), "RegisterAuthenticationAgent", &(("unix-session", subject), locale, AGENT_PATH))
         .map_err(|e| format!("could not register with polkit ({e}); another agent may already be running for this session"))?;
     Ok(Agent { rx, waiters, conn })
 }

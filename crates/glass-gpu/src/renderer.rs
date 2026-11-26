@@ -78,6 +78,10 @@ pub struct Renderer {
     wallpaper_fp: u64,
     force_upload: bool,
     layers: Vec<Option<Tex>>,
+    /// Fingerprint of what each layer texture holds: an unchanged layer is not sent to the GPU again.
+    layer_fp: Vec<u64>,
+    /// The staging buffer `read_fb` copies the picture into, kept between frames.
+    readback: std::cell::RefCell<Option<wgpu::Buffer>>,
     pub stats: Stats,
 }
 
@@ -143,7 +147,7 @@ impl Renderer {
         });
         let dummy = make_tex(d, 1, 1, wgpu::TextureUsages::TEXTURE_BINDING);
         let (fb, backdrop, half, half2, quarter, quarter2) = Self::targets(d, size);
-        Renderer { gpu, bgl, layout, module, pipes, sampler, dummy, size, fb, backdrop, half, half2, quarter, quarter2, wallpaper: None, wallpaper_fp: 0, force_upload: false, layers: vec![], stats: Stats::default() }
+        Renderer { gpu, bgl, layout, module, pipes, sampler, dummy, size, fb, backdrop, half, half2, quarter, quarter2, wallpaper: None, wallpaper_fp: 0, force_upload: false, layers: vec![], layer_fp: vec![], readback: Default::default(), stats: Stats::default() }
     }
 
     fn targets(d: &wgpu::Device, (w, h): (u32, u32)) -> (Tex, Tex, Tex, Tex, Tex, Tex) {
@@ -363,6 +367,7 @@ impl Renderer {
         if self.layers.len() < layers.len() {
             self.layers.resize_with(layers.len(), || None);
         }
+        self.layer_fp.resize(self.layers.len(), 0);
         for (i, l) in layers.iter().enumerate() {
             if !l.drawn {
                 continue;
@@ -370,8 +375,13 @@ impl Renderer {
             let (lw, lh) = (l.pm.width(), l.pm.height());
             if self.layers[i].as_ref().map(|t| (t.w, t.h)) != Some((lw, lh)) {
                 self.layers[i] = Some(make_tex(&self.gpu.device, lw, lh, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST));
+                self.layer_fp[i] = 0;
             }
-            self.upload(self.layers[i].as_ref().unwrap(), l.pm.data());
+            let fp = fingerprint(l.pm.data());
+            if self.layer_fp[i] != fp {
+                self.upload(self.layers[i].as_ref().unwrap(), l.pm.data());
+                self.layer_fp[i] = fp;
+            }
         }
         let mut enc = self.gpu.device.create_command_encoder(&Default::default());
         let mut u = Uni::default();
@@ -427,7 +437,9 @@ impl Renderer {
     pub fn read_fb(&self) -> Vec<u8> {
         let (w, h) = self.size;
         let pitch = (w * 4).div_ceil(256) * 256;
-        let buf = self.gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (pitch * h) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        let size = (pitch * h) as u64;
+        let kept = self.readback.borrow_mut().take().filter(|b| b.size() == size);
+        let buf = kept.unwrap_or_else(|| self.gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false }));
         let mut enc = self.gpu.device.create_command_encoder(&Default::default());
         enc.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo { texture: &self.fb.tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
@@ -443,6 +455,9 @@ impl Renderer {
         for y in 0..h as usize {
             out.extend_from_slice(&data[y * pitch as usize..y * pitch as usize + (w * 4) as usize]);
         }
+        drop(data);
+        buf.unmap();
+        *self.readback.borrow_mut() = Some(buf);
         out
     }
 
@@ -483,4 +498,17 @@ enum TexId {
     Quarter2,
     Wallpaper,
     Layer(usize),
+}
+
+/// A fast 64-bit fingerprint of every byte (to notice that a layer did not change).
+fn fingerprint(d: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325 ^ d.len() as u64;
+    let mut chunks = d.chunks_exact(8);
+    for c in &mut chunks {
+        h = (h.rotate_left(5) ^ u64::from_le_bytes(c.try_into().unwrap())).wrapping_mul(0x517cc1b727220a95);
+    }
+    for &b in chunks.remainder() {
+        h = (h.rotate_left(5) ^ b as u64).wrapping_mul(0x517cc1b727220a95);
+    }
+    h | 1
 }

@@ -20,7 +20,7 @@ case "$cmd" in
   *) echo "usage: $0 new|run|iso|reset" >&2; exit 1 ;;
 esac
 # GLASS_VM_GL=0: no 3D acceleration (use it if the window stays black)
-if [ "${GLASS_VM_GL:-1}" = 0 ]; then GFX_ARGS=(-device virtio-vga -display gtk); else GFX_ARGS=(-device virtio-vga-gl -display gtk,gl=on); fi
+if [ "${GLASS_VM_GL:-1}" = 0 ]; then GFX_ARGS=(-device virtio-vga -display gtk,zoom-to-fit=on); else GFX_ARGS=(-device virtio-vga-gl -display gtk,gl=on,zoom-to-fit=on); fi
 exec qemu-system-x86_64 -name glass-test -enable-kvm -cpu host -smp 6 -m 8G -machine q35 \
   -drive "if=pflash,format=raw,readonly=on,file=$FW/OVMF_CODE.4m.fd" -drive "if=pflash,format=raw,file=$VM/vars.fd" \
   -drive "file=$VM/disk.qcow2,if=virtio,format=qcow2" "${ISO_ARGS[@]}" \

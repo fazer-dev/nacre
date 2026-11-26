@@ -11,7 +11,7 @@ use smithay::{
         input::{AbsolutePositionEvent, Axis, ButtonState, InputEvent, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent},
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         session::{libseat::LibSeatSession, Event as SessionEvent, Session},
-        udev::{all_gpus, primary_gpu},
+        udev::{all_gpus, primary_gpu, UdevBackend, UdevEvent},
     },
     reexports::{
         calloop::{generic::Generic, EventLoop, Interest, Mode as PollMode, PostAction},
@@ -60,6 +60,8 @@ struct Buf {
     fb: framebuffer::Handle,
     map: DumbMapping<'static>,
     pitch: usize,
+    /// The dumb buffer `map` points into; freed by `free_buf`.
+    db: *mut drm::control::dumbbuffer::DumbBuffer,
 }
 
 struct Runner {
@@ -83,6 +85,50 @@ struct Runner {
     quit: bool,
     last_frame: Vec<u8>,
     size: (u32, u32),
+    /// The display's preferred size when last looked at: a change means the screen itself changed (a resized VM window,
+    /// another monitor), and the desktop follows it.
+    preferred: (u16, u16),
+    hotplug: Option<Instant>,
+    cursor: Option<HwCursor>,
+    stats: Stats,
+    /// A frame drawn while the previous one was still waiting for the display; shown as soon as it is free.
+    queued: Option<Vec<u8>>,
+}
+
+/// Frame timing, written to the session log every few seconds while frames are being drawn.
+#[derive(Default)]
+struct Stats {
+    since: Option<Instant>,
+    frames: u32,
+    render: Duration,
+    present: Duration,
+    worst: Duration,
+}
+impl Stats {
+    fn add(&mut self, render: Duration, present: Duration) {
+        let since = *self.since.get_or_insert_with(Instant::now);
+        self.frames += 1;
+        self.render += render;
+        self.present += present;
+        self.worst = self.worst.max(render + present);
+        if since.elapsed() >= Duration::from_secs(5) {
+            let n = self.frames as f32;
+            println!("kms: {} frames in {:.1}s: draw {:.1} ms, show {:.1} ms on average, worst {:.1} ms", self.frames, since.elapsed().as_secs_f32(), self.render.as_secs_f32() * 1000.0 / n, self.present.as_secs_f32() * 1000.0 / n, self.worst.as_secs_f32() * 1000.0);
+            *self = Stats::default();
+        }
+    }
+}
+
+/// The display's own cursor plane: the pointer moves without redrawing the desktop (in a VM it follows the host's mouse).
+const CURSOR_SIZE: u32 = 64;
+struct HwCursor {
+    buf: drm::control::dumbbuffer::DumbBuffer,
+    /// What the plane currently shows, and where its hotspot is.
+    key: Option<u64>,
+    hot: (i32, i32),
+    at: (i32, i32),
+    /// False while the current image cannot go on the plane (too large): it is drawn into the frame instead.
+    active: bool,
 }
 
 const ARROW: [&str; 19] = [
@@ -147,6 +193,25 @@ impl Runner {
             self.comp.desktop.notify("Display", &format!("{w}x{h} is not supported by this display"));
             return;
         };
+        self.set_mode(m);
+    }
+    /// The display reported a change: follow its new preferred size.
+    fn follow_display(&mut self) {
+        let Ok(info) = self.card.get_connector(self.conn, true) else { return };
+        if info.state() != connector::State::Connected {
+            return;
+        }
+        let Some(m) = preferred_mode(info.modes()) else { return };
+        println!("kms: display changed, preferred mode {}x{}", m.size().0, m.size().1);
+        if m.size() != self.preferred {
+            self.preferred = m.size();
+            if m.size() != self.mode.size() {
+                self.set_mode(m);
+            }
+        }
+    }
+    fn set_mode(&mut self, m: Mode) {
+        let (w, h) = (m.size().0 as u32, m.size().1 as u32);
         let (b0, b1) = match (make_buf(&self.card, w, h), make_buf(&self.card, w, h)) {
             (Ok(a), Ok(b)) => (a, b),
             (Err(e), _) | (_, Err(e)) => {
@@ -154,15 +219,18 @@ impl Runner {
                 return;
             }
         };
-        for old in [&self.bufs[0], &self.bufs[1]] {
-            let _ = self.card.destroy_framebuffer(old.fb);
+        for old in std::mem::replace(&mut self.bufs, [b0, b1]) {
+            free_buf(&self.card, old);
         }
-        self.bufs = [b0, b1];
         self.mode = m;
         self.size = (w, h);
         self.front = 0;
         self.modeset_done = false; // the next present performs the mode set
+        if let Some(c) = self.cursor.as_mut() {
+            c.key = None;
+        }
         self.flip_pending = false;
+        self.queued = None;
         self.last_frame.clear();
         let info = display_info(&self.card, self.conn, &m);
         self.comp.resize(w, h);
@@ -170,12 +238,24 @@ impl Runner {
         self.comp.mark_dirty();
         println!("kms: switched to {w}x{h}@{}Hz", m.vrefresh());
     }
-    /// Compose into the back buffer and queue a page flip.
-    fn present(&mut self, dt: f32, gpu: &mut Option<GpuFrame>) {
-        if !self.active || self.flip_pending {
+    /// Show the waiting frame, then draw the next one. Drawing may run while a page flip is pending (one frame ahead), so a
+    /// frame that takes a little longer than a refresh does not halve the frame rate.
+    fn present(&mut self, dt: &mut f32, gpu: &mut Option<GpuFrame>) {
+        if !self.active {
             return;
         }
+        if !self.flip_pending {
+            if let Some(f) = self.queued.take() {
+                self.show(f);
+            }
+        }
+        if self.queued.is_some() || (self.flip_pending && !self.modeset_done) {
+            return;
+        }
+        // the time since the last drawn frame drives animations
+        let dt = std::mem::take(dt).min(50.0);
         let drawn_before = self.comp.frames_drawn;
+        let started = Instant::now();
         let rgba: Option<Vec<u8>> = match gpu {
             Some(g) => g(&mut self.comp, dt),
             None => {
@@ -198,10 +278,68 @@ impl Runner {
         if self.comp.desktop.screen_wanted() || self.comp.desktop.screencast.is_some() {
             self.comp.desktop.offer_screen_frame(self.size.0 as u32, self.size.1 as u32, &frame);
         }
+        let drawn = started.elapsed();
+        if self.flip_pending {
+            self.queued = Some(frame);
+            self.stats.add(drawn, Duration::ZERO);
+        } else {
+            self.show(frame);
+            self.stats.add(drawn, started.elapsed() - drawn);
+        }
+    }
+    fn show(&mut self, frame: Vec<u8>) {
+        self.flip_frame(Some(&frame));
         self.last_frame = frame;
-        let f = std::mem::take(&mut self.last_frame);
-        self.flip_frame(Some(&f));
-        self.last_frame = f;
+    }
+    /// Put the pointer image on the cursor plane and move it to the pointer. Falls back to drawing it into the frame.
+    fn update_cursor(&mut self) {
+        let Some(mut c) = self.cursor.take() else { return };
+        let sc = self.comp.scale();
+        let view = self.comp.cursor_view();
+        let key = cursor_key(&view, sc);
+        let lp = self.comp.pointer_position();
+        let pos = ((lp.0 * sc) as i32, (lp.1 * sc) as i32);
+        if c.key != Some(key) {
+            let (size, hot) = cursor_extent(&view, sc);
+            let was = c.active;
+            c.active = size.0 <= CURSOR_SIZE && size.1 <= CURSOR_SIZE;
+            c.hot = hot;
+            let shown = c.active && {
+                match self.card.map_dumb_buffer(&mut c.buf) {
+                    Ok(mut map) => {
+                        let dst: &mut [u8] = map.as_mut();
+                        dst.fill(0);
+                        let pitch = dst.len() / CURSOR_SIZE as usize;
+                        draw_cursor(dst, pitch, CURSOR_SIZE as usize, CURSOR_SIZE as usize, (hot.0 as f32, hot.1 as f32), &view, sc);
+                        true
+                    }
+                    Err(_) => false,
+                }
+            };
+            #[allow(deprecated)]
+            let r = if shown && !matches!(view, crate::CursorView::Hidden) { self.card.set_cursor2(self.crtc, Some(&c.buf), hot) } else { self.card.set_cursor2(self.crtc, None::<&drm::control::dumbbuffer::DumbBuffer>, (0, 0)) };
+            if let Err(e) = r {
+                eprintln!("kms: no hardware cursor ({e}); drawing it in software");
+                self.comp.hw_cursor = false;
+                self.comp.mark_dirty();
+                return;
+            }
+            c.active = shown;
+            c.key = Some(key);
+            c.at = (i32::MIN, 0);
+            if was != c.active {
+                self.comp.mark_dirty(); // the software cursor has to appear or disappear in the frame
+            }
+        }
+        let at = (pos.0 - c.hot.0, pos.1 - c.hot.1);
+        if c.active && c.at != at {
+            #[allow(deprecated)]
+            if self.card.move_cursor(self.crtc, at).is_ok() {
+                c.at = at;
+            }
+        }
+        self.comp.hw_cursor = c.active;
+        self.cursor = Some(c);
     }
     fn flip_frame(&mut self, frame: Option<&[u8]>) {
         let back = 1 - self.front;
@@ -222,7 +360,9 @@ impl Runner {
                     }
                 }
             }
-            draw_cursor(dst, pitch, w, h, pos, &view, sc);
+            if !self.cursor.as_ref().is_some_and(|c| c.active) {
+                draw_cursor(dst, pitch, w, h, pos, &view, sc);
+            }
         }
         let fb = self.bufs[back].fb;
         let res = if !self.modeset_done { self.card.set_crtc(self.crtc, Some(fb), (0, 0), &[self.conn], Some(self.mode)).map(|_| false) } else { self.card.page_flip(self.crtc, fb, PageFlipFlags::EVENT, None).map(|_| true) };
@@ -278,6 +418,10 @@ impl Runner {
             InputEvent::PointerMotionAbsolute { event } => self.comp.pointer_move(event.x_transformed(w as i32) as f32, event.y_transformed(h as i32) as f32),
             InputEvent::PointerButton { event } => {
                 let down = event.state() == ButtonState::Pressed;
+                if std::env::var("GLASS_DEBUG_INPUT").is_ok() {
+                    let p = self.comp.pointer_position();
+                    println!("kms: button {:#x} {} at {:.0},{:.0}", event.button_code(), if down { "down" } else { "up" }, p.0, p.1);
+                }
                 match event.button_code() {
                     0x110 => self.comp.pointer_button(down),
                     0x111 => self.comp.pointer_button_right(down),
@@ -298,6 +442,29 @@ impl Runner {
     }
 }
 
+/// Changes when the pointer picture does.
+fn cursor_key(view: &crate::CursorView, ui_scale: f32) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    ui_scale.to_bits().hash(&mut h);
+    match view {
+        crate::CursorView::Hidden => 0u8.hash(&mut h),
+        crate::CursorView::Default(n) => (1u8, n).hash(&mut h),
+        crate::CursorView::Image { w, h: ih, rgba, hot, scale } => (2u8, w, ih, rgba, hot, scale.to_bits()).hash(&mut h),
+    }
+    h.finish()
+}
+/// The pointer picture's size and hotspot in screen pixels.
+fn cursor_extent(view: &crate::CursorView, ui_scale: f32) -> ((u32, u32), (i32, i32)) {
+    match view {
+        crate::CursorView::Image { w, h, hot, scale, .. } => ((*w, *h), ((hot.0 as f32 * scale) as i32, (hot.1 as f32 * scale) as i32)),
+        _ => {
+            let k = ui_scale.round().max(1.0) as u32;
+            ((ARROW[0].len() as u32 * k, ARROW.len() as u32 * k), (0, 0))
+        }
+    }
+}
+
 fn draw_cursor(dst: &mut [u8], pitch: usize, w: usize, h: usize, pos: (f32, f32), view: &crate::CursorView, ui_scale: f32) {
     let (px, py) = (pos.0 as i32, pos.1 as i32);
     let mut put = |x: i32, y: i32, r: u8, g: u8, b: u8, a: u8| {
@@ -310,6 +477,8 @@ fn draw_cursor(dst: &mut [u8], pitch: usize, w: usize, h: usize, pos: (f32, f32)
         dst[i] = (b as u32 + dst[i] as u32 * inv / 255).min(255) as u8;
         dst[i + 1] = (g as u32 + dst[i + 1] as u32 * inv / 255).min(255) as u8;
         dst[i + 2] = (r as u32 + dst[i + 2] as u32 * inv / 255).min(255) as u8;
+        // alpha, for the cursor plane (unused by the opaque screen buffers)
+        dst[i + 3] = (a as u32 + dst[i + 3] as u32 * inv / 255).min(255) as u8;
     };
     match view {
         crate::CursorView::Hidden => {}
@@ -381,9 +550,22 @@ fn make_buf(card: &Card, w: u32, h: u32) -> Result<Buf, String> {
     let db = card.create_dumb_buffer((w, h), DrmFourcc::Xrgb8888, 32).map_err(|e| format!("dumb buffer: {e}"))?;
     let fb = card.add_framebuffer(&db, 24, 32).map_err(|e| format!("framebuffer: {e}"))?;
     let pitch = drm::buffer::Buffer::pitch(&db) as usize;
-    let db: &'static mut drm::control::dumbbuffer::DumbBuffer = Box::leak(Box::new(db)); // lives as long as the session
-    let map = card.map_dumb_buffer(db).map_err(|e| format!("map: {e}"))?;
-    Ok(Buf { fb, map, pitch })
+    let db = Box::into_raw(Box::new(db));
+    // SAFETY: `db` stays allocated until `free_buf`, which drops the mapping first
+    let map = card.map_dumb_buffer(unsafe { &mut *db }).map_err(|e| format!("map: {e}"))?;
+    Ok(Buf { fb, map, pitch, db })
+}
+fn free_buf(card: &Card, b: Buf) {
+    let Buf { fb, map, db, .. } = b;
+    drop(map);
+    let _ = card.destroy_framebuffer(fb);
+    // SAFETY: made by `Box::into_raw` in `make_buf`; the only borrow (the mapping) is gone
+    let db = unsafe { Box::from_raw(db) };
+    let _ = card.destroy_dumb_buffer(*db);
+}
+/// The mode a display asks for (its first one when none is marked).
+fn preferred_mode(modes: &[Mode]) -> Option<Mode> {
+    modes.iter().find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED)).or(modes.first()).copied()
 }
 
 /// Read-only look at the display hardware (does not take the display, works from inside another session).
@@ -429,6 +611,7 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
     let fd = session.open(Path::new(&path), OFlags::RDWR | OFlags::CLOEXEC).map_err(|e| format!("cannot open {}: {e:?}", path.display()))?;
     let card = Card(fd);
     let (conn, mode, crtc) = pick_output(&card, opts.mode)?;
+    let preferred = card.get_connector(conn, false).ok().and_then(|i| preferred_mode(i.modes())).unwrap_or(mode).size();
     let (mw, mh) = (mode.size().0 as u32, mode.size().1 as u32);
     println!("kms: {mw}x{mh}@{}Hz", mode.vrefresh());
     let info = display_info(&card, conn, &mode);
@@ -440,7 +623,13 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
     libinput.udev_assign_seat(&seat).map_err(|_| "libinput: cannot assign the seat")?;
     let backend = LibinputInputBackend::new(libinput.clone());
     let drm_fd = card.0.try_clone().map_err(|e| format!("dup drm fd: {e}"))?;
-    let mut runner = Runner { comp, card, crtc, conn, mode, bufs, front: 0, flip_pending: false, active: session.is_active(), modeset_done: false, session, libinput, pointers: vec![], applied_input: String::new(), ctrl: false, alt: false, quit: false, last_frame: vec![], size: (mw, mh) };
+    let mut runner = Runner { comp, card, crtc, conn, mode, bufs, front: 0, flip_pending: false, active: session.is_active(), modeset_done: false, session, libinput, pointers: vec![], applied_input: String::new(), ctrl: false, alt: false, quit: false, last_frame: vec![], size: (mw, mh), preferred, hotplug: None, cursor: None, stats: Stats::default(), queued: None };
+    if std::env::var("GLASS_NO_HW_CURSOR").is_err() {
+        match runner.card.create_dumb_buffer((CURSOR_SIZE, CURSOR_SIZE), DrmFourcc::Argb8888, 32) {
+            Ok(buf) => runner.cursor = Some(HwCursor { buf, key: None, hot: (0, 0), at: (i32::MIN, 0), active: false }),
+            Err(e) => eprintln!("kms: no hardware cursor ({e})"),
+        }
+    }
     let mut el: EventLoop<Runner> = EventLoop::try_new().map_err(|e| format!("event loop: {e}"))?;
     let h = el.handle();
     h.insert_source(backend, |ev, _, r: &mut Runner| r.input(ev)).map_err(|e| format!("input source: {e}"))?;
@@ -453,7 +642,11 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
             let _ = r.libinput.resume();
             r.active = true;
             r.modeset_done = false; // the display must be set up again after a VT switch
+            if let Some(c) = r.cursor.as_mut() {
+                c.key = None;
+            }
             r.flip_pending = false;
+            r.queued = None;
             r.comp.mark_dirty();
         }
     })
@@ -470,10 +663,23 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
         Ok(PostAction::Continue)
     })
     .map_err(|e| format!("drm source: {e}"))?;
+    // the screen changed (a VM window was resized, a cable was plugged): look again shortly after the last such event
+    match UdevBackend::new(&seat) {
+        Ok(udev) => {
+            h.insert_source(udev, |ev, _, r: &mut Runner| {
+                if let UdevEvent::Changed { .. } = ev {
+                    r.hotplug = Some(Instant::now());
+                }
+            })
+            .map_err(|e| format!("udev source: {e}"))?;
+        }
+        Err(e) => eprintln!("kms: cannot watch for display changes ({e}); the screen size is fixed for this session"),
+    }
     // children inherit the compositor's environment; the helper program (if any) starts once the display is up
     let mut child = None;
     let end = opts.seconds.map(|s| Instant::now() + Duration::from_secs_f64(s));
     let mut last = Instant::now();
+    let mut since_draw = 0.0f32;
     let mut spawned = false;
     while !runner.quit && end.map(|e| Instant::now() < e).unwrap_or(true) {
         // wake up on input / vblank; the short timeout also services Wayland clients and Xwayland
@@ -488,8 +694,16 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
         if let Some((w, h, hz)) = runner.comp.take_mode_request() {
             runner.switch_mode(w, h, hz);
         }
+        if runner.active && runner.hotplug.is_some_and(|t| t.elapsed() > Duration::from_millis(200)) {
+            runner.hotplug = None;
+            runner.follow_display();
+        }
         runner.apply_input_settings();
-        runner.present(dt.min(50.0), &mut gpu);
+        since_draw += dt;
+        runner.present(&mut since_draw, &mut gpu);
+        if runner.active && runner.modeset_done {
+            runner.update_cursor();
+        }
         if !spawned && runner.modeset_done && !opts.spawn.is_empty() {
             spawned = true;
             let mut cmd = std::process::Command::new(&opts.spawn[0]);

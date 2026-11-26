@@ -121,8 +121,10 @@ impl Desktop {
         if moved || self.ui.clicked || self.ui.down || !self.ui.typed.is_empty() || self.ui.activate || self.ui.tab {
             self.idle_ms = 0.0;
         } else {
-            self.idle_ms += dt_ms;
+            // real time between frames counts (an idle desktop draws only once a second)
+            self.idle_ms += dt_ms.max(self.idle_tick.elapsed().as_secs_f32() * 1000.0);
         }
+        self.idle_tick = std::time::Instant::now();
         let mins = self.settings.autolock_min;
         if mins > 0 && !self.locked && !self.idle_inhibit && !fullscreen && self.idle_ms >= mins as f32 * 60_000.0 {
             self.lock_now();

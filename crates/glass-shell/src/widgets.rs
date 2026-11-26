@@ -133,6 +133,7 @@ pub struct WidgetLayer {
     pub persist: bool,
     pub stats: Stats,
     stats_ms: f32,
+    sampled: Option<std::time::Instant>,
     /// (index, grab offset x, grab offset y) while dragging in edit mode.
     drag: Option<(usize, f32, f32)>,
 }
@@ -142,7 +143,7 @@ impl WidgetLayer {
         glass_ui::settings::config_dir().join("widgets.txt")
     }
     pub fn new() -> WidgetLayer {
-        WidgetLayer { items: vec![], registry: Registry::builtin(), edit: false, persist: false, stats: Stats::default(), stats_ms: 1000.0, drag: None }
+        WidgetLayer { items: vec![], registry: Registry::builtin(), edit: false, persist: false, stats: Stats::default(), stats_ms: 1000.0, sampled: None, drag: None }
     }
     /// Saved layout, or the default (a clock) the first time.
     pub fn load() -> WidgetLayer {
@@ -307,8 +308,9 @@ impl Desktop {
         // statistics once a second, only when a visible widget wants them
         self.widgets.stats_ms += dt_ms;
         let wants = self.widgets.items.iter().any(|p| p.w.wants_stats());
-        if wants && self.widgets.stats_ms >= 1000.0 {
+        if wants && (self.widgets.stats_ms >= 1000.0 || self.widgets.sampled.is_none_or(|t| t.elapsed().as_millis() >= 1000)) {
             self.widgets.stats_ms = 0.0;
+            self.widgets.sampled = Some(std::time::Instant::now());
             self.widgets.stats.sample();
         }
         let t = self.tokens.clone();
@@ -351,7 +353,8 @@ impl Desktop {
         if let Some(a) = action {
             self.widget_action(a);
         }
-        true
+        // widgets change with time once a second (see `poll_services`); only dragging one needs continuous frames
+        editing && self.widgets.drag.is_some()
     }
     fn widget_action(&mut self, a: WidgetAction) {
         match a {

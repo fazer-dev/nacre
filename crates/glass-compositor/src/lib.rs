@@ -650,6 +650,8 @@ delegate_cursor_shape!(State);
 delegate_xwayland_shell!(State);
 
 pub struct Compositor {
+    /// The pointer is on a hardware plane (set by the display backend), so it is not part of the drawn frame.
+    pub hw_cursor: bool,
     display: Display<State>,
     pub state: State,
     listener: ListeningSocket,
@@ -764,7 +766,7 @@ impl Compositor {
             Box::new(glass_shell::services::SystemBackend::new())
         };
         desktop.attach_services(glass_shell::services::Services::start(backend));
-        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop: EventLoop::try_new().map_err(|e| format!("event loop: {e}"))?, canvas: Canvas::new(w, h), dirty: true, was_animating: false, frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None })
+        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop: EventLoop::try_new().map_err(|e| format!("event loop: {e}"))?, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None })
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -982,7 +984,10 @@ impl Compositor {
     pub fn pointer_move(&mut self, x: f32, y: f32) {
         let (x, y) = self.desktop.to_logical(x, y);
         if (x, y) != self.last_ptr {
-            self.dirty = true;
+            // with the pointer on its own plane, moving inside an app's window changes nothing the shell draws
+            if !(self.hw_cursor && self.desktop.pointer_only_moves_in_client(self.last_ptr, (x, y))) {
+                self.dirty = true;
+            }
             self.last_ptr = (x, y);
         }
         self.desktop.pointer_move(x, y);
@@ -1075,7 +1080,9 @@ impl Compositor {
     /// Raw device motion in pixels. While the pointer is locked it only reaches the client (relative-pointer); otherwise
     /// it moves the pointer like absolute motion.
     pub fn pointer_motion_relative(&mut self, dx: f64, dy: f64) {
-        self.dirty = true;
+        if !self.hw_cursor {
+            self.dirty = true;
+        }
         self.desktop.note_activity();
         if self.desktop.input_captured() {
             let sc = self.desktop.scale as f64;

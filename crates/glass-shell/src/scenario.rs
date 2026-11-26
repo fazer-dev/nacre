@@ -2909,7 +2909,8 @@ mod focused {
         struct FakeAuthority(Arc<Mutex<Vec<(String, String, String)>>>);
         #[zbus::interface(name = "org.freedesktop.PolicyKit1.Authority")]
         impl FakeAuthority {
-            fn register_authentication_agent(&self, subject: (String, HashMap<String, OwnedValue>), locale: String, object_path: zbus::zvariant::ObjectPath<'_>) {
+            // the real polkit takes the object path as a plain string (signature "(sa{sv})ss")
+            fn register_authentication_agent(&self, subject: (String, HashMap<String, OwnedValue>), locale: String, object_path: String) {
                 let sid = subject.1.get("session-id").and_then(|v| String::try_from(v.clone()).ok()).unwrap_or_default();
                 self.0.lock().unwrap().push((format!("{}:{sid}", subject.0), locale, object_path.to_string()));
             }
@@ -3351,6 +3352,30 @@ mod focused {
         s.d.key_escape();
         let (code, streams, _) = t2.join().unwrap();
         s.check("Esc (or Don't share) refuses: the app is told it was cancelled and gets nothing", code == 1 && !streams && !s.d.is_sharing(), format!("code {code}"));
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
+    fn glass_apps_always_keep_the_glass_frame_and_background() {
+        let _turn = serial();
+        let mut h = fresh("glassframe");
+        let s = &mut h;
+        // an app that negotiates no server decorations (as the installer's toolkit does), in both orders of the two messages
+        for (id, id_first) in [(901u32, true), (902, false)] {
+            s.d.add_external(id, "Install Glass OS");
+            if id_first {
+                s.d.set_external_app_id(id, "glass-installer");
+                s.d.set_external_csd(id, true);
+            } else {
+                s.d.set_external_csd(id, true);
+                s.d.set_external_app_id(id, "glass-installer");
+            }
+            s.check("a Glass app is never treated as drawing its own frame", s.d.externals.get(&id).is_some_and(|e| !e.csd), format!("{id}"));
+        }
+        s.d.add_external(903, "Browser");
+        s.d.set_external_app_id(903, "org.mozilla.firefox");
+        s.d.set_external_csd(903, true);
+        s.check("other apps still keep their own title bar", s.d.externals.get(&903).is_some_and(|e| e.csd), "csd".into());
         assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
     }
 }

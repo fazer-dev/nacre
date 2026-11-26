@@ -11,6 +11,7 @@ use std::io::Write;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use glass_ui::tokens::Rgba;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, WindowEvent};
@@ -63,9 +64,26 @@ struct Installer {
     hits: Vec<(Rect, Hit)>,
     order: Vec<Hit>,
     mouse: (f32, f32),
+    /// How much the 940 x 660 layout is scaled to fill the window.
+    zoom: f32,
     tokens: Tokens,
     serial: Option<std::fs::File>,
     logfile: Option<std::fs::File>,
+}
+
+/// The scale at which the whole installer layout fits a `w` x `h` pixel window.
+fn fit_zoom(w: f32, h: f32) -> f32 {
+    (w / 940.0).min(h / 660.0).clamp(0.25, 4.0)
+}
+
+fn mix(a: Rgba, b: Rgba, k: f32) -> Rgba {
+    let m = |i: usize| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * k).round() as u8;
+    [m(0), m(1), m(2), 255]
+}
+/// A control's fill, `a` (0-255) towards the text colour. The window's background is a colour key the desktop turns into
+/// glass, so a see-through fill would blend with the key and come out black: controls are solid.
+fn surface(t: &Tokens, a: u8) -> Rgba {
+    mix(t.opaque_card, [t.ink[0], t.ink[1], t.ink[2], 255], a as f32 / 255.0 * if t.dark { 0.8 } else { 0.4 })
 }
 
 const FIELD_LABELS: [&str; 6] = ["Computer name", "User name", "Password", "Confirm password", "Time zone", "Language (locale)"];
@@ -93,6 +111,7 @@ impl Installer {
             hits: vec![],
             order: vec![],
             mouse: (0.0, 0.0),
+            zoom: 1.0,
             tokens: Tokens::from_settings(&Settings::load()),
             serial,
             logfile,
@@ -297,6 +316,7 @@ impl Installer {
         }
     }
     fn click(&mut self, x: f32, y: f32) {
+        let (x, y) = (x / self.zoom, y / self.zoom);
         let hit = self.hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, h)| *h);
         if let Some(h) = hit {
             if let Some(p) = self.order.iter().position(|o| *o == h) {
@@ -309,7 +329,10 @@ impl Installer {
     // ------------------------------------------------------------------------------------------------ drawing
     fn render(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
-        let (w, h) = (c.width(), c.height());
+        // the pages are designed for 940 x 660: scale them to whatever size the window really has, so nothing is cut off
+        self.zoom = fit_zoom(c.width(), c.height());
+        c.set_scale(self.zoom);
+        let (w, h) = c.logical_size();
         let key = glass_ui::tokens::GLASS_KEY;
         let bg = if t.opaque || t.high_contrast { t.opaque_surface } else { [key[0], key[1], key[2], 255] };
         c.fill_rrect(Rect::new(0.0, 0.0, w, h), 0.0, bg);
@@ -400,12 +423,12 @@ impl Installer {
                 let (i, n, title) = self.step.clone();
                 c.text(x, y + 52.0, &format!("Step {} of {}: {}", i, n, title), 14.0, true, t.text);
                 let bar = Rect::new(x, y + 66.0, cw, 10.0);
-                c.fill_rrect(bar, 5.0, t.wash(40));
+                c.fill_rrect(bar, 5.0, surface(&t, 40));
                 if n > 0 {
                     c.fill_rrect(Rect::new(bar.x, bar.y, (bar.w * (i.saturating_sub(1)) as f32 / n as f32).max(10.0), 10.0), 5.0, t.accent);
                 }
                 let lr = Rect::new(x, y + 96.0, cw, h - y - 140.0);
-                c.fill_rrect(lr, 10.0, t.wash(14));
+                c.fill_rrect(lr, 10.0, surface(&t, 14));
                 let rows = ((lr.h - 16.0) / 17.0) as usize;
                 let start = self.log.len().saturating_sub(rows);
                 for (k, l) in self.log[start..].iter().enumerate() {
@@ -426,7 +449,7 @@ impl Installer {
                 let fail = c.ellipsize(&self.failure, 13.0, false, cw);
                 c.text(x, y + 52.0, &fail, 13.0, false, t.text);
                 let lr = Rect::new(x, y + 72.0, cw, h - y - 140.0);
-                c.fill_rrect(lr, 10.0, t.wash(14));
+                c.fill_rrect(lr, 10.0, surface(&t, 14));
                 let rows = ((lr.h - 16.0) / 17.0) as usize;
                 let start = self.log.len().saturating_sub(rows);
                 for (k, l) in self.log[start..].iter().enumerate() {
@@ -446,7 +469,7 @@ impl Installer {
         self.order.push(hit);
         let focused = self.order.len() - 1 == self.focus;
         let hov = r.contains(self.mouse.0, self.mouse.1);
-        c.fill_rrect(r, 12.0, if selected { [t.accent[0], t.accent[1], t.accent[2], 70] } else if hov { t.wash(26) } else { t.wash(14) });
+        c.fill_rrect(r, 12.0, if selected { mix(surface(&t, 14), t.accent, 0.3) } else { surface(&t, if hov { 26 } else { 14 }) });
         c.stroke_rrect(r.inset(0.5), 12.0, if selected || focused { 2.0 } else { 1.0 }, if selected { t.accent } else if focused { t.text } else { t.wash(30) });
         self.hits.push((r, hit));
     }
@@ -458,7 +481,7 @@ impl Installer {
         self.hits.push((r, hit));
         c.text(r.x + 2.0, r.y + 13.0, FIELD_LABELS[i], 12.0, false, t.text_dim);
         let box_r = Rect::new(r.x, r.y + 18.0, r.w, 32.0);
-        c.fill_rrect(box_r, 9.0, t.wash(20));
+        c.fill_rrect(box_r, 9.0, surface(&t, 20));
         c.stroke_rrect(box_r.inset(0.5), 9.0, if focused { 2.0 } else { 1.0 }, if focused { t.accent } else { t.wash(34) });
         let shown = if mask { "•".repeat(self.fields[i].chars().count()) } else { self.fields[i].clone() };
         let shown = c.ellipsize(&shown, 14.0, false, box_r.w - 28.0);
@@ -473,7 +496,7 @@ impl Installer {
         let focused = self.order.len() - 1 == self.focus;
         self.hits.push((r, hit));
         let b = Rect::new(r.x + 2.0, r.y + 6.0, 22.0, 22.0);
-        c.fill_rrect(b, 6.0, if on { t.accent } else { t.wash(20) });
+        c.fill_rrect(b, 6.0, if on { t.accent } else { surface(&t, 30) });
         c.stroke_rrect(b.inset(0.5), 6.0, if focused { 2.0 } else { 1.0 }, if focused { t.text } else { t.wash(40) });
         if on {
             c.polyline(&[(b.x + 5.0, b.y + 11.5), (b.x + 9.5, b.y + 16.0), (b.x + 17.0, b.y + 6.5)], 2.2, [255, 255, 255, 255]);
@@ -488,7 +511,7 @@ impl Installer {
             self.hits.push((r, hit));
         }
         let hov = enabled && r.contains(self.mouse.0, self.mouse.1);
-        let fill = if !enabled { t.wash(12) } else if primary { if hov { [t.accent[0].saturating_add(20), t.accent[1].saturating_add(20), t.accent[2].saturating_add(20), 255] } else { t.accent } } else if hov { t.control_hover } else { t.control_fill };
+        let fill = if !enabled { surface(&t, 12) } else if primary { if hov { [t.accent[0].saturating_add(20), t.accent[1].saturating_add(20), t.accent[2].saturating_add(20), 255] } else { t.accent } } else { surface(&t, if hov { 60 } else { 34 }) };
         c.fill_rrect(r, 11.0, fill);
         if focused {
             c.stroke_rrect(r.inset(-1.0), 12.0, 2.0, t.text);
@@ -621,4 +644,34 @@ fn main() {
     el.set_control_flow(ControlFlow::Wait);
     let mut app = App { inst: Installer::new(flag("--dry-run")), canvas: Canvas::new(940, 660), window: None, surface: None, mods: ModifiersState::empty(), last_theme: Instant::now() };
     el.run_app(&mut app).expect("run");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Whatever size the window ends up with (small screen, maximized, HiDPI), every control stays inside it and can be clicked.
+    #[test]
+    fn every_page_fits_its_window_and_clicks_follow_the_scale() {
+        let mut inst = Installer::new(true);
+        for (w, h) in [(940u32, 660u32), (800, 520), (640, 700), (1900, 1000), (1880, 1320)] {
+            let mut c = Canvas::new(w, h);
+            for page in [Page::Welcome, Page::Disk, Page::Account, Page::Review] {
+                inst.page = page;
+                inst.render(&mut c);
+                let (lw, lh) = c.logical_size();
+                assert!(!inst.hits.is_empty(), "{page:?}");
+                for (r, hit) in &inst.hits {
+                    assert!(r.x >= 0.0 && r.y >= 0.0 && r.right() <= lw + 0.5 && r.bottom() <= lh + 0.5, "{w}x{h} {page:?} {hit:?}: {r:?} outside {lw}x{lh}");
+                }
+                assert!(lw >= 939.0 && lh >= 659.0, "the whole design is visible: {lw}x{lh}");
+            }
+        }
+        // a click in window pixels reaches the control drawn there
+        let mut c = Canvas::new(470, 330);
+        inst.page = Page::Welcome;
+        inst.render(&mut c);
+        let (r, _) = inst.hits.iter().find(|(_, h)| inst.order.contains(h)).copied().unwrap();
+        inst.click((r.x + r.w / 2.0) * 0.5, (r.y + r.h / 2.0) * 0.5);
+        assert!(inst.page == Page::Disk, "Get started at half size: {:?}", inst.page);
+    }
 }

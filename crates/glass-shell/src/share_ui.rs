@@ -26,12 +26,13 @@ impl Desktop {
             p.push_frame(w, h, rgba);
         }
     }
-    pub(super) fn poll_screencast(&mut self) {
-        let Some(p) = &self.screencast else { return };
+    pub(super) fn poll_screencast(&mut self) -> bool {
+        let Some(p) = &self.screencast else { return false };
         let mut events = vec![];
         while let Some(e) = p.poll() {
             events.push(e);
         }
+        let changed = !events.is_empty();
         for e in events {
             match e {
                 crate::screencast::Event::Ask { id, app } => {
@@ -51,6 +52,7 @@ impl Desktop {
             }
         }
         self.share_apps = p.watching();
+        changed
     }
     pub fn share_answer(&mut self, allow: bool) {
         if let Some((id, app)) = self.share_ask.take() {

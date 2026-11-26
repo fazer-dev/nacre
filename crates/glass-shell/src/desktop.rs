@@ -271,6 +271,8 @@ pub struct Desktop {
     pub lock: LockState,
     /// Milliseconds since the last input, for the idle lock; and whether a client asked for the screen to stay on.
     pub idle_ms: f32,
+    idle_tick: std::time::Instant,
+    heartbeat: std::time::Instant,
     idle_ptr: (f32, f32),
     pub idle_inhibit: bool,
     pub desk_osd: Option<DeskOsd>,
@@ -489,6 +491,8 @@ impl Desktop {
             sec_info: None,
             lock: LockState::new(),
             idle_ms: 0.0,
+            idle_tick: std::time::Instant::now(),
+            heartbeat: std::time::Instant::now(),
             idle_ptr: (0.0, 0.0),
             idle_inhibit: false,
             desk_osd: None,
@@ -900,6 +904,10 @@ impl Desktop {
             e.app_id = app_id.to_string();
             e.keyed = if app_id.starts_with("glass-") { e.pm.as_ref().map(key_out) } else { None };
         }
+        // Glass's own apps (installer, Files) rely on the Glass frame and glass background, whatever they negotiated
+        if app_id.starts_with("glass-") {
+            self.set_external_csd(id, false);
+        }
     }
     /// Screen point a window animates from/to: the centre of its taskbar icon, or its own centre.
     pub fn window_anchor(&self, i: usize) -> (f32, f32) {
@@ -1233,6 +1241,7 @@ impl Desktop {
     /// The client draws its own decorations (or stopped doing so): the window rect becomes the content rect.
     pub fn set_external_csd(&mut self, id: u32, on: bool) {
         let Some(e) = self.externals.get_mut(&id) else { return };
+        let on = on && !e.app_id.starts_with("glass-");
         if e.csd == on {
             return;
         }
@@ -1290,6 +1299,16 @@ impl Desktop {
         }
     }
     /// If the pointer is over an external window's content: (client id, surface-local x, y).
+    /// Did a pointer movement from `from` to `to` stay on one app's content, with nothing of the shell's reacting to it?
+    pub fn pointer_only_moves_in_client(&self, from: (f32, f32), to: (f32, f32)) -> bool {
+        if self.drag.is_some() || self.input_captured() || self.launcher_open || self.qs_open || self.ui.down {
+            return false;
+        }
+        match (self.external_under(from.0, from.1), self.external_under(to.0, to.1)) {
+            (Some(a), Some(b)) => a.0 == b.0,
+            _ => false,
+        }
+    }
     pub fn external_under(&self, x: f32, y: f32) -> Option<(u32, f32, f32)> {
         // the taskbar only takes the pointer where it is actually drawn (not over a fullscreen app, not in a kiosk)
         let dock_hit = !self.kiosk && self.fullscreen_top().is_none() && self.bar_contains(x, y);
