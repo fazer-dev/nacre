@@ -248,3 +248,42 @@ fn gpu_light_mode_matches_cpu_and_keeps_dark_text_readable() {
     println!("worst dim-text contrast over black (light mode, GPU) = {worst:.2}:1");
     assert!(worst >= 4.5, "dark text unreadable over a dark backdrop in light mode: {worst}");
 }
+
+/// Glass drawn inside a scrolling area must not spill out of it (it used to scroll right over the title bar).
+#[test]
+fn glass_and_shadows_stay_inside_their_scrolling_area() {
+    let (w, h) = (400u32, 300u32);
+    let t = Tokens::from_settings(&Settings::default());
+    let mut wall = tiny_skia::Pixmap::new(w, h).unwrap();
+    wall.fill(tiny_skia::Color::from_rgba8(30, 160, 90, 255));
+    let mut r = renderer((w, h));
+    let draw = |clip: bool| {
+        let mut c = Canvas::new(w, h);
+        c.begin_recording();
+        c.begin_layer(Rect::new(0.0, 0.0, w as f32, h as f32), 1.0);
+        if clip {
+            c.push_clip(Rect::new(40.0, 100.0, 320.0, 150.0));
+        }
+        // the surface starts above the area, as when a page is scrolled
+        let lens = Rect::new(60.0, 20.0, 280.0, 180.0);
+        c.soft_shadow(lens, 20.0, 20.0, 1.0);
+        c.glass(lens, 20.0, &t);
+        if clip {
+            c.pop_clip();
+        }
+        c.end_layer();
+        std::mem::take(&mut c.layers)
+    };
+    r.render(&wall, &draw(false), None);
+    let open = r.read_fb();
+    r.render(&wall, &draw(true), None);
+    let clipped = r.read_fb();
+    let px = |v: &[u8], x: usize, y: usize| -> [u8; 3] { let i = (y * w as usize + x) * 4; [v[i], v[i + 1], v[i + 2]] };
+    let green = [30u8, 160, 90];
+    let same = |a: [u8; 3], b: [u8; 3]| (0..3).all(|k| (a[k] as i32 - b[k] as i32).abs() <= 2);
+    assert!(!same(px(&open, 200, 60), green), "without a clip the glass covers this spot");
+    for (x, y) in [(200usize, 60usize), (200, 30), (30, 150), (200, 98)] {
+        assert!(same(px(&clipped, x, y), green), "({x},{y}) is outside the area but changed: {:?}", px(&clipped, x, y));
+    }
+    assert!(!same(px(&clipped, 200, 160), green), "inside the area the glass is drawn");
+}

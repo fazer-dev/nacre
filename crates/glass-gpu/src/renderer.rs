@@ -80,6 +80,8 @@ pub struct Renderer {
     layers: Vec<Option<Tex>>,
     /// Fingerprint of what each layer texture holds: an unchanged layer is not sent to the GPU again.
     layer_fp: Vec<u64>,
+    /// Passes onto the picture are limited to this rectangle while set.
+    scissor: Option<[u32; 4]>,
     /// The staging buffer `read_fb` copies the picture into, kept between frames.
     readback: std::cell::RefCell<Option<wgpu::Buffer>>,
     pub stats: Stats,
@@ -147,7 +149,7 @@ impl Renderer {
         });
         let dummy = make_tex(d, 1, 1, wgpu::TextureUsages::TEXTURE_BINDING);
         let (fb, backdrop, half, half2, quarter, quarter2) = Self::targets(d, size);
-        Renderer { gpu, bgl, layout, module, pipes, sampler, dummy, size, fb, backdrop, half, half2, quarter, quarter2, wallpaper: None, wallpaper_fp: 0, force_upload: false, layers: vec![], layer_fp: vec![], readback: Default::default(), stats: Stats::default() }
+        Renderer { gpu, bgl, layout, module, pipes, sampler, dummy, size, fb, backdrop, half, half2, quarter, quarter2, wallpaper: None, wallpaper_fp: 0, force_upload: false, layers: vec![], layer_fp: vec![], scissor: None, readback: Default::default(), stats: Stats::default() }
     }
 
     fn targets(d: &wgpu::Device, (w, h): (u32, u32)) -> (Tex, Tex, Tex, Tex, Tex, Tex) {
@@ -259,6 +261,9 @@ impl Renderer {
         });
         rp.set_pipeline(pipe);
         rp.set_bind_group(0, &bind, &[]);
+        if let (Some([x, y, w, h]), DstId::Fb) = (self.scissor, dst) {
+            rp.set_scissor_rect(x, y, w, h);
+        }
         rp.draw(0..verts, 0..1);
         self.stats.passes += 1;
     }
@@ -325,7 +330,26 @@ impl Renderer {
         ug.e = [w, h, g.light_angle.to_radians(), if g.opaque.is_some() { 1.0 } else { 0.0 }];
         ug.g = [g.clarity, g.vibrancy, g.depth, 0.0];
         let t0 = if blurred { TexId::Quarter } else { TexId::Backdrop };
-        self.pass(enc, PipeId::Glass, DstId::Fb, false, &ug, t0, TexId::Half, 6);
+        if self.set_scissor(g.clip, scale, anchor) {
+            self.pass(enc, PipeId::Glass, DstId::Fb, false, &ug, t0, TexId::Half, 6);
+        }
+        self.scissor = None;
+    }
+
+    /// Limit the next passes to `clip` (under the layer's transform). False if nothing of it is on screen.
+    fn set_scissor(&mut self, clip: Option<glass_ui::Rect>, scale: f32, anchor: (f32, f32)) -> bool {
+        self.scissor = None;
+        let Some(c) = clip else { return true };
+        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        let tx = |x: f32| anchor.0 + (x - anchor.0) * scale;
+        let ty = |y: f32| anchor.1 + (y - anchor.1) * scale;
+        let (x0, y0) = (tx(c.x).floor().clamp(0.0, w), ty(c.y).floor().clamp(0.0, h));
+        let (x1, y1) = (tx(c.right()).ceil().clamp(0.0, w), ty(c.bottom()).ceil().clamp(0.0, h));
+        if x1 <= x0 || y1 <= y0 {
+            return false;
+        }
+        self.scissor = Some([x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32]);
+        true
     }
 
     /// The wallpaper pixels changed (an animated wallpaper): upload them again on the next frame.
@@ -392,8 +416,11 @@ impl Renderer {
         for (i, l) in layers.iter().enumerate() {
             for op in &l.ops {
                 match op {
-                    Op::Shadow { rect, radius, spread, strength } => {
+                    Op::Shadow { rect, radius, spread, strength, clip } => {
                         let (sc, an) = (l.scale, l.anchor);
+                        if !self.set_scissor(*clip, sc, an) {
+                            continue; // entirely outside its scrolling area
+                        }
                         let rect = glass_ui::Rect::new(an.0 + (rect.x - an.0) * sc, an.1 + (rect.y - an.1) * sc, rect.w * sc, rect.h * sc);
                         let (radius, spread) = (&(radius * sc), &(spread * sc));
                         let base = [rect.x, rect.y + spread * 0.35, rect.w, rect.h];
@@ -404,6 +431,7 @@ impl Renderer {
                         us.b = base;
                         us.e = [w, h, 0.0, 0.0];
                         self.pass(&mut enc, PipeId::Shadow, DstId::Fb, false, &us, TexId::Dummy, TexId::Dummy, 6);
+                        self.scissor = None;
                     }
                     Op::Dim(a) => {
                         let mut ud = Uni::default();

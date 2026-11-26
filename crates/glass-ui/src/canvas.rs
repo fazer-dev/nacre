@@ -75,12 +75,14 @@ pub struct GlassParams {
     pub clarity: f32,
     pub vibrancy: f32,
     pub depth: f32,
+    /// The clip in force when it was drawn (screen pixels): glass inside a scrolling area stays inside it.
+    pub clip: Option<Rect>,
 }
 
 /// A GPU operation drawn beneath a layer's own pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
-    Shadow { rect: Rect, radius: f32, spread: f32, strength: f32 },
+    Shadow { rect: Rect, radius: f32, spread: f32, strength: f32, clip: Option<Rect> },
     Glass(GlassParams),
     /// Full-screen darkening (launcher scrim).
     Dim(u8),
@@ -328,7 +330,8 @@ impl Canvas {
     }
     fn soft_shadow_p(&mut self, r: Rect, rad: f32, spread: f32, strength: f32) {
         if self.recording {
-            self.push_op(Op::Shadow { rect: r, radius: rad, spread, strength });
+            let clip = self.clip_rect();
+            self.push_op(Op::Shadow { rect: r, radius: rad, spread, strength, clip });
             return;
         }
         let layers = 8;
@@ -379,7 +382,9 @@ impl Canvas {
             self.end_layer();
             self.begin_layer_p(bounds, alpha);
             self.set_layer_transform_p(scale, anchor);
+            let clip = self.clip_rect();
             self.push_op(Op::Glass(GlassParams {
+                clip,
                 rect: r,
                 radius: rad,
                 tint: tint.unwrap_or(t.glass_tint),
@@ -604,6 +609,9 @@ impl Canvas {
     }
 
     // ---- text ----
+    fn clip_rect(&self) -> Option<Rect> {
+        self.clip.last().map(|&(a, b, c, d, _)| Rect::new(a as f32, b as f32, (c - a).max(0) as f32, (d - b).max(0) as f32))
+    }
     fn push_clip_p(&mut self, r: Rect) {
         self.push_clip_rounded_p(r, 0.0);
     }
