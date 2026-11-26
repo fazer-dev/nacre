@@ -23,6 +23,7 @@ impl Desktop {
         changed |= self.poll_polkit();
         changed |= self.poll_screencast();
         changed |= self.poll_tasks();
+        changed |= self.poll_gpu();
         // an idle desktop is not redrawn; once a second it is, for clocks, widgets and timers (the idle lock)
         if self.heartbeat.elapsed().as_millis() >= 1000 {
             self.heartbeat = std::time::Instant::now();
@@ -42,6 +43,23 @@ impl Desktop {
             changed = true;
         }
         changed
+    }
+    /// Measure the graphics adapter only while its reading is on screen. Returns true when it changed.
+    fn poll_gpu(&mut self) -> bool {
+        if !self.gpu_live {
+            return false;
+        }
+        if !self.settings.bar_gpu {
+            self.gpu_meter = None;
+            return self.gpu.take().is_some();
+        }
+        let new = self.gpu_meter.get_or_insert_with(|| crate::sysmon::GpuMeter::start("/")).latest();
+        // nothing yet (just started): keep what is shown
+        if new.is_none() || new == self.gpu {
+            return false;
+        }
+        self.gpu = new;
+        true
     }
     /// Open (or raise) Settings on a given page.
     pub fn open_settings_page(&mut self, page: usize) {

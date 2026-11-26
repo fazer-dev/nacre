@@ -122,7 +122,7 @@ impl Desktop {
     }
     pub(super) fn window_icon(&self, i: usize) -> Icon {
         match self.windows[i].app {
-            AppKind::External(id) if self.externals.get(&id).map(|e| e.app_id.starts_with("glass-files")).unwrap_or(false) => Icon::Files,
+            AppKind::External(id) => self.externals.get(&id).and_then(|e| glass_ui::icons::for_app(&e.app_id)).unwrap_or(Icon::Generic),
             a => app_icon_of(a),
         }
     }

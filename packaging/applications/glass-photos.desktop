@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Photos
+Comment=Browse your pictures
+Exec=@BINDIR@/glass-photos %f
+Icon=multimedia-photo-viewer
+Terminal=false
+Categories=Graphics;Photography;
+StartupWMClass=glass-photos

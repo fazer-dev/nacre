@@ -2,7 +2,8 @@
 //!   glass-files [DIR]      browse DIR (default: your home folder)
 //! Keys: arrows/PageUp/PageDown/Home/End move, Enter opens, Backspace (or Alt+Up) goes up, Alt+Left/Right back/forward,
 //!       just type to filter, Esc clears the filter, Ctrl+H toggles hidden files, F5 reloads.
-//! Files never changes anything on disk. Opening a file hands it to $GLASS_FILES_OPENER, or xdg-open.
+//! Right-click (or the Menu key) a file for "Open with". Files never changes your files. Opening uses the default
+//! application (Settings > General > Default Apps), else xdg-open; $GLASS_FILES_OPENER overrides both.
 use glass_files::model::home_dir;
 use glass_files::{Files, Key, Mods};
 use glass_ui::{Canvas, Settings, Tokens};
@@ -55,11 +56,16 @@ impl ApplicationHandler for App {
                 // follow Settings (mode, palette, glass on/off) within a second of the user changing them
                 if self.last_theme.elapsed().as_millis() > 800 {
                     self.last_theme = Instant::now();
-                    self.files.tokens = Tokens::from_settings(&Settings::load());
+                    let s = Settings::load();
+                    self.files.tokens = Tokens::from_settings(&s);
+                    self.files.browser = s.default_browser;
                 }
                 self.canvas.resize(size.width, size.height);
                 self.files.resize(size.width as f32, size.height as f32);
                 self.files.render(&mut self.canvas);
+                if std::mem::take(&mut self.files.redraw) {
+                    win.request_redraw();
+                }
                 if let Some(s) = self.surface.as_mut() {
                     s.resize(w, h).ok();
                     if let Ok(mut buf) = s.buffer_mut() {
@@ -86,6 +92,10 @@ impl ApplicationHandler for App {
                 let (x, y) = (self.files.mx, self.files.my);
                 self.files.click(x, y, self.started.elapsed().as_secs_f64() * 1000.0);
             }
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. } => {
+                let (x, y) = (self.files.mx, self.files.my);
+                self.files.right_click(x, y);
+            }
             WindowEvent::MouseWheel { delta, .. } => {
                 let lines = match delta {
                     MouseScrollDelta::LineDelta(_, y) => -y,
@@ -107,6 +117,8 @@ impl ApplicationHandler for App {
                     WKey::Named(NamedKey::Backspace) => Some(Key::Backspace),
                     WKey::Named(NamedKey::Escape) => Some(Key::Escape),
                     WKey::Named(NamedKey::F5) => Some(Key::F5),
+                    WKey::Named(NamedKey::ContextMenu) => Some(Key::Menu),
+                    WKey::Named(NamedKey::F10) if self.mods.shift => Some(Key::Menu),
                     WKey::Named(NamedKey::Space) => Some(Key::Char(" ".into())),
                     WKey::Character(c) => Some(Key::Char(if self.mods.ctrl { c.to_string() } else { event.text.as_ref().map(|t| t.to_string()).unwrap_or_else(|| c.to_string()) })),
                     _ => None,
@@ -146,7 +158,13 @@ fn main() {
         });
         Ok(())
     });
-    let files = Files::new(dir, tokens, (960.0, 620.0), opener);
+    let mut files = Files::new(dir, tokens, (960.0, 620.0), opener);
+    files.apps = glass_ui::apps::scan(&glass_ui::apps::app_dirs());
+    files.browser = Settings::load().default_browser;
+    // tests and scripts can send every open to one program instead
+    if std::env::var_os("GLASS_FILES_OPENER").is_some() {
+        files.apps.clear();
+    }
     let el = EventLoop::new().expect("event loop (needs a Wayland or X11 display)");
     el.set_control_flow(ControlFlow::Wait);
     let mut app = App { files, canvas: Canvas::new(960, 620), window: None, ctx: None, surface: None, mods: Mods::default(), started: Instant::now(), title: String::new(), last_theme: Instant::now() };

@@ -19,4 +19,5 @@ Docs: docs/UX.md, docs/ARCHITECTURE.md, docs/SUPERVISOR.md, docs/DEPENDENCIES.md
 - Window buttons: minimize (parks the window in the dock), maximize/restore, close. Double-click a title bar to maximize. Alt+F9 / Alt+F10 do the same from the keyboard.
 - F4 (or click the status icons top-right): Quick Settings - Wi-Fi, Bluetooth, volume, brightness, do-not-disturb, Lock, Power. Settings has Network, Sound, Bluetooth and Power pages.
 - Files is a separate application (`glass-files`, with its own desktop entry). It is pinned in the dock when installed (`tools/install.sh`, or automatically when run from this source tree).
+- Photos and Image Viewer (`glass-photos`), default apps (VLC for video and audio, the browser for PDF), "Open with" in Files and graphics usage in the taskbar: docs/APPS.md.
 - GPU: see docs/GPU.md. If `glass-session` prints `renderer: CPU fallback`, read the hint it prints (an NVIDIA driver/library mismatch is fixed by rebooting).

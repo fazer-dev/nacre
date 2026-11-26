@@ -6,4 +6,5 @@ Exec=@BINDIR@/glass-files %U
 Icon=system-file-manager
 Terminal=false
 Categories=System;FileManager;
+MimeType=inode/directory;
 StartupWMClass=glass-files

@@ -38,6 +38,8 @@ pub struct TaskState {
     /// Graph values (0..=100, or bytes per second) by series key, oldest first.
     pub history: HashMap<String, Vec<f32>>,
     pub perf: usize,
+    /// Show this graphics adapter once there is something to show.
+    pub want_gpu: Option<usize>,
     pub entries: Vec<Entry>,
     entries_at: f32,
     pub new_name: String,
@@ -89,6 +91,11 @@ impl Desktop {
         }
         self.launcher_open = false;
         self.qs_open = false;
+    }
+    /// The Task Manager on its performance tab, showing the adapter in the status area.
+    pub fn open_gpu_performance(&mut self) {
+        self.tasks.want_gpu = Some(self.gpu.as_ref().map(|g| g.index).unwrap_or(0));
+        self.open_task_manager(1);
     }
     /// Sample while a Task Manager is open, and stop when it closes. Returns true when something new arrived.
     pub(super) fn poll_tasks(&mut self) -> bool {
@@ -459,6 +466,13 @@ impl Desktop {
         for (k, g) in s.gpus.iter().enumerate() {
             items.push(Item { name: format!("GPU {k}"), value: g.usage.map(|u| format!("{u:.0}%")).unwrap_or_else(|| "usage not reported".into()), key: format!("gpu:{k}"), percent: true, col: [255, 100, 130, 255], graph_title: "% utilization".into(), device: g.name.clone(), facts: vec![
                 ("Utilization", g.usage.map(|u| format!("{u:.0}%")).unwrap_or_else(|| "Not reported by the driver".into())), ("Dedicated memory", match (g.mem_used, g.mem_total) { (Some(u), Some(tot)) => format!("{} / {}", bytes(u as f64), bytes(tot as f64)), _ => "—".into() }), ("Temperature", g.temperature.map(|v| format!("{v:.0} °C")).unwrap_or_else(|| "—".into())), ("Driver", g.driver.clone())] });
+        }
+        if let Some(k) = self.tasks.want_gpu.take() {
+            if let Some(at) = items.iter().position(|i| i.key == format!("gpu:{k}")) {
+                self.tasks.perf = at;
+                // far enough down the list to be seen
+                self.tasks.scroll = at.saturating_sub(3) as f32 * 64.0;
+            }
         }
         self.tasks.perf = self.tasks.perf.min(items.len() - 1);
         let side = Rect::new(body.x, body.y, 214.0, body.h);

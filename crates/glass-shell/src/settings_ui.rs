@@ -137,6 +137,7 @@ impl Desktop {
             self.set_page_prev = page;
             self.set_scroll = 0.0;
             self.sec_info = None; // account / login facts are read again when a page opens
+            self.assoc = None;
         }
         // sidebar
         c.fill_rrect(Rect::new(content.x, content.y, SET_SIDEBAR_W, content.h), 0.0, if t.opaque { t.opaque_card } else { t.wash(8) });
@@ -755,6 +756,57 @@ impl Desktop {
         }
     }
 
+    /// Default apps: the web browser, and what opens each kind of file.
+    pub(super) fn page_defaults(&mut self, c: &mut Canvas) {
+        self.page_browser(c);
+        self.caption(c, "Files");
+        if self.assoc.is_none() {
+            self.assoc = Some(glass_ui::mime::Associations::load());
+        }
+        let assoc = self.assoc.clone().unwrap_or_default();
+        let browser = glass_ui::mime::browser_id(&self.settings.default_browser, &self.installed);
+        self.card(c, row_h() * glass_ui::mime::CATEGORIES.len() as f32);
+        for (id, label, mimes) in glass_ui::mime::CATEGORIES {
+            // every app that opens one of the kind's types, by name
+            let apps: Vec<(String, String)> = self.installed.iter().filter(|a| mimes.iter().any(|m| glass_ui::mime::handles(a, m))).map(|a| (a.id.clone(), a.name.clone())).collect();
+            if apps.is_empty() {
+                self.row_info(c, label, "No application installed");
+                continue;
+            }
+            let current = assoc.default_for(mimes[0], &self.installed, &browser).map(|a| a.id.clone()).unwrap_or_default();
+            let at = apps.iter().position(|(a, _)| *a == current).unwrap_or(usize::MAX);
+            let mut names: Vec<String> = apps.iter().map(|(_, n)| n.clone()).collect();
+            let at = if at == usize::MAX {
+                names.insert(0, "Not set".into());
+                None
+            } else {
+                Some(at)
+            };
+            let about = match id {
+                "video" => "Films and clips",
+                "audio" => "Songs and recordings",
+                "image" => "Photos, GIFs and drawings",
+                "pdf" => "Opens in your web browser unless you pick another",
+                "text" => "Notes, logs and source code",
+                _ => "Zip, tar and other bundles",
+            };
+            if let Some(k) = self.row_dropdown(c, label, about, names, at.unwrap_or(0)) {
+                let k = if at.is_none() { k.checked_sub(1) } else { Some(k) };
+                if let Some((app, _)) = k.and_then(|k| apps.get(k)) {
+                    match glass_ui::mime::set_default(mimes, app) {
+                        Ok(()) => self.assoc = None,
+                        Err(e) => {
+                            self.notify("Default apps", &format!("Could not save: {e}"));
+                        }
+                    }
+                }
+            }
+        }
+        self.sp.y += 4.0;
+        c.text(self.sp.x + 4.0, self.sp.y, "Right-click a file in Files to open it with something else.", 12.0, false, self.tokens.text_dim);
+        self.sp.y += 20.0;
+    }
+
     /// Default web browser: every link opened anywhere in the session goes to the chosen one.
     pub(super) fn page_browser(&mut self, c: &mut Canvas) {
         self.caption(c, "Default web browser");
@@ -1264,7 +1316,7 @@ impl Desktop {
         self.caption(c, "Bar");
         let fit = self.settings.bar_fit;
         let floating = self.settings.bar_floating;
-        let rows = 10 + usize::from(!fit) * 2 + usize::from(floating);
+        let rows = 11 + usize::from(!fit) * 2 + usize::from(floating);
         self.card(c, row_h() * rows as f32);
         let pos = self.settings.dock_pos.min(3);
         if let Some(k) = self.row_segmented(c, "Position", ["Bottom", "Left", "Top", "Right"][pos], &["Bottom", "Left", "Top", "Right"], pos) {
@@ -1307,6 +1359,8 @@ impl Desktop {
         self.settings.dock_center = v;
         let v = self.row_toggle(c, "Automatically hide", "Slides away until the pointer touches the screen edge", self.settings.dock_autohide);
         self.settings.dock_autohide = v;
+        let v = self.row_toggle(c, "Graphics usage", "How busy the graphics card is, beside the clock; click it for details", self.settings.bar_gpu);
+        self.settings.bar_gpu = v;
         if self.has_panel() {
             self.caption(c, "Top panel");
             self.card(c, row_h());

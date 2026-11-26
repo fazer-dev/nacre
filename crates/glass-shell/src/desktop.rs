@@ -316,8 +316,14 @@ pub struct Desktop {
     dropdown_seen: bool,
     /// Taskbar window previews.
     pub peek: peek::Peek,
+    /// The file associations, read when the Default Apps page opens.
+    pub assoc: Option<glass_ui::mime::Associations>,
     /// The Task Manager.
     pub tasks: TaskState,
+    /// The graphics reading in the status area; real sessions measure it (`gpu_live`), tests set it.
+    pub gpu: Option<crate::sysmon::GpuReading>,
+    pub gpu_live: bool,
+    gpu_meter: Option<crate::sysmon::GpuMeter>,
     anim_demo: Spring,
     anim_demo_at: f32,
     set_content_h: f32,
@@ -557,7 +563,11 @@ impl Desktop {
             dropdown_wheel: 0.0,
             dropdown_seen: false,
             peek: Default::default(),
+            assoc: None,
             tasks: Default::default(),
+            gpu: None,
+            gpu_live: false,
+            gpu_meter: None,
             anim_demo: Spring::new(0.0, SPRING_POP),
             anim_demo_at: 0.0,
             set_content_h: 0.0,
@@ -1633,8 +1643,13 @@ impl Desktop {
             self.ui.clicked = false;
             return;
         }
-        if self.has_panel() && self.panel_rect().contains(mx, my) && !self.clock_rect().contains(mx, my) && !self.qs_button_rect().contains(mx, my) {
+        if self.has_panel() && self.panel_rect().contains(mx, my) && !self.clock_rect().contains(mx, my) && !self.qs_button_rect().contains(mx, my) && !self.gpu_rect().contains(mx, my) {
             self.ui.clicked = false; // the rest of the panel is just a surface
+            return;
+        }
+        if self.gpu_rect().contains(mx, my) && !(self.qs_open && self.qs_rect().contains(mx, my)) && !(self.calendar_open && self.calendar_rect().contains(mx, my)) {
+            self.open_gpu_performance();
+            self.ui.clicked = false;
             return;
         }
         if self.show_desktop_rect().contains(mx, my) {
@@ -2225,7 +2240,7 @@ impl Desktop {
                     let pm = en.app.and_then(|i| self.installed_icon(i)).unwrap();
                     glass_ui::icons::themed_icon(c, ir, &pm);
                 }
-                LaunchTarget::Installed(_) if en.app.is_some_and(|i| self.installed.get(i).is_some_and(|a| a.id == "glass-files.desktop")) => app_icon(c, ir, Icon::Files),
+                LaunchTarget::Installed(_) if en.app.and_then(|i| self.installed.get(i)).is_some_and(|a| glass_ui::icons::for_app(&a.id).is_some()) => app_icon(c, ir, en.app.and_then(|i| self.installed.get(i)).and_then(|a| glass_ui::icons::for_app(&a.id)).unwrap_or(Icon::Generic)),
                 LaunchTarget::Installed(_) => {
                     // no icon found in the theme: a gradient tile with the app's initial
                     let hue = en.name.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 6;

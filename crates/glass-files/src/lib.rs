@@ -1,5 +1,6 @@
 //! Files: the Glass desktop's file browser. A separate application (its own binary and desktop entry); it only
 //! depends on the shared UI library. View + input handling live here so they can be tested without a window.
+pub mod menu;
 pub mod model;
 
 use glass_ui::{Canvas, Rect, Tokens};
@@ -37,10 +38,14 @@ pub enum Key {
     Backspace,
     Escape,
     F5,
+    /// The context-menu key (or Shift+F10).
+    Menu,
     Char(String),
 }
 
 type Opener = Box<dyn FnMut(&Path) -> Result<(), String>>;
+/// Runs a command line (an application opening a file).
+type Runner = Box<dyn FnMut(&[String]) -> Result<(), String>>;
 
 pub struct Files {
     pub b: Browser,
@@ -57,6 +62,15 @@ pub struct Files {
     last_click: Option<(usize, f64)>,
     crumb_hits: Vec<(Rect, PathBuf)>,
     opener: Opener,
+    /// Installed applications (for opening files) and the web browser chosen in Settings.
+    pub apps: Vec<glass_ui::apps::DesktopApp>,
+    pub browser: String,
+    pub runner: Runner,
+    pub menu: Option<menu::Menu>,
+    pub picker: Option<menu::Picker>,
+    picker_input: glass_ui::dropdown::Input,
+    /// Something changed during drawing: draw once more.
+    pub redraw: bool,
 }
 
 pub fn back_rect() -> Rect {
@@ -75,7 +89,7 @@ pub fn place_rect(k: usize) -> Rect {
 impl Files {
     pub fn new(dir: PathBuf, tokens: Tokens, size: (f32, f32), opener: Opener) -> Files {
         let home = home_dir();
-        Files { b: Browser::new(dir), places: places(&home), home, w: size.0, h: size.1, tokens, scroll: 0.0, mx: -1.0, my: -1.0, status: None, last_click: None, crumb_hits: vec![], opener }
+        Files { b: Browser::new(dir), places: places(&home), home, w: size.0, h: size.1, tokens, scroll: 0.0, mx: -1.0, my: -1.0, status: None, last_click: None, crumb_hits: vec![], opener, apps: vec![], browser: String::new(), runner: Box::new(|argv| glass_ui::mime::spawn(argv)), menu: None, picker: None, picker_input: Default::default(), redraw: false }
     }
     pub fn resize(&mut self, w: f32, h: f32) {
         self.w = w;
@@ -117,9 +131,19 @@ impl Files {
         format!("Files — {name}")
     }
 
+    /// Open a file with its default application; with none known, the opener (xdg-open) is asked.
     fn open(&mut self, p: &Path) {
-        self.status = match (self.opener)(p) {
-            Ok(()) => Some(format!("Opened {}", p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())),
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let app = glass_ui::mime::Associations::load().default_for(&glass_ui::mime::mime_of(p), &self.apps, &glass_ui::mime::browser_id(&self.browser, &self.apps)).cloned();
+        let result = match &app {
+            Some(a) => (self.runner)(&glass_ui::mime::open_with(a, p)),
+            None => (self.opener)(p),
+        };
+        self.status = match result {
+            Ok(()) => Some(match app {
+                Some(a) => format!("Opened {name} with {}", a.name),
+                None => format!("Opened {name}"),
+            }),
             Err(e) => Some(format!("Could not open: {e}")),
         };
     }
@@ -141,6 +165,9 @@ impl Files {
 
     // ------------------------------------------------------------------ input
     pub fn key(&mut self, k: Key, m: Mods) {
+        if self.overlay_key(&k) {
+            return;
+        }
         let page = (self.list_rect().h / ROW_H).floor().max(1.0) as isize;
         match k {
             Key::Down => self.b.select_delta(1),
@@ -173,6 +200,7 @@ impl Files {
             }
             Key::Escape => self.b.set_filter(""),
             Key::F5 => self.b.reload(),
+            Key::Menu => self.menu_for_selection(),
             Key::Char(s) if m.ctrl && s.eq_ignore_ascii_case("h") => self.b.toggle_hidden(),
             Key::Char(s) if m.ctrl && s.eq_ignore_ascii_case("r") => self.b.reload(),
             Key::Char(s) if !m.ctrl && !m.alt && !s.chars().any(|c| c.is_control()) => {
@@ -188,6 +216,11 @@ impl Files {
         self.my = y;
     }
     pub fn wheel(&mut self, lines: f32) {
+        if self.picker.is_some() {
+            self.picker_input.wheel += lines;
+            return;
+        }
+        self.menu = None;
         self.scroll += lines * ROW_H * 1.5;
         self.clamp_scroll();
     }
@@ -195,6 +228,9 @@ impl Files {
     pub fn click(&mut self, x: f32, y: f32, now_ms: f64) {
         self.mx = x;
         self.my = y;
+        if self.overlay_click(x, y) {
+            return;
+        }
         if back_rect().contains(x, y) {
             self.b.back();
             self.scroll = 0.0;
@@ -410,5 +446,6 @@ impl Files {
             c.text(w - hw - 16.0, sy + 19.0, &hint, 12.0, false, t.text_dim);
         }
         c.pop_clip();
+        self.draw_overlays(c);
     }
 }

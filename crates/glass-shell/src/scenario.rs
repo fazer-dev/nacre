@@ -3719,6 +3719,96 @@ mod focused {
         let _ = std::fs::remove_dir_all(base);
         assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
     }
+    #[test]
+    fn the_graphics_reading_sits_in_the_status_area_and_opens_the_task_manager() {
+        use crate::sysmon::*;
+        let _turn = serial();
+        let mut h = fresh("gpubar");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        let s = &mut h;
+        s.d.windows.clear();
+        s.settle();
+        let before = s.d.tray_rect();
+        s.check("without an adapter nothing is added", s.d.gpu_rect().w == 0.0, format!("{before:?}"));
+        s.d.gpu = Some(GpuReading { index: 1, name: "Sample Graphics".into(), usage: Some(47.0) });
+        let inside = |r: Rect, outer: Rect| r.x >= outer.x - 0.5 && r.right() <= outer.right() + 0.5 && r.y >= outer.y - 0.5 && r.bottom() <= outer.bottom() + 0.5;
+        let apart = |a: Rect, b: Rect| a.right() <= b.x + 0.5 || b.right() <= a.x + 0.5 || a.bottom() <= b.y + 0.5 || b.bottom() <= a.y + 0.5;
+        for style in 0..5u8 {
+            for pos in 0..4usize {
+                s.d.settings.apply_bar_style(style);
+                s.d.settings.dock_pos = pos;
+                s.settle();
+                let (g, tr, qs, ck) = (s.d.gpu_rect(), s.d.tray_rect(), s.d.qs_button_rect(), s.d.clock_rect());
+                s.check(&format!("style {style}, edge {pos}: the reading is in the status area, clear of the other buttons"), g.w >= 24.0 && inside(g, tr) && apart(g, qs) && apart(g, ck) && qs.w > 10.0 && qs.h > 10.0, format!("gpu {g:?} tray {tr:?} qs {qs:?} clock {ck:?}"));
+                if (style, pos) == (0, 0) {
+                    s.shot(shots, "60-gpu-bar.png");
+                }
+                if (style, pos) == (0, 1) {
+                    s.shot(shots, "60-gpu-side-bar.png");
+                }
+                if (style, pos) == (2, 0) {
+                    s.shot(shots, "60-gpu-panel.png");
+                }
+            }
+        }
+        s.d.settings.apply_bar_style(0);
+        s.d.settings.dock_pos = 0;
+        s.d.gpu.as_mut().unwrap().usage = None;
+        s.settle();
+        // clicking it: the Task Manager, on that adapter
+        s.d.tasks.fixed = true;
+        let gpu = |u: f32| Gpu { name: "Sample Graphics".into(), driver: "sample".into(), usage: Some(u), ..Default::default() };
+        let g = s.d.gpu_rect();
+        s.click(g.x + g.w / 2.0, g.y + g.h / 2.0);
+        s.d.tasks.feed(std::sync::Arc::new(Snapshot { gpus: vec![gpu(1.0), gpu(47.0)], ..Default::default() }));
+        s.settle();
+        s.check("clicking opens the performance page of that adapter, not Quick Settings", s.d.windows.iter().any(|w| w.app == AppKind::Tasks) && s.d.tasks.tab == 1 && !s.d.qs_open && s.d.crop_rect_of("perf:GPU 1").is_some(), format!("tab {} perf {}", s.d.tasks.tab, s.d.tasks.perf));
+        // CPU, memory, GPU 0, GPU 1
+        s.check("the adapter is selected", s.d.tasks.perf == 3, format!("{}", s.d.tasks.perf));
+        s.d.windows.clear();
+        s.d.settings.bar_gpu = false;
+        s.settle();
+        s.check("the setting turns it off", s.d.gpu_rect().w == 0.0 && (s.d.tray_rect().w - before.w).abs() < 0.5, format!("{:?}", s.d.tray_rect()));
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
+    fn default_apps_are_chosen_in_settings() {
+        use crate::apps::DesktopApp;
+        let _turn = serial();
+        let base = std::env::temp_dir().join(format!("glass-defaults-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let saved: Vec<(&str, Option<std::ffi::OsString>)> = ["XDG_CONFIG_HOME", "XDG_CONFIG_DIRS", "XDG_DATA_DIRS", "XDG_DATA_HOME"].iter().map(|k| (*k, std::env::var_os(k))).collect();
+        for (k, _) in &saved {
+            unsafe { std::env::set_var(k, base.join(k)) };
+        }
+        let mut h = fresh("defaults");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        let s = &mut h;
+        let da = |id: &str, name: &str, mimes: &[&str], browser: bool| DesktopApp { id: id.into(), name: name.into(), argv: vec![id.into()], mime: mimes.iter().map(|m| m.to_string()).collect(), browser, ..Default::default() };
+        s.d.installed = vec![da("firefox.desktop", "Firefox", &["text/html"], true), da("glass-viewer.desktop", "Image Viewer", &["image/png", "image/gif"], false), da("mpv.desktop", "mpv", &["video/mp4", "audio/mpeg"], false), da("vlc.desktop", "VLC", &["video/mp4", "audio/mpeg"], false)];
+        s.d.assoc = None;
+        goto_page(s, P_DEFAULTS);
+        s.shot(shots, "61-default-apps.png");
+        let shown = |s: &Harness, mime: &str| glass_ui::mime::Associations::load().default_for(mime, &s.d.installed, "firefox.desktop").map(|a| a.id.clone());
+        s.check("video is VLC's, pictures the viewer's, PDF the browser's", shown(s, "video/mp4").as_deref() == Some("vlc.desktop") && shown(s, "image/gif").as_deref() == Some("glass-viewer.desktop") && shown(s, "application/pdf").as_deref() == Some("firefox.desktop"), format!("{:?}", shown(s, "video/mp4")));
+        spick(s, "Video", "mpv");
+        s.check("choosing another video player saves it", shown(s, "video/mp4").as_deref() == Some("mpv.desktop") && std::fs::read_to_string(glass_ui::mime::glass_list()).is_ok_and(|t| t.contains("video/mp4=mpv.desktop;")), format!("{:?}", glass_ui::mime::glass_list()));
+        s.check("music is its own choice", shown(s, "audio/mpeg").as_deref() == Some("vlc.desktop"), format!("{:?}", shown(s, "audio/mpeg")));
+        s.shot(shots, "61-default-apps-changed.png");
+        for (k, v) in saved {
+            match v {
+                Some(v) => unsafe { std::env::set_var(k, v) },
+                None => unsafe { std::env::remove_var(k) },
+            }
+        }
+        let _ = std::fs::remove_dir_all(base);
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
     fn spick_default(s: &mut Harness) {
         let d = Settings::default();
         (s.d.settings.anim_window, s.d.settings.anim_speed, s.d.settings.anim_bounce, s.d.settings.anim_hover, s.d.settings.anim_press) = (d.anim_window, d.anim_speed, d.anim_bounce, d.anim_hover, d.anim_press);

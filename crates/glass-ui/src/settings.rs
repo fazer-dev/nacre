@@ -75,6 +75,8 @@ pub struct Settings {
     pub dock_autohide: bool,
     /// Centre the app icons along the taskbar (they never run into the status area).
     pub dock_center: bool,
+    /// Show how busy the graphics adapter is in the status area.
+    pub bar_gpu: bool,
     /// Keyboard: layouts (xkb names, first is the default), the variant of the first, how to switch, Caps Lock and Compose
     /// behaviour, and key repeat.
     pub kb_layouts: Vec<String>,
@@ -248,6 +250,7 @@ impl Default for Settings {
             win_buttons_left: false,
             dock_autohide: false,
             dock_center: false,
+            bar_gpu: true,
             kb_layouts: vec!["us".into()],
             kb_variant: String::new(),
             kb_switch: 0,

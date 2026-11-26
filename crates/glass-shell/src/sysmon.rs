@@ -309,14 +309,18 @@ impl Sampler {
         s.host = read(&self.path("/proc/sys/kernel/hostname")).map(|k| k.trim().to_string()).unwrap_or_default();
         s
     }
-    fn gpus(&self) -> Vec<Gpu> {
+    /// The graphics adapters alone (cheap enough to ask often).
+    pub fn gpus(&self) -> Vec<Gpu> {
         let mut out = vec![];
         let Ok(rd) = std::fs::read_dir(self.path("/sys/class/drm")) else { return out };
         let mut cards: Vec<_> = rd.flatten().map(|e| e.path()).filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("card") && n[4..].chars().all(|c| c.is_ascii_digit()))).collect();
         cards.sort();
+        // a sleeping card (laptops with two) is left asleep: reading it would wake it and cost battery
+        let asleep = |card: &Path| read(&card.join("device/power/runtime_status")).is_some_and(|s| s.trim() == "suspended");
+        let nvidia_awake = cards.iter().any(|c| read(&c.join("device/vendor")).is_some_and(|v| v.trim() == "0x10de") && !asleep(c));
         // NVIDIA tells us about its cards only through its tool
         let mut smi: std::collections::VecDeque<Vec<String>> = Default::default();
-        if self.nvidia_smi {
+        if self.nvidia_smi && nvidia_awake {
             if let Ok(o) = std::process::Command::new("nvidia-smi").args(["--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,driver_version", "--format=csv,noheader,nounits"]).output() {
                 smi = String::from_utf8_lossy(&o.stdout).lines().map(|l| l.split(',').map(|x| x.trim().to_string()).collect()).collect();
             }
@@ -336,7 +340,12 @@ impl Sampler {
                 _ => "Graphics",
             };
             g.name = format!("{vname} adapter {}", read(&dev.join("device")).map(|v| v.trim().to_string()).unwrap_or_default());
-            if vendor == "0x10de" {
+            if asleep(&card) {
+                g.usage = Some(0.0);
+                if vendor == "0x10de" {
+                    smi.pop_front();
+                }
+            } else if vendor == "0x10de" {
                 if let Some(f) = smi.pop_front().filter(|f| f.len() >= 6) {
                     g.name = f[0].clone();
                     g.usage = f[1].parse().ok();
@@ -353,6 +362,61 @@ impl Sampler {
             out.push(g);
         }
         out
+    }
+}
+
+/// What the taskbar shows: the busiest adapter that reports its usage.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GpuReading {
+    /// Position among the adapters (the Task Manager's "GPU 0", "GPU 1"…).
+    pub index: usize,
+    pub name: String,
+    /// Percent; None when the driver does not say.
+    pub usage: Option<f32>,
+}
+impl GpuReading {
+    pub fn of(gpus: &[Gpu]) -> Option<GpuReading> {
+        let mut best: Option<(usize, &Gpu)> = None;
+        for (k, g) in gpus.iter().enumerate() {
+            if best.is_none_or(|(_, b)| g.usage.unwrap_or(-1.0) > b.usage.unwrap_or(-1.0)) {
+                best = Some((k, g));
+            }
+        }
+        best.map(|(index, g)| GpuReading { index, name: g.name.clone(), usage: g.usage.map(|u| u.clamp(0.0, 100.0).round()) })
+    }
+}
+/// Asks about the graphics adapters every two seconds in the background (it stops when dropped).
+pub struct GpuMeter {
+    shared: Arc<Mutex<Option<GpuReading>>>,
+    stop: Arc<AtomicBool>,
+}
+impl GpuMeter {
+    pub fn start(root: impl Into<PathBuf>) -> GpuMeter {
+        let shared: Arc<Mutex<Option<GpuReading>>> = Default::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (s, st, root) = (shared.clone(), stop.clone(), root.into());
+        std::thread::spawn(move || {
+            let sampler = Sampler::new(root);
+            while !st.load(Ordering::Relaxed) {
+                let reading = GpuReading::of(&sampler.gpus());
+                *s.lock().unwrap() = reading;
+                for _ in 0..40 {
+                    if st.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            }
+        });
+        GpuMeter { shared, stop }
+    }
+    pub fn latest(&self) -> Option<GpuReading> {
+        self.shared.lock().unwrap().clone()
+    }
+}
+impl Drop for GpuMeter {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
     }
 }
 
@@ -467,6 +531,40 @@ mod tests {
         assert_eq!((p.uid, p.cmd.as_str()), (1000, "/usr/bin/busy --hard"));
         assert!(p.disk.is_some_and(|r| r > 5000.0), "3000 bytes in ~0.1 s: {:?}", p.disk);
         assert!(p.mem >= 8 * 4096);
+        let _ = std::fs::remove_dir_all(d);
+    }
+    #[test]
+    fn the_busiest_reporting_adapter_is_read_and_sleeping_ones_are_left_alone() {
+        let d = std::env::temp_dir().join(format!("glass-gpu-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let card = |n: u32, vendor: &str, busy: Option<&str>, pm: &str| {
+            let dev = format!("sys/class/drm/card{n}/device");
+            put(&d, &format!("{dev}/vendor"), vendor);
+            put(&d, &format!("{dev}/device"), "0x1234\n");
+            put(&d, &format!("{dev}/power/runtime_status"), pm);
+            if let Some(b) = busy {
+                put(&d, &format!("{dev}/gpu_busy_percent"), b);
+            }
+        };
+        let s = Sampler::new(&d);
+        assert_eq!(GpuReading::of(&s.gpus()), None, "no adapter, nothing to show");
+        card(0, "0x8086\n", None, "active\n");
+        let r = GpuReading::of(&s.gpus()).unwrap();
+        assert_eq!((r.index, r.usage), (0, None), "a driver that does not report usage");
+        card(1, "0x1002\n", Some("63\n"), "active\n");
+        let r = GpuReading::of(&s.gpus()).unwrap();
+        assert_eq!((r.index, r.usage), (1, Some(63.0)));
+        // asleep: reported idle without reading its counters
+        card(1, "0x1002\n", Some("63\n"), "suspended\n");
+        assert_eq!(s.gpus()[1].usage, Some(0.0));
+        // the background meter delivers the same
+        let m = GpuMeter::start(&d);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while m.latest().is_none() {
+            assert!(std::time::Instant::now() < until);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(m.latest().unwrap().usage, Some(0.0));
         let _ = std::fs::remove_dir_all(d);
     }
     #[test]

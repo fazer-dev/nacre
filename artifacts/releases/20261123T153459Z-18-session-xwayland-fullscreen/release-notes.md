@@ -140,3 +140,13 @@ Found by the user in a QEMU VM, reproduced and fixed; verified in a second VM wi
 - Speed: clip masks built directly, pixel-exact app surfaces blitted, layer buffers reused, thin LTO: scene benchmark (1280x800, Settings + hosted app) 15.9 -> 9.9 ms per frame on this machine.
 - Found by the final test run and fixed: clicks on a dialog (cropper, add picture, fonts, screen share, password prompt) also reached what was underneath; Settings rows scrolled under the title/search box and could be hidden or mis-clicked there (the page header is now fixed). The install-script test had been failing since the wallpapers were added (stale file count; install/uninstall themselves were correct).
 - Test status for this round: all shell focused tests, the long scenario, 28 compositor end-to-end tests, GPU, UI, installer, auth, greeter, files, screen-share portal test and install scripts pass (the last fixes were re-verified by rerunning the affected suites rather than one single full run).
+
+## Default apps, Open With, Photos and Image Viewer, graphics reading (2026-11-26, round 25)
+- **Default apps**: Settings → General → Default Apps (browser, video, music, pictures, PDF, text, archives). Video and audio open in **VLC**, pictures in the Image Viewer, PDF and web files in the browser. Choices go to `glass-mimeapps.list`; the shared `mimeapps.list` is only read. `xdg-open` in a Glass session follows the same rules.
+- **Files**: right-click (or the Menu key) → Open, Open with, Another application…, Always open … with….
+- **Photos** and **Image Viewer** (new `glass-photos`): picture library with background thumbnails; viewer with animated GIF/APNG/WebP, zoom, pan, rotate, details, full screen. docs/APPS.md.
+- **Taskbar**: GPU usage beside the clock (all bar styles and edges), click for the Task Manager; can be turned off; a sleeping adapter is not woken.
+- **ISO and installed system**: new apps, VLC with codec plugins, and Firefox (neither list shipped a browser before, so PDF and links had nothing to open in).
+- Found while testing and fixed: in searchable drop-downs a pointer resting over the list overrode the typed search result.
+- Screenshots in apps-round25/.
+- Verified: one full run of `cargo test --release --workspace` passed (shell long scenario and focused tests, compositor end-to-end, Files, Photos, UI, GPU, installer, auth, greeter), plus the three install-script tests; the three apps were started in a headless Glass session (live-session-*.png); the graphics meter read this machine's NVIDIA card. Not verified: VLC and Firefox opening files inside Glass OS (the ISO has not been rebuilt with them), Intel/AMD readings on real hardware, AVIF/HEIC/JXL through ffmpeg.

@@ -27,3 +27,4 @@
 - artifacts/releases/20261123T153459Z-18-session-xwayland-fullscreen/wallpapers2/: ChatGPT contact sheets, AI-upscale comparison, wallpaper UI.
 - artifacts/releases/20261123T153459Z-18-session-xwayland-fullscreen/fonts-sharing/: font picker/themes and screen-sharing question/indicator screenshots, check logs, real-portal end-to-end test log.
 - artifacts/releases/20261123T153459Z-18-session-xwayland-fullscreen/vm-iso-20261126/ and ui-round24/: VM fixes; Settings tree, icons, animations, Task Manager, taskbar previews, branding screenshots.
+- artifacts/releases/20261123T153459Z-18-session-xwayland-fullscreen/apps-round25/: default apps, Open With, Photos, Image Viewer, graphics reading screenshots (unit-test renders and headless session captures).

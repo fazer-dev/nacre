@@ -51,5 +51,10 @@ qemu-guest-agent
 xdg-desktop-portal
 xdg-desktop-portal-gtk
 ffmpeg
+# video and music (the default for media files), with its codecs
+vlc
+vlc-plugins-extra
+# the web browser: links, web pages and PDF documents
+firefox
 curl
 fontconfig

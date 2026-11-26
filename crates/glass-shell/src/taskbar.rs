@@ -277,6 +277,33 @@ impl Desktop {
         }
         n
     }
+    /// Space the graphics reading takes in the status area (none when off or there is no adapter).
+    fn gpu_len(&self) -> f32 {
+        if !self.settings.bar_gpu || self.gpu.is_none() {
+            0.0
+        } else if self.has_panel() {
+            70.0
+        } else if self.tray_vertical() {
+            32.0
+        } else {
+            44.0
+        }
+    }
+    /// The graphics reading: clicking it opens the Task Manager's graphics page.
+    pub fn gpu_rect(&self) -> Rect {
+        let g = self.gpu_len();
+        if g == 0.0 {
+            return Rect::new(-100.0, -100.0, 0.0, 0.0);
+        }
+        let tr = self.tray_rect();
+        if self.has_panel() {
+            Rect::new(tr.x, tr.y + 2.0, g, tr.h - 4.0)
+        } else if self.tray_vertical() {
+            Rect::new(tr.x, tr.y, tr.w, g)
+        } else {
+            Rect::new(tr.x, tr.y, g, tr.h)
+        }
+    }
     /// Width of the clock in the top panel (one line: date and time).
     fn panel_clock_len(&self) -> f32 {
         if self.settings.clock_show_date { 176.0 } else { 90.0 }
@@ -290,9 +317,9 @@ impl Desktop {
                     n += 26.0;
                 }
             }
-            n + 16.0
+            n + 16.0 + self.gpu_len()
         } else {
-            self.status_len() + 6.0 + if self.settings.clock_show_date { 96.0 } else { 70.0 } + 14.0
+            self.gpu_len() + self.status_len() + 6.0 + if self.settings.clock_show_date { 96.0 } else { 70.0 } + 14.0
         }
     }
     /// The status area (Wi-Fi, sound, battery, clock). Clicking it opens Quick Settings.
@@ -300,7 +327,7 @@ impl Desktop {
         if self.has_panel() {
             let p = self.panel_rect();
             // macOS keeps the clock beside the status icons on the right; GNOME / Ubuntu put it in the middle
-            let w = if self.settings.bar_style == 2 { self.status_len() + self.panel_clock_len() } else { self.status_len() };
+            let w = self.gpu_len() + if self.settings.bar_style == 2 { self.status_len() + self.panel_clock_len() } else { self.status_len() };
             return Rect::new(p.right() - 8.0 - w, p.y, w, p.h);
         }
         let d = self.dock_rect();
@@ -342,11 +369,11 @@ impl Desktop {
     }
     /// The Wi-Fi / sound / battery cluster: clicking it opens Quick Settings (the clock beside it opens the calendar).
     pub fn qs_button_rect(&self) -> Rect {
-        let (tr, ck) = (self.tray_rect(), self.clock_rect());
+        let (tr, ck, g) = (self.tray_rect(), self.clock_rect(), self.gpu_len());
         if self.has_panel() {
-            return if self.settings.bar_style == 2 { Rect::new(tr.x, tr.y, (ck.x - tr.x).max(0.0), tr.h) } else { tr };
+            return if self.settings.bar_style == 2 { Rect::new(tr.x + g, tr.y, (ck.x - tr.x - g).max(0.0), tr.h) } else { Rect::new(tr.x + g, tr.y, (tr.w - g).max(0.0), tr.h) };
         }
-        if self.tray_vertical() { Rect::new(tr.x, tr.y, tr.w, (ck.y - tr.y).max(0.0)) } else { Rect::new(tr.x, tr.y, (ck.x - tr.x).max(0.0), tr.h) }
+        if self.tray_vertical() { Rect::new(tr.x, tr.y + g, tr.w, (ck.y - tr.y - g).max(0.0)) } else { Rect::new(tr.x + g, tr.y, (ck.x - tr.x - g).max(0.0), tr.h) }
     }
     /// The interactive part at the left of the panel: the Glass menu (macOS) or "Activities" (GNOME / Ubuntu).
     pub fn panel_left_rect(&self) -> Rect {
@@ -439,8 +466,8 @@ impl Desktop {
             let (icon, wins): (Icon, Vec<usize>) = match slot {
                 DockSlot::Launcher => (Icon::Launcher, vec![]),
                 DockSlot::App(a) => (APPS[*a].icon, (0..self.windows.len()).filter(|&k| self.windows[k].app == APPS[*a].kind && !self.windows[k].closing).collect()),
-                DockSlot::Pinned(p) => (if self.installed.get(*p).map(|a| a.id == "glass-files.desktop").unwrap_or(false) { Icon::Files } else { Icon::Generic }, self.windows_of(*p)),
-                DockSlot::Window(id) => (self.windows.iter().find(|w| w.id == *id).map(|w| app_icon_of(w.app)).unwrap_or(Icon::Generic), self.windows.iter().position(|w| w.id == *id).into_iter().collect()),
+                DockSlot::Pinned(p) => (self.installed.get(*p).and_then(|a| glass_ui::icons::for_app(&a.id)).unwrap_or(Icon::Generic), self.windows_of(*p)),
+                DockSlot::Window(id) => (self.windows.iter().position(|w| w.id == *id).map(|k| self.window_icon(k)).unwrap_or(Icon::Generic), self.windows.iter().position(|w| w.id == *id).into_iter().collect()),
             };
             if matches!(slot, DockSlot::Window(_)) && separator_after.is_none() {
                 separator_after = Some(i);
@@ -552,6 +579,7 @@ impl Desktop {
             c.fill_rrect(ck.inset(2.0), 7.0, t.wash(if self.calendar_open { 46 } else { 26 }));
         }
         let col = t.text;
+        self.draw_gpu(c);
         let mut x = qb.x + 12.0;
         if self.sys.wifi_present {
             let sig = self.sys.wifi_list.iter().find(|n| n.active).map(|n| n.signal).unwrap_or(0);
@@ -574,6 +602,31 @@ impl Desktop {
         c.end_layer();
     }
 
+    /// "GPU 41%": one line in the top panel, two in the bar.
+    fn draw_gpu(&mut self, c: &mut Canvas) {
+        let r = self.gpu_rect();
+        let Some(g) = self.gpu.clone().filter(|_| r.w > 0.0) else { return };
+        let t = self.tokens.clone();
+        if r.contains(self.ui.mx, self.ui.my) {
+            c.fill_rrect(r, if self.has_panel() { 7.0 } else { 14.0 }, t.wash(26));
+        }
+        let value = g.usage.map(|u| format!("{u:.0}%")).unwrap_or_else(|| "—".into());
+        // a nearly saturated adapter stands out
+        let col = if g.usage.is_some_and(|u| u >= 90.0) { [255, 120, 100, 255] } else { t.text };
+        let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        if self.has_panel() {
+            let (lw, vw) = (c.text_width("GPU", 11.0, false), c.text_width(&value, 14.0, true));
+            let x = cx - (lw + 5.0 + vw) / 2.0;
+            c.text(x, cy + 4.5, "GPU", 11.0, false, t.text_dim);
+            c.text(x + lw + 5.0, cy + 5.0, &value, 14.0, true, col);
+        } else {
+            let vw = c.text_width(&value, 13.0, true);
+            c.text(cx - vw / 2.0, cy - 1.0, &value, 13.0, true, col);
+            let lw = c.text_width("GPU", 10.0, false);
+            c.text(cx - lw / 2.0, cy + 12.0, "GPU", 10.0, false, t.text_dim);
+        }
+    }
+
     fn draw_tray(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
         let tr = self.tray_rect();
@@ -585,12 +638,12 @@ impl Desktop {
         if self.calendar_open || ck.contains(self.ui.mx, self.ui.my) {
             c.fill_rrect(ck, 14.0, t.wash(if self.calendar_open { 46 } else { 26 }));
         }
-        let _ = tr;
+        self.draw_gpu(c);
         let (time, date) = clock_strings(self.settings.clock_24h, self.settings.clock_show_date);
         let col = t.text;
         if self.tray_vertical() {
             let cx = tr.x + tr.w / 2.0;
-            let mut y = tr.y + 8.0;
+            let mut y = qb.y + 8.0;
             if self.sys.wifi_present {
                 let sig = self.sys.wifi_list.iter().find(|n| n.active).map(|n| n.signal).unwrap_or(0);
                 let on = self.sys.wifi_on && self.sys.wifi_active.is_some();
@@ -617,7 +670,7 @@ impl Desktop {
                 c.text(cx - w / 2.0, y + 32.0, &ap, 11.0, false, t.text_dim);
             }
         } else {
-            let mut x = tr.x + 12.0;
+            let mut x = qb.x + 12.0;
             let cy = tr.y + tr.h / 2.0;
             if self.sys.wifi_present {
                 let sig = self.sys.wifi_list.iter().find(|n| n.active).map(|n| n.signal).unwrap_or(0);

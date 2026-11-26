@@ -35,7 +35,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 command -v mkarchiso >/dev/null || die "mkarchiso not found - install archiso (sudo pacman -S archiso)"
-for b in glass-session glass-shell glass-files glass-installer; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - run: cargo build --release"; done
+for b in glass-session glass-shell glass-files glass-photos glass-installer; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - run: cargo build --release"; done
 BASELINE=/usr/share/archiso/configs/baseline
 [ -d "$BASELINE" ] || die "archiso baseline profile not found at $BASELINE"
 
@@ -76,6 +76,7 @@ file_permissions=(
   ["/usr/local/bin/glass-session"]="0:0:755"
   ["/usr/local/bin/glass-shell"]="0:0:755"
   ["/usr/local/bin/glass-files"]="0:0:755"
+  ["/usr/local/bin/glass-photos"]="0:0:755"
   ["/usr/local/bin/glass-installer"]="0:0:755"
   ["/usr/local/bin/glass-start"]="0:0:755"
   ["/usr/local/bin/glass-useradd"]="0:0:755"
@@ -119,9 +120,12 @@ install -Dm755 "$SRC/glass-session"   "$AIR/usr/local/bin/glass-session"
 install -Dm755 "$SRC/glass-shell"     "$AIR/usr/local/bin/glass-shell"
 install -Dm755 "$SRC/glass-files"     "$AIR/usr/local/bin/glass-files"
 install -Dm755 "$SRC/glass-installer" "$AIR/usr/local/bin/glass-installer"
+install -Dm755 "$SRC/glass-photos"    "$AIR/usr/local/bin/glass-photos"
 install -Dm755 "$ROOT/tools/glass-start" "$AIR/usr/local/bin/glass-start"
 sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/wayland-sessions/glass.desktop" | install -Dm644 /dev/stdin "$AIR/usr/share/wayland-sessions/glass.desktop"
-sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/applications/glass-files.desktop" | install -Dm644 /dev/stdin "$AIR/usr/share/applications/glass-files.desktop"
+for a in glass-files glass-photos glass-viewer; do
+  sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/applications/$a.desktop" | install -Dm644 /dev/stdin "$AIR/usr/share/applications/$a.desktop"
+done
 install -Dm644 "$ROOT/README.md" "$AIR/usr/share/doc/glass-desktop/README.md"
 # the Glass theme for the SDDM login screen (the installed system uses it)
 mkdir -p "$AIR/usr/share/sddm/themes" "$AIR/usr/share/glass-desktop"
@@ -137,12 +141,15 @@ cat > "$AIR/usr/share/glass-installer/glass-files.txt" <<'LIST'
 usr/local/bin/glass-session
 usr/local/bin/glass-shell
 usr/local/bin/glass-files
+usr/local/bin/glass-photos
 usr/local/bin/glass-start
 usr/local/bin/glass-useradd
 usr/share/xdg-desktop-portal/portals/glass.portal
 usr/share/xdg-desktop-portal/glass-portals.conf
 usr/share/wayland-sessions/glass.desktop
 usr/share/applications/glass-files.desktop
+usr/share/applications/glass-photos.desktop
+usr/share/applications/glass-viewer.desktop
 usr/share/doc/glass-desktop/README.md
 usr/share/sddm/themes/glass
 usr/share/glass-desktop/wallpapers

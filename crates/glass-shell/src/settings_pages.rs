@@ -72,7 +72,7 @@ pub static PAGES: &[PageDef] = pages![
     P_MOUSE, "Mouse & Touchpad", "Pointer speed and gestures", Mouse, None, |d, c, _| d.page_mouse(c);
     P_ABOUT, "About", "This computer and Glass", General, Some(P_GENERAL), |d, c, _| d.page_about(c);
     P_DATETIME, "Date & Time", "Clock format and date", LockScreen, Some(P_GENERAL), |d, c, _| d.page_datetime(c);
-    P_DEFAULTS, "Default Apps", "The web browser links open in", Software, Some(P_GENERAL), |d, c, _| d.page_browser(c);
+    P_DEFAULTS, "Default Apps", "What opens links, videos, pictures and files", Software, Some(P_GENERAL), |d, c, _| d.page_defaults(c);
     P_RESET, "Reset", "Restore the default settings", Power, Some(P_GENERAL), |d, c, _| d.page_reset(c);
     P_WALLPAPER, "Wallpaper", "Pictures, cropping, animation", Appearance, None, |d, c, _| d.page_wallpaper(c);
     P_FONTS, "Fonts", "Interface font and font themes", Keyboard, Some(P_APPEARANCE), |d, c, _| d.page_fonts(c);

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Image Viewer
+Comment=View pictures, GIFs and other animations
+Exec=@BINDIR@/glass-photos --view %f
+Icon=image-viewer
+Terminal=false
+Categories=Graphics;Viewer;
+MimeType=image/png;image/apng;image/jpeg;image/gif;image/webp;image/bmp;image/tiff;image/avif;image/heic;image/heif;image/jxl;image/vnd.microsoft.icon;image/x-icon;image/x-tga;image/qoi;image/x-portable-pixmap;image/x-portable-graymap;image/x-portable-bitmap;image/x-portable-anymap;image/svg+xml;
+StartupWMClass=glass-viewer

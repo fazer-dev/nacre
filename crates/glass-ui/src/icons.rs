@@ -10,6 +10,18 @@ pub enum Icon {
     /// Fallback for windows owned by external clients.
     Generic,
     Tasks,
+    Photos,
+    Viewer,
+}
+
+/// The icon of one of Glass's own applications, by desktop id or window app id.
+pub fn for_app(id: &str) -> Option<Icon> {
+    match id.strip_suffix(".desktop").unwrap_or(id) {
+        "glass-files" => Some(Icon::Files),
+        "glass-photos" => Some(Icon::Photos),
+        "glass-viewer" => Some(Icon::Viewer),
+        _ => None,
+    }
 }
 
 /// Draw an app tile icon filling `r`: gradient squircle with a white glyph.
@@ -109,6 +121,8 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
         Icon::Files => ([96, 190, 255, 255], [48, 110, 230, 255]),
         Icon::Generic => ([110, 214, 190, 255], [40, 140, 150, 255]),
         Icon::Tasks => ([60, 214, 140, 255], [16, 120, 130, 255]),
+        Icon::Photos => ([255, 138, 128, 255], [190, 70, 190, 255]),
+        Icon::Viewer => ([150, 130, 255, 255], [70, 70, 200, 255]),
     };
     let (white, detail) = icon_tile(c, r, r.w * 0.26, top, bot);
     let (cx, cy, u) = (r.x + r.w / 2.0, r.y + r.h / 2.0, r.w);
@@ -141,6 +155,19 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
         Icon::Tasks => {
             let pts: Vec<(f32, f32)> = [(-0.3, 0.08), (-0.14, 0.08), (-0.05, -0.2), (0.06, 0.22), (0.14, -0.02), (0.3, -0.02)].iter().map(|(x, y)| (cx + x * u, cy + y * u)).collect();
             c.polyline(&pts, u * 0.075, white);
+        }
+        Icon::Photos => {
+            // a landscape: sun and two hills in a frame
+            c.fill_rrect(Rect::new(cx - u * 0.29, cy - u * 0.24, u * 0.58, u * 0.48), u * 0.08, white);
+            c.fill_circle(cx + u * 0.12, cy - u * 0.09, u * 0.065, detail);
+            c.fill_poly(&[(cx - u * 0.24, cy + u * 0.18), (cx - u * 0.08, cy - u * 0.05), (cx + u * 0.06, cy + u * 0.18)], detail);
+            c.fill_poly(&[(cx - u * 0.04, cy + u * 0.18), (cx + u * 0.11, cy + u * 0.02), (cx + u * 0.24, cy + u * 0.18)], detail);
+        }
+        Icon::Viewer => {
+            // a magnifying glass over a picture
+            c.stroke_rrect(Rect::new(cx - u * 0.25, cy - u * 0.27, u * 0.38, u * 0.38), u * 0.19, u * 0.075, white);
+            c.line(cx + u * 0.08, cy + u * 0.06, cx + u * 0.25, cy + u * 0.25, u * 0.1, white);
+            c.fill_poly(&[(cx - u * 0.16, cy - u * 0.02), (cx - u * 0.07, cy - u * 0.16), (cx + u * 0.04, cy - u * 0.02)], white);
         }
         Icon::Files => {
             c.fill_rrect(Rect::new(cx - u * 0.27, cy - u * 0.2, u * 0.2, u * 0.12), u * 0.04, white);

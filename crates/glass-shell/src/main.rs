@@ -2,6 +2,7 @@
 //!   glass-shell                      windowed nested session (a window on the host desktop)
 //!   glass-shell --selftest N OUT.png windowed; after N frames save framebuffer PNG and exit
 //!   glass-shell headless OUT_DIR     run the scripted scenario, write screenshots + checks
+//!   glass-shell open FILE...         open files with their default applications
 use glass_shell::desktop::{AppKind, Desktop};
 use glass_ui::{Canvas, Settings};
 use std::path::PathBuf;
@@ -156,6 +157,20 @@ fn main() {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("{USAGE}");
         return;
+    }
+    if args.first().map(String::as_str) == Some("open") {
+        // open files with their default applications (the session's xdg-open helper uses this)
+        let apps = glass_shell::apps::scan(&glass_shell::apps::app_dirs());
+        let browser = Settings::load().default_browser;
+        let mut failed = false;
+        for a in &args[1..] {
+            let path = glass_ui::mime::path_of(a);
+            if let Err(e) = glass_ui::mime::open_file(&path, &apps, &browser) {
+                eprintln!("glass-shell open: {}: {e}", path.display());
+                failed = true;
+            }
+        }
+        std::process::exit(i32::from(failed || args.len() < 2));
     }
     if let Some(bad) = args.first().filter(|a| a.starts_with('-') && !matches!(a.as_str(), "--selftest" | "--reset-settings" | "--demo")) {
         eprintln!("unknown option {bad}\n{USAGE}");

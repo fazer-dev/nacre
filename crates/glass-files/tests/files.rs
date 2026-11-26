@@ -288,3 +288,102 @@ fn screenshot_and_text_contrast() {
     let sel = [(22.0 * 0.725 + t.accent[0] as f32 * 0.275) as u8, (26.0 * 0.725 + t.accent[1] as f32 * 0.275) as u8, (38.0 * 0.725 + t.accent[2] as f32 * 0.275) as u8];
     assert!(contrast([t.text[0], t.text[1], t.text[2]], sel) >= 4.5, "text on the selected row");
 }
+
+#[test]
+fn right_click_opens_with_the_default_another_app_or_changes_the_default() {
+    use glass_files::menu::Action;
+    use glass_ui::apps::DesktopApp;
+    let root = fixture("openwith");
+    std::fs::write(root.join("clip.mp4"), "x").unwrap();
+    std::fs::write(root.join("doc.pdf"), "%PDF-1.7").unwrap();
+    unsafe {
+        std::env::set_var("XDG_CONFIG_HOME", root.join(".cfg"));
+        std::env::set_var("XDG_CONFIG_DIRS", root.join(".none"));
+        std::env::set_var("XDG_DATA_DIRS", root.join(".none"));
+    }
+    let (mut f, opened) = app(&root, (960.0, 620.0));
+    let da = |id: &str, name: &str, mimes: &[&str], browser: bool| DesktopApp { id: id.into(), name: name.into(), argv: vec![id.trim_end_matches(".desktop").into()], mime: mimes.iter().map(|s| s.to_string()).collect(), browser, ..Default::default() };
+    f.apps = vec![da("editor.desktop", "Editor", &["text/plain"], false), da("firefox.desktop", "Firefox", &["text/html"], true), da("mpv.desktop", "mpv", &["video/mp4"], false), da("vlc.desktop", "VLC", &["video/mp4"], false)];
+    let ran: Rc<RefCell<Vec<Vec<String>>>> = Default::default();
+    let r2 = ran.clone();
+    f.runner = Box::new(move |a| {
+        r2.borrow_mut().push(a.to_vec());
+        Ok(())
+    });
+    let mut c = Canvas::new(960, 620);
+    let row = |f: &Files, name: &str| {
+        let i = names(f).iter().position(|n| n == name).unwrap();
+        f.row_rect(i)
+    };
+    let items = |f: &Files| f.menu.as_ref().unwrap().items.iter().map(|i| (i.label.clone(), i.checked)).collect::<Vec<_>>();
+    let click_item = |f: &mut Files, label: &str| {
+        let i = f.menu.as_ref().unwrap().items.iter().position(|i| i.label == label && i.action.is_some()).unwrap_or_else(|| panic!("no menu item {label}"));
+        let r = f.menu_item_rect(i).unwrap();
+        f.click(r.x + 20.0, r.y + 10.0, 0.0);
+    };
+    // double-click / Enter: video plays in VLC, PDF goes to the browser, text to the editor
+    for (file, want) in [("clip.mp4", "vlc"), ("doc.pdf", "firefox"), ("readme.txt", "editor")] {
+        let i = names(&f).iter().position(|n| n == file).unwrap();
+        f.b.select(i);
+        k(&mut f, Key::Enter);
+        assert_eq!(ran.borrow().last().unwrap(), &vec![want.to_string(), root.join(file).to_string_lossy().into_owned()], "{file}");
+    }
+    assert!(opened.borrow().is_empty(), "xdg-open is only the fallback");
+    // the menu
+    let r = row(&f, "clip.mp4");
+    f.right_click(r.x + 100.0, r.y + 10.0);
+    f.render(&mut c);
+    assert_eq!(items(&f), vec![("Open with VLC".into(), false), ("Open with".into(), false), ("VLC".into(), true), ("mpv".into(), false), ("Another application…".into(), false), ("Always open .mp4 files with…".into(), false)]);
+    assert!(f.b.selected().unwrap().name == "clip.mp4", "right click selects the row");
+    if let Ok(dir) = std::env::var("GLASS_FILES_OUT") {
+        std::fs::create_dir_all(&dir).ok();
+        c.save_png(&Path::new(&dir).join("files-open-with.png")).unwrap();
+    }
+    click_item(&mut f, "mpv");
+    assert!(f.menu.is_none() && ran.borrow().last().unwrap()[0] == "mpv" && f.status.as_deref() == Some("Opened clip.mp4 with mpv"), "{:?}", f.status);
+    // another application, once: type to search, Enter
+    f.right_click(r.x + 100.0, r.y + 10.0);
+    click_item(&mut f, "Another application…");
+    f.render(&mut c);
+    ch(&mut f, "edit");
+    f.render(&mut c);
+    k(&mut f, Key::Enter);
+    f.render(&mut c);
+    assert_eq!(ran.borrow().last().unwrap()[0], "editor");
+    assert!(f.picker.is_none() && !glass_ui::mime::glass_list().exists(), "once does not change the default");
+    // always
+    f.right_click(r.x + 100.0, r.y + 10.0);
+    click_item(&mut f, "Always open .mp4 files with…");
+    f.render(&mut c);
+    ch(&mut f, "mpv");
+    f.render(&mut c);
+    if let Ok(dir) = std::env::var("GLASS_FILES_OUT") {
+        c.save_png(&Path::new(&dir).join("files-always-with.png")).unwrap();
+    }
+    k(&mut f, Key::Enter);
+    f.render(&mut c);
+    assert!(std::fs::read_to_string(glass_ui::mime::glass_list()).unwrap().contains("video/mp4=mpv.desktop;"));
+    let i = names(&f).iter().position(|n| n == "clip.mp4").unwrap();
+    f.b.select(i);
+    k(&mut f, Key::Enter);
+    assert_eq!(ran.borrow().last().unwrap()[0], "mpv", "now it is the default");
+    // the keyboard, Escape and clicking elsewhere
+    k(&mut f, Key::Menu);
+    assert!(f.menu.is_some());
+    k(&mut f, Key::Down);
+    k(&mut f, Key::Escape);
+    assert!(f.menu.is_none() && f.b.filter.is_empty());
+    f.right_click(r.x + 100.0, r.y + 10.0);
+    let before = ran.borrow().len();
+    f.click(900.0, 590.0, 0.0);
+    assert!(f.menu.is_none() && ran.borrow().len() == before);
+    // folders: open in place, or with another application
+    let d = row(&f, "Documents");
+    f.right_click(d.x + 100.0, d.y + 10.0);
+    assert!(f.menu.as_ref().unwrap().items.iter().all(|i| i.action != Some(Action::Always)));
+    click_item(&mut f, "Open");
+    assert_eq!(f.b.dir, root.join("Documents"));
+    // empty space has no menu
+    f.right_click(400.0, 580.0);
+    assert!(f.menu.is_none());
+}

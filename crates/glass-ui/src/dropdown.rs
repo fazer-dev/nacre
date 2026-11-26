@@ -40,6 +40,9 @@ pub struct Dropdown {
     highlight: usize,
     scroll: usize,
     fresh: bool,
+    always_search: bool,
+    /// Where the pointer was last frame: only a moving pointer takes the highlight from the keyboard.
+    pointer: Option<(f32, f32)>,
     /// Rows drawn last frame: (option index, rect).
     pub rows: Vec<(usize, Rect)>,
 }
@@ -47,10 +50,15 @@ pub struct Dropdown {
 impl Dropdown {
     pub fn new(options: Vec<String>, selected: usize, anchor: Rect) -> Dropdown {
         let selected = selected.min(options.len().saturating_sub(1));
-        Dropdown { options, selected, anchor, query: String::new(), highlight: selected, scroll: 0, fresh: true, rows: vec![] }
+        Dropdown { options, selected, anchor, query: String::new(), highlight: selected, scroll: 0, fresh: true, always_search: false, pointer: None, rows: vec![] }
     }
     pub fn searchable(&self) -> bool {
-        self.options.len() > SEARCH_FROM
+        self.always_search || self.options.len() > SEARCH_FROM
+    }
+    /// Show the search field however short the list is.
+    pub fn with_search(mut self) -> Dropdown {
+        self.always_search = true;
+        self
     }
     /// Indices of the options matching the search.
     pub fn matches(&self) -> Vec<usize> {
@@ -124,6 +132,8 @@ impl Dropdown {
             }
             y += 40.0;
         }
+        let moved = self.pointer.is_some_and(|p| p != (i.mx, i.my));
+        self.pointer = Some((i.mx, i.my));
         self.rows.clear();
         let mut out = Outcome::Open;
         if shown.is_empty() {
@@ -133,7 +143,7 @@ impl Dropdown {
             let row = Rect::new(r.x + 6.0, y, r.w - 12.0, ROW);
             self.rows.push((k, row));
             let hov = row.contains(i.mx, i.my);
-            if hov {
+            if hov && (moved || i.clicked) {
                 self.highlight = k;
             }
             if self.highlight == k {
@@ -207,6 +217,15 @@ mod tests {
         assert_eq!(d.draw(&mut c, &t, 800.0, 600.0, Input { mx: r.x + 5.0, my: r.y + 5.0, clicked: true, ..Default::default() }), Outcome::Pick(k));
         assert_eq!(d.draw(&mut c, &t, 800.0, 600.0, Input { mx: 5.0, my: 590.0, clicked: true, ..Default::default() }), Outcome::Close);
         assert_eq!(d.draw(&mut c, &t, 800.0, 600.0, Input { escape: true, ..Default::default() }), Outcome::Close);
+        // a pointer resting on the list does not override what was typed; moving it does
+        let mut d = list(40);
+        d.draw(&mut c, &t, 800.0, 600.0, Input::default());
+        let rest = d.rows[2].1;
+        let at = Input { mx: rest.x + 5.0, my: rest.y + 5.0, ..Default::default() };
+        d.draw(&mut c, &t, 800.0, 600.0, at);
+        d.type_text("city 31");
+        d.draw(&mut c, &t, 800.0, 600.0, at);
+        assert_eq!(d.draw(&mut c, &t, 800.0, 600.0, Input { enter: true, ..at }), Outcome::Pick(31));
         // near the bottom of the screen it opens upwards
         let mut low = Dropdown::new(vec!["a".into(), "b".into(), "c".into()], 0, Rect::new(300.0, 560.0, 100.0, 30.0));
         low.draw(&mut c, &t, 800.0, 600.0, Input::default());

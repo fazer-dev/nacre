@@ -27,6 +27,8 @@ pub struct DesktopApp {
     pub actions: Vec<AppAction>,
     /// DBusActivatable without an Exec line: started with `gio launch <file>`.
     pub dbus_only: bool,
+    /// The file types it says it opens (`MimeType=`).
+    pub mime: Vec<String>,
 }
 
 /// Directories searched, highest precedence first. `GLASS_APPS_DIRS` (colon separated) overrides (used by tests).
@@ -141,6 +143,7 @@ pub fn parse_desktop(text: &str) -> Option<DesktopApp> {
     let mut sec = Sec::Other;
     let (mut name, mut exec, mut comment, mut wm_class) = (None, None, String::new(), String::new());
     let mut browser = false;
+    let mut mime: Vec<String> = vec![];
     let (mut icon, mut action_ids, mut dbus) = (String::new(), Vec::<String>::new(), false);
     let mut action_data: std::collections::HashMap<String, (String, String)> = Default::default();
     let (mut typ, mut hidden, mut terminal, mut try_exec, mut only_show_in, mut not_show_in) = (None, false, false, None, false, false);
@@ -185,7 +188,10 @@ pub fn parse_desktop(text: &str) -> Option<DesktopApp> {
             "TryExec" => try_exec = Some(v.to_string()),
             "NoDisplay" | "Hidden" => hidden |= v.eq_ignore_ascii_case("true"),
             "Terminal" => terminal = v.eq_ignore_ascii_case("true"),
-            "MimeType" => browser |= v.split(';').any(|m| m == "x-scheme-handler/http" || m == "x-scheme-handler/https"),
+            "MimeType" => {
+                browser |= v.split(';').any(|m| m == "x-scheme-handler/http" || m == "x-scheme-handler/https");
+                mime = v.split(';').filter(|m| !m.is_empty()).map(|m| m.to_string()).collect();
+            }
             "Categories" => browser |= v.split(';').any(|m| m == "WebBrowser"),
             "OnlyShowIn" => only_show_in = v.split(';').any(|s| !s.is_empty() && s != "Glass"),
             "NotShowIn" => not_show_in = v.split(';').any(|s| s == "Glass"),
@@ -212,7 +218,7 @@ pub fn parse_desktop(text: &str) -> Option<DesktopApp> {
         .map(|(n, e)| AppAction { name: n.clone(), argv: split_exec(e) })
         .filter(|a| !a.argv.is_empty())
         .collect();
-    Some(DesktopApp { id: String::new(), name: name.filter(|n| !n.is_empty())?, wm_class, argv, comment, browser, icon, terminal, actions, dbus_only })
+    Some(DesktopApp { id: String::new(), name: name.filter(|n| !n.is_empty())?, wm_class, argv, comment, browser, icon, terminal, actions, dbus_only, mime })
 }
 
 /// Terminal emulators we know how to run a command in: (program, arguments placed before the command).

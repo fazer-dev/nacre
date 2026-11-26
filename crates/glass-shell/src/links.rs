@@ -5,9 +5,11 @@
 //!  2. every application the session launches gets `BROWSER` and a `PATH` that starts with a directory holding an
 //!     `xdg-open` shim, so programs that call `xdg-open <url>` (most of them, Files included) or read `$BROWSER` end up
 //!     in the chosen browser,
-//!  3. anything that is not a web link is passed on to the real `xdg-open` untouched.
+//!  3. files are opened with the default applications (see `glass_ui::mime`: `glass-shell open FILE`); anything else is
+//!     passed on to the real `xdg-open` untouched.
 //!
-//! Nothing outside Glass's own data directory is written; the user's mimeapps.list and desktop settings are never touched.
+//! Only Glass's own data directory and its own association file (`glass-mimeapps.list`) are written; the desktop-neutral
+//! `mimeapps.list` other desktops use is never touched.
 use crate::apps::DesktopApp;
 use glass_ui::settings::data_dir;
 use glass_ui::Settings;
@@ -55,6 +57,15 @@ case "$url" in
       exec "$@" "$url"
     fi ;;
 esac
+# files open in the application chosen in Settings > General > Default Apps
+case "$url" in
+  file://*) is_file=1 ;;
+  *) is_file=; [ -e "$url" ] && is_file=1 ;;
+esac
+if [ -n "$is_file" ] && [ -s "$data/opener" ]; then
+  opener=$(cat "$data/opener")
+  [ -x "$opener" ] && exec "$opener" open "$url"
+fi
 clean=$(printf %s "$PATH" | tr ':' '\n' | grep -vxF "$self_dir" | paste -sd: -)
 real=$(PATH="$clean" command -v xdg-open)
 [ -n "$real" ] && exec "$real" "$@"
@@ -76,6 +87,10 @@ pub fn install_helpers(s: &Settings, apps: &[DesktopApp]) -> std::io::Result<()>
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755))?;
         }
+    }
+    // the program the helper asks to open files (it knows the default applications)
+    if let Some(shell) = std::env::current_exe().ok().map(|e| e.with_file_name("glass-shell")).filter(|p| p.is_file()) {
+        std::fs::write(dir.parent().unwrap_or(&dir).join("opener"), shell.to_string_lossy().as_bytes())?;
     }
     let cfg = dir.parent().unwrap_or(&dir).join("default-browser");
     match chosen(s, apps) {

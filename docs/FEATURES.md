@@ -46,7 +46,7 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 3.2 | Position (4 edges), auto-hide, icon size | K M W | ✅ | plus floating / attached, length, alignment, shrink-to-fit, icon spacing, magnification, running marker; five styles (Glass, Windows, macOS, GNOME, Ubuntu) with a live preview, three of them with a top panel |
 | 3.3 | Pin / unpin, context menu, tooltips | K M W | ✅ | |
 | 3.4 | Show desktop | W K | ✅ | |
-| 3.5 | System tray (Wi-Fi, sound, battery, clock) | K M W | ✅ | |
+| 3.5 | System tray (Wi-Fi, sound, battery, clock) | K M W | ✅ | plus graphics usage (NVIDIA via nvidia-smi, AMD; others show —), click for details; docs/APPS.md |
 | 3.6 | StatusNotifier tray icons from apps | K | ⬜ | ▶ |
 | 3.7 | Badges / progress on icons | M W | ⬜ | |
 | 3.8 | Jump lists / app actions (desktop-entry Actions) | W K | 🟡 | desktop-entry Actions in right-click menus of pinned apps and launcher tiles; no per-window jump list |
@@ -82,7 +82,7 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 6.1 | Categorised settings with search | M K W | ✅ | search box on every page: live index of every setting, ranked, jump + highlight |
 | 6.2 | Appearance: light/dark/auto, palettes, wallpaper, accent | M K W | ✅ | |
 | 6.3 | Network, Bluetooth, Sound, Power | M K W | ✅ | |
-| 6.4 | Default apps (browser ✅, mail, files, terminal) | W K | 🟡 | browser only |
+| 6.4 | Default apps (browser, video, audio, pictures, PDF, text, archives) | W K | 🟡 | Settings → General → Default Apps; no mail or terminal choice yet; docs/APPS.md |
 | 6.5 | Display: resolution, refresh rate, scale, arrangement | M K W | 🟡 | Displays page: info (size, ppi), resolution + refresh switching on KMS, scale auto/manual. No multi-monitor arrangement yet |
 | 6.6 | Keyboard layouts, repeat rate, shortcuts editor | M K W | 🟡 | up to 4 xkb layouts with a filterable picker and switching shortcut, Caps Lock / Compose behaviour, key repeat, try-it box, applied live; no shortcuts editor |
 | 6.7 | Mouse/touchpad: speed, natural scroll, tap | M K W | ✅ | pointer speed, flat response, natural scrolling, left-handed; touchpad tap, scrolling, clicking, ignore-while-typing (libinput, bare-metal session; untested on real devices) |
@@ -107,7 +107,8 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 7.5 | Clipboard history | W K | ⬜ | |
 | 7.6 | Screenshots / screen recording tool | M W K | 🟡 | full-frame PNG; no region tool |
 | 7.7 | Text editor (Notes) | K M W | ✅ | basic |
-| 7.8 | Terminal, image viewer, media player | K M W | ⬜ | uses installed apps |
+| 7.8 | Terminal, image viewer, media player | K M W | 🟡 | own Photos library and Image Viewer (animations included); VLC is the media player, Kitty the terminal; docs/APPS.md |
+| 7.10 | Open with / change default from the file manager | K M W | ✅ | right-click or Menu key in Files |
 | 7.9 | Emoji picker | M W | ⬜ | |
 
 ## 8. Compatibility and performance
