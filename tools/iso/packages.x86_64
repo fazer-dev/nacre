@@ -48,3 +48,8 @@ nano
 pciutils
 usbutils
 qemu-guest-agent
+xdg-desktop-portal
+xdg-desktop-portal-gtk
+ffmpeg
+curl
+fontconfig

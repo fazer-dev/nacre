@@ -19,8 +19,11 @@ case "$cmd" in
   run) [ -f "$VM/disk.qcow2" ] || { echo "no VM yet: tools/glass-vm.sh new" >&2; exit 1; }; ISO_ARGS=() ;;
   *) echo "usage: $0 new|run|iso|reset" >&2; exit 1 ;;
 esac
+# GLASS_VM_GL=0: no 3D acceleration (use it if the window stays black)
+if [ "${GLASS_VM_GL:-1}" = 0 ]; then GFX_ARGS=(-device virtio-vga -display gtk); else GFX_ARGS=(-device virtio-vga-gl -display gtk,gl=on); fi
 exec qemu-system-x86_64 -name glass-test -enable-kvm -cpu host -smp 6 -m 8G -machine q35 \
   -drive "if=pflash,format=raw,readonly=on,file=$FW/OVMF_CODE.4m.fd" -drive "if=pflash,format=raw,file=$VM/vars.fd" \
   -drive "file=$VM/disk.qcow2,if=virtio,format=qcow2" "${ISO_ARGS[@]}" \
-  -device virtio-vga-gl -display gtk,gl=on -device qemu-xhci -device usb-tablet -device usb-kbd \
+  "${GFX_ARGS[@]}" -device qemu-xhci -device usb-tablet -device usb-kbd \
+  -monitor "unix:$VM/monitor.sock,server,nowait" \
   -audiodev pa,id=snd -device intel-hda -device hda-duplex,audiodev=snd -nic user,model=virtio-net-pci

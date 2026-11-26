@@ -78,6 +78,7 @@ file_permissions=(
   ["/usr/local/bin/glass-files"]="0:0:755"
   ["/usr/local/bin/glass-installer"]="0:0:755"
   ["/usr/local/bin/glass-start"]="0:0:755"
+  ["/usr/local/bin/glass-useradd"]="0:0:755"
 )
 PROF
 
@@ -126,6 +127,10 @@ install -Dm644 "$ROOT/README.md" "$AIR/usr/share/doc/glass-desktop/README.md"
 mkdir -p "$AIR/usr/share/sddm/themes" "$AIR/usr/share/glass-desktop"
 cp -r "$ROOT/assets/wallpapers" "$AIR/usr/share/glass-desktop/wallpapers"
 cp -r "$ROOT/packaging/sddm/glass" "$AIR/usr/share/sddm/themes/glass"
+# screen sharing (portal backend registration) and the "Add user" helper
+install -Dm644 "$ROOT/packaging/portal/glass.portal" "$AIR/usr/share/xdg-desktop-portal/portals/glass.portal"
+install -Dm644 "$ROOT/packaging/portal/glass-portals.conf" "$AIR/usr/share/xdg-desktop-portal/glass-portals.conf"
+install -Dm755 "$ROOT/tools/glass-useradd" "$AIR/usr/local/bin/glass-useradd"
 # what the installer copies into the new system
 mkdir -p "$AIR/usr/share/glass-installer"
 cat > "$AIR/usr/share/glass-installer/glass-files.txt" <<'LIST'
@@ -133,6 +138,9 @@ usr/local/bin/glass-session
 usr/local/bin/glass-shell
 usr/local/bin/glass-files
 usr/local/bin/glass-start
+usr/local/bin/glass-useradd
+usr/share/xdg-desktop-portal/portals/glass.portal
+usr/share/xdg-desktop-portal/glass-portals.conf
 usr/share/wayland-sessions/glass.desktop
 usr/share/applications/glass-files.desktop
 usr/share/doc/glass-desktop/README.md
