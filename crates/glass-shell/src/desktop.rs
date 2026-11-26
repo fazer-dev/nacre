@@ -320,10 +320,6 @@ pub struct Desktop {
     pub assoc: Option<glass_ui::mime::Associations>,
     /// The Task Manager.
     pub tasks: TaskState,
-    /// The graphics reading in the status area; real sessions measure it (`gpu_live`), tests set it.
-    pub gpu: Option<crate::sysmon::GpuReading>,
-    pub gpu_live: bool,
-    gpu_meter: Option<crate::sysmon::GpuMeter>,
     anim_demo: Spring,
     anim_demo_at: f32,
     set_content_h: f32,
@@ -565,9 +561,6 @@ impl Desktop {
             peek: Default::default(),
             assoc: None,
             tasks: Default::default(),
-            gpu: None,
-            gpu_live: false,
-            gpu_meter: None,
             anim_demo: Spring::new(0.0, SPRING_POP),
             anim_demo_at: 0.0,
             set_content_h: 0.0,
@@ -1643,13 +1636,8 @@ impl Desktop {
             self.ui.clicked = false;
             return;
         }
-        if self.has_panel() && self.panel_rect().contains(mx, my) && !self.clock_rect().contains(mx, my) && !self.qs_button_rect().contains(mx, my) && !self.gpu_rect().contains(mx, my) {
+        if self.has_panel() && self.panel_rect().contains(mx, my) && !self.clock_rect().contains(mx, my) && !self.qs_button_rect().contains(mx, my) {
             self.ui.clicked = false; // the rest of the panel is just a surface
-            return;
-        }
-        if self.gpu_rect().contains(mx, my) && !(self.qs_open && self.qs_rect().contains(mx, my)) && !(self.calendar_open && self.calendar_rect().contains(mx, my)) {
-            self.open_gpu_performance();
-            self.ui.clicked = false;
             return;
         }
         if self.show_desktop_rect().contains(mx, my) {

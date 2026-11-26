@@ -46,7 +46,7 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 3.2 | Position (4 edges), auto-hide, icon size | K M W | ✅ | plus floating / attached, length, alignment, shrink-to-fit, icon spacing, magnification, running marker; five styles (Glass, Windows, macOS, GNOME, Ubuntu) with a live preview, three of them with a top panel |
 | 3.3 | Pin / unpin, context menu, tooltips | K M W | ✅ | |
 | 3.4 | Show desktop | W K | ✅ | |
-| 3.5 | System tray (Wi-Fi, sound, battery, clock) | K M W | ✅ | plus graphics usage (NVIDIA via nvidia-smi, AMD; others show —), click for details; docs/APPS.md |
+| 3.5 | System tray (Wi-Fi, sound, battery, clock) | K M W | ✅ | |
 | 3.6 | StatusNotifier tray icons from apps | K | ⬜ | ▶ |
 | 3.7 | Badges / progress on icons | M W | ⬜ | |
 | 3.8 | Jump lists / app actions (desktop-entry Actions) | W K | 🟡 | desktop-entry Actions in right-click menus of pinned apps and launcher tiles; no per-window jump list |

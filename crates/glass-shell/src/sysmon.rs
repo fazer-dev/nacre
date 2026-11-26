@@ -22,6 +22,9 @@ pub struct Proc {
     pub disk: Option<f32>,
     /// A kernel thread (no program of its own).
     pub kernel: bool,
+    /// Share of the graphics card (busiest engine), and its graphics memory. None: not known.
+    pub gpu: Option<f32>,
+    pub gpu_mem: Option<u64>,
 }
 #[derive(Clone, Debug, Default)]
 pub struct Cpu {
@@ -80,10 +83,58 @@ pub struct Net {
 pub struct Gpu {
     pub name: String,
     pub driver: String,
+    /// PCI address, e.g. 0000:01:00.0
+    pub pdev: String,
     pub usage: Option<f32>,
     pub mem_used: Option<u64>,
     pub mem_total: Option<u64>,
     pub temperature: Option<f32>,
+    /// Video encoder / decoder and memory controller, percent.
+    pub encoder: Option<f32>,
+    pub decoder: Option<f32>,
+    pub mem_busy: Option<f32>,
+    pub clock_mhz: Option<u32>,
+    pub max_clock_mhz: Option<u32>,
+    pub mem_clock_mhz: Option<u32>,
+    pub power_w: Option<f32>,
+    pub power_limit_w: Option<f32>,
+    /// Fan speed, percent.
+    pub fan: Option<f32>,
+    pub pstate: String,
+    pub pcie: String,
+    pub vbios: String,
+}
+
+const NVIDIA_QUERY: &str = "--query-gpu=pci.bus_id,name,utilization.gpu,memory.used,memory.total,temperature.gpu,driver_version,utilization.encoder,utilization.decoder,utilization.memory,clocks.current.graphics,clocks.current.memory,clocks.max.graphics,power.draw,power.limit,fan.speed,pstate,pcie.link.gen.current,pcie.link.width.current,vbios_version";
+/// Fill `g` from the `nvidia-smi` line for the card at `pdev`. False when there is no such line.
+fn apply_nvidia(g: &mut Gpu, pdev: &str, lines: &[String]) -> bool {
+    // nvidia-smi writes an eight digit PCI domain, the kernel four
+    let tail = |s: &str| s.to_ascii_lowercase().trim_start_matches('0').to_string();
+    for l in lines {
+        let f: Vec<&str> = l.split(',').map(str::trim).collect();
+        if f.len() < 20 || tail(f[0]) != tail(pdev) {
+            continue;
+        }
+        let n = |i: usize| f[i].parse::<f32>().ok();
+        let u = |i: usize| f[i].parse::<u32>().ok();
+        let t = |i: usize| if f[i].starts_with('[') { String::new() } else { f[i].to_string() };
+        g.name = f[1].to_string();
+        g.usage = n(2);
+        g.mem_used = f[3].parse::<u64>().ok().map(|m| m << 20);
+        g.mem_total = f[4].parse::<u64>().ok().map(|m| m << 20);
+        g.temperature = n(5);
+        g.driver = format!("{} {}", g.driver, f[6]).trim().to_string();
+        (g.encoder, g.decoder, g.mem_busy) = (n(7), n(8), n(9));
+        (g.clock_mhz, g.mem_clock_mhz, g.max_clock_mhz) = (u(10), u(11), u(12));
+        (g.power_w, g.power_limit_w, g.fan) = (n(13), n(14), n(15));
+        g.pstate = t(16);
+        if let (Some(gen_), Some(width)) = (u(17), u(18)) {
+            g.pcie = format!("Gen {gen_} x{width}");
+        }
+        g.vbios = t(19);
+        return true;
+    }
+    false
 }
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
@@ -102,6 +153,7 @@ pub struct Snapshot {
     pub my_uid: u32,
 }
 
+
 #[derive(Default)]
 struct Prev {
     at: Option<Instant>,
@@ -117,6 +169,7 @@ pub struct Sampler {
     /// Facts that do not change while running.
     model: Option<(String, usize, usize)>,
     nvidia_smi: bool,
+    drm: crate::gpustat::DrmUsage,
 }
 
 fn read(p: &Path) -> Option<String> {
@@ -131,7 +184,7 @@ impl Sampler {
     pub fn new(root: impl Into<PathBuf>) -> Sampler {
         let root = root.into();
         let nvidia_smi = root == Path::new("/") && crate::apps::in_path("nvidia-smi");
-        Sampler { root, prev: Prev::default(), model: None, nvidia_smi }
+        Sampler { root, prev: Prev::default(), model: None, nvidia_smi, drm: Default::default() }
     }
     fn path(&self, p: &str) -> PathBuf {
         self.root.join(p.trim_start_matches('/'))
@@ -231,7 +284,7 @@ impl Sampler {
                     _ => 0.0,
                 });
                 seen.insert(pid, (ticks, io));
-                s.procs.push(Proc { pid, ppid, name, cmd: args.join(" "), uid, state, cpu, mem: rss, disk, kernel });
+                s.procs.push(Proc { pid, ppid, name, cmd: args.join(" "), uid, state, cpu, mem: rss, disk, kernel, gpu: None, gpu_mem: None });
             }
         }
         self.prev.procs = seen;
@@ -302,12 +355,50 @@ impl Sampler {
         s.nets.sort_by_key(|n| (!n.up, n.name.clone()));
         // ---- graphics
         s.gpus = self.gpus();
+        self.process_gpu(&mut s);
         // ---- the system
         s.uptime_s = read(&self.path("/proc/uptime")).and_then(|u| u.split_whitespace().next().and_then(|v| v.parse::<f64>().ok())).unwrap_or(0.0) as u64;
         s.os = read(&self.path("/etc/os-release")).and_then(|t| t.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_string()))).unwrap_or_else(|| "Linux".into());
         s.kernel = read(&self.path("/proc/sys/kernel/osrelease")).map(|k| k.trim().to_string()).unwrap_or_default();
         s.host = read(&self.path("/proc/sys/kernel/hostname")).map(|k| k.trim().to_string()).unwrap_or_default();
         s
+    }
+    /// Which processes use the graphics card. NVIDIA reports every process; the kernel's counters only your own.
+    fn process_gpu(&mut self, s: &mut Snapshot) {
+        let nvidia_awake = self.nvidia_smi && s.gpus.iter().any(|g| !g.pstate.is_empty());
+        let mut seen: HashMap<u32, crate::gpustat::ProcGpu> = HashMap::new();
+        if nvidia_awake {
+            if let Ok(o) = std::process::Command::new("nvidia-smi").args(["pmon", "-c", "1", "-s", "um"]).output() {
+                seen = crate::gpustat::parse_pmon(&String::from_utf8_lossy(&o.stdout));
+            }
+        }
+        let open_drivers = s.gpus.iter().any(|g| g.driver.split(' ').next() != Some("nvidia"));
+        let mut own = false;
+        if open_drivers {
+            let mine: Vec<u32> = s.procs.iter().filter(|p| p.uid == s.my_uid).map(|p| p.pid).collect();
+            let (procs, devices) = self.drm.sample(&self.root, &mine);
+            own = true;
+            for (pid, p) in procs {
+                let e = seen.entry(pid).or_default();
+                e.usage = e.usage.max(p.usage);
+                e.mem = e.mem.max(p.mem);
+            }
+            // drivers that do not report how busy the card is (Intel): what your programs use
+            for g in s.gpus.iter_mut().filter(|g| g.usage.is_none()) {
+                g.usage = devices.get(&g.pdev).copied();
+            }
+        }
+        if !nvidia_awake && !own {
+            return;
+        }
+        let me = s.my_uid;
+        for p in s.procs.iter_mut() {
+            match seen.get(&p.pid) {
+                Some(g) => (p.gpu, p.gpu_mem) = (Some(g.usage), Some(g.mem)),
+                None if nvidia_awake || p.uid == me => (p.gpu, p.gpu_mem) = (Some(0.0), Some(0)),
+                None => {}
+            }
+        }
     }
     /// The graphics adapters alone (cheap enough to ask often).
     pub fn gpus(&self) -> Vec<Gpu> {
@@ -319,17 +410,18 @@ impl Sampler {
         let asleep = |card: &Path| read(&card.join("device/power/runtime_status")).is_some_and(|s| s.trim() == "suspended");
         let nvidia_awake = cards.iter().any(|c| read(&c.join("device/vendor")).is_some_and(|v| v.trim() == "0x10de") && !asleep(c));
         // NVIDIA tells us about its cards only through its tool
-        let mut smi: std::collections::VecDeque<Vec<String>> = Default::default();
+        let mut smi: Vec<String> = vec![];
         if self.nvidia_smi && nvidia_awake {
-            if let Ok(o) = std::process::Command::new("nvidia-smi").args(["--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,driver_version", "--format=csv,noheader,nounits"]).output() {
-                smi = String::from_utf8_lossy(&o.stdout).lines().map(|l| l.split(',').map(|x| x.trim().to_string()).collect()).collect();
+            if let Ok(o) = std::process::Command::new("nvidia-smi").args([NVIDIA_QUERY, "--format=csv,noheader,nounits"]).output() {
+                smi = String::from_utf8_lossy(&o.stdout).lines().map(str::to_string).collect();
             }
         }
         for card in cards {
             let dev = card.join("device");
             let Some(vendor) = read(&dev.join("vendor")).map(|v| v.trim().to_string()) else { continue };
             let driver = std::fs::read_link(dev.join("driver")).ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
-            let mut g = Gpu { driver, ..Default::default() };
+            let pdev = std::fs::read_link(&dev).ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
+            let mut g = Gpu { driver, pdev: pdev.clone(), ..Default::default() };
             let vname = match vendor.as_str() {
                 "0x10de" => "NVIDIA",
                 "0x1002" => "AMD",
@@ -340,83 +432,46 @@ impl Sampler {
                 _ => "Graphics",
             };
             g.name = format!("{vname} adapter {}", read(&dev.join("device")).map(|v| v.trim().to_string()).unwrap_or_default());
+            if let Some(n) = read(&dev.join("product_name")) {
+                g.name = n.trim().to_string();
+            }
             if asleep(&card) {
                 g.usage = Some(0.0);
-                if vendor == "0x10de" {
-                    smi.pop_front();
-                }
-            } else if vendor == "0x10de" {
-                if let Some(f) = smi.pop_front().filter(|f| f.len() >= 6) {
-                    g.name = f[0].clone();
-                    g.usage = f[1].parse().ok();
-                    g.mem_used = f[2].parse::<u64>().ok().map(|m| m << 20);
-                    g.mem_total = f[3].parse::<u64>().ok().map(|m| m << 20);
-                    g.temperature = f[4].parse().ok();
-                    g.driver = format!("{} {}", g.driver, f[5]);
-                }
+            } else if vendor == "0x10de" && apply_nvidia(&mut g, &pdev, &smi) {
             } else {
-                g.usage = num(&dev.join("gpu_busy_percent")).map(|v| v as f32);
+                let pct = |f: &str| num(&dev.join(f)).map(|v| v as f32);
+                g.usage = pct("gpu_busy_percent");
+                g.mem_busy = pct("mem_busy_percent");
+                g.decoder = pct("vcn_busy_percent");
                 g.mem_used = num(&dev.join("mem_info_vram_used"));
                 g.mem_total = num(&dev.join("mem_info_vram_total"));
+                // sensors
+                let hwmon = std::fs::read_dir(dev.join("hwmon")).ok().and_then(|d| d.flatten().map(|e| e.path()).next());
+                if let Some(h) = hwmon {
+                    g.temperature = num(&h.join("temp1_input")).map(|v| v as f32 / 1000.0);
+                    g.power_w = num(&h.join("power1_average")).or_else(|| num(&h.join("power1_input"))).map(|v| v as f32 / 1e6);
+                    g.power_limit_w = num(&h.join("power1_cap")).map(|v| v as f32 / 1e6);
+                    g.fan = num(&h.join("pwm1")).map(|v| v as f32 / 255.0 * 100.0);
+                }
+                // clocks: AMD marks the current level with a star
+                let levels = |f: &str| {
+                    let t = read(&dev.join(f))?;
+                    let mhz = |l: &str| l.split_whitespace().nth(1).and_then(|v| v.trim_end_matches(|c: char| c.is_ascii_alphabetic()).parse::<u32>().ok());
+                    Some((t.lines().find(|l| l.trim_end().ends_with('*')).and_then(mhz), t.lines().filter_map(mhz).max()))
+                };
+                if let Some((cur, max)) = levels("pp_dpm_sclk") {
+                    (g.clock_mhz, g.max_clock_mhz) = (cur, max);
+                }
+                if let Some((cur, _)) = levels("pp_dpm_mclk") {
+                    g.mem_clock_mhz = cur;
+                }
+                // Intel
+                g.clock_mhz = g.clock_mhz.or_else(|| num(&card.join("gt_cur_freq_mhz")).map(|v| v as u32));
+                g.max_clock_mhz = g.max_clock_mhz.or_else(|| num(&card.join("gt_max_freq_mhz")).map(|v| v as u32));
             }
             out.push(g);
         }
         out
-    }
-}
-
-/// What the taskbar shows: the busiest adapter that reports its usage.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct GpuReading {
-    /// Position among the adapters (the Task Manager's "GPU 0", "GPU 1"…).
-    pub index: usize,
-    pub name: String,
-    /// Percent; None when the driver does not say.
-    pub usage: Option<f32>,
-}
-impl GpuReading {
-    pub fn of(gpus: &[Gpu]) -> Option<GpuReading> {
-        let mut best: Option<(usize, &Gpu)> = None;
-        for (k, g) in gpus.iter().enumerate() {
-            if best.is_none_or(|(_, b)| g.usage.unwrap_or(-1.0) > b.usage.unwrap_or(-1.0)) {
-                best = Some((k, g));
-            }
-        }
-        best.map(|(index, g)| GpuReading { index, name: g.name.clone(), usage: g.usage.map(|u| u.clamp(0.0, 100.0).round()) })
-    }
-}
-/// Asks about the graphics adapters every two seconds in the background (it stops when dropped).
-pub struct GpuMeter {
-    shared: Arc<Mutex<Option<GpuReading>>>,
-    stop: Arc<AtomicBool>,
-}
-impl GpuMeter {
-    pub fn start(root: impl Into<PathBuf>) -> GpuMeter {
-        let shared: Arc<Mutex<Option<GpuReading>>> = Default::default();
-        let stop = Arc::new(AtomicBool::new(false));
-        let (s, st, root) = (shared.clone(), stop.clone(), root.into());
-        std::thread::spawn(move || {
-            let sampler = Sampler::new(root);
-            while !st.load(Ordering::Relaxed) {
-                let reading = GpuReading::of(&sampler.gpus());
-                *s.lock().unwrap() = reading;
-                for _ in 0..40 {
-                    if st.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                }
-            }
-        });
-        GpuMeter { shared, stop }
-    }
-    pub fn latest(&self) -> Option<GpuReading> {
-        self.shared.lock().unwrap().clone()
-    }
-}
-impl Drop for GpuMeter {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
     }
 }
 
@@ -534,38 +589,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(d);
     }
     #[test]
-    fn the_busiest_reporting_adapter_is_read_and_sleeping_ones_are_left_alone() {
+    fn adapters_are_read_from_sysfs_and_sleeping_ones_left_alone() {
         let d = std::env::temp_dir().join(format!("glass-gpu-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        let card = |n: u32, vendor: &str, busy: Option<&str>, pm: &str| {
-            let dev = format!("sys/class/drm/card{n}/device");
-            put(&d, &format!("{dev}/vendor"), vendor);
-            put(&d, &format!("{dev}/device"), "0x1234\n");
-            put(&d, &format!("{dev}/power/runtime_status"), pm);
-            if let Some(b) = busy {
-                put(&d, &format!("{dev}/gpu_busy_percent"), b);
-            }
-        };
-        let s = Sampler::new(&d);
-        assert_eq!(GpuReading::of(&s.gpus()), None, "no adapter, nothing to show");
-        card(0, "0x8086\n", None, "active\n");
-        let r = GpuReading::of(&s.gpus()).unwrap();
-        assert_eq!((r.index, r.usage), (0, None), "a driver that does not report usage");
-        card(1, "0x1002\n", Some("63\n"), "active\n");
-        let r = GpuReading::of(&s.gpus()).unwrap();
-        assert_eq!((r.index, r.usage), (1, Some(63.0)));
-        // asleep: reported idle without reading its counters
-        card(1, "0x1002\n", Some("63\n"), "suspended\n");
-        assert_eq!(s.gpus()[1].usage, Some(0.0));
-        // the background meter delivers the same
-        let m = GpuMeter::start(&d);
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while m.latest().is_none() {
-            assert!(std::time::Instant::now() < until);
-            std::thread::sleep(std::time::Duration::from_millis(10));
+        let dev = "sys/class/drm/card0/device";
+        for (f, v) in [("vendor", "0x1002\n"), ("device", "0x73bf\n"), ("power/runtime_status", "active\n"), ("gpu_busy_percent", "63\n"), ("mem_busy_percent", "12\n"), ("mem_info_vram_used", "1048576\n"), ("mem_info_vram_total", "8388608\n"), ("hwmon/hwmon3/temp1_input", "51000\n"), ("hwmon/hwmon3/power1_average", "42500000\n"), ("hwmon/hwmon3/power1_cap", "200000000\n"), ("hwmon/hwmon3/pwm1", "128\n"), ("pp_dpm_sclk", "0: 500Mhz\n1: 1800Mhz *\n2: 2400Mhz\n"), ("pp_dpm_mclk", "0: 96Mhz *\n1: 1000Mhz\n")] {
+            put(&d, &format!("{dev}/{f}"), v);
         }
-        assert_eq!(m.latest().unwrap().usage, Some(0.0));
+        let s = Sampler::new(&d);
+        let g = &s.gpus()[0];
+        assert_eq!((g.usage, g.mem_busy, g.mem_used, g.mem_total, g.temperature), (Some(63.0), Some(12.0), Some(1 << 20), Some(8 << 20), Some(51.0)));
+        assert_eq!((g.power_w, g.power_limit_w, g.fan.map(|f| f.round()), g.clock_mhz, g.max_clock_mhz, g.mem_clock_mhz), (Some(42.5), Some(200.0), Some(50.0), Some(1800), Some(2400), Some(96)));
+        put(&d, &format!("{dev}/power/runtime_status"), "suspended\n");
+        let g = &s.gpus()[0];
+        assert_eq!((g.usage, g.temperature), (Some(0.0), None), "a sleeping adapter is not read");
         let _ = std::fs::remove_dir_all(d);
+    }
+    #[test]
+    fn nvidia_answers_are_matched_to_their_card() {
+        let line = "00000000:01:00.0, NVIDIA GeForce RTX 3060, 31, 764, 12288, 38, 620.73.04, 5, 7, 22, 480, 810, 2100, 20.05, 170.00, 35, P5, 2, 16, 94.06.14.40.C0";
+        let mut g = Gpu::default();
+        assert!(!apply_nvidia(&mut g, "0000:02:00.0", &[line.to_string()]));
+        assert!(apply_nvidia(&mut g, "0000:01:00.0", &[line.to_string()]));
+        assert_eq!((g.name.as_str(), g.usage, g.mem_used, g.encoder, g.decoder, g.clock_mhz, g.power_w, g.pstate.as_str(), g.pcie.as_str()), ("NVIDIA GeForce RTX 3060", Some(31.0), Some(764 << 20), Some(5.0), Some(7.0), Some(480), Some(20.05), "P5", "Gen 2 x16"));
+        let mut g = Gpu::default();
+        assert!(apply_nvidia(&mut g, "0000:01:00.0", &[line.replace("35, P5", "[N/A], P5")]));
+        assert_eq!(g.fan, None);
     }
     #[test]
     fn this_machine_can_be_sampled_and_sizes_read_well() {

@@ -30,6 +30,3 @@ A grid of your Pictures, Downloads, Desktop, Documents, Videos and Home folders 
 - Very long or large animations are shown smaller, or cut off, to stay within 512 MB (the details panel says so).
 
 It never changes files: rotation is only on screen. There is no editing, deleting, printing, slideshow or video playback (video opens in VLC).
-
-## Graphics usage in the taskbar
-The status area shows **GPU nn%** (bar, side bar and top panel). Click it for the Task Manager's page for that adapter. Turn it off in **Settings → Desktop & Taskbar → Graphics usage**; off means nothing is measured. Sampled every 2 s in the background. With several adapters the busiest one that reports is shown. A sleeping adapter reads 0% and is not woken. NVIDIA needs `nvidia-smi`; AMD uses the kernel's `gpu_busy_percent`; drivers that report neither (most Intel and virtual adapters) show “—”. Red at 90% and above.

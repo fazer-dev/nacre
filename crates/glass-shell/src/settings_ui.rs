@@ -1316,7 +1316,7 @@ impl Desktop {
         self.caption(c, "Bar");
         let fit = self.settings.bar_fit;
         let floating = self.settings.bar_floating;
-        let rows = 11 + usize::from(!fit) * 2 + usize::from(floating);
+        let rows = 10 + usize::from(!fit) * 2 + usize::from(floating);
         self.card(c, row_h() * rows as f32);
         let pos = self.settings.dock_pos.min(3);
         if let Some(k) = self.row_segmented(c, "Position", ["Bottom", "Left", "Top", "Right"][pos], &["Bottom", "Left", "Top", "Right"], pos) {
@@ -1359,8 +1359,6 @@ impl Desktop {
         self.settings.dock_center = v;
         let v = self.row_toggle(c, "Automatically hide", "Slides away until the pointer touches the screen edge", self.settings.dock_autohide);
         self.settings.dock_autohide = v;
-        let v = self.row_toggle(c, "Graphics usage", "How busy the graphics card is, beside the clock; click it for details", self.settings.bar_gpu);
-        self.settings.bar_gpu = v;
         if self.has_panel() {
             self.caption(c, "Top panel");
             self.card(c, row_h());

@@ -3532,7 +3532,7 @@ mod focused {
         // a real child of ours to end, in a made-up snapshot of the machine
         let mut child = std::process::Command::new("sleep").arg("60").spawn().unwrap();
         let me = unsafe { libc::getuid() };
-        let proc = |pid: u32, name: &str, cpu: f32, mem_mb: u64, uid: u32| Proc { pid, name: name.into(), cmd: format!("/usr/bin/{name}"), uid, state: 'S', cpu, mem: mem_mb << 20, disk: Some(cpu * 1000.0), ..Default::default() };
+        let proc = |pid: u32, name: &str, cpu: f32, mem_mb: u64, uid: u32| Proc { pid, name: name.into(), cmd: format!("/usr/bin/{name}"), uid, state: 'S', cpu, mem: mem_mb << 20, disk: Some(cpu * 1000.0), gpu: Some(if name == "editor" { 47.0 } else if name == "renderer" { 12.0 } else { 0.0 }), gpu_mem: Some(mem_mb << 19), ..Default::default() };
         let snap = Snapshot {
             procs: vec![proc(child.id(), "sleeper", 1.0, 3, me), proc(4001, "renderer", 61.5, 900, me), proc(4002, "editor", 4.0, 1500, me), proc(1, "systemd", 0.1, 12, 0)],
             cpu: Cpu { usage: 38.0, per_core: vec![40.0; 8], model: "Sample Processor 9000".into(), cores: 8, threads: 16, mhz: Some(4200.0), max_mhz: Some(5100.0), arch: "x86_64".into() },
@@ -3540,7 +3540,7 @@ mod focused {
             disks: vec![Disk { name: "nvme0n1".into(), model: "Sample SSD 1TB".into(), solid_state: true, size: 1000 << 30, read_bps: 3.0e6, write_bps: 1.0e6, busy: 7.0 }],
             volumes: vec![Volume { mount: "/".into(), device: "/dev/nvme0n1p2".into(), kind: "ext4".into(), total: 900 << 30, free: 300 << 30 }],
             nets: vec![Net { name: "enp5s0".into(), up: true, rx_bps: 2.0e6, tx_bps: 1.0e5, link_mbps: Some(1000), mac: "02:00:00:00:00:01".into(), ..Default::default() }],
-            gpus: vec![Gpu { name: "Sample Graphics RTX".into(), driver: "sample 1.0".into(), usage: Some(22.0), mem_used: Some(2 << 30), mem_total: Some(12 << 30), temperature: Some(51.0) }],
+            gpus: vec![Gpu { name: "Sample Graphics RTX".into(), driver: "sample 1.0".into(), pdev: "0000:01:00.0".into(), usage: Some(22.0), mem_used: Some(2 << 30), mem_total: Some(12 << 30), temperature: Some(51.0), encoder: Some(4.0), decoder: Some(11.0), mem_busy: Some(9.0), clock_mhz: Some(1860), max_clock_mhz: Some(2100), mem_clock_mhz: Some(7500), power_w: Some(84.0), power_limit_w: Some(170.0), fan: Some(41.0), pstate: "P2".into(), pcie: "Gen 4 x16".into(), vbios: "94.06.00.00".into() }],
             uptime_s: 93784, threads: 640, os: "Glass OS".into(), kernel: "6.12".into(), host: "glass-pc".into(), my_uid: me,
         };
         s.d.open_task_manager(0);
@@ -3559,6 +3559,10 @@ mod focused {
         s.check("clicking a column sorts by it", names(s)[..3] == ["editor", "renderer", "sleeper"], format!("{:?}", names(s)));
         tclick(s, "task sort:Memory");
         s.check("clicking again reverses", names(s)[..3] == ["sleeper", "renderer", "editor"], format!("{:?}", names(s)));
+        tclick(s, "task sort:GPU");
+        s.check("the GPU column sorts by graphics use", names(s)[..2] == ["editor", "renderer"], format!("{:?}", names(s)));
+        s.shot(shots, "59-task-manager-gpu-column.png");
+        tclick(s, "task sort:Memory");
         tclick(s, "task search");
         s.type_str("edit");
         s.settle();
@@ -3719,60 +3723,6 @@ mod focused {
         let _ = std::fs::remove_dir_all(base);
         assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
     }
-    #[test]
-    fn the_graphics_reading_sits_in_the_status_area_and_opens_the_task_manager() {
-        use crate::sysmon::*;
-        let _turn = serial();
-        let mut h = fresh("gpubar");
-        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
-        let shots: Option<&Path> = shots_dir.as_deref();
-        let s = &mut h;
-        s.d.windows.clear();
-        s.settle();
-        let before = s.d.tray_rect();
-        s.check("without an adapter nothing is added", s.d.gpu_rect().w == 0.0, format!("{before:?}"));
-        s.d.gpu = Some(GpuReading { index: 1, name: "Sample Graphics".into(), usage: Some(47.0) });
-        let inside = |r: Rect, outer: Rect| r.x >= outer.x - 0.5 && r.right() <= outer.right() + 0.5 && r.y >= outer.y - 0.5 && r.bottom() <= outer.bottom() + 0.5;
-        let apart = |a: Rect, b: Rect| a.right() <= b.x + 0.5 || b.right() <= a.x + 0.5 || a.bottom() <= b.y + 0.5 || b.bottom() <= a.y + 0.5;
-        for style in 0..5u8 {
-            for pos in 0..4usize {
-                s.d.settings.apply_bar_style(style);
-                s.d.settings.dock_pos = pos;
-                s.settle();
-                let (g, tr, qs, ck) = (s.d.gpu_rect(), s.d.tray_rect(), s.d.qs_button_rect(), s.d.clock_rect());
-                s.check(&format!("style {style}, edge {pos}: the reading is in the status area, clear of the other buttons"), g.w >= 24.0 && inside(g, tr) && apart(g, qs) && apart(g, ck) && qs.w > 10.0 && qs.h > 10.0, format!("gpu {g:?} tray {tr:?} qs {qs:?} clock {ck:?}"));
-                if (style, pos) == (0, 0) {
-                    s.shot(shots, "60-gpu-bar.png");
-                }
-                if (style, pos) == (0, 1) {
-                    s.shot(shots, "60-gpu-side-bar.png");
-                }
-                if (style, pos) == (2, 0) {
-                    s.shot(shots, "60-gpu-panel.png");
-                }
-            }
-        }
-        s.d.settings.apply_bar_style(0);
-        s.d.settings.dock_pos = 0;
-        s.d.gpu.as_mut().unwrap().usage = None;
-        s.settle();
-        // clicking it: the Task Manager, on that adapter
-        s.d.tasks.fixed = true;
-        let gpu = |u: f32| Gpu { name: "Sample Graphics".into(), driver: "sample".into(), usage: Some(u), ..Default::default() };
-        let g = s.d.gpu_rect();
-        s.click(g.x + g.w / 2.0, g.y + g.h / 2.0);
-        s.d.tasks.feed(std::sync::Arc::new(Snapshot { gpus: vec![gpu(1.0), gpu(47.0)], ..Default::default() }));
-        s.settle();
-        s.check("clicking opens the performance page of that adapter, not Quick Settings", s.d.windows.iter().any(|w| w.app == AppKind::Tasks) && s.d.tasks.tab == 1 && !s.d.qs_open && s.d.crop_rect_of("perf:GPU 1").is_some(), format!("tab {} perf {}", s.d.tasks.tab, s.d.tasks.perf));
-        // CPU, memory, GPU 0, GPU 1
-        s.check("the adapter is selected", s.d.tasks.perf == 3, format!("{}", s.d.tasks.perf));
-        s.d.windows.clear();
-        s.d.settings.bar_gpu = false;
-        s.settle();
-        s.check("the setting turns it off", s.d.gpu_rect().w == 0.0 && (s.d.tray_rect().w - before.w).abs() < 0.5, format!("{:?}", s.d.tray_rect()));
-        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
-    }
-
     #[test]
     fn default_apps_are_chosen_in_settings() {
         use crate::apps::DesktopApp;
