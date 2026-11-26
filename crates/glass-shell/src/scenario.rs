@@ -3456,6 +3456,12 @@ mod focused {
         let card = s.d.crop_rect_of(&format!("peek:{notes_id}"));
         s.check("resting on a running app shows its windows", s.d.peek.open == Some(notes) && card.is_some(), format!("{:?}", s.d.peek.open));
         s.shot(shots, "58-taskbar-preview.png");
+        let mut c2 = glass_ui::Canvas::new(1280, 800);
+        let mut still = 0;
+        for _ in 0..20 {
+            still += usize::from(!s.d.frame(16.0, &mut c2));
+        }
+        s.check("open previews with a resting pointer ask for no continuous redraws", still >= 18, format!("{still} of 20 frames quiet"));
         // the previews stay while the pointer travels onto them, and a click brings that window forward
         let card = card.unwrap();
         s.d.pointer_move(card.x + card.w / 2.0, card.y + card.h / 2.0);

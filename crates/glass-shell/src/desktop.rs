@@ -2079,12 +2079,11 @@ impl Desktop {
         let tip_active = self.update_tooltip(dt_ms);
         if tip_active && self.peek.open.is_none() {
             self.draw_tooltip(c);
-            animating = true;
+            // frames are needed until it has appeared, not for as long as the pointer rests there
+            animating |= self.tip.1 < 700.0;
         }
-        if peeking {
-            self.draw_peek(c);
-            animating = true;
-        }
+        self.draw_peek(c);
+        animating |= peeking;
         self.draw_switcher(c);
         animating |= self.draw_osd(c, dt_ms);
         animating |= std::mem::take(&mut self.settings_busy);

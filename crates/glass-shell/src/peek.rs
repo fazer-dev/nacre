@@ -35,7 +35,8 @@ impl Desktop {
             _ => vec![],
         }
     }
-    /// Decide which previews are open. Returns true while something is timing or showing.
+    /// Decide which previews are open. Returns true only while a delay is running: previews that are simply open need no
+    /// further frames (the once-a-second redraw refreshes their pictures).
     pub(super) fn update_peek(&mut self, dt: f32) -> bool {
         let (mx, my) = (self.ui.mx, self.ui.my);
         let blocked = self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.drag.is_some() || self.switcher.is_some() || self.overview || self.dropdown.is_some();
@@ -72,7 +73,7 @@ impl Desktop {
         if self.peek.open.is_some_and(|i| self.slot_windows(i).is_empty()) {
             self.peek = Peek::default();
         }
-        self.peek.open.is_some() || self.peek.slot.is_some()
+        (self.peek.slot.is_some() && self.peek.open != self.peek.slot) || (self.peek.open.is_some() && self.peek.away_ms > 0.0)
     }
     /// A picture of one of Glass's own windows, drawn off screen without touching any state.
     fn render_thumbnail(&mut self, i: usize, w: u32, h: u32, scale: f32) -> Option<Pixmap> {
