@@ -135,7 +135,8 @@ fn ribbon(pm: &mut Pixmap, w: f32, h: f32, base: f32, amp: f32, freq: f32, phase
     }
 }
 
-/// Silk wallpaper at `w`x`h` for a palette. Drawn at 1/3 resolution and upscaled: smooth, and cheap.
+/// Silk wallpaper at `w`x`h` for a palette. The gradients are drawn at a third of the resolution, the ribbons at half and
+/// softened; both are upscaled bicubically: smooth, and cheap.
 pub fn silk(w: u32, h: u32, dark: bool, style: usize) -> Pixmap {
     let pal = palette(dark, style);
     let (sw, sh) = ((w / 3).max(16), (h / 3).max(16));
@@ -161,34 +162,39 @@ pub fn silk(w: u32, h: u32, dark: bool, style: usize) -> Pixmap {
             small.fill_rect(tiny_skia::Rect::from_xywh(0.0, 0.0, swf, shf).unwrap(), &p, Transform::identity(), None);
         }
     }
-    // ribbons on their own layer so they can be softened without touching the base
-    let mut rb = Pixmap::new(sw, sh).unwrap();
+    // upscale smoothly
+    let mut out = Pixmap::new(w, h).unwrap();
+    let mut pp = PixmapPaint::default();
+    pp.quality = tiny_skia::FilterQuality::Bicubic;
+    out.draw_pixmap(0, 0, small.as_ref(), &pp, Transform::from_scale(w as f32 / sw as f32, h as f32 / sh as f32), None);
+    // The ribbons have edges: drawn at half resolution (not a third) and softened over a few pixels, so no stair steps
+    // survive the final upscale. Their own layer keeps the base untouched.
+    let (rw, rh) = ((w / 2).max(16), (h / 2).max(16));
+    let (rwf, rhf) = (rw as f32, rh as f32);
+    let mut rb = Pixmap::new(rw, rh).unwrap();
     let a = pal.strength;
-    ribbon(&mut rb, swf, shf, 0.72, 0.07, 0.9, 0.10, 0.20, -0.18, pal.ribbon[0], a);
-    ribbon(&mut rb, swf, shf, 0.60, 0.08, 0.8, 0.35, 0.16, -0.22, pal.ribbon[1], a * 0.9);
-    ribbon(&mut rb, swf, shf, 0.45, 0.09, 1.1, 0.62, 0.11, -0.12, pal.ribbon[2], a * 0.8);
-    ribbon(&mut rb, swf, shf, 0.86, 0.05, 0.7, 0.80, 0.14, -0.10, pal.ribbon[1], a * 0.55);
-    blur(&mut rb, (shf * 0.004).max(1.0) as usize, 1);
-    small.draw_pixmap(0, 0, rb.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+    ribbon(&mut rb, rwf, rhf, 0.72, 0.07, 0.9, 0.10, 0.20, -0.18, pal.ribbon[0], a);
+    ribbon(&mut rb, rwf, rhf, 0.60, 0.08, 0.8, 0.35, 0.16, -0.22, pal.ribbon[1], a * 0.9);
+    ribbon(&mut rb, rwf, rhf, 0.45, 0.09, 1.1, 0.62, 0.11, -0.12, pal.ribbon[2], a * 0.8);
+    ribbon(&mut rb, rwf, rhf, 0.86, 0.05, 0.7, 0.80, 0.14, -0.10, pal.ribbon[1], a * 0.55);
+    blur(&mut rb, (rhf * 0.0045).max(1.5).round() as usize, 3);
+    out.draw_pixmap(0, 0, rb.as_ref(), &pp, Transform::from_scale(w as f32 / rw as f32, h as f32 / rh as f32), None);
+    let (wf, hf) = (w as f32, h as f32);
     // vignette keeps the eye on the centre and gives the dark palettes depth
     if let Some(sh) = RadialGradient::new(
-        Point::from_xy(swf * 0.5, shf * 0.45),
-        swf.min(shf) * 0.35,
-        Point::from_xy(swf * 0.5, shf * 0.45),
-        swf.max(shf) * 0.78,
+        Point::from_xy(wf * 0.5, hf * 0.45),
+        wf.min(hf) * 0.35,
+        Point::from_xy(wf * 0.5, hf * 0.45),
+        wf.max(hf) * 0.78,
         vec![GradientStop::new(0.0, Color::from_rgba8(0, 0, 0, 0)), GradientStop::new(1.0, Color::from_rgba8(0, 0, 0, if dark { 90 } else { 22 }))],
         SpreadMode::Pad,
         Transform::identity(),
     ) {
         let mut p = Paint::default();
         p.shader = sh;
-        small.fill_rect(tiny_skia::Rect::from_xywh(0.0, 0.0, swf, shf).unwrap(), &p, Transform::identity(), None);
+        out.fill_rect(tiny_skia::Rect::from_xywh(0.0, 0.0, wf, hf).unwrap(), &p, Transform::identity(), None);
     }
-    // upscale with bilinear filtering, then add a whisper of grain so the gradients do not band
-    let mut out = Pixmap::new(w, h).unwrap();
-    let mut pp = PixmapPaint::default();
-    pp.quality = tiny_skia::FilterQuality::Bilinear;
-    out.draw_pixmap(0, 0, small.as_ref(), &pp, Transform::from_scale(w as f32 / sw as f32, h as f32 / sh as f32), None);
+    // a whisper of grain so the gradients do not band
     let data = out.data_mut();
     let wz = w as usize;
     for (i, px) in data.chunks_exact_mut(4).enumerate() {
@@ -260,15 +266,8 @@ fn decode_picture(i: usize) -> Option<Pixmap> {
 
 /// Picture `i` scaled to cover a `w` x `h` screen (centred, smooth).
 pub fn picture(w: u32, h: u32, i: usize) -> Pixmap {
-    let mut out = Pixmap::new(w.max(1), h.max(1)).unwrap();
     let Some(src) = decode_picture(i) else { return solid(w.max(1), h.max(1), true, 0) };
-    let s = (w as f32 / src.width() as f32).max(h as f32 / src.height() as f32);
-    let (dw, dh) = (src.width() as f32 * s, src.height() as f32 * s);
-    let t = Transform::from_row(s, 0.0, 0.0, s, (w as f32 - dw) / 2.0, (h as f32 - dh) / 2.0);
-    let mut paint = PixmapPaint::default();
-    paint.quality = tiny_skia::FilterQuality::Bicubic;
-    out.draw_pixmap(0, 0, src.as_ref(), &paint, t, None);
-    out
+    render_crop(&src, w, h, Crop::default())
 }
 
 /// A small preview (cover-fitted to `tw` x `th`).
@@ -352,13 +351,81 @@ pub fn crop_rect(iw: f32, ih: f32, aspect: f32, c: Crop) -> (f32, f32, f32, f32)
 
 /// `src` cropped and scaled to exactly `w` x `h` (smooth).
 pub fn render_crop(src: &Pixmap, w: u32, h: u32, crop: Crop) -> Pixmap {
-    let mut out = Pixmap::new(w.max(1), h.max(1)).unwrap();
-    let (x, y, cw, _) = crop_rect(src.width() as f32, src.height() as f32, w as f32 / h.max(1) as f32, crop);
+    let (w, h) = (w.max(1), h.max(1));
+    let (x, y, cw, ch) = crop_rect(src.width() as f32, src.height() as f32, w as f32 / h as f32, crop);
     let s = w as f32 / cw;
+    if s < 0.999 {
+        // shrinking: every source pixel must count, or fine detail turns into hard, jagged edges
+        return area_shrink(src, (x, y, cw, ch), w, h);
+    }
+    let mut out = Pixmap::new(w, h).unwrap();
     let mut paint = PixmapPaint::default();
     paint.quality = tiny_skia::FilterQuality::Bicubic;
     out.draw_pixmap(0, 0, src.as_ref(), &paint, Transform::from_row(s, 0.0, 0.0, s, -x * s, -y * s), None);
     out
+}
+
+/// The window `(x, y, cw, ch)` of `src` shrunk to `w` x `h` by averaging the area each new pixel covers.
+fn area_shrink(src: &Pixmap, (x, y, cw, ch): (f32, f32, f32, f32), w: u32, h: u32) -> Pixmap {
+    // for each destination index: the source indices it covers and their weights
+    fn spans(from: f32, len: f32, n: u32, max: u32) -> Vec<(usize, Vec<f32>)> {
+        let step = len / n as f32;
+        (0..n)
+            .map(|i| {
+                let a = (from + i as f32 * step).max(0.0);
+                let b = (a + step).min(max as f32);
+                let first = (a.floor() as usize).min(max as usize - 1);
+                let last = ((b.ceil() as usize).max(first + 1)).min(max as usize);
+                let mut weights: Vec<f32> = (first..last).map(|p| (b.min(p as f32 + 1.0) - a.max(p as f32)).max(0.0)).collect();
+                let sum: f32 = weights.iter().sum();
+                if sum > 0.0 {
+                    weights.iter_mut().for_each(|v| *v /= sum);
+                } else {
+                    weights = vec![1.0];
+                }
+                (first, weights)
+            })
+            .collect()
+    }
+    let (sw, sh) = (src.width(), src.height());
+    let cols = spans(x, cw, w, sw);
+    let rows = spans(y, ch, h, sh);
+    let y0 = rows.first().map(|r| r.0).unwrap_or(0);
+    let y1 = rows.last().map(|r| r.0 + r.1.len()).unwrap_or(1);
+    let data = src.data();
+    // horizontal pass over the rows that are needed
+    let mut mid = vec![0f32; (y1 - y0) * w as usize * 4];
+    for (my, sy) in (y0..y1).enumerate() {
+        let row = &data[sy * sw as usize * 4..(sy + 1) * sw as usize * 4];
+        let out = &mut mid[my * w as usize * 4..(my + 1) * w as usize * 4];
+        for (dx, (first, weights)) in cols.iter().enumerate() {
+            let mut acc = [0f32; 4];
+            for (k, wt) in weights.iter().enumerate() {
+                let p = &row[(first + k) * 4..(first + k) * 4 + 4];
+                for c in 0..4 {
+                    acc[c] += p[c] as f32 * wt;
+                }
+            }
+            out[dx * 4..dx * 4 + 4].copy_from_slice(&acc);
+        }
+    }
+    let mut dst = Pixmap::new(w, h).unwrap();
+    let d = dst.data_mut();
+    let stride = w as usize * 4;
+    let mut acc = vec![0f32; stride];
+    for (dy, (first, weights)) in rows.iter().enumerate() {
+        acc.iter_mut().for_each(|v| *v = 0.0);
+        for (k, wt) in weights.iter().enumerate() {
+            let line = &mid[(first + k - y0) * stride..(first + k - y0 + 1) * stride];
+            for (a, v) in acc.iter_mut().zip(line) {
+                *a += v * wt;
+            }
+        }
+        for (o, a) in d[dy * stride..(dy + 1) * stride].iter_mut().zip(&acc) {
+            *o = (a + 0.5) as u8;
+        }
+    }
+    dst
 }
 
 /// The automatic crop for a screen of this shape: when the picture has to be trimmed, keep the busiest part (most detail)
@@ -436,6 +503,31 @@ mod crop_tests {
         assert_eq!((w, h), (3840.0, 2160.0), "a 16:9 screen shows all of a 16:9 picture");
         let (_, _, w1, _) = crop_rect(iw, ih, 16.0 / 9.0, Crop { zoom: 2.0, ..Default::default() });
         assert_eq!(w1, 1920.0, "zoom 2 shows half the width");
+    }
+    /// Writes the silk wallpapers to GLASS_SHOTS for a look (does nothing without it).
+    #[test]
+    fn silk_snapshots() {
+        let Ok(dir) = std::env::var("GLASS_SHOTS") else { return };
+        for (dark, style) in [(true, 0), (false, 0), (true, 3)] {
+            crate::wallpaper::silk(1920, 1080, dark, style).save_png(format!("{dir}/silk-{dark}-{style}.png")).unwrap();
+        }
+    }
+    #[test]
+    fn shrinking_averages_instead_of_skipping_pixels() {
+        // one-pixel stripes: point sampling gives hard black/white edges, area averaging gives mid grey
+        let mut src = Pixmap::new(900, 600).unwrap();
+        for (i, p) in src.data_mut().chunks_exact_mut(4).enumerate() {
+            let v = if (i % 900) % 2 == 0 { 255 } else { 0 };
+            p.copy_from_slice(&[v, v, v, 255]);
+        }
+        let out = render_crop(&src, 300, 200, Crop::default());
+        for p in out.data().chunks_exact(4) {
+            assert!(p[0] > 70 && p[0] < 185 && p[3] == 255, "{p:?}");
+        }
+        // an even, whole-number shrink of a flat colour stays that colour
+        let mut flat = Pixmap::new(640, 360).unwrap();
+        flat.data_mut().chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[10, 200, 90, 255]));
+        assert!(render_crop(&flat, 213, 120, Crop::default()).data().chunks_exact(4).all(|p| p == [10, 200, 90, 255]));
     }
     #[test]
     fn rendering_hits_the_requested_size_and_zoom_shows_the_chosen_spot() {

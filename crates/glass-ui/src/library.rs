@@ -172,7 +172,7 @@ pub fn thumbnail(path: &Path, tw: u32, th: u32) -> Option<Pixmap> {
     let meta = std::fs::metadata(path).ok()?;
     let stamp = meta.modified().ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
     let mut h: u64 = 1469598103934665603;
-    for b in format!("{}|{}|{}|{tw}x{th}", path.display(), meta.len(), stamp).bytes() {
+    for b in format!("v2|{}|{}|{}|{tw}x{th}", path.display(), meta.len(), stamp).bytes() {
         h = (h ^ b as u64).wrapping_mul(1099511628211);
     }
     let file = cache.join(format!("{h:016x}.png"));
