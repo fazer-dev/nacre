@@ -13,6 +13,7 @@ tiny-skia = "0.12.0"
 winit = "0.30.13"
 resvg = { version = "0.50.0", default-features = false }
 zbus = "5"
+libc = "0.2"
 futures-channel = "0.3.34"
 pipewire = { version = "0.10.1", features = ["v0_3_44"] }
 async-io = "2"

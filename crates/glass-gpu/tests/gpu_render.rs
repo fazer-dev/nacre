@@ -287,3 +287,43 @@ fn glass_and_shadows_stay_inside_their_scrolling_area() {
     }
     assert!(!same(px(&clipped, 200, 160), green), "inside the area the glass is drawn");
 }
+
+/// Frame cost of the parts the processor does (scene drawing into layers) and of the whole GPU frame; run with
+/// `cargo test --release -p glass-gpu --test gpu_render -- --ignored frame_cost --nocapture`.
+#[test]
+#[ignore]
+fn frame_cost() {
+    for variant in ["all", "no-widgets", "no-hosted", "no-settings", "desktop-only"] {
+    let (w, h) = (1280u32, 800u32);
+    let mut d = scene();
+    if variant != "no-hosted" && variant != "desktop-only" {
+    d.add_external(7, "Hosted app");
+    d.update_external(7, 900, 600, [40u8, 44, 60, 255].repeat(900 * 600));
+    }
+    if variant == "no-widgets" || variant == "desktop-only" { d.settings.widgets_show = false; }
+    if variant == "no-settings" { d.windows.retain(|w| w.app != AppKind::Settings); }
+    if variant == "desktop-only" { d.windows.clear(); }
+    let mut c = Canvas::new(w, h);
+    for _ in 0..4 {
+        d.frame(16.0, &mut c);
+    }
+    let mut r = renderer((w, h));
+    let (mut scene_t, mut gpu_t) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
+    let n = 200;
+    for k in 0..n {
+        d.pointer_move(200.0 + (k % 50) as f32 * 12.0, 300.0 + (k % 7) as f32 * 20.0);
+        let t = std::time::Instant::now();
+        c.begin_recording();
+        d.frame(16.0, &mut c);
+        c.end_layer();
+        let layers = std::mem::take(&mut c.layers);
+        scene_t += t.elapsed();
+        let t = std::time::Instant::now();
+        r.render(d.wallpaper_image(), &layers, None);
+        let _ = r.read_fb();
+        gpu_t += t.elapsed();
+        c.recycle(layers);
+    }
+    println!("{variant}: per frame over {n}: scene {:.2} ms, GPU send + read back {:.2} ms", scene_t.as_secs_f64() * 1000.0 / n as f64, gpu_t.as_secs_f64() * 1000.0 / n as f64);
+    }
+}

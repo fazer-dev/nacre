@@ -1,0 +1,25 @@
+# Settings
+
+## The tree
+macOS-style: a grouped sidebar; pages with sub-pages list links to them and sub-pages have a back button.
+
+- Wi-Fi & Network · Bluetooth
+- Notifications · Sound
+- **General** → About, Software, Date & Time, Default Apps, Reset (plus Startup apps and Task Manager)
+- **Appearance** → Glass, Fonts, Icons, Animations
+- Wallpaper
+- **Desktop & Taskbar** → Widgets, Windows
+- Displays · Accessibility · Power & Battery
+- Lock Screen · Privacy & Security · Users & Accounts
+- Keyboard · Mouse & Touchpad · Game Controllers
+
+## Adding a page
+In `crates/glass-shell/src/settings_pages.rs`: add an id constant (the next number, bump `N_PAGES`), one line in `PAGES` (title, one-line description, icon, parent or `None`, the function that draws it) and, for a sidebar page, its id in `GROUPS`. The sidebar (it scrolls when long), the link on the parent page, the back button, search and keyboard navigation follow. A unit test fails if a page is unreachable or listed twice. Never renumber existing ids.
+
+## Controls
+Toggle for on/off; segmented buttons for up to four short exclusive choices; **drop-down** (`row_dropdown`, searchable when long) for longer or open-ended lists (resolution, refresh rate, browser, output device, lock timings, keyboard layouts and keys, virtual desktops, animation pack and effects, frame rate); slider for continuous values. The installer uses the same drop-down for time zone and language.
+
+## Icons, animations, windows
+- **Icons**: Default, Tinted (one colour on dark tiles; accent or chosen colour), Clear (white on glass), Dark. Applies to Glass's own icons, other apps' theme icons, Settings icons, taskbar, launcher, switcher, title bars and overview.
+- **Animations**: packs Glass, Snappy, Bouncy, Calm, Slide, Minimal; window effect (from the taskbar, zoom, fade, slide, pop, none), speed, bounciness, taskbar hover (magnify, lift, glow, none), press feedback, reduce motion; live preview. Window *scaling* effects show with the GPU renderer; the CPU renderer shows fade and offset only.
+- **Windows**: title bar height, button size, title text size, button side, corner radius, border, shadow, content padding. Apps that draw their own title bar (client-side decorations) are not affected.

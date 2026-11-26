@@ -35,6 +35,7 @@ pub struct Tokens {
     pub opaque_edge: Rgba,
     /// When set, app icons are recoloured with this colour.
     pub icon_tint: Option<[u8; 3]>,
+    pub icon_style: u8,
     pub glass_border_hi: Rgba,
     pub glass_border_lo: Rgba,
     pub opaque_surface: Rgba,
@@ -174,6 +175,13 @@ impl Tokens {
                 icon_tint = Some([c[0], c[1], c[2]]);
             }
         }
+        // the icon style: its own choice, or "tinted" when the colour tint asks for tinted icons
+        let icon_style = if s.icon_style != 0 { s.icon_style.min(3) as u8 } else if icon_tint.is_some() { 1 } else { 0 };
+        if s.icon_style != 0 && !hc {
+            let col = if s.icon_match_accent { accent } else { hsl(s.icon_hue, 0.75, 0.56) };
+            icon_tint = Some([col[0], col[1], col[2]]);
+        }
+        let icon_style = if hc { 0 } else { icon_style };
         let ink: [u8; 3] = if dark { [255, 255, 255] } else { [14, 20, 34] };
         let bs = s.win_border.clamp(0.0, 1.0);
         Tokens {
@@ -194,6 +202,7 @@ impl Tokens {
             opaque_field: [field[0], field[1], field[2], 255],
             opaque_edge: [edge[0], edge[1], edge[2], 255],
             icon_tint,
+            icon_style,
             text: match (hc, dark) {
                 (true, true) => [255, 255, 255, 255],
                 (true, false) => [0, 0, 0, 255],

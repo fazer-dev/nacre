@@ -216,7 +216,7 @@ impl Desktop {
     }
     pub fn dock_slots(&self) -> Vec<DockSlot> {
         let mut v = vec![DockSlot::Launcher];
-        v.extend((0..APPS.len()).map(DockSlot::App));
+        v.extend((0..APPS.len()).filter(|&i| APPS[i].pinned).map(DockSlot::App));
         let pinned = self.pinned_indices();
         v.extend(pinned.iter().map(|&i| DockSlot::Pinned(i)));
         // every other external window gets its own slot (minimized ones included)
@@ -224,7 +224,10 @@ impl Desktop {
             self.windows
                 .iter()
                 .filter(|w| !w.closing)
-                .filter(|w| matches!(w.app, AppKind::External(id) if !pinned.iter().any(|&i| self.app_matches(i, id))))
+                .filter(|w| match w.app {
+                    AppKind::External(id) => !pinned.iter().any(|&i| self.app_matches(i, id)),
+                    kind => !def(kind).pinned,
+                })
                 .map(|w| DockSlot::Window(w.id)),
         );
         v
@@ -406,7 +409,12 @@ impl Desktop {
             let hov = !self.launcher_open && !self.qs_open && base.contains(self.ui.mx, self.ui.my);
             self.dock_hover[i].target = if hov { 1.0 } else { 0.0 };
             self.dock_hover[i].step(dt, instant);
-            let sc = 1.0 + self.settings.bar_magnify * self.dock_hover[i].x;
+            use glass_ui::anim::hover as fx;
+            let k = self.dock_hover[i].x;
+            let mut sc = if self.settings.anim_hover == fx::MAGNIFY { 1.0 + self.settings.bar_magnify * k } else { 1.0 };
+            if self.settings.anim_press && hov && self.ui.down {
+                sc *= 0.88; // the icon dips under the finger
+            }
             let (cx, cy) = (base.x + base.w / 2.0, base.y + base.h / 2.0);
             // magnify away from the bar's outer edge (toward the screen's inside)
             let (w2, h2) = (base.w * sc, base.h * sc);
@@ -416,6 +424,18 @@ impl Desktop {
                 3 => Rect::new(base.right() - w2, cy - h2 / 2.0, w2, h2),
                 _ => Rect::new(cx - w2 / 2.0, base.bottom() - h2, w2, h2),
             };
+            // lift: away from the edge the bar sits on
+            let r = if self.settings.anim_hover == fx::LIFT {
+                let d = 7.0 * k;
+                match pos { 1 => Rect::new(r.x + d, r.y, r.w, r.h), 2 => Rect::new(r.x, r.y + d, r.w, r.h), 3 => Rect::new(r.x - d, r.y, r.w, r.h), _ => Rect::new(r.x, r.y - d, r.w, r.h) }
+            } else {
+                r
+            };
+            if self.settings.anim_hover == fx::GLOW && k > 0.02 {
+                for (grow, a) in [(9.0, 30.0), (5.0, 55.0), (2.0, 80.0)] {
+                    c.fill_rrect(r.inset(-grow), r.w * 0.4, [t.accent[0], t.accent[1], t.accent[2], (a * k.min(1.0)) as u8]);
+                }
+            }
             let (icon, wins): (Icon, Vec<usize>) = match slot {
                 DockSlot::Launcher => (Icon::Launcher, vec![]),
                 DockSlot::App(a) => (APPS[*a].icon, (0..self.windows.len()).filter(|&k| self.windows[k].app == APPS[*a].kind && !self.windows[k].closing).collect()),
@@ -431,7 +451,9 @@ impl Desktop {
                 _ => None,
             };
             match themed {
-                Some(pm) => c.draw_image_fit(r, &pm),
+                Some(pm) => glass_ui::icons::themed_icon(c, r, &pm),
+                None if icon == Icon::Launcher && self.settings.launcher_logo => glass_ui::brand::mark(c, r),
+                None if matches!(slot, DockSlot::Window(_)) && wins.first().is_some_and(|&k| matches!(self.windows[k].app, AppKind::External(id) if self.externals.get(&id).is_some_and(|e| e.app_id == "glass-installer"))) => glass_ui::brand::mark(c, r),
                 None => app_icon(c, r, icon),
             }
             let all_minimized = !wins.is_empty() && wins.iter().all(|&k| self.windows[k].minimized);

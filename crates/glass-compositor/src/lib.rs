@@ -74,6 +74,7 @@ enum ClientEvent {
     NewWindow { id: u32, title: String },
     Title { id: u32, title: String },
     AppId { id: u32, app_id: String },
+    Pid { id: u32, pid: u32 },
     Buffer { id: u32, w: u32, h: u32, rgba: Vec<u8>, scale: i32 },
     Gone { id: u32 },
     /// The window draws its own decorations (it never asked for server-side ones).
@@ -425,7 +426,14 @@ impl XdgShellHandler for State {
         self.log.push(format!("new toplevel id={id} title='{title}'"));
         self.toplevels.push(Ext { id, toplevel: surface });
         let app_id = State::app_id_of(self.toplevels.last().unwrap().toplevel.wl_surface());
+        let pid = {
+            let t = self.toplevels.last().unwrap().toplevel.wl_surface().clone();
+            smithay::reexports::wayland_server::Resource::client(&t).and_then(|cl| cl.get_credentials(&self.dh).ok()).map(|c| c.pid as u32)
+        };
         self.events.push(ClientEvent::NewWindow { id, title });
+        if let Some(pid) = pid {
+            self.events.push(ClientEvent::Pid { id, pid });
+        }
         if !app_id.is_empty() {
             self.events.push(ClientEvent::AppId { id, app_id });
         }
@@ -805,6 +813,7 @@ impl Compositor {
                 }
                 ClientEvent::Title { id, title } => self.desktop.set_external_title(id, &title),
                 ClientEvent::AppId { id, app_id } => self.desktop.set_external_app_id(id, &app_id),
+                ClientEvent::Pid { id, pid } => self.desktop.set_external_pid(id, pid),
                 ClientEvent::Buffer { id, w, h, rgba, scale } => self.desktop.update_external_scaled(id, w, h, rgba, scale.max(1) as u32),
                 ClientEvent::Gone { id } => self.desktop.remove_external(id),
                 ClientEvent::Csd { id, on } => self.desktop.set_external_csd(id, on),

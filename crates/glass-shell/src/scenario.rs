@@ -423,14 +423,48 @@ fn snapshot(dir: &Path, out: &mut Tree) {
 }
 /// Settings helpers: find controls by label and drive them like a user.
 fn goto_page(m: &mut Harness, page: usize) {
+    // a sub-page is opened from its parent, as a person would
+    if let Some(up) = PAGES[page].parent {
+        goto_page(m, up);
+        sclick(m, &format!("nav:{}", page_title(page)));
+        m.settle();
+        return;
+    }
     let win = m.d.windows.iter().rev().find(|w| w.app == AppKind::Settings && !w.closing).unwrap().rect;
-    let r = m.d.sidebar_item_rect(win, page);
+    let mut r = m.d.sidebar_item_rect(win, page);
+    let cr = content_rect(win);
+    for _ in 0..20 {
+        if r.y >= cr.y && r.bottom() <= cr.bottom() {
+            break;
+        }
+        m.d.pointer_move(cr.x + 40.0, cr.y + cr.h / 2.0);
+        m.d.wheel(if r.y < cr.y { -2.0 } else { 2.0 });
+        m.frame();
+        r = m.d.sidebar_item_rect(win, page);
+    }
+    let c = center(r);
+    m.click(c.0, c.1);
+    m.settle();
+}
+/// Choose `option` in the drop-down of the row `label` (typing to search when it is not in view).
+fn spick(m: &mut Harness, label: &str, option: &str) {
+    sclick(m, label);
+    m.settle();
+    if m.d.srect(&format!("option:{option}")).is_none() {
+        m.type_str(option);
+        m.settle();
+    }
+    let r = m.d.srect(&format!("option:{option}")).unwrap_or_else(|| panic!("no option '{option}' under '{label}'"));
     let c = center(r);
     m.click(c.0, c.1);
     m.settle();
 }
 /// Scroll the open Settings page until `label` is fully visible.
 fn sreveal(m: &mut Harness, label: &str) -> Rect {
+    // the back button lives in the page header, which does not scroll
+    if label == "back" {
+        return m.d.srect(label).expect("no back button on this page");
+    }
     for _ in 0..40 {
         let win = m.d.windows.iter().rev().find(|w| w.app == AppKind::Settings && !w.closing).unwrap().rect;
         let view = m.d.settings_view(win);
@@ -441,7 +475,10 @@ fn sreveal(m: &mut Harness, label: &str) -> Rect {
             m.frame();
             continue;
         };
-        if r.y >= view.y + 4.0 && r.bottom() <= view.bottom() - 4.0 {
+        // (a window may reach under the taskbar, which is on top: a control there cannot be clicked)
+        let bar = m.d.dock_rect();
+        let bottom = if bar.w > bar.h && bar.y > view.y + view.h / 2.0 { view.bottom().min(bar.y) } else { view.bottom() };
+        if r.y >= view.y + 4.0 && r.bottom() <= bottom - 4.0 {
             return r;
         }
         m.d.pointer_move(view.x + view.w / 2.0, view.y + view.h / 2.0);
@@ -636,7 +673,7 @@ fn section_12(s: &mut Harness, shots: Option<&Path>) {
         s.check(&format!("windows stay clear of the {name} taskbar"), clear, "inside the work area".into());
     }
     // 12-hour clock by default, switchable
-    goto_page(s, P_GENERAL);
+    goto_page(s, P_DATETIME);
     let (t12, _) = clock_strings(false, true);
     let (t24, _) = clock_strings(true, true);
     s.check("clock is 12-hour with AM/PM by default", !s.d.settings.clock_24h && (t12.ends_with("AM") || t12.ends_with("PM")) && !t24.contains("M"), format!("12h='{t12}' 24h='{t24}'"));
@@ -761,7 +798,11 @@ fn services_ui(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
     // Sound
     m.d.open_settings_page(P_SOUND);
     m.settle();
-    sclick_svc(&mut m, "sink:USB Headset");
+    {
+        let past = m.d.sys.generation;
+        spick(&mut m, "Output device", "USB Headset");
+        svc_wait(&mut m, past);
+    }
     s.check("Sound page switches the output device", m.d.sys.sinks.iter().find(|k| k.default).map(|k| k.name.as_str()) == Some("fake.headset"), format!("{:?}", m.d.sys.sinks.iter().map(|k| (&k.desc, k.default)).collect::<Vec<_>>()));
     m.shot(shots, "38-sound-page.png");
     // Bluetooth
@@ -938,7 +979,7 @@ fn section_9b(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
                 _ => break,
             }
         }
-        s.check(&format!("Tab reaches all {total} controls on Settings page '{}'", PAGE_TITLES[page]), seen.len() == total && total >= N_PAGES, format!("reached {} of {}", seen.len(), total));
+        s.check(&format!("Tab reaches all {total} controls on Settings page '{}'", page_title(page)), seen.len() == total && total >= GROUPS.iter().map(|g| g.len()).sum::<usize>(), format!("reached {} of {}", seen.len(), total));
     }
     s.d.windows.last_mut().unwrap().page = P_APPEARANCE;
     s.d.ui.focus = None;
@@ -1202,7 +1243,6 @@ mod tests {
         assert!(worst.0 >= 4.5, "AA violated: {:.2}:1 at {}", worst.0, worst.1);
     }
 
-    use super::*;
 
     #[test]
     fn milestone1_scenario() {
@@ -1428,6 +1468,7 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
 
     // ---- title bar height
     let base_title = title_h();
+    goto_page(s, P_WINDOWS);
     sset(s, "Title bar height", 1.0);
     s.settle();
     let tall = title_h();
@@ -1439,6 +1480,7 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
     s.check("and shorter (down to 24 px)", title_h() < base_title - 10.0 && title_h() >= 23.5 && Settings::load().title_height < 25.0, format!("{:.0}", title_h()));
     s.d.settings.title_height = Settings::default().title_height;
     s.settle();
+    goto_page(s, P_APPEARANCE);
 
     // ---- Displays page: information, resolution switching and scale
     {
@@ -1448,9 +1490,13 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
         s.settle();
         s.shot(shots, "47f-displays-page.png");
         s.check("the Displays page shows the display name, resolution and refresh rate", s.d.srect("Display").is_some() && s.d.srect("Resolution").is_some() && s.d.srect("Refresh rate").is_some(), "rows present".into());
-        s.check("every supported resolution is offered once", s.d.srect("mode:1280x800").is_some() && s.d.srect("mode:1280x720").is_some() && s.d.srect("mode:1024x768").is_some(), "three resolutions".into());
+        sclick(s, "Screen resolution");
+        s.settle();
+        s.check("every supported resolution is offered once", ["1280 × 800", "1280 × 720", "1024 × 768"].iter().all(|o| s.d.srect(&format!("option:{o}")).is_some()) && s.d.dropdown.as_ref().is_some_and(|(_, d)| d.options.len() == 3), format!("{:?}", s.d.dropdown.as_ref().map(|(_, d)| d.options.clone())));
+        s.d.key_escape();
+        s.settle();
         s.d.events.clear();
-        sclick(s, "mode:1280x720");
+        spick(s, "Screen resolution", "1280 × 720");
         let ev = s.d.events.clone();
         s.check("choosing a resolution asks the backend to switch (keeping the refresh rate when possible)", ev.iter().any(|e| matches!(e, ShellEvent::SetMode { w: 1280, h: 720, hz: 60 })), format!("{ev:?}"));
         // scale
@@ -1764,7 +1810,7 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
         // every page fits in the sidebar, even at this window size
         let win = win_rect(s, AppKind::Settings);
         let cr = content_rect(win);
-        let fit = (0..N_PAGES).all(|p| { let r = s.d.sidebar_item_rect(win, p); r.h > 20.0 && r.y >= cr.y && r.bottom() <= cr.bottom() });
+        let fit = GROUPS.iter().flat_map(|g| g.iter()).all(|&p| { let r = s.d.sidebar_item_rect(win, p); r.h > 20.0 && r.y >= cr.y && r.bottom() <= cr.bottom() });
         s.check("every Settings page fits in the sidebar (spacing adapts to the window height)", fit, format!("last {:?}", s.d.sidebar_item_rect(win, P_SECURITY)));
         goto_page(s, P_ACCOUNTS);
         s.d.sec_info = Some(fixture());
@@ -1792,7 +1838,7 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
         goto_page(s, P_LOCKSCREEN);
         s.d.sec_info = Some(fixture());
         s.settle();
-        sset(s, "Lock when idle", 0.6);
+        spick(s, "Lock when idle", "After 10 minutes");
         s.check("the idle-lock choice is applied and saved", s.d.settings.autolock_min == 10 && Settings::load().autolock_min == 10, format!("{}", s.d.settings.autolock_min));
         s.d.settings.autolock_min = 0;
         goto_page(s, P_SECURITY);
@@ -1803,12 +1849,12 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
         s.d.locked = false;
         s.d.sec_info = None;
         s.settle();
-        goto_page(s, P_APPEARANCE);
+        goto_page(s, P_WALLPAPER);
     }
 
     // ---- the wallpaper library (the pictures that ship with Glass)
     {
-        goto_page(s, P_APPEARANCE);
+        goto_page(s, P_WALLPAPER);
         s.settle();
         s.check("the Appearance page lists the shipped wallpapers, grouped", s.d.srect("wp group:Colors").is_some() && s.d.srect("wp:colors/00-red.jpg").is_some(), "library".into());
         s.shot(shots, "47u-wallpaper-pictures.png");
@@ -1831,14 +1877,14 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
         s.d.settings.wallpaper_id.clear();
         s.d.open_app(AppKind::Settings);
         s.settle();
-        goto_page(s, P_APPEARANCE);
+        goto_page(s, P_WALLPAPER);
     }
 
     // ---- window frame settings
     s.d.windows.clear();
     s.d.open_app(AppKind::Settings);
     s.settle();
-    goto_page(s, P_APPEARANCE);
+    goto_page(s, P_WINDOWS);
     sset(s, "Corner radius", 1.0);
     s.check("corner radius setting reaches the frame", s.d.settings.win_radius > 30.0 && (s.d.tokens.radius_window - s.d.settings.win_radius).abs() < 0.01, format!("radius={:.0}", s.d.tokens.radius_window));
     s.shot(shots, "47-frame-radius-32.png");
@@ -1939,11 +1985,11 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
     s.d.windows.clear();
     s.d.open_app(AppKind::Settings);
     s.settle();
-    goto_page(s, P_GENERAL);
+    goto_page(s, P_DEFAULTS);
     s.d.installed.push(crate::apps::DesktopApp { id: "testfox.desktop".into(), name: "Testfox".into(), wm_class: String::new(), argv: vec!["testfox".into(), "--new-window".into()], comment: String::new(), browser: true, ..Default::default() });
     s.d.installed.push(crate::apps::DesktopApp { id: "otherfox.desktop".into(), name: "Otherfox".into(), wm_class: String::new(), argv: vec!["otherfox".into()], comment: String::new(), browser: true, ..Default::default() });
     s.settle();
-    sclick(s, "browser:Otherfox");
+    spick(s, "Web browser", "Otherfox");
     s.check("choosing a default browser saves it", s.d.settings.default_browser == "otherfox.desktop" && Settings::load().default_browser == "otherfox.desktop", format!("{}", s.d.settings.default_browser));
     s.shot(shots, "54-default-browser.png");
     s.d.events.clear();
@@ -2362,7 +2408,7 @@ mod focused {
         s.check("the index covers every page, built from the pages themselves", (0..N_PAGES).all(|p| idx.iter().any(|e| e.page == p)) && idx.len() > 60, format!("{} entries", idx.len()));
         // pick the Taskbar one and be taken there
         let taskbar_hit = s.d.search_settings("radius").into_iter().find(|e| e.page == P_TASKBAR);
-        let both = taskbar_hit.is_some() && s.d.search_settings("radius").iter().any(|e| e.page == P_APPEARANCE);
+        let both = taskbar_hit.is_some() && s.d.search_settings("radius").iter().any(|e| e.page == P_WINDOWS);
         s.check("'radius' finds both the window and the taskbar corner radius", both, "both pages".into());
         let r = s.d.srect("result:Corner radius").unwrap();
         s.d.pointer_move(r.x + 60.0, r.y + 20.0);
@@ -2375,7 +2421,7 @@ mod focused {
         }
         let win = win_rect(s, AppKind::Settings);
         let page = s.d.windows.iter().find(|w| w.app == AppKind::Settings).unwrap().page;
-        s.check("clicking a result opens that page and clears the search", s.d.set_query.is_empty() && (page == P_APPEARANCE || page == P_TASKBAR), format!("page {page}"));
+        s.check("clicking a result opens that page and clears the search", s.d.set_query.is_empty() && (page == P_WINDOWS || page == P_TASKBAR), format!("page {page}"));
         let target = s.d.srect("Corner radius");
         let view = s.d.settings_view(win);
         s.check("the setting is scrolled into view and highlighted", target.is_some_and(|t| t.y >= view.y && t.bottom() <= view.bottom()) && s.d.search_flash.1 > 0.0, format!("{target:?} view {view:?} flash {:.2}", s.d.search_flash.1));
@@ -2858,26 +2904,29 @@ mod focused {
         let found = kb_rows.iter().filter(|l| s.d.search_settings(l).iter().any(|e| e.page == P_KEYBOARD)).count();
         s.check("the Keyboard page lists the layouts, Caps Lock, Compose, repeat and a test box", found == kb_rows.len(), format!("{found} of {}", kb_rows.len()));
         sclick(s, "Add a layout");
-        s.check("'Add…' opens the layout picker", s.d.kb_picker, "open".into());
+        s.settle();
+        s.check("'Add a layout' opens a searchable list", s.d.dropdown.as_ref().is_some_and(|(_, d)| d.searchable() && d.options.len() > 20), "open".into());
         s.type_str("german");
         s.settle();
         s.shot(shots, "53-keyboard-picker.png");
-        s.check("typing filters the list of layouts", s.d.srect("layout:de").is_some() && s.d.srect("layout:fr").is_none(), format!("filter '{}'", s.d.kb_filter));
-        sclick(s, "layout:de");
-        s.check("choosing German adds it and shows how to switch between layouts", s.d.settings.kb_layouts == ["us", "de"] && !s.d.kb_picker && s.d.srect("Switch layouts:Ctrl+Shift").is_some(), format!("{:?}", s.d.settings.kb_layouts));
-        sclick(s, "Switch layouts:Super+Space");
+        s.check("typing filters the list of layouts", s.d.srect("option:German (de)").is_some() && s.d.srect("option:French (fr)").is_none(), format!("{:?}", s.d.dropdown.as_ref().map(|(_, d)| d.query.clone())));
+        let r = s.d.srect("option:German (de)").unwrap();
+        s.click(r.x + 20.0, r.y + 15.0);
+        s.settle();
+        s.check("choosing German adds it and shows how to switch between layouts", s.d.settings.kb_layouts == ["us", "de"] && s.d.dropdown.is_none() && s.d.srect("Switch layouts").is_some(), format!("{:?}", s.d.settings.kb_layouts));
+        spick(s, "Switch layouts", "Super+Space");
         s.check("the switching shortcut is a choice", s.d.settings.kb_switch == 2, format!("{}", s.d.settings.kb_switch));
         sclick(s, "layout default:de");
         s.check("a layout can be made the default", s.d.settings.kb_layouts == ["de", "us"], format!("{:?}", s.d.settings.kb_layouts));
         sclick(s, "layout remove:us");
         s.check("and removed (never the last one)", s.d.settings.kb_layouts == ["de"] && s.d.srect("layout remove:de").is_none(), format!("{:?}", s.d.settings.kb_layouts));
-        sclick(s, "Caps Lock key:Esc");
-        sclick(s, "Compose key:Right Alt");
+        spick(s, "Caps Lock key", "Acts as Escape");
+        spick(s, "Compose key", "Right Alt");
         s.check("Caps Lock and Compose behaviour can be chosen and are saved", s.d.settings.kb_caps == 1 && s.d.settings.kb_compose == 1 && Settings::load().kb_caps == 1, "set".into());
         sset(s, "Delay until repeat", 0.0);
         sset(s, "Repeat rate", 1.0);
         s.check("key repeat delay and rate are sliders", s.d.settings.kb_repeat_delay == 150 && s.d.settings.kb_repeat_rate == 60, format!("{} {}", s.d.settings.kb_repeat_delay, s.d.settings.kb_repeat_rate));
-        let tb = s.d.srect("layout test").unwrap();
+        let tb = sreveal(s, "layout test");
         s.click(tb.x + 30.0, tb.y + 16.0);
         s.type_str("hello");
         s.check("the test box shows what you type", s.d.kb_test == "hello", format!("'{}'", s.d.kb_test));
@@ -3041,6 +3090,8 @@ mod focused {
         svc_wait(s, past);
         s.check("and then removes the device", s.d.sys.bt_devs.len() == 2 && s.d.sys.bt_devs.iter().all(|d| d.name != "Sample Headphones") && s.d.bt_open.is_none(), format!("{} devices", s.d.sys.bt_devs.len()));
         // controllers
+        goto_page(s, P_CONTROLLERS);
+        s.settle();
         s.check("connected game controllers are listed with their battery", s.d.srect("controller:Wireless Controller").is_some(), "listed".into());
         sclick(s, "controller:Wireless Controller");
         s.settle();
@@ -3048,7 +3099,7 @@ mod focused {
         s.shot(shots, "54-controller-test.png");
         sclick(s, "controller:Wireless Controller");
         s.check("the test can be stopped", s.d.tester.is_none(), "stopped".into());
-        let found = s.d.search_settings("controller").iter().any(|e| e.page == P_BLUETOOTH);
+        let found = s.d.search_settings("controller").iter().any(|e| e.page == P_CONTROLLERS);
         s.check("controllers are found by search", found, "search".into());
         let _ = std::fs::remove_file(&js);
         assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
@@ -3094,7 +3145,7 @@ mod focused {
         let shots: Option<&Path> = shots_dir.as_deref();
         let s = &mut h;
         s.d.settings.wallpaper = 3;
-        goto_page(s, P_APPEARANCE);
+        goto_page(s, P_WALLPAPER);
         s.settle();
         s.check("the library lists the pictures and videos, grouped by folder", s.d.srect("wp group:Colors").is_some() && s.d.srect("wp group:Minimal").is_some() && s.d.srect("wp:colors/01-split.png").is_some() && s.d.srect("wp:colors/03-clip.mp4").is_some(), "grid".into());
         s.shot(shots, "55-wallpaper-library.png");
@@ -3118,7 +3169,7 @@ mod focused {
         s.c.resize(1280, 800);
         s.d.open_app(AppKind::Settings);
         s.settle();
-        goto_page(s, P_APPEARANCE);
+        goto_page(s, P_WALLPAPER);
         // ---- the cropper
         sclick(s, "Crop wallpaper");
         s.check("'Crop…' opens the cropper, which owns the keyboard and mouse", s.d.crop_ui.is_some() && s.d.input_captured(), "open".into());
@@ -3153,7 +3204,7 @@ mod focused {
         s.shot(shots, "55-after-crop.png");
         s.d.open_app(AppKind::Settings);
         s.settle();
-        goto_page(s, P_APPEARANCE);
+        goto_page(s, P_WALLPAPER);
         sclick(s, "Crop wallpaper");
         let au = s.d.crop_rect_of("crop automatic").unwrap();
         s.click(au.x + au.w / 2.0, au.y + au.h / 2.0);
@@ -3161,7 +3212,7 @@ mod focused {
         // ---- add your own picture
         s.d.open_app(AppKind::Settings);
         s.settle();
-        goto_page(s, P_APPEARANCE);
+        goto_page(s, P_WALLPAPER);
         sclick(s, "Add a picture or video");
         s.settle();
         s.shot(shots, "55-add-picker.png");
@@ -3235,7 +3286,7 @@ mod focused {
         let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
         let shots: Option<&Path> = shots_dir.as_deref();
         let s = &mut h;
-        goto_page(s, P_APPEARANCE);
+        goto_page(s, P_FONTS);
         s.settle();
         s.check("the Appearance page has font themes and an interface font row", s.d.srect("font theme:Modern").is_some() && s.d.srect("Interface font").is_some(), "section".into());
         s.shot(shots, "56-fonts-section.png");
@@ -3261,7 +3312,7 @@ mod focused {
         let done = s.d.crop_rect_of("font done").unwrap();
         s.click(done.x + 10.0, done.y + 10.0);
         s.check("Done closes the picker", s.d.font_ui.is_none(), "closed".into());
-        goto_page(s, P_APPEARANCE);
+        goto_page(s, P_FONTS);
         sclick(s, "font theme:Glass");
         s.settle();
         let w_back = s.c.text_width("The quick brown fox jumps", 14.0, false);
@@ -3279,7 +3330,7 @@ mod focused {
     #[test]
     fn screen_sharing_question_indicator_and_stop() {
         use std::collections::HashMap;
-        use zbus::zvariant::{ObjectPath, OwnedValue, Value};
+        use zbus::zvariant::{ObjectPath, OwnedValue};
         if std::process::Command::new("pw-cli").args(["info", "0"]).output().map(|o| !o.status.success()).unwrap_or(true) {
             eprintln!("skipped: needs a running PipeWire");
             return;
@@ -3378,4 +3429,294 @@ mod focused {
         s.check("other apps still keep their own title bar", s.d.externals.get(&903).is_some_and(|e| e.csd), "csd".into());
         assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
     }
+
+    #[test]
+    fn taskbar_hover_shows_the_apps_windows_to_choose_from() {
+        let _turn = serial();
+        let mut h = fresh("peek");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        let s = &mut h;
+        s.d.windows.clear();
+        s.d.open_app(AppKind::Notes);
+        s.d.open_app(AppKind::Settings);
+        s.settle();
+        let slot = |s: &Harness, kind: AppKind| (0..s.d.dock_slots().len()).find(|&i| matches!(s.d.dock_slots()[i], DockSlot::App(a) if APPS[a].kind == kind)).unwrap();
+        let notes = slot(s, AppKind::Notes);
+        let notes_id = s.d.windows.iter().find(|w| w.app == AppKind::Notes).unwrap().id;
+        let r = s.d.dock_item(notes);
+        s.d.pointer_move(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        for _ in 0..4 {
+            s.frame();
+        }
+        s.check("resting briefly does not open the previews yet", s.d.peek.open.is_none(), "waiting".into());
+        for _ in 0..30 {
+            s.frame();
+        }
+        let card = s.d.crop_rect_of(&format!("peek:{notes_id}"));
+        s.check("resting on a running app shows its windows", s.d.peek.open == Some(notes) && card.is_some(), format!("{:?}", s.d.peek.open));
+        s.shot(shots, "58-taskbar-preview.png");
+        // the previews stay while the pointer travels onto them, and a click brings that window forward
+        let card = card.unwrap();
+        s.d.pointer_move(card.x + card.w / 2.0, card.y + card.h / 2.0);
+        for _ in 0..40 {
+            s.frame();
+        }
+        s.check("they stay open while the pointer is on them", s.d.peek.open == Some(notes), "open".into());
+        s.click(card.x + card.w / 2.0, card.y + card.h / 2.0);
+        s.settle();
+        s.check("clicking a preview brings that window to the front and closes the previews", s.d.windows.last().is_some_and(|w| w.id == notes_id) && s.d.peek.open.is_none(), "raised".into());
+        // minimized windows are listed and come back
+        s.d.key_minimize_window();
+        s.settle();
+        s.d.pointer_move(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        for _ in 0..30 {
+            s.frame();
+        }
+        let card = s.d.crop_rect_of(&format!("peek:{notes_id}")).unwrap();
+        s.shot(shots, "58-taskbar-preview-minimized.png");
+        s.click(card.x + card.w / 2.0, card.y + card.h / 2.0);
+        s.settle();
+        s.check("a minimized window is restored from its preview", s.d.windows.iter().any(|w| w.id == notes_id && !w.minimized), "restored".into());
+        // close from the preview
+        s.d.pointer_move(5.0, 5.0);
+        for _ in 0..30 {
+            s.frame();
+        }
+        s.d.pointer_move(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        for _ in 0..30 {
+            s.frame();
+        }
+        let x = s.d.crop_rect_of(&format!("peek close:{notes_id}")).unwrap();
+        s.d.pointer_move(x.x + 10.0, x.y + 10.0);
+        s.frame();
+        s.click(x.x + 10.0, x.y + 10.0);
+        s.settle();
+        s.check("the close button on a preview closes that window", !s.d.windows.iter().any(|w| w.id == notes_id && !w.closing), "closed".into());
+        // leaving closes them; an app with no window shows just its name
+        s.d.pointer_move(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        for _ in 0..40 {
+            s.frame();
+        }
+        s.check("an app with no windows shows its name instead", s.d.peek.open.is_none() && s.d.tooltip_text(notes).as_deref() == Some("Notes"), "tooltip".into());
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    fn tclick(s: &mut Harness, label: &str) {
+        let r = s.d.crop_rect_of(label).unwrap_or_else(|| panic!("no Task Manager control '{label}'"));
+        s.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        s.settle();
+    }
+
+    #[test]
+    fn task_manager_processes_performance_and_startup() {
+        use crate::sysmon::*;
+        let _turn = serial();
+        let base = std::env::temp_dir().join(format!("glass-tm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (mine, system) = (base.join("user"), base.join("system"));
+        std::fs::create_dir_all(&system).unwrap();
+        std::fs::write(system.join("tray.desktop"), "[Desktop Entry]\nType=Application\nName=Tray Helper\nExec=trayd\n").unwrap();
+        unsafe { std::env::set_var("GLASS_AUTOSTART_DIRS", format!("{}:{}", mine.display(), system.display())) };
+        let mut h = fresh("taskman");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        let s = &mut h;
+        s.d.windows.clear();
+        // a real child of ours to end, in a made-up snapshot of the machine
+        let mut child = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+        let me = unsafe { libc::getuid() };
+        let proc = |pid: u32, name: &str, cpu: f32, mem_mb: u64, uid: u32| Proc { pid, name: name.into(), cmd: format!("/usr/bin/{name}"), uid, state: 'S', cpu, mem: mem_mb << 20, disk: Some(cpu * 1000.0), ..Default::default() };
+        let snap = Snapshot {
+            procs: vec![proc(child.id(), "sleeper", 1.0, 3, me), proc(4001, "renderer", 61.5, 900, me), proc(4002, "editor", 4.0, 1500, me), proc(1, "systemd", 0.1, 12, 0)],
+            cpu: Cpu { usage: 38.0, per_core: vec![40.0; 8], model: "Sample Processor 9000".into(), cores: 8, threads: 16, mhz: Some(4200.0), max_mhz: Some(5100.0), arch: "x86_64".into() },
+            mem: Mem { total: 32 << 30, available: 20 << 30, cached: 4 << 30, swap_total: 8 << 30, swap_free: 8 << 30 },
+            disks: vec![Disk { name: "nvme0n1".into(), model: "Sample SSD 1TB".into(), solid_state: true, size: 1000 << 30, read_bps: 3.0e6, write_bps: 1.0e6, busy: 7.0 }],
+            volumes: vec![Volume { mount: "/".into(), device: "/dev/nvme0n1p2".into(), kind: "ext4".into(), total: 900 << 30, free: 300 << 30 }],
+            nets: vec![Net { name: "enp5s0".into(), up: true, rx_bps: 2.0e6, tx_bps: 1.0e5, link_mbps: Some(1000), mac: "02:00:00:00:00:01".into(), ..Default::default() }],
+            gpus: vec![Gpu { name: "Sample Graphics RTX".into(), driver: "sample 1.0".into(), usage: Some(22.0), mem_used: Some(2 << 30), mem_total: Some(12 << 30), temperature: Some(51.0) }],
+            uptime_s: 93784, threads: 640, os: "Glass OS".into(), kernel: "6.12".into(), host: "glass-pc".into(), my_uid: me,
+        };
+        s.d.open_task_manager(0);
+        s.d.tasks.fixed = true;
+        for k in 0..30 {
+            let mut v = snap.clone();
+            v.cpu.usage = 30.0 + 25.0 * ((k as f32) * 0.4).sin();
+            s.d.tasks.feed(std::sync::Arc::new(v));
+        }
+        s.d.tasks.feed(std::sync::Arc::new(snap));
+        s.settle();
+        let names = |s: &Harness| s.d.task_rows().iter().map(|r| r.2.clone()).collect::<Vec<_>>();
+        s.check("processes are listed with yours and the system's apart, busiest first", names(s) == ["renderer", "editor", "sleeper", "systemd"], format!("{:?}", names(s)));
+        s.shot(shots, "59-task-manager-processes.png");
+        tclick(s, "task sort:Memory");
+        s.check("clicking a column sorts by it", names(s)[..3] == ["editor", "renderer", "sleeper"], format!("{:?}", names(s)));
+        tclick(s, "task sort:Memory");
+        s.check("clicking again reverses", names(s)[..3] == ["sleeper", "renderer", "editor"], format!("{:?}", names(s)));
+        tclick(s, "task search");
+        s.type_str("edit");
+        s.settle();
+        s.check("search filters by name", names(s) == ["editor"], format!("{:?}", names(s)));
+        for _ in 0..4 {
+            s.d.key_backspace();
+            s.frame();
+        }
+        s.settle();
+        tclick(s, &format!("task row:{}", child.id()));
+        s.check("a row can be selected", s.d.tasks.selected == Some(child.id()), "selected".into());
+        tclick(s, "task end");
+        let gone = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            child.try_wait().unwrap().is_some()
+        });
+        s.check("End task really ends the chosen process", gone, format!("{:?}", s.d.tasks.message));
+        tclick(s, "task row:1");
+        tclick(s, "task end");
+        s.check("a process that may not be ended is refused with a reason", s.d.tasks.message.as_deref().is_some_and(|m| m.contains("cannot be ended") || m.contains("Permission")), format!("{:?}", s.d.tasks.message));
+        // ---- performance
+        tclick(s, "task tab:Performance");
+        s.check("Performance lists CPU, memory, disk, network and graphics", ["perf:CPU", "perf:Memory", "perf:Disk (nvme0n1)", "perf:Network (enp5s0)", "perf:GPU 0"].iter().all(|l| s.d.crop_rect_of(l).is_some()), "list".into());
+        s.shot(shots, "59-task-manager-cpu.png");
+        tclick(s, "perf:Memory");
+        s.check("choosing one shows its graph and facts", s.d.tasks.perf == 1 && s.d.tasks.history.get("mem").is_some_and(|h| h.len() > 20), format!("{}", s.d.tasks.perf));
+        s.shot(shots, "59-task-manager-memory.png");
+        tclick(s, "perf:GPU 0");
+        s.shot(shots, "59-task-manager-gpu.png");
+        // ---- startup
+        tclick(s, "task tab:Startup");
+        s.check("the Startup tab lists what starts at sign-in", s.d.tasks.entries.iter().any(|e| e.name == "Tray Helper" && e.enabled && e.system), format!("{:?}", s.d.tasks.entries.len()));
+        tclick(s, "startup toggle:tray.desktop");
+        s.check("an entry can be turned off (the system file is left alone)", s.d.tasks.entries.iter().any(|e| e.name == "Tray Helper" && !e.enabled) && mine.join("tray.desktop").exists() && !std::fs::read_to_string(system.join("tray.desktop")).unwrap().contains("Hidden"), "off".into());
+        s.check("...and then does not start", crate::apps::autostart(&crate::apps::autostart_dirs()).is_empty(), "none".into());
+        tclick(s, "startup name");
+        s.type_str("Backup notes");
+        tclick(s, "startup command");
+        s.type_str("sleep 5 && echo done");
+        tclick(s, "startup add");
+        let started = crate::apps::autostart(&crate::apps::autostart_dirs());
+        s.check("your own command can be added and will start", started == vec![vec!["sh".to_string(), "-c".to_string(), "sleep 5 && echo done".to_string()]] && s.d.tasks.new_command.is_empty(), format!("{started:?}"));
+        s.d.installed.push(crate::apps::DesktopApp { id: "chat.desktop".into(), name: "Sample Chat".into(), argv: vec!["chat".into(), "--tray".into()], ..Default::default() });
+        tclick(s, "startup app");
+        let r = s.d.srect("option:Sample Chat").or_else(|| s.d.dropdown.as_ref().and_then(|(_, d)| d.rows.first().map(|(_, r)| *r))).expect("app list");
+        s.click(r.x + 20.0, r.y + 10.0);
+        s.settle();
+        s.check("an installed app can be added from the list", s.d.tasks.entries.iter().any(|e| e.name == "Sample Chat" && e.custom), format!("{:?}", s.d.tasks.entries.iter().map(|e| &e.name).collect::<Vec<_>>()));
+        s.shot(shots, "59-task-manager-startup.png");
+        tclick(s, "startup remove:glass-custom-backup-notes.desktop");
+        s.check("removing asks twice", mine.join("glass-custom-backup-notes.desktop").exists(), "armed".into());
+        tclick(s, "startup remove:glass-custom-backup-notes.desktop");
+        s.check("and then removes your entry", !mine.join("glass-custom-backup-notes.desktop").exists(), "removed".into());
+        s.check("system entries offer no Remove", s.d.crop_rect_of("startup remove:chat").is_none() && !s.d.tasks.entries.iter().any(|e| e.system && !e.file.starts_with("tray")), "none".into());
+        // the shortcut and the taskbar
+        s.check("an open Task Manager has a taskbar button (it is not pinned)", s.d.dock_slots().iter().any(|d| matches!(d, DockSlot::Window(id) if s.d.windows.iter().any(|w| w.id == *id && w.app == AppKind::Tasks))), "slot".into());
+        unsafe { std::env::remove_var("GLASS_AUTOSTART_DIRS") };
+        let _ = child.kill();
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
+    fn settings_tree_window_sizes_icons_and_animations() {
+        let _turn = serial();
+        let base = std::env::temp_dir().join(format!("glass-ui2-{}", std::process::id()));
+        let icons = base.join("icons/hicolor/128x128/apps");
+        std::fs::create_dir_all(&icons).unwrap();
+        // a third-party app with its own two-colour icon
+        let mut pm = tiny_skia::Pixmap::new(128, 128).unwrap();
+        for (i, p) in pm.data_mut().chunks_exact_mut(4).enumerate() {
+            let c = if i % 128 < 64 { [220u8, 40, 40] } else { [250, 230, 60] };
+            p.copy_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+        pm.save_png(icons.join("thirdparty.png")).unwrap();
+        let mut h = fresh("ui2");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        let s = &mut h;
+        s.d.icon_roots = Some(vec![base.join("icons/hicolor")]);
+        s.d.installed.push(crate::apps::DesktopApp { id: "thirdparty.desktop".into(), name: "Third Party".into(), argv: vec!["tp".into()], icon: "thirdparty".into(), ..Default::default() });
+        // ---- the tree
+        s.d.windows.clear();
+        s.d.open_app(AppKind::Settings);
+        s.settle();
+        goto_page(s, P_GENERAL);
+        s.check("General links to its sub-pages", ["nav:About", "nav:Software", "nav:Date & Time", "nav:Default Apps", "nav:Reset"].iter().all(|l| s.d.srect(l).is_some()), "links".into());
+        s.shot(shots, "60-settings-general.png");
+        sclick(s, "nav:About");
+        s.settle();
+        let page = |s: &Harness| s.d.windows.iter().find(|w| w.app == AppKind::Settings).unwrap().page;
+        s.check("a sub-page opens, with its parent highlighted in the sidebar and a back button", page(s) == P_ABOUT && page_root(P_ABOUT) == P_GENERAL && s.d.srect("back").is_some(), format!("{}", page(s)));
+        s.shot(shots, "60-settings-about.png");
+        sclick(s, "back");
+        s.settle();
+        s.check("Back returns to the parent", page(s) == P_GENERAL, format!("{}", page(s)));
+        // ---- window decoration sizes
+        goto_page(s, P_WINDOWS);
+        let win = win_rect(s, AppKind::Settings);
+        let before = close_rect(win).w;
+        sset(s, "Button size", 1.0);
+        s.settle();
+        let big = close_rect(win_rect(s, AppKind::Settings));
+        s.check("the window button size is a setting", big.w > before + 8.0 && s.d.settings.win_button_size > 32.0, format!("{before} -> {}", big.w));
+        s.check("buttons do not overlap each other", maximize_rect(win_rect(s, AppKind::Settings)).right() <= close_rect(win_rect(s, AppKind::Settings)).x + 0.5 && minimize_rect(win_rect(s, AppKind::Settings)).right() <= maximize_rect(win_rect(s, AppKind::Settings)).x + 0.5, "apart".into());
+        s.shot(shots, "60-big-window-buttons.png");
+        sset(s, "Title bar height", 0.0);
+        s.settle();
+        s.check("a button never outgrows a short title bar", close_rect(win_rect(s, AppKind::Settings)).h <= title_h(), format!("{} in {}", button_size(), title_h()));
+        s.d.settings.win_button_size = 24.0;
+        s.d.settings.title_height = Settings::default().title_height;
+        s.settle();
+        // ---- icons
+        goto_page(s, P_ICONS);
+        let original = s.d.installed_icon(0).expect("themed icon").data()[0..4].to_vec();
+        sclick(s, "Icon style:Tinted");
+        s.settle();
+        for _ in 0..3 {
+            s.frame();
+        }
+        let tinted = s.d.installed_icon(0).expect("themed icon");
+        let (l, r) = (tinted.pixel(20, 64).unwrap(), tinted.pixel(100, 64).unwrap());
+        let blue = |p: tiny_skia::PremultipliedColorU8| p.blue() >= p.red();
+        s.check("Tinted recolours other apps' icons into the accent colour, keeping their light and dark", original[0] > 180 && blue(l) && blue(r) && r.green() > l.green() + 20, format!("{l:?} {r:?}"));
+        s.shot(shots, "60-icons-tinted.png");
+        sclick(s, "Match the accent colour");
+        sclick(s, "Icon colour:Green");
+        s.settle();
+        for _ in 0..3 {
+            s.frame();
+        }
+        let g = s.d.installed_icon(0).unwrap().pixel(100, 64).unwrap();
+        s.check("or into a colour you choose", g.green() > g.red() && g.green() > g.blue(), format!("{g:?}"));
+        sclick(s, "Icon style:Clear");
+        s.settle();
+        for _ in 0..3 {
+            s.frame();
+        }
+        let g = s.d.installed_icon(0).unwrap().pixel(100, 64).unwrap();
+        s.check("Clear makes them white on glass", (g.red() as i32 - g.blue() as i32).abs() < 4 && g.red() > 180, format!("{g:?}"));
+        s.shot(shots, "60-icons-clear.png");
+        sclick(s, "Icon style:Default");
+        s.settle();
+        // ---- animations
+        goto_page(s, P_ANIMATIONS);
+        spick(s, "Pack", "Calm");
+        let st = s.d.settings.clone();
+        s.check("a pack sets effect, speed, bounce, hover and press together", st.anim_window == glass_ui::anim::effect::FADE && st.anim_speed < 0.8 && st.anim_hover == glass_ui::anim::hover::GLOW && !st.anim_press, format!("{} {} {}", st.anim_window, st.anim_speed, st.anim_hover));
+        spick(s, "Window effect", "Slide up");
+        s.check("changing one thing makes it a custom mix", s.d.settings.anim_window == glass_ui::anim::effect::SLIDE && s.d.srect("Pack").is_some(), "custom".into());
+        s.shot(shots, "60-animations.png");
+        spick(s, "Pack", "Minimal");
+        s.d.settings.reduced_motion = false;
+        s.d.open_app(AppKind::Notes);
+        s.frame();
+        s.check("with the Minimal pack windows appear at once", s.d.windows.last().is_some_and(|w| w.open.x > 0.99), format!("{:?}", s.d.windows.last().map(|w| w.open.x)));
+        spick_default(s);
+        let _ = std::fs::remove_dir_all(base);
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+    fn spick_default(s: &mut Harness) {
+        let d = Settings::default();
+        (s.d.settings.anim_window, s.d.settings.anim_speed, s.d.settings.anim_bounce, s.d.settings.anim_hover, s.d.settings.anim_press) = (d.anim_window, d.anim_speed, d.anim_bounce, d.anim_hover, d.anim_press);
+        s.frame();
+    }
 }
+

@@ -753,7 +753,7 @@ mod tests {
             }
         }
         // a full grid refuses more
-        let mut tiny = WidgetLayer::new();
+        let tiny = WidgetLayer::new();
         assert!(tiny.find_spot(3, 3, 2, 2).is_none());
     }
 

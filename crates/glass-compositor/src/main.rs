@@ -185,6 +185,8 @@ fn main() {
                         r.wallpaper_changed();
                     }
                     r.render(comp.desktop.wallpaper_image(), &layers, None);
+                    let count = layers.len();
+                    comp.canvas.recycle(layers);
                     let sent = started.elapsed();
                     let frame = r.read_fb();
                     timing.0 += 1;
@@ -193,7 +195,7 @@ fn main() {
                     timing.3 += started.elapsed() - sent;
                     if timing.0 == 200 {
                         let ms = |d: Duration| d.as_secs_f32() * 1000.0 / 200.0;
-                        println!("gpu: per frame: scene {:.1} ms, send {:.1} ms, read back {:.1} ms ({} layers)", ms(timing.1), ms(timing.2), ms(timing.3), layers.len());
+                        println!("gpu: per frame: scene {:.1} ms, send {:.1} ms, read back {:.1} ms ({} layers)", ms(timing.1), ms(timing.2), ms(timing.3), count);
                         timing = Default::default();
                     }
                     Some(frame)
@@ -228,6 +230,7 @@ fn main() {
                         r.wallpaper_changed();
                     }
                     r.render(comp.desktop.wallpaper_image(), &layers, None);
+                        comp.canvas.recycle(layers);
                     }
                 }
                 None => {
@@ -443,6 +446,7 @@ impl App {
                                 }
                                 renderer.render(self.comp.desktop.wallpaper_image(), &layers, Some((&view, config.format)));
                             }
+                            self.comp.canvas.recycle(layers);
                             renderer.gpu.queue.present(frame);
                         }
                         wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
@@ -617,6 +621,7 @@ impl ApplicationHandler for App {
                         Key::Named(NamedKey::F4) if self.alt => {
                             return self.comp.desktop.key_close_window();
                         }
+                        Key::Named(NamedKey::Escape) if self.ctrl && self.shift => return self.comp.desktop.open_task_manager(0),
                         Key::Named(NamedKey::F11) => return self.comp.desktop.key_toggle_fullscreen(),
                         Key::Named(NamedKey::F1) => return self.comp.desktop.toggle_launcher(),
                         Key::Named(NamedKey::F10) if self.alt => return self.comp.desktop.key_toggle_maximize(),

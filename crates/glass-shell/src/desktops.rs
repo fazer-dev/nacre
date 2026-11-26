@@ -206,6 +206,7 @@ impl Desktop {
             }
             c.push_clip_rounded(card, 14.0);
             let wins: Vec<(u32, AppKind, Rect, bool)> = self.windows_on(d).iter().filter(|w| !w.closing).map(|w| (w.id, w.app, w.rect, w.minimized)).collect();
+            // icons of windows on this desktop match the ones in their title bars
             for (wid, app, r, min) in wins {
                 if min {
                     continue;
@@ -216,7 +217,10 @@ impl Desktop {
                 c.stroke_rrect(mr.inset(0.5), 4.0, 1.0, if wh { t.accent } else { t.wash(60) });
                 let ir = Rect::new(mr.x + 4.0, mr.y + 3.0, 12.0, 12.0);
                 if mr.w > 22.0 && mr.h > 20.0 {
-                    app_icon(c, ir, app_icon_of(app));
+                    match self.windows.iter().position(|w| w.id == wid) {
+                        Some(i) => self.draw_window_icon(c, ir, i),
+                        None => app_icon(c, ir, app_icon_of(app)),
+                    }
                 }
                 if wh && self.ui.clicked {
                     go = Some((d, Some(wid)));

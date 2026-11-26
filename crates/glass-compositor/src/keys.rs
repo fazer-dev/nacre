@@ -24,6 +24,7 @@ pub enum Dec {
     Mute,
     Brightness(i32),
     Screenshot,
+    TaskManager,
     /// Plain key for the shell's own widgets (launcher search, Notes, Tab navigation, ...).
     Text { sym: u32, ch: Option<char>, ctrl: bool },
     /// A modifier or an unused combination: nothing to do.
@@ -112,6 +113,9 @@ fn decide(c: &Ctx, mods: &ModifiersState, sym: Keysym) -> FilterResult<Dec> {
         }
         _ => {}
     }
+    if mods.ctrl && mods.shift && raw == ks::KEY_Escape {
+        return shell(Dec::TaskManager);
+    }
     if mods.ctrl && ch == Some('w') {
         return shell(Dec::CloseWindow);
     }
@@ -180,6 +184,7 @@ impl Compositor {
             Dec::Mute => d.key_mute(),
             Dec::Brightness(v) => d.key_brightness(v),
             Dec::Screenshot => self.screenshot_requested = true,
+            Dec::TaskManager => d.open_task_manager(0),
             Dec::Nothing => {}
             Dec::Text { sym, ch, ctrl } => match sym {
                 ks::KEY_BackSpace => d.key_backspace(),

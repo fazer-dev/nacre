@@ -65,6 +65,10 @@ pub struct Settings {
     pub win_radius: f32,
     pub win_border: f32,
     pub win_pad: f32,
+    /// Window button size (px), title text size (px) and shadow strength (0 = none, 1 = normal).
+    pub win_button_size: f32,
+    pub win_title_size: f32,
+    pub win_shadow: f32,
     /// Window buttons on the left (macOS-style traffic lights) instead of the right (Windows-style).
     pub win_buttons_left: bool,
     /// Hide the taskbar until the pointer touches its screen edge.
@@ -103,6 +107,19 @@ pub struct Settings {
     pub tint_amount: f32,
     /// Also tint app icons.
     pub tint_icons: bool,
+    /// Icon style (0 default, 1 tinted, 2 clear, 3 dark), the tinted colour's hue, or follow the accent colour.
+    pub icon_style: usize,
+    pub icon_hue: f32,
+    pub icon_match_accent: bool,
+    /// Animations: how windows appear (`anim::effect`), speed, bounciness, the taskbar hover effect (`anim::hover`) and
+    /// whether icons dip when pressed.
+    pub anim_window: usize,
+    pub anim_speed: f32,
+    pub anim_bounce: f32,
+    pub anim_hover: usize,
+    pub anim_press: bool,
+    /// The taskbar's launcher button: the Glass logo, or the classic grid of dots.
+    pub launcher_logo: bool,
     /// Taskbar style: 0 Glass, 1 Windows, 2 macOS, 3 GNOME, 4 Ubuntu (macOS/GNOME/Ubuntu add a top panel).
     pub bar_style: u8,
     /// Floating (margin + rounded) or attached to the screen edge.
@@ -203,6 +220,9 @@ impl Default for Settings {
             win_radius: 14.0,
             win_border: 0.3,
             win_pad: 4.0,
+            win_button_size: 24.0,
+            win_title_size: 15.0,
+            win_shadow: 1.0,
             default_browser: String::new(),
             density: 1,
             title_height: 38.0,
@@ -250,6 +270,15 @@ impl Default for Settings {
             tint_sat: 0.6,
             tint_amount: 0.5,
             tint_icons: false,
+            icon_style: 0,
+            icon_hue: 215.0,
+            icon_match_accent: true,
+            anim_window: 0,
+            anim_speed: 1.0,
+            anim_bounce: 1.0,
+            anim_hover: 0,
+            anim_press: true,
+            launcher_logo: true,
             bar_style: 0,
             bar_floating: true,
             bar_length: 1.0,
@@ -385,6 +414,15 @@ impl Settings {
         self.bar_radius = fix(self.bar_radius, 0.0, 32.0, d.bar_radius);
         self.win_border = fix(self.win_border, 0.0, 1.0, d.win_border);
         self.win_pad = fix(self.win_pad, 0.0, 14.0, d.win_pad);
+        self.win_button_size = fix(self.win_button_size, 16.0, 36.0, d.win_button_size);
+        self.win_title_size = fix(self.win_title_size, 11.0, 20.0, d.win_title_size);
+        self.win_shadow = fix(self.win_shadow, 0.0, 2.0, d.win_shadow);
+        self.icon_style = self.icon_style.min(3);
+        self.anim_window = self.anim_window.min(5);
+        self.anim_hover = self.anim_hover.min(3);
+        self.anim_speed = fix(self.anim_speed, 0.5, 2.0, d.anim_speed);
+        self.anim_bounce = fix(self.anim_bounce, 0.0, 2.0, d.anim_bounce);
+        self.icon_hue = fix(self.icon_hue, 0.0, 360.0, d.icon_hue);
         if self.default_browser.len() > 200 || self.default_browser.contains(['/', '\0', '\n']) {
             self.default_browser.clear();
         }

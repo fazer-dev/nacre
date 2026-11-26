@@ -2,7 +2,7 @@
 //! A child module of `desktop`. Every control registers its rect under its label (`srect`) so tests and tools can find it.
 use super::*;
 use crate::services::{Cmd, PowerAction};
-use glass_ui::icons::{settings_icon, SettingsGlyph};
+use glass_ui::icons::settings_icon;
 use glass_ui::tokens::{DARK_STYLES, LIGHT_STYLES};
 
 pub const SET_SIDEBAR_W: f32 = 214.0;
@@ -12,50 +12,6 @@ pub fn row_h() -> f32 {
 fn list_row_h() -> f32 {
     42.0 * glass_ui::tokens::density()
 }
-
-pub const P_NETWORK: usize = 0;
-pub const P_BLUETOOTH: usize = 1;
-pub const P_SOUND: usize = 2;
-pub const P_POWER: usize = 3;
-pub const P_GENERAL: usize = 4;
-pub const P_APPEARANCE: usize = 5;
-pub const P_GLASS: usize = 6;
-pub const P_TASKBAR: usize = 7;
-pub const P_NOTIFICATIONS: usize = 8;
-pub const P_ACCESSIBILITY: usize = 9;
-pub const P_SOFTWARE: usize = 10;
-pub const P_DISPLAYS: usize = 11;
-pub const P_WIDGETS: usize = 12;
-pub const P_ACCOUNTS: usize = 13;
-pub const P_SECURITY: usize = 14;
-pub const P_LOCKSCREEN: usize = 15;
-pub const P_KEYBOARD: usize = 16;
-pub const P_MOUSE: usize = 17;
-pub const N_PAGES: usize = 18;
-
-pub const PAGE_TITLES: [&str; N_PAGES] = ["Wi-Fi & Network", "Bluetooth", "Sound", "Power & Battery", "General", "Appearance", "Glass", "Desktop & Taskbar", "Notifications", "Accessibility", "Software", "Displays", "Widgets", "Users & Accounts", "Login & Security", "Lock Screen", "Keyboard", "Mouse & Touchpad"];
-const GLYPHS: [SettingsGlyph; N_PAGES] = [
-    SettingsGlyph::Network,
-    SettingsGlyph::Bluetooth,
-    SettingsGlyph::Sound,
-    SettingsGlyph::Power,
-    SettingsGlyph::General,
-    SettingsGlyph::Appearance,
-    SettingsGlyph::Glass,
-    SettingsGlyph::Taskbar,
-    SettingsGlyph::Notifications,
-    SettingsGlyph::Accessibility,
-    SettingsGlyph::Software,
-    SettingsGlyph::Displays,
-    SettingsGlyph::Widgets,
-    SettingsGlyph::Accounts,
-    SettingsGlyph::Security,
-    SettingsGlyph::LockScreen,
-    SettingsGlyph::Keyboard,
-    SettingsGlyph::Mouse,
-];
-/// Sidebar groups (like System Settings): connectivity, hardware, personalisation, system.
-pub const GROUPS: [&[usize]; 4] = [&[P_NETWORK, P_BLUETOOTH], &[P_DISPLAYS, P_SOUND, P_POWER, P_KEYBOARD, P_MOUSE], &[P_GENERAL, P_APPEARANCE, P_GLASS, P_TASKBAR, P_WIDGETS], &[P_ACCOUNTS, P_SECURITY, P_LOCKSCREEN, P_NOTIFICATIONS, P_ACCESSIBILITY, P_SOFTWARE]];
 
 /// Glass style presets: refraction, dispersion, frost (blur px), bezel, tint, clarity, vibrancy, depth, edge highlight.
 /// "Clean" (the default) is a quiet modern material: hairline edge, thin bezel, almost no rim glow. "Liquid" is the
@@ -72,7 +28,8 @@ pub fn preset_matches(s: &Settings, v: &[f32; 9]) -> bool {
     near(s.specular, v[8], 0.005) && near(s.refraction, v[0], 0.005) && near(s.chromatic, v[1], 0.005) && near(s.blur, v[2], 0.05) && near(s.bezel, v[3], 0.05) && near(s.glass_opacity, v[4], 0.005) && near(s.clarity, v[5], 0.005) && near(s.vibrancy, v[6], 0.005) && near(s.depth, v[7], 0.005)
 }
 pub fn sidebar_pos(page: usize) -> usize {
-    GROUPS.iter().flat_map(|g| g.iter()).position(|&p| p == page).unwrap_or(0)
+    let root = page_root(page);
+    GROUPS.iter().flat_map(|g| g.iter()).position(|&p| p == root).unwrap_or(0)
 }
 
 /// Layout cursor of the page being drawn.
@@ -90,6 +47,17 @@ pub struct Pane {
 }
 
 const GROUP_GAP: f32 = 12.0;
+/// How far a sidebar of this height can scroll.
+fn sidebar_overflow(h: f32) -> f32 {
+    let rows: usize = GROUPS.iter().map(|g| g.len()).sum();
+    let (pitch, _) = sidebar_metrics(h);
+    (24.0 + rows as f32 * pitch + GROUPS.len() as f32 * GROUP_GAP - h).max(0.0)
+}
+/// Height of the page header (title and search box).
+const PAGE_HEAD: f32 = 58.0;
+fn page_body(content: Rect) -> Rect {
+    Rect::new(content.x + SET_SIDEBAR_W, content.y + PAGE_HEAD, content.w - SET_SIDEBAR_W, (content.h - 4.0 - PAGE_HEAD).max(1.0))
+}
 /// (row pitch, row height) of the sidebar: 40/36 when there is room, tighter so every page always fits.
 fn sidebar_metrics(h: f32) -> (f32, f32) {
     let rows: usize = GROUPS.iter().map(|g| g.len()).sum();
@@ -98,7 +66,7 @@ fn sidebar_metrics(h: f32) -> (f32, f32) {
     (pitch, (pitch - 4.0).min(36.0))
 }
 fn glyph_page_icon(c: &mut Canvas, r: Rect, page: usize) {
-    settings_icon(c, r, GLYPHS[page]);
+    settings_icon(c, r, PAGES[page].glyph);
 }
 
 impl Desktop {
@@ -106,14 +74,14 @@ impl Desktop {
     pub fn srect(&self, label: &str) -> Option<Rect> {
         self.srects.iter().find(|(l, _)| l == label).map(|(_, r)| *r)
     }
+    /// The scrolling part of the Settings page (below the title and search box).
     pub fn settings_view(&self, win: Rect) -> Rect {
-        let c = content_rect(win);
-        Rect::new(c.x + SET_SIDEBAR_W, c.y, c.w - SET_SIDEBAR_W, c.h)
+        page_body(content_rect(win))
     }
     pub fn sidebar_item_rect(&self, win: Rect, page: usize) -> Rect {
         let c = content_rect(win);
         let (pitch, item_h) = sidebar_metrics(c.h);
-        let mut y = c.y + 12.0;
+        let mut y = c.y + 12.0 - self.side_scroll;
         for g in GROUPS.iter() {
             for &p in g.iter() {
                 if p == page {
@@ -133,9 +101,24 @@ impl Desktop {
         if self.locked || self.input_captured() {
             return false;
         }
+        if self.dropdown.is_some() {
+            self.dropdown_wheel += lines;
+            return true;
+        }
+        if self.tasks_wheel(lines) {
+            return true;
+        }
         let (mx, my) = (self.ui.mx, self.ui.my);
         if let Some(i) = self.topmost_at(mx, my) {
-            if self.windows[i].app == AppKind::Settings && self.settings_view(self.windows[i].rect).contains(mx, my) {
+            if self.windows[i].app == AppKind::Settings {
+                let cr = content_rect(self.windows[i].rect);
+                if Rect::new(cr.x, cr.y, SET_SIDEBAR_W, cr.h).contains(mx, my) {
+                    self.side_scroll = (self.side_scroll + lines * 40.0).clamp(0.0, sidebar_overflow(cr.h));
+                    return true;
+                }
+            }
+            let cr = content_rect(self.windows[i].rect);
+            if self.windows[i].app == AppKind::Settings && Rect::new(cr.x + SET_SIDEBAR_W, cr.y, cr.w - SET_SIDEBAR_W, cr.h).contains(mx, my) {
                 let max = (self.set_content_h - self.settings_view(self.windows[i].rect).h).max(0.0);
                 self.set_scroll = (self.set_scroll + lines * 54.0).clamp(0.0, max);
                 return true;
@@ -159,14 +142,23 @@ impl Desktop {
         c.fill_rrect(Rect::new(content.x, content.y, SET_SIDEBAR_W, content.h), 0.0, if t.opaque { t.opaque_card } else { t.wash(8) });
         c.fill_rrect(Rect::new(content.x + SET_SIDEBAR_W - 1.0, content.y + 8.0, 1.0, content.h - 16.0), 0.0, t.wash(26));
         let (pitch, item_h) = sidebar_metrics(content.h);
-        let mut y = content.y + 12.0;
+        // a long sidebar scrolls (the wheel over it, or the page that is open coming into view)
+        self.side_scroll = self.side_scroll.clamp(0.0, sidebar_overflow(content.h));
+        let side = Rect::new(content.x, content.y, SET_SIDEBAR_W - 1.0, content.h);
+        c.push_clip(side);
+        let (smx0, smy0) = (self.ui.mx, self.ui.my);
+        if !side.contains(smx0, smy0) {
+            self.ui.mx = -1000.0;
+        }
+        let root = page_root(page);
+        let mut y = content.y + 12.0 - self.side_scroll;
         for g in GROUPS.iter() {
             for &p in g.iter() {
                 let r = Rect::new(content.x + 10.0, y, SET_SIDEBAR_W - 20.0, item_h);
                 let id = base + 20 + p as u32;
                 self.ui.ids.push(id);
-                let sel = page == p;
-                let hov = self.ui.hover(r);
+                let sel = root == p;
+                let hov = self.ui.hover(r) && side.contains(self.ui.mx, self.ui.my);
                 if sel {
                     c.fill_rrect(r, 10.0, [t.accent[0], t.accent[1], t.accent[2], 190]);
                 } else if hov {
@@ -177,54 +169,67 @@ impl Desktop {
                 }
                 let ic = (item_h - 8.0).clamp(16.0, 24.0);
                 glyph_page_icon(c, Rect::new(r.x + 8.0, r.y + (item_h - ic) / 2.0, ic, ic), p);
-                c.text(r.x + 42.0, r.y + item_h / 2.0 + 5.0, PAGE_TITLES[p], 14.0, sel, if sel { [255, 255, 255, 255] } else { t.text });
+                c.text(r.x + 42.0, r.y + item_h / 2.0 + 5.0, page_title(p), 14.0, sel, if sel { [255, 255, 255, 255] } else { t.text });
                 if (hov && self.ui.clicked) || (self.ui.focus == Some(id) && self.ui.activate) {
                     self.windows[i].page = p;
                     self.set_query.clear();
                     self.set_search_focus = false;
                 }
-                self.srects.push((format!("sidebar:{}", PAGE_TITLES[p]), r));
+                self.srects.push((format!("sidebar:{}", page_title(p)), r));
                 y += pitch;
             }
             y += GROUP_GAP;
         }
+        c.pop_clip();
+        self.ui.mx = smx0;
         // page
-        let view = Rect::new(content.x + SET_SIDEBAR_W, content.y, content.w - SET_SIDEBAR_W, content.h - 4.0);
+        // the title, back button and search box stay put; the page scrolls underneath them (clipped, so nothing hides there)
+        let pane = Rect::new(content.x + SET_SIDEBAR_W, content.y, content.w - SET_SIDEBAR_W, content.h - 4.0);
+        let view = page_body(content);
         let (smx, smy, sclk) = (self.ui.mx, self.ui.my, self.ui.clicked);
-        if !view.contains(smx, smy) {
+        if !pane.contains(smx, smy) {
+            self.ui.mx = -1000.0;
+            self.ui.my = -1000.0;
+            self.ui.clicked = false;
+        }
+        c.push_clip(pane);
+        let top = view.y + 4.0 - self.set_scroll;
+        self.sp = Pane { view, x: view.x + 24.0, w: view.w - 48.0, y: top, ry: top, first: true, next_id: base + 100 };
+        let (px, py) = (self.sp.x, pane.y + 18.0);
+        let searching = !self.set_query.trim().is_empty();
+        let mut title_x = px;
+        if let (false, Some(up)) = (searching, PAGES[page].parent) {
+            let back = Rect::new(px - 4.0, py + 1.0, 28.0, 28.0);
+            let id = self.nid();
+            self.ui.ids.push(id);
+            self.reg("back", back);
+            let hov = self.ui.hover(back);
+            c.fill_rrect(back, 14.0, t.wash(if hov { 36 } else { 18 }));
+            c.polyline(&[(back.x + 16.5, back.y + 8.0), (back.x + 10.5, back.y + 14.0), (back.x + 16.5, back.y + 20.0)], 2.0, t.text);
+            if self.ui.focus == Some(id) {
+                c.stroke_rrect(back.inset(-1.5), 15.5, 2.0, t.text);
+            }
+            if (hov && self.ui.clicked) || (self.ui.focus == Some(id) && self.ui.activate) {
+                self.windows[i].page = up;
+                self.ui.clicked = false;
+            }
+            title_x += 36.0;
+        }
+        c.text(title_x, py + 22.0, if searching { "Search" } else { page_title(page) }, 24.0, true, t.text);
+        let is_top = self.top_index() == Some(i);
+        self.draw_search_box(c, pane, is_top);
+        if !view.contains(self.ui.mx, self.ui.my) {
+            // rows scrolled under the header cannot be hovered or clicked
             self.ui.mx = -1000.0;
             self.ui.my = -1000.0;
             self.ui.clicked = false;
         }
         c.push_clip(view);
-        let top = view.y + 18.0 - self.set_scroll;
-        self.sp = Pane { view, x: view.x + 24.0, w: view.w - 48.0, y: top, ry: top, first: true, next_id: base + 100 };
-        let (px, py) = (self.sp.x, self.sp.y);
-        let searching = !self.set_query.trim().is_empty();
-        c.text(px, py + 22.0, if searching { "Search" } else { PAGE_TITLES[page] }, 24.0, true, t.text);
-        self.sp.y += 44.0;
-        let is_top = self.top_index() == Some(i);
-        self.draw_search_box(c, view, is_top);
-        match page {
-            _ if searching => self.page_search_results(c, i),
-            P_NETWORK => self.page_network(c, i),
-            P_BLUETOOTH => self.page_bluetooth(c),
-            P_SOUND => self.page_sound(c),
-            P_POWER => self.page_power(c),
-            P_GENERAL => self.page_general(c),
-            P_APPEARANCE => self.page_appearance(c),
-            P_GLASS => self.page_glass(c),
-            P_TASKBAR => self.page_taskbar(c),
-            P_NOTIFICATIONS => self.page_notifications(c),
-            P_ACCESSIBILITY => self.page_accessibility(c),
-            P_DISPLAYS => self.page_displays(c),
-            P_WIDGETS => self.page_widgets(c),
-            P_ACCOUNTS => self.page_accounts(c),
-            P_SECURITY => self.page_security(c),
-            P_LOCKSCREEN => self.page_lockscreen(c),
-            P_KEYBOARD => self.page_keyboard(c),
-            P_MOUSE => self.page_mouse(c),
-            _ => self.page_software(c),
+        if searching {
+            self.page_search_results(c, i);
+        } else {
+            self.page_links(c, i, page);
+            (PAGES[page].draw)(self, c, i);
         }
         self.set_content_h = self.sp.y - top + 24.0;
         self.follow_search_jump(c, view, page);
@@ -237,6 +242,7 @@ impl Desktop {
             let th = (track.h * view.h / self.set_content_h).max(26.0);
             c.fill_rrect(Rect::new(track.x, track.y + (track.h - th) * self.set_scroll / max, 4.0, th), 2.0, t.wash(110));
         }
+        c.pop_clip();
         c.pop_clip();
         self.ui.mx = smx;
         self.ui.my = smy;
@@ -382,7 +388,7 @@ impl Desktop {
     }
 
     // ------------------------------------------------------------------ pages
-    fn page_network(&mut self, c: &mut Canvas, _i: usize) {
+    pub(super) fn page_network(&mut self, c: &mut Canvas, _i: usize) {
         let t = self.tokens.clone();
         let s = self.sys.clone();
         if !s.wifi_present {
@@ -512,7 +518,7 @@ impl Desktop {
         self.error_line(c);
     }
 
-    fn page_bluetooth(&mut self, c: &mut Canvas) {
+    pub(super) fn page_bluetooth(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
         let s = self.sys.clone();
         if !s.bt_present {
@@ -583,11 +589,9 @@ impl Desktop {
             }
         }
         self.error_line(c);
-        self.controllers_section(c);
     }
 
-    fn page_sound(&mut self, c: &mut Canvas) {
-        let t = self.tokens.clone();
+    pub(super) fn page_sound(&mut self, c: &mut Canvas) {
         let s = self.sys.clone();
         let Some((v, muted)) = s.volume else {
             self.card(c, row_h());
@@ -604,26 +608,19 @@ impl Desktop {
             self.svc(Cmd::SetMute(!on));
         }
         self.caption(c, "Output device");
-        let n = s.sinks.len();
-        let card = self.card(c, n.max(1) as f32 * list_row_h() + 8.0);
-        self.sp.ry = card.y + 4.0;
-        for sink in s.sinks.iter() {
-            if let Some(r) = self.list_row(c, &format!("sink:{}", sink.desc), sink.default, list_row_h()) {
-                if self.ui_row_clicked {
-                    self.svc(Cmd::SetSink(sink.name.clone()));
-                }
-                let mut d = sink.desc.clone();
-                while c.text_width(&d, 14.0, false) > r.w - 110.0 && d.pop().is_some() {}
-                c.text(r.x + 14.0, r.y + 26.0, &d, 14.0, sink.default, t.text);
-                if sink.default {
-                    let w = c.text_width("In use", 12.0, false);
-                    c.text(r.right() - w - 14.0, r.y + 26.0, "In use", 12.0, false, t.accent);
-                }
+        self.card(c, row_h());
+        if s.sinks.is_empty() {
+            self.row_info(c, "Output device", "None found");
+        } else {
+            let cur = s.sinks.iter().position(|k| k.default).unwrap_or(0);
+            let names: Vec<String> = s.sinks.iter().map(|k| k.desc.clone()).collect();
+            if let Some(i) = self.row_dropdown(c, "Output device", "Where sound plays", names, cur) {
+                self.svc(Cmd::SetSink(s.sinks[i].name.clone()));
             }
         }
     }
 
-    fn page_power(&mut self, c: &mut Canvas) {
+    pub(super) fn page_power(&mut self, c: &mut Canvas) {
         let s = self.sys.clone();
         self.caption(c, "Battery & display");
         self.card(c, row_h() * 2.0 - 6.0);
@@ -671,15 +668,70 @@ impl Desktop {
         self.error_line(c);
     }
 
-    fn page_general(&mut self, c: &mut Canvas) {
-        self.caption(c, "About");
+
+    /// The links to a page's sub-pages (like macOS: icon, name, what is in it, a chevron).
+    pub(super) fn page_links(&mut self, c: &mut Canvas, win: usize, page: usize) {
+        let children: Vec<&'static PageDef> = page_children(page).collect();
+        if children.is_empty() {
+            return;
+        }
+        let t = self.tokens.clone();
+        let h = 50.0f32;
+        let card = self.card(c, children.len() as f32 * h);
+        for (k, d) in children.into_iter().enumerate() {
+            let r = Rect::new(card.x, card.y + k as f32 * h, card.w, h);
+            let id = self.nid();
+            self.ui.ids.push(id);
+            self.reg(&format!("nav:{}", d.title), r);
+            let hov = self.ui.hover(r);
+            if hov {
+                c.fill_rrect(r.inset(3.0), 11.0, t.wash(18));
+            }
+            if self.ui.focus == Some(id) {
+                c.stroke_rrect(r.inset(2.0), 12.0, 2.0, t.text);
+            }
+            if k > 0 {
+                c.fill_rrect(Rect::new(r.x + 52.0, r.y, r.w - 68.0, 1.0), 0.0, t.wash(20));
+            }
+            glyph_page_icon(c, Rect::new(r.x + 16.0, r.y + 12.0, 26.0, 26.0), d.id);
+            c.text(r.x + 54.0, r.y + 23.0, d.title, 15.0, false, t.text);
+            let about = c.ellipsize(d.about, 12.0, false, r.w - 100.0);
+            c.text(r.x + 54.0, r.y + 40.0, &about, 12.0, false, t.text_dim);
+            let (cx, cy) = (r.right() - 22.0, r.y + h / 2.0);
+            c.polyline(&[(cx - 3.0, cy - 6.0), (cx + 3.0, cy), (cx - 3.0, cy + 6.0)], 1.8, t.text_dim);
+            if (hov && self.ui.clicked) || (self.ui.focus == Some(id) && self.ui.activate) {
+                self.windows[win].page = d.id;
+                self.ui.clicked = false;
+            }
+        }
+    }
+
+    /// The General page: its sub-pages are listed above; below, the tools that live in the Task Manager.
+    pub(super) fn page_general_tools(&mut self, c: &mut Canvas) {
+        self.card(c, row_h() * 2.0);
+        if self.row_button(c, "Startup apps", "What starts when you sign in", "Open", false) {
+            self.open_task_manager(2);
+        }
+        if self.row_button(c, "Task Manager", "Processes and performance (Ctrl+Shift+Esc)", "Open", false) {
+            self.open_task_manager(0);
+        }
+    }
+
+    pub(super) fn page_about(&mut self, c: &mut Canvas) {
+        let card = self.card(c, 104.0);
+        let t = self.tokens.clone();
+        glass_ui::brand::mark(c, Rect::new(card.x + 20.0, card.y + 20.0, 64.0, 64.0));
+        c.text(card.x + 102.0, card.y + 50.0, "Glass", 26.0, true, t.text);
+        c.text(card.x + 102.0, card.y + 72.0, "A desktop made of glass", 13.0, false, t.text_dim);
         self.card(c, (row_h() - 6.0) * 4.0);
         self.row_info(c, "Glass Desktop", "0.1 (development)");
         let r = if self.renderer_info.is_empty() { "unknown".to_string() } else { self.renderer_info.clone() };
         self.row_info(c, "Renderer", &r);
         self.row_info(c, "Display", &format!("{} × {}", self.w as u32, self.h as u32));
         self.row_info(c, "Applications", &format!("{} installed", self.installed.len()));
-        self.caption(c, "Date & Time");
+    }
+
+    pub(super) fn page_datetime(&mut self, c: &mut Canvas) {
         self.card(c, row_h() * 3.0 - 6.0);
         let v = self.row_toggle(c, "24-hour clock", "Off shows 12-hour time with AM/PM", self.settings.clock_24h);
         self.settings.clock_24h = v;
@@ -687,8 +739,9 @@ impl Desktop {
         self.settings.clock_show_date = v;
         let (time, date) = clock_strings(self.settings.clock_24h, true);
         self.row_info(c, "Now", &format!("{time}  ·  {date}"));
-        self.page_browser(c);
-        self.caption(c, "Reset");
+    }
+
+    pub(super) fn page_reset(&mut self, c: &mut Canvas) {
         self.card(c, row_h());
         let label = if self.reset_armed { "Sure?" } else { "Reset…" };
         if self.row_button(c, "Reset all settings", "Restores every setting to its default", label, self.reset_armed) {
@@ -703,8 +756,7 @@ impl Desktop {
     }
 
     /// Default web browser: every link opened anywhere in the session goes to the chosen one.
-    fn page_browser(&mut self, c: &mut Canvas) {
-        let t = self.tokens.clone();
+    pub(super) fn page_browser(&mut self, c: &mut Canvas) {
         self.caption(c, "Default web browser");
         let list: Vec<(String, String)> = crate::links::browsers(&self.installed).iter().map(|b| (b.id.clone(), b.name.clone())).collect();
         if list.is_empty() {
@@ -713,27 +765,18 @@ impl Desktop {
             return;
         }
         let cur = crate::links::chosen(&self.settings, &self.installed).map(|b| b.id.clone()).unwrap_or_default();
-        let card = self.card(c, list.len() as f32 * list_row_h() + 8.0 + row_h());
-        self.sp.ry = card.y + 4.0;
-        for (id, name) in list {
-            if let Some(r) = self.list_row(c, &format!("browser:{name}"), id == cur, list_row_h()) {
-                if self.ui_row_clicked {
-                    self.settings.default_browser = id.clone();
-                }
-                c.text(r.x + 14.0, r.y + 26.0, &name, 14.0, id == cur, t.text);
-                if id == cur {
-                    let w = c.text_width("Default", 12.0, false);
-                    c.text(r.right() - w - 14.0, r.y + 26.0, "Default", 12.0, false, t.accent);
-                }
-            }
+        self.card(c, row_h() * 2.0);
+        let at = list.iter().position(|(id, _)| *id == cur).unwrap_or(0);
+        let names: Vec<String> = list.iter().map(|(_, n)| n.clone()).collect();
+        if let Some(i) = self.row_dropdown(c, "Web browser", "Links from every app open in it", names, at) {
+            self.settings.default_browser = list[i].0.clone();
         }
-        self.sp.ry += 4.0;
         if self.row_button(c, "Open a test link", "Links from every app and window use this browser", "Open", false) {
             self.open_url("https://example.org/");
         }
     }
 
-    fn page_appearance(&mut self, c: &mut Canvas) {
+    pub(super) fn page_appearance(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
         self.caption(c, "Mode");
         self.card(c, row_h() * 3.0);
@@ -751,14 +794,6 @@ impl Desktop {
             self.settings.light_style = k;
             self.settings.theme = 0;
         }
-        self.caption(c, "Wallpaper");
-        self.card(c, row_h());
-        let wp = self.settings.wallpaper.min(3);
-        if let Some(k) = self.row_segmented(c, "Wallpaper", ["Silk, follows the palette", "Soft colour blobs", "One palette colour", glass_ui::wallpaper::PICTURES[self.settings.wallpaper_pic.min(15)].0][wp], &["Silk", "Aurora", "Solid", "Picture"], wp) {
-            self.settings.wallpaper = k;
-        }
-        self.wallpaper_library_ui(c);
-        self.font_section(c);
         self.caption(c, "Accent colour");
         self.card(c, row_h());
         let r = self.row_begin(c, "Accent colour", ACCENTS[self.settings.accent.min(3)].0, row_h());
@@ -819,23 +854,186 @@ impl Desktop {
             let v = self.row_toggle(c, "Tint icons", "Recolour app icons to match", self.settings.tint_icons);
             self.settings.tint_icons = v;
         }
-        self.caption(c, "Windows");
-        self.card(c, row_h() * 7.0);
+        self.caption(c, "Surfaces");
+        self.card(c, row_h() * 2.0);
         let dn = self.settings.density.min(2);
         if let Some(k) = self.row_segmented(c, "Density", ["Tighter spacing", "Balanced", "Roomier"][dn], &["Compact", "Comfortable", "Spacious"], dn) {
             self.settings.density = k;
         }
         let v = self.row_toggle(c, "Opaque windows", "Replace glass with solid surfaces", self.settings.opaque);
         self.settings.opaque = v;
-        let st = self.settings.clone();
-        self.settings.win_radius = self.row_slider(c, "Corner radius", &format!("{:.0} px", st.win_radius), st.win_radius, 0.0, 32.0);
+    }
+
+    /// The pack the current animation settings match.
+    fn current_pack(&self) -> Option<usize> {
+        let s = &self.settings;
+        glass_ui::anim::PACKS.iter().position(|p| s.anim_window == p.2 && (s.anim_speed - p.3).abs() < 0.01 && (s.anim_bounce - p.4).abs() < 0.01 && s.anim_hover == p.5 && s.anim_press == p.6)
+    }
+    pub(super) fn page_animations(&mut self, c: &mut Canvas) {
+        use glass_ui::anim::{effect, hover, PACKS};
+        let t = self.tokens.clone();
+        self.caption(c, "Preview");
+        let card = self.card(c, 120.0);
+        // a little window opening and closing with the current effect, speed and bounce
+        let period = 2200.0;
+        let open = (self.clock_ms % period) < period * 0.62;
+        let sp = &mut self.anim_demo;
+        sp.target = if open { 1.0 } else { 0.0 };
+        (sp.omega, sp.zeta) = if open { glass_ui::anim::SPRING_POP } else { glass_ui::anim::SPRING_SMOOTH };
+        let dt = (self.clock_ms - self.anim_demo_at).clamp(0.0, 100.0);
+        self.anim_demo_at = self.clock_ms;
+        sp.step(dt, self.tokens.reduced_motion || self.settings.anim_window == effect::NONE);
+        let e = sp.x;
+        let full = Rect::new(card.x + card.w / 2.0 - 70.0, card.y + 18.0, 140.0, 80.0);
+        let icon = (card.x + 40.0, card.bottom() - 20.0);
+        c.fill_rrect(Rect::new(icon.0 - 11.0, icon.1 - 11.0, 22.0, 22.0), 6.0, t.accent);
+        let k = e.clamp(0.0, 1.1);
+        let (sc, ax, ay, dy) = match self.settings.anim_window {
+            effect::GENIE => (0.1 + 0.9 * k, icon.0, icon.1, 0.0),
+            effect::ZOOM => (0.86 + 0.14 * k, full.x + 70.0, full.y + 40.0, 0.0),
+            effect::POP => (0.55 + 0.45 * k, full.x + 70.0, full.y + 40.0, 0.0),
+            effect::SLIDE => (1.0, 0.0, 0.0, (1.0 - e) * 40.0),
+            _ => (1.0, 0.0, 0.0, 0.0),
+        };
+        let a = e.clamp(0.0, 1.0);
+        if a > 0.02 {
+            let r = Rect::new(ax + (full.x - ax) * sc, ay + (full.y - ay) * sc + dy, full.w * sc, full.h * sc);
+            c.push_clip(card);
+            c.fill_rrect(r, 10.0 * sc, [t.opaque_card[0], t.opaque_card[1], t.opaque_card[2], (240.0 * a) as u8]);
+            c.stroke_rrect(r.inset(0.5), 10.0 * sc, 1.0, t.wash((90.0 * a) as u8));
+            c.fill_rrect(Rect::new(r.x + 8.0 * sc, r.y + 8.0 * sc, r.w * 0.45, 6.0 * sc), 3.0, [t.accent[0], t.accent[1], t.accent[2], (220.0 * a) as u8]);
+            c.pop_clip();
+        }
+        self.settings_busy = true;
+
+        self.caption(c, "Animation pack");
+        self.card(c, row_h());
+        let cur = self.current_pack();
+        let names: Vec<String> = PACKS.iter().map(|p| p.0.to_string()).chain(cur.is_none().then(|| "Custom".to_string())).collect();
+        let about = cur.map(|i| PACKS[i].1).unwrap_or("Your own mix");
+        if let Some(i) = self.row_dropdown(c, "Pack", about, names, cur.unwrap_or(PACKS.len())) {
+            if let Some(p) = PACKS.get(i) {
+                let s = &mut self.settings;
+                (s.anim_window, s.anim_speed, s.anim_bounce, s.anim_hover, s.anim_press) = (p.2, p.3, p.4, p.5, p.6);
+            }
+        }
+        self.caption(c, "Windows");
+        self.card(c, row_h() * 3.0);
+        let w = self.settings.anim_window.min(5);
+        if let Some(i) = self.row_dropdown(c, "Window effect", "Opening, closing and minimizing", effect::NAMES.iter().map(|s| s.to_string()).collect(), w) {
+            self.settings.anim_window = i;
+        }
+        let sp = self.settings.anim_speed;
+        self.settings.anim_speed = self.row_slider(c, "Speed", &format!("{:.0}%", sp * 100.0), sp, 0.5, 2.0);
+        let b = self.settings.anim_bounce;
+        self.settings.anim_bounce = self.row_slider(c, "Bounciness", &if b < 0.05 { "None".to_string() } else { format!("{:.0}%", b * 100.0) }, b, 0.0, 2.0);
+        self.caption(c, "Interactions");
+        let h = self.settings.anim_hover.min(3);
+        self.card(c, row_h() * if h == hover::MAGNIFY { 4.0 } else { 3.0 });
+        if let Some(i) = self.row_dropdown(c, "Taskbar hover", "What an icon does under the pointer", hover::NAMES.iter().map(|s| s.to_string()).collect(), h) {
+            self.settings.anim_hover = i;
+        }
+        if h == hover::MAGNIFY {
+            let m = self.settings.bar_magnify;
+            self.settings.bar_magnify = self.row_slider(c, "Magnification", &format!("{:.0}%", m * 100.0), m, 0.0, 0.6);
+        }
+        let v = self.row_toggle(c, "Press feedback", "Icons dip while pressed", self.settings.anim_press);
+        self.settings.anim_press = v;
+        let v = self.row_toggle(c, "Reduce motion", "Turns all movement off, whatever is chosen here", self.settings.reduced_motion);
+        self.settings.reduced_motion = v;
+    }
+
+    pub(super) fn page_icons(&mut self, c: &mut Canvas) {
+        let t = self.tokens.clone();
+        self.caption(c, "Preview");
+        let card = self.card(c, 96.0);
+        // built-in icons and the first few installed ones, as they look everywhere
+        let mut x = card.x + 18.0;
+        use glass_ui::icons::{app_icon, themed_icon, Icon};
+        for icon in [Icon::Files, Icon::Settings, Icon::Notes, Icon::Launcher] {
+            app_icon(c, Rect::new(x, card.y + 20.0, 56.0, 56.0), icon);
+            x += 70.0;
+        }
+        for i in 0..self.installed.len() {
+            if x + 56.0 > card.right() - 12.0 {
+                break;
+            }
+            if let Some(pm) = self.installed_icon(i) {
+                themed_icon(c, Rect::new(x, card.y + 20.0, 56.0, 56.0), &pm);
+                x += 70.0;
+            }
+        }
+        self.caption(c, "Style");
+        let style = self.settings.icon_style.min(3);
+        self.card(c, row_h() * if style == 0 { 1.0 } else if self.settings.icon_match_accent { 2.0 } else { 3.0 });
+        let about = ["Their own colours", "One colour", "White on glass", "On dark tiles"][style];
+        if let Some(k) = self.row_segmented(c, "Icon style", about, &glass_ui::icons::style::NAMES, style) {
+            self.settings.icon_style = k;
+        }
+        if style != 0 {
+            let v = self.row_toggle(c, "Match the accent colour", "Or choose a colour for the icons", self.settings.icon_match_accent);
+            self.settings.icon_match_accent = v;
+            if !self.settings.icon_match_accent {
+                let r = self.row_begin(c, "Icon colour", "", row_h());
+                let swatches: [(f32, &str); 12] = [(0.0, "Red"), (24.0, "Orange"), (42.0, "Amber"), (58.0, "Yellow"), (90.0, "Lime"), (140.0, "Green"), (172.0, "Teal"), (192.0, "Cyan"), (215.0, "Blue"), (250.0, "Indigo"), (280.0, "Violet"), (320.0, "Pink")];
+                let step = 29.0;
+                for (k, (hue, name)) in swatches.iter().enumerate() {
+                    let id = self.nid();
+                    self.ui.ids.push(id);
+                    let sw = Rect::new(r.right() - 16.0 - swatches.len() as f32 * step + k as f32 * step, r.y + (r.h - 24.0) / 2.0, 24.0, 24.0);
+                    self.reg(&format!("Icon colour:{name}"), sw);
+                    c.fill_circle(sw.x + 12.0, sw.y + 12.0, 10.0, glass_ui::tokens::hsl(*hue, 0.75, 0.56));
+                    let hov = self.ui.hover(sw);
+                    if (self.settings.icon_hue - hue).abs() < 6.0 {
+                        c.stroke_rrect(sw.inset(1.0), 12.0, 2.0, t.text);
+                    } else if hov {
+                        c.stroke_rrect(sw.inset(1.0), 12.0, 1.5, t.wash(120));
+                    }
+                    if self.ui.focus == Some(id) {
+                        c.stroke_rrect(sw.inset(-1.5), 13.5, 2.0, t.text);
+                    }
+                    if (hov && self.ui.clicked) || (self.ui.focus == Some(id) && self.ui.activate) {
+                        self.settings.icon_hue = *hue;
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn page_wallpaper(&mut self, c: &mut Canvas) {
+        self.caption(c, "Wallpaper");
+        self.card(c, row_h());
+        let wp = self.settings.wallpaper.min(3);
+        if let Some(k) = self.row_segmented(c, "Wallpaper", ["Silk, follows the palette", "Soft colour blobs", "One palette colour", glass_ui::wallpaper::PICTURES[self.settings.wallpaper_pic.min(15)].0][wp], &["Silk", "Aurora", "Solid", "Picture"], wp) {
+            self.settings.wallpaper = k;
+        }
+        self.wallpaper_library_ui(c);
+    }
+
+    pub(super) fn page_fonts(&mut self, c: &mut Canvas) {
+        self.font_section(c);
+    }
+
+    pub(super) fn page_windows(&mut self, c: &mut Canvas) {
+        self.caption(c, "Title bar");
+        self.card(c, row_h() * 4.0);
         let th = self.settings.title_height;
         self.settings.title_height = self.row_slider(c, "Title bar height", &format!("{th:.0} px"), th, 24.0, 64.0);
-        self.settings.win_border = self.row_slider(c, "Border", &format!("{:.0}%", st.win_border * 100.0), st.win_border, 0.0, 1.0);
+        let b = self.settings.win_button_size;
+        self.settings.win_button_size = self.row_slider(c, "Button size", &format!("{b:.0} px"), b, 16.0, 36.0).round();
+        let ts = self.settings.win_title_size;
+        self.settings.win_title_size = self.row_slider(c, "Title text size", &format!("{ts:.0} px"), ts, 11.0, 20.0).round();
         let left = self.settings.win_buttons_left;
         if let Some(k) = self.row_segmented(c, "Window buttons", if left { "Left, like macOS" } else { "Right, like Windows" }, &["Right", "Left"], left as usize) {
             self.settings.win_buttons_left = k == 1;
         }
+        self.caption(c, "Window frames");
+        self.card(c, row_h() * 4.0);
+        let st = self.settings.clone();
+        self.settings.win_radius = self.row_slider(c, "Corner radius", &format!("{:.0} px", st.win_radius), st.win_radius, 0.0, 32.0);
+        self.settings.win_border = self.row_slider(c, "Border", &format!("{:.0}%", st.win_border * 100.0), st.win_border, 0.0, 1.0);
+        let sh = self.settings.win_shadow;
+        self.settings.win_shadow = self.row_slider(c, "Shadow", &if sh < 0.01 { "None".to_string() } else { format!("{:.0}%", sh * 100.0) }, sh, 0.0, 2.0);
         self.settings.win_pad = self.row_slider(c, "Content padding", "Space between the frame and the app", st.win_pad, 0.0, 14.0);
     }
 
@@ -892,7 +1090,7 @@ impl Desktop {
         }
     }
 
-    fn page_glass(&mut self, c: &mut Canvas) {
+    pub(super) fn page_glass(&mut self, c: &mut Canvas) {
         // live preview first: a lens over bright, detailed content
         self.caption(c, "Preview");
         let card = self.card(c, 130.0);
@@ -943,7 +1141,7 @@ impl Desktop {
         self.settings.legibility = v;
     }
 
-    fn page_widgets(&mut self, c: &mut Canvas) {
+    pub(super) fn page_widgets(&mut self, c: &mut Canvas) {
         self.caption(c, "Desktop widgets");
         self.card(c, row_h() * 2.0);
         let v = self.row_toggle(c, "Show widgets", "Clock, calendar and more on the desktop", self.settings.widgets_show);
@@ -964,8 +1162,7 @@ impl Desktop {
         }
     }
 
-    fn page_displays(&mut self, c: &mut Canvas) {
-        let t = self.tokens.clone();
+    pub(super) fn page_displays(&mut self, c: &mut Canvas) {
         let d = self.display.clone();
         let scale = self.scale;
         self.caption(c, "Display");
@@ -985,30 +1182,21 @@ impl Desktop {
             self.card(c, row_h());
             self.row_info(c, "Resolution", "Follows the window (cannot be changed here)");
         } else {
-            let shown: Vec<_> = modes.iter().take(8).copied().collect();
-            let card = self.card(c, shown.len() as f32 * list_row_h() + 8.0);
-            self.sp.ry = card.y + 4.0;
-            for m in shown {
-                let cur = (m.w, m.h) == (d.width, d.height);
-                if let Some(r) = self.list_row(c, &format!("mode:{}x{}", m.w, m.h), cur, list_row_h()) {
-                    if self.ui_row_clicked && !cur {
-                        let hz = d.refresh_rates(m.w, m.h).into_iter().find(|h| *h as f32 * 1000.0 <= d.refresh_mhz as f32 + 500.0).unwrap_or(m.hz);
-                        self.request_mode(m.w, m.h, hz);
-                    }
-                    c.text(r.x + 14.0, r.y + list_row_h() / 2.0 + 5.0, &format!("{} × {}", m.w, m.h), 14.0, cur, t.text);
-                    let hz = format!("{} Hz{}", m.hz, if cur { " · current" } else { "" });
-                    let w = c.text_width(&hz, 12.0, false);
-                    c.text(r.right() - w - 14.0, r.y + list_row_h() / 2.0 + 5.0, &hz, 12.0, false, if cur { t.accent } else { t.text_dim });
+            let rates = d.refresh_rates(d.width, d.height);
+            self.card(c, row_h() * if rates.len() > 1 { 2.0 } else { 1.0 });
+            let cur = modes.iter().position(|m| (m.w, m.h) == (d.width, d.height)).unwrap_or(0);
+            let names: Vec<String> = modes.iter().map(|m| format!("{} × {}", m.w, m.h)).collect();
+            if let Some(i) = self.row_dropdown(c, "Screen resolution", "How many pixels the display shows", names, cur) {
+                let m = modes[i];
+                if (m.w, m.h) != (d.width, d.height) {
+                    let hz = d.refresh_rates(m.w, m.h).into_iter().find(|h| *h as f32 * 1000.0 <= d.refresh_mhz as f32 + 500.0).unwrap_or(m.hz);
+                    self.request_mode(m.w, m.h, hz);
                 }
             }
-            let rates = d.refresh_rates(d.width, d.height);
             if rates.len() > 1 {
-                self.caption(c, "Refresh rate");
-                self.card(c, row_h());
-                let names: Vec<String> = rates.iter().take(4).map(|h| format!("{h} Hz")).collect();
-                let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
-                let cur = rates.iter().position(|h| *h as f32 * 1000.0 <= d.refresh_mhz as f32 + 500.0 && (*h as f32 * 1000.0 - d.refresh_mhz as f32).abs() < 1500.0).unwrap_or(99);
-                if let Some(k) = self.row_segmented(c, "Refresh rate", "Higher is smoother", &refs, cur) {
+                let names: Vec<String> = rates.iter().map(|h| format!("{h} Hz")).collect();
+                let cur = rates.iter().position(|h| (*h as f32 * 1000.0 - d.refresh_mhz as f32).abs() < 1500.0).unwrap_or(0);
+                if let Some(k) = self.row_dropdown(c, "Refresh rate", "Higher is smoother", names, cur) {
                     self.request_mode(d.width, d.height, rates[k]);
                 }
             }
@@ -1035,7 +1223,7 @@ impl Desktop {
         self.row_info(c, "In effect", &format!("{:.0}% · {} × {} layout units", scale * 100.0, lw, lh));
     }
 
-    fn page_taskbar(&mut self, c: &mut Canvas) {
+    pub(super) fn page_taskbar(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
         // ---- style: a live preview you can flip through, plus the list
         self.caption(c, "Style");
@@ -1076,7 +1264,7 @@ impl Desktop {
         self.caption(c, "Bar");
         let fit = self.settings.bar_fit;
         let floating = self.settings.bar_floating;
-        let rows = 9 + usize::from(!fit) * 2 + usize::from(floating);
+        let rows = 10 + usize::from(!fit) * 2 + usize::from(floating);
         self.card(c, row_h() * rows as f32);
         let pos = self.settings.dock_pos.min(3);
         if let Some(k) = self.row_segmented(c, "Position", ["Bottom", "Left", "Top", "Right"][pos], &["Bottom", "Left", "Top", "Right"], pos) {
@@ -1105,6 +1293,8 @@ impl Desktop {
         self.settings.icon_gap = self.row_slider(c, "Icon spacing", &format!("{g:.0} px"), g, 0.0, 20.0);
         let m = self.settings.bar_magnify;
         self.settings.bar_magnify = self.row_slider(c, "Magnify on hover", &format!("{:.0}%", m * 100.0), m, 0.0, 0.6);
+        let v = self.row_toggle(c, "Glass logo button", "Off shows a grid of dots for the app launcher", self.settings.launcher_logo);
+        self.settings.launcher_logo = v;
         let ind = self.settings.bar_indicator.min(2) as usize;
         if let Some(k) = self.row_segmented(c, "Running apps", ["Bar under the icon", "Dot", "No marker"][ind], &["Bar", "Dot", "None"], ind) {
             self.settings.bar_indicator = k as u8;
@@ -1127,8 +1317,10 @@ impl Desktop {
         self.card(c, row_h());
         let counts = [1usize, 2, 3, 4, 6, 8];
         let cur = counts.iter().position(|&n| n == self.settings.desktops).unwrap_or(3);
-        let k = self.row_slider(c, "Virtual desktops", &format!("{}  ·  Super+Ctrl+Left / Right, Super+Tab", self.settings.desktops), cur as f32, 0.0, 5.0);
-        self.settings.desktops = counts[(k.round() as usize).min(5)];
+        let names: Vec<String> = counts.iter().map(|n| if *n == 1 { "1 (off)".to_string() } else { n.to_string() }).collect();
+        if let Some(k) = self.row_dropdown(c, "Virtual desktops", "Super+Ctrl+Left / Right switches, Super+Tab shows all", names, cur) {
+            self.settings.desktops = counts[k];
+        }
         self.caption(c, "Pinned apps");
         let pins = self.settings.dock_pins.len();
         self.card(c, row_h() - 6.0);
@@ -1192,7 +1384,7 @@ impl Desktop {
         c.stroke_rrect(r.inset(0.5), 12.0, 1.0, t.wash(50));
     }
 
-    fn page_notifications(&mut self, c: &mut Canvas) {
+    pub(super) fn page_notifications(&mut self, c: &mut Canvas) {
         self.caption(c, "Pop-ups");
         self.card(c, row_h() * 2.0);
         let v = self.row_toggle(c, "Do not disturb", "Hide pop-up notifications", self.settings.dnd);
@@ -1202,7 +1394,7 @@ impl Desktop {
         }
     }
 
-    fn page_accessibility(&mut self, c: &mut Canvas) {
+    pub(super) fn page_accessibility(&mut self, c: &mut Canvas) {
         self.caption(c, "Display");
         self.card(c, row_h() * 3.0);
         let sc = self.settings.text_scale.min(2);
@@ -1219,7 +1411,7 @@ impl Desktop {
         self.settings.reduced_motion = v;
     }
 
-    fn page_software(&mut self, c: &mut Canvas) {
+    pub(super) fn page_software(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
         let n = self.installed.len();
         self.caption(c, &format!("Installed applications ({n})"));
@@ -1280,7 +1472,7 @@ impl Desktop {
         if a.admin { "Administrator" } else { "Standard user" }
     }
 
-    fn page_accounts(&mut self, c: &mut Canvas) {
+    pub(super) fn page_accounts(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
         let info = self.sec();
         self.caption(c, "Your account");
@@ -1343,7 +1535,7 @@ impl Desktop {
         }
     }
 
-    fn page_security(&mut self, c: &mut Canvas) {
+    pub(super) fn page_security(&mut self, c: &mut Canvas) {
         let info = self.sec();
         self.caption(c, "Screen lock");
         self.card(c, row_h() * 3.0 - 6.0);
@@ -1404,7 +1596,7 @@ const SYNONYMS: [(&str, &str); 24] = [
 ];
 
 fn matches_query(q: &str, entry: &SearchEntry) -> Option<u32> {
-    let hay = format!("{} {} {}", entry.label, PAGE_TITLES[entry.page], entry.keys).to_lowercase();
+    let hay = format!("{} {} {}", entry.label, page_title(entry.page), entry.keys).to_lowercase();
     let label = entry.label.to_lowercase();
     let words: Vec<&str> = q.split_whitespace().collect();
     if words.is_empty() || !words.iter().all(|w| hay.contains(w)) {
@@ -1426,33 +1618,15 @@ impl Desktop {
         self.ui.my = -1000.0;
         self.ui.clicked = false;
         let mut scratch = Canvas::new(32, 32);
-        let mut out: Vec<SearchEntry> = vec![];
+        // every page can be found by its name and by what it says it holds
+        let mut out: Vec<SearchEntry> = PAGES.iter().map(|d| SearchEntry { page: d.id, label: d.title.to_string(), keys: d.about.to_string() }).collect();
         for p in 0..N_PAGES {
             self.srects.clear();
             let view = Rect::new(0.0, 0.0, 640.0, 1.0e6);
             self.sp = Pane { view, x: 0.0, w: 560.0, y: 0.0, ry: 0.0, first: true, next_id: 0 };
-            match p {
-                P_NETWORK => self.page_network(&mut scratch, 0),
-                P_BLUETOOTH => self.page_bluetooth(&mut scratch),
-                P_SOUND => self.page_sound(&mut scratch),
-                P_POWER => self.page_power(&mut scratch),
-                P_GENERAL => self.page_general(&mut scratch),
-                P_APPEARANCE => self.page_appearance(&mut scratch),
-                P_GLASS => self.page_glass(&mut scratch),
-                P_TASKBAR => self.page_taskbar(&mut scratch),
-                P_NOTIFICATIONS => self.page_notifications(&mut scratch),
-                P_ACCESSIBILITY => self.page_accessibility(&mut scratch),
-                P_DISPLAYS => self.page_displays(&mut scratch),
-                P_WIDGETS => self.page_widgets(&mut scratch),
-                P_ACCOUNTS => self.page_accounts(&mut scratch),
-                P_SECURITY => self.page_security(&mut scratch),
-                P_LOCKSCREEN => self.page_lockscreen(&mut scratch),
-                P_KEYBOARD => self.page_keyboard(&mut scratch),
-                P_MOUSE => self.page_mouse(&mut scratch),
-                _ => self.page_software(&mut scratch),
-            }
+            (PAGES[p].draw)(self, &mut scratch, 0);
             for (l, _) in self.srects.clone() {
-                if l.starts_with("sidebar:") || l.starts_with("result:") {
+                if l.starts_with("sidebar:") || l.starts_with("result:") || l.starts_with("nav:") || l == "back" {
                     continue;
                 }
                 let (label, opt) = match l.split_once(':') {
@@ -1558,7 +1732,7 @@ impl Desktop {
         }
     }
 
-    fn page_search_results(&mut self, c: &mut Canvas, win: usize) {
+    pub(super) fn page_search_results(&mut self, c: &mut Canvas, win: usize) {
         let t = self.tokens.clone();
         let q = self.set_query.clone();
         let hits = self.search_settings(&q);
@@ -1580,7 +1754,7 @@ impl Desktop {
             }
             glyph_page_icon(c, Rect::new(r.x + 10.0, r.y + (r.h - 26.0) / 2.0, 26.0, 26.0), e.page);
             c.text(r.x + 48.0, r.y + 22.0, &e.label, 15.0, true, t.text);
-            c.text(r.x + 48.0, r.y + 40.0, PAGE_TITLES[e.page], 12.0, false, t.text_dim);
+            c.text(r.x + 48.0, r.y + 40.0, page_title(e.page), 12.0, false, t.text_dim);
             if hov && self.ui.clicked {
                 go = Some(e.clone());
             }
@@ -1645,7 +1819,7 @@ impl Desktop {
 
 // ---------------------------------------------------------------------- Lock Screen page
 impl Desktop {
-    fn page_lockscreen(&mut self, c: &mut Canvas) {
+    pub(super) fn page_lockscreen(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
         self.caption(c, "Preview");
         let card = self.card(c, 196.0);
@@ -1674,21 +1848,24 @@ impl Desktop {
         self.settings.lock_show_status = v;
         self.caption(c, "Locking");
         self.card(c, row_h() * 5.0);
-        let mins = [0u32, 1, 5, 10, 15, 30];
+        let mins = [0u32, 1, 2, 5, 10, 15, 30, 60];
+        let names: Vec<String> = mins.iter().map(|&m| match m { 0 => "Never".into(), 1 => "After 1 minute".into(), 60 => "After 1 hour".into(), m => format!("After {m} minutes") }).collect();
         let cur = mins.iter().position(|&m| m == self.settings.autolock_min).unwrap_or(0);
-        let sub = if self.settings.autolock_min == 0 { "The screen never locks by itself".to_string() } else { format!("After {} minute{} without activity (not during video or full-screen games)", self.settings.autolock_min, if self.settings.autolock_min == 1 { "" } else { "s" }) };
-        let k = self.row_slider(c, "Lock when idle", &sub, cur as f32, 0.0, (mins.len() - 1) as f32);
-        self.settings.autolock_min = mins[(k.round() as usize).min(mins.len() - 1)];
+        if let Some(k) = self.row_dropdown(c, "Lock when idle", "Not during video or full-screen games", names, cur) {
+            self.settings.autolock_min = mins[k];
+        }
         let warns = [0u32, 5, 10, 20, 30];
+        let names: Vec<String> = warns.iter().map(|&m| if m == 0 { "Off".into() } else { format!("{m} seconds before") }).collect();
         let wcur = warns.iter().position(|&m| m == self.settings.lock_warn_s).unwrap_or(2);
-        let sub = if self.settings.lock_warn_s == 0 { "Off".to_string() } else { format!("The screen dims {} seconds before it locks", self.settings.lock_warn_s) };
-        let k = self.row_slider(c, "Warn before locking", &sub, wcur as f32, 0.0, (warns.len() - 1) as f32);
-        self.settings.lock_warn_s = warns[(k.round() as usize).min(warns.len() - 1)];
+        if let Some(k) = self.row_dropdown(c, "Warn before locking", "The screen dims first", names, wcur) {
+            self.settings.lock_warn_s = warns[k];
+        }
         let graces = [0u32, 5, 15, 60, 300];
+        let names: Vec<String> = ["Immediately", "After 5 seconds", "After 15 seconds", "After 1 minute", "After 5 minutes"].iter().map(|s| s.to_string()).collect();
         let gcur = graces.iter().position(|&m| m == self.settings.lock_grace_s).unwrap_or(0);
-        let gname = ["Immediately", "After 5 seconds", "After 15 seconds", "After 1 minute", "After 5 minutes"][gcur];
-        let k = self.row_slider(c, "Require the password", &format!("{gname}: before that, any key unlocks"), gcur as f32, 0.0, (graces.len() - 1) as f32);
-        self.settings.lock_grace_s = graces[(k.round() as usize).min(graces.len() - 1)];
+        if let Some(k) = self.row_dropdown(c, "Require the password", "Before that, any key unlocks", names, gcur) {
+            self.settings.lock_grace_s = graces[k];
+        }
         let v = self.row_toggle(c, "Lock before sleep", "The screen is locked when the computer goes to sleep", self.settings.lock_before_suspend);
         self.settings.lock_before_suspend = v;
         if self.row_button(c, "Try it", "Lock the screen now to see how it looks", "Lock", false) {
@@ -1765,7 +1942,7 @@ impl Desktop {
         }
     }
 
-    fn page_keyboard(&mut self, c: &mut Canvas) {
+    pub(super) fn page_keyboard(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
         let all = glass_ui::input::available_layouts();
         let name_of = |code: &str| all.iter().find(|(k, _)| k == code).map(|(_, n)| n.clone()).unwrap_or_else(|| code.to_string());
@@ -1804,67 +1981,35 @@ impl Desktop {
             self.settings.kb_variant.clear();
         }
         if self.settings.kb_layouts.len() < 4 {
-            if self.row_button(c, "Add a layout", "Up to four; switch between them with a shortcut", if self.kb_picker { "Close" } else { "Add…" }, false) {
-                self.kb_picker = !self.kb_picker;
-                self.kb_filter.clear();
+            self.card(c, row_h());
+            let have = self.settings.kb_layouts.clone();
+            let rest: Vec<(String, String)> = all.iter().filter(|(k, _)| !have.contains(k)).cloned().collect();
+            let mut names: Vec<String> = vec!["Add…".into()];
+            names.extend(rest.iter().map(|(k, n)| format!("{n} ({k})")));
+            if let Some(i) = self.row_dropdown(c, "Add a layout", "Up to four; type to search", names, 0) {
+                if i > 0 {
+                    self.settings.kb_layouts.push(rest[i - 1].0.clone());
+                }
             }
         } else {
+            self.card(c, row_h());
             self.row_info(c, "Add a layout", "Four layouts is the most");
-        }
-        if self.kb_picker && self.settings.kb_layouts.len() < 4 {
-            self.caption(c, "Choose a layout");
-            let have = self.settings.kb_layouts.clone();
-            let q = self.kb_filter.to_lowercase();
-            let hits: Vec<&(String, String)> = all.iter().filter(|(k, n)| !have.contains(k) && (q.is_empty() || k.to_lowercase().contains(&q) || n.to_lowercase().contains(&q))).take(7).collect();
-            let card = self.card(c, 48.0 + hits.len() as f32 * 38.0 + 6.0);
-            let box_r = Rect::new(card.x + 12.0, card.y + 8.0, card.w - 24.0, 32.0);
-            self.reg("layout filter", box_r);
-            if self.ui.clicked {
-                self.kb_test_focus = false;
-            }
-            if self.settings_has_keyboard() && !self.kb_test_focus {
-                let typed: String = self.ui.typed.chars().filter(|ch| !ch.is_control()).collect();
-                self.kb_filter.push_str(&typed);
-                if self.ui.backspace {
-                    self.kb_filter.pop();
-                }
-                self.ui.typed.clear();
-                self.ui.backspace = false;
-            }
-            let f = self.kb_filter.clone();
-            self.text_box(c, box_r, &f, "Type to filter: German, fr, Japanese…", !self.kb_test_focus);
-            for (k, (code, name)) in hits.iter().enumerate() {
-                let r = Rect::new(card.x + 8.0, card.y + 48.0 + k as f32 * 38.0, card.w - 16.0, 36.0);
-                self.reg(&format!("layout:{code}"), r);
-                let hov = self.ui.hover(r);
-                if hov {
-                    c.fill_rrect(r, 8.0, t.wash(24));
-                }
-                c.text(r.x + 12.0, r.y + 23.0, name, 14.0, false, t.text);
-                let cw = c.text_width(code, 12.0, false);
-                c.text(r.right() - 12.0 - cw, r.y + 23.0, code, 12.0, false, t.text_dim);
-                if hov && self.ui.clicked {
-                    self.settings.kb_layouts.push(code.clone());
-                    self.kb_picker = false;
-                    self.ui.clicked = false;
-                }
-            }
         }
         if self.settings.kb_layouts.len() > 1 {
             self.card(c, row_h());
             let sw = self.settings.kb_switch.min(3) as usize;
-            if let Some(k) = self.row_segmented(c, "Switch layouts", "", &["Alt+Shift", "Ctrl+Shift", "Super+Space", "Caps Lock"], sw) {
+            if let Some(k) = self.row_dropdown(c, "Switch layouts", "The shortcut that changes layout", ["Alt+Shift", "Ctrl+Shift", "Super+Space", "Caps Lock"].iter().map(|s| s.to_string()).collect(), sw) {
                 self.settings.kb_switch = k as u8;
             }
         }
         self.caption(c, "Keys");
         self.card(c, row_h() * 2.0);
         let caps = self.settings.kb_caps.min(3) as usize;
-        if let Some(k) = self.row_segmented(c, "Caps Lock key", ["Caps Lock", "Acts as Escape", "Acts as Ctrl", "Does nothing"][caps], &["Normal", "Esc", "Ctrl", "Off"], caps) {
+        if let Some(k) = self.row_dropdown(c, "Caps Lock key", "What the key does", ["Caps Lock", "Acts as Escape", "Acts as Ctrl", "Does nothing"].iter().map(|s| s.to_string()).collect(), caps) {
             self.settings.kb_caps = k as u8;
         }
         let cm = self.settings.kb_compose.min(2) as usize;
-        if let Some(k) = self.row_segmented(c, "Compose key", ["Off", "Right Alt, to type é, ñ, ©…", "Menu key, to type é, ñ, ©…"][cm], &["Off", "Right Alt", "Menu"], cm) {
+        if let Some(k) = self.row_dropdown(c, "Compose key", "For typing é, ñ, © and the like", ["Off", "Right Alt", "Menu key"].iter().map(|s| s.to_string()).collect(), cm) {
             self.settings.kb_compose = k as u8;
         }
         self.caption(c, "Key repeat");
@@ -1897,7 +2042,7 @@ impl Desktop {
         self.text_box(c, box_r, &tx, "Click here and type to try your layout and keys", f);
     }
 
-    fn page_mouse(&mut self, c: &mut Canvas) {
+    pub(super) fn page_mouse(&mut self, c: &mut Canvas) {
         self.caption(c, "Mouse");
         self.card(c, row_h() * 4.0);
         let v = self.settings.mouse_speed;
@@ -1934,7 +2079,7 @@ impl Desktop {
 
 // ---------------------------------------------------------------------- game controllers (on the Bluetooth page)
 impl Desktop {
-    fn controllers_section(&mut self, c: &mut Canvas) {
+    pub(super) fn controllers_section(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
         if self.clock_ms - self.controllers_at > 2500.0 {
             self.controllers_at = self.clock_ms;
@@ -2100,7 +2245,11 @@ impl Desktop {
             }
             if e.kind == glass_ui::library::Kind::Animated {
                 let f = self.settings.wallpaper_fps as f32;
-                self.settings.wallpaper_fps = self.row_slider(c, "Animation frame rate", &format!("{f:.0} frames per second; lower uses less power"), f, 10.0, 60.0).round() as u32;
+                let rates = [10u32, 15, 24, 30, 45, 60];
+                let cur = rates.iter().position(|&r| r as f32 >= f).unwrap_or(2);
+                if let Some(k) = self.row_dropdown(c, "Animation frame rate", "Lower uses less power", rates.iter().map(|r| format!("{r} frames per second")).collect(), cur) {
+                    self.settings.wallpaper_fps = rates[k];
+                }
                 let v = self.row_toggle(c, "Pause the animation on battery", "It also pauses behind maximized windows, full-screen apps and the lock screen", self.settings.wallpaper_pause_battery);
                 self.settings.wallpaper_pause_battery = v;
             }
@@ -2144,5 +2293,112 @@ impl Desktop {
         if self.row_button(c, "Interface font", &sub, "Choose…", false) {
             self.open_font_picker();
         }
+    }
+}
+
+// ---------------------------------------------------------------------- drop-down lists
+/// Pointer and keys taken away from the controls underneath while a list is open.
+pub(super) struct HeldInput {
+    mx: f32,
+    my: f32,
+    input: glass_ui::dropdown::Input,
+    typed: String,
+}
+
+impl Desktop {
+    /// A row whose value is chosen from a drop-down list. Returns the new index when one is picked.
+    pub(super) fn row_dropdown(&mut self, c: &mut Canvas, label: &str, sub: &str, options: Vec<String>, selected: usize) -> Option<usize> {
+        let t = self.tokens.clone();
+        let r = self.row_begin(c, label, sub, row_h());
+        let id = self.nid();
+        self.ui.ids.push(id);
+        let bw = 220.0f32.min(r.w * 0.55);
+        let b = Rect::new(r.right() - 16.0 - bw, r.y + (r.h - 30.0) / 2.0, bw, 30.0);
+        self.reg(label, b);
+        let hov = self.ui.hover(b);
+        let focus = self.ui.focus == Some(id);
+        let text = options.get(selected).cloned().unwrap_or_else(|| "Choose…".into());
+        glass_ui::dropdown::button(c, &t, b, &text, hov, focus);
+        if let Some((key, d)) = self.dropdown.as_mut() {
+            if key == label {
+                d.anchor = b;
+                d.options = options.clone();
+                self.dropdown_seen = true;
+            }
+        } else if (hov && self.ui.clicked) || (focus && self.ui.activate) {
+            self.dropdown = Some((label.to_string(), glass_ui::dropdown::Dropdown::new(options, selected, b)));
+            self.dropdown_seen = true;
+            self.ui.clicked = false;
+            self.ui.activate = false;
+        }
+        if self.dropdown_pick.as_ref().is_some_and(|(k, _)| k == label) {
+            return self.dropdown_pick.take().map(|(_, i)| i);
+        }
+        None
+    }
+    /// A dialog is in front (cropper, add a picture, fonts, screen share, password prompt): what lies underneath must not
+    /// hover or take clicks and keys. Returns what to hand back to the dialog.
+    pub(super) fn hold_input_for_dialog(&mut self) -> Option<(f32, f32, bool, bool)> {
+        if self.crop_ui.is_none() && self.add_ui.is_none() && self.font_ui.is_none() && self.share_ask.is_none() && self.polkit_dialog.is_none() {
+            return None;
+        }
+        let u = &mut self.ui;
+        let held = (u.mx, u.my, u.clicked, u.activate);
+        (u.mx, u.my, u.clicked, u.activate, u.nav_up, u.nav_down, u.tab) = (-1000.0, -1000.0, false, false, false, false, false);
+        Some(held)
+    }
+    pub(super) fn restore_dialog_input(&mut self, held: Option<(f32, f32, bool, bool)>) {
+        if let Some((x, y, clicked, activate)) = held {
+            (self.ui.mx, self.ui.my, self.ui.clicked, self.ui.activate) = (x, y, clicked, activate);
+        }
+    }
+    pub(super) fn hold_input_for_dropdown(&mut self) -> Option<HeldInput> {
+        self.dropdown_seen = false;
+        self.dropdown.as_ref()?;
+        let u = &mut self.ui;
+        let held = HeldInput {
+            mx: u.mx,
+            my: u.my,
+            input: glass_ui::dropdown::Input { mx: u.mx, my: u.my, clicked: u.clicked, wheel: std::mem::take(&mut self.dropdown_wheel), up: u.nav_up, down: u.nav_down, enter: u.activate, escape: false, backspace: u.backspace },
+            typed: std::mem::take(&mut u.typed),
+        };
+        (u.mx, u.my, u.clicked, u.activate, u.backspace, u.nav_up, u.nav_down, u.tab) = (-1000.0, -1000.0, false, false, false, false, false, false);
+        Some(held)
+    }
+    pub(super) fn finish_dropdown(&mut self, c: &mut Canvas, held: Option<HeldInput>) {
+        if let Some(h) = &held {
+            self.ui.mx = h.mx;
+            self.ui.my = h.my;
+        }
+        if self.dropdown.is_some() && !self.dropdown_seen {
+            self.dropdown = None; // its row is gone (page changed, window closed)
+        }
+        let Some((key, d)) = self.dropdown.as_mut() else { return };
+        let input = match &held {
+            Some(h) => {
+                d.type_text(&h.typed);
+                h.input
+            }
+            // opened this frame: the click that opened it is not a click in it
+            None => glass_ui::dropdown::Input { mx: self.ui.mx, my: self.ui.my, ..Default::default() },
+        };
+        let t = self.tokens.clone();
+        let out = d.draw(c, &t, self.w, self.h, input);
+        let key = key.clone();
+        for (k, r) in d.rows.clone() {
+            let label = format!("option:{}", d.options[k]);
+            self.srects.retain(|(l, _)| *l != label);
+            self.srects.push((label, r));
+        }
+        match out {
+            glass_ui::dropdown::Outcome::Open => {}
+            glass_ui::dropdown::Outcome::Pick(i) => {
+                self.dropdown_pick = Some((key, i));
+                self.dropdown = None;
+                self.settings_busy = true; // one more frame so the row takes the choice
+            }
+            glass_ui::dropdown::Outcome::Close => self.dropdown = None,
+        }
+        self.ui.clicked = false;
     }
 }

@@ -9,9 +9,17 @@ use tiny_skia::*;
 #[path = "taskbar.rs"]
 mod taskbar;
 pub use taskbar::{bar_margin, clock_strings, clock_text};
+#[path = "taskman_ui.rs"]
+pub(crate) mod taskman_ui;
+pub use taskman_ui::{Sort, TaskState, TABS as TASK_TABS};
+#[path = "peek.rs"]
+mod peek;
+#[path = "settings_pages.rs"]
+mod settings_pages;
 #[path = "settings_ui.rs"]
 mod settings_ui;
-pub use settings_ui::{SearchEntry, preset_matches, sidebar_pos, GROUPS, N_PAGES, PAGE_TITLES, PRESETS, P_ACCESSIBILITY, P_APPEARANCE, P_BLUETOOTH, P_DISPLAYS, P_WIDGETS, P_ACCOUNTS, P_SECURITY, P_LOCKSCREEN, P_KEYBOARD, P_MOUSE, P_GENERAL, P_GLASS, P_NETWORK, P_NOTIFICATIONS, P_POWER, P_SOFTWARE, P_SOUND, P_TASKBAR, row_h as settings_row_h, SET_SIDEBAR_W};
+pub use settings_ui::{preset_matches, row_h as settings_row_h, sidebar_pos, SearchEntry, PRESETS, SET_SIDEBAR_W};
+pub use settings_pages::*;
 #[path = "iconload.rs"]
 pub mod iconload;
 #[path = "fullscreen.rs"]
@@ -53,18 +61,23 @@ use crate::services::{PowerAction, Services, SysState};
 pub enum AppKind {
     Settings,
     Notes,
+    /// The Task Manager.
+    Tasks,
     /// A window owned by an external Wayland client (id assigned by the compositor).
     External(u32),
 }
 pub struct AppDef {
+    /// Always in the taskbar (others appear there only while open).
+    pub pinned: bool,
     pub kind: AppKind,
     pub name: &'static str,
     pub icon: Icon,
     pub size: (f32, f32),
 }
-pub const APPS: [AppDef; 2] = [
-    AppDef { kind: AppKind::Settings, name: "Settings", icon: Icon::Settings, size: (800.0, 600.0) },
-    AppDef { kind: AppKind::Notes, name: "Notes", icon: Icon::Notes, size: (480.0, 360.0) },
+pub const APPS: [AppDef; 3] = [
+    AppDef { pinned: true, kind: AppKind::Settings, name: "Settings", icon: Icon::Settings, size: (800.0, 600.0) },
+    AppDef { pinned: true, kind: AppKind::Notes, name: "Notes", icon: Icon::Notes, size: (480.0, 360.0) },
+    AppDef { pinned: false, kind: AppKind::Tasks, name: "Task Manager", icon: Icon::Tasks, size: (860.0, 580.0) },
 ];
 /// Launcher button + one dock slot per app.
 pub const DOCK_N: usize = APPS.len() + 1;
@@ -112,6 +125,8 @@ pub struct ExtSurface {
     pub placed: (i32, i32, u32, u32),
     /// The app draws its own title bar and borders (client-side decorations, e.g. Firefox): the shell adds no frame.
     pub csd: bool,
+    /// The process that owns the window (for the Task Manager), when known.
+    pub pid: Option<u32>,
     /// Content size last sent to the client as a configure.
     pub configured: (u32, u32),
 }
@@ -217,8 +232,8 @@ pub struct Desktop {
     /// Physical canvas size at the last frame.
     pub phys: (u32, u32),
     icon_cache: std::collections::HashMap<String, Option<std::sync::Arc<Pixmap>>>,
-    icon_tint_key: Option<[u8; 3]>,
-    icon_roots: Option<Vec<std::path::PathBuf>>,
+    icon_tint_key: (u8, Option<[u8; 3]>),
+    pub(crate) icon_roots: Option<Vec<std::path::PathBuf>>,
     icon_budget: u8,
     direct_ok: bool,
     dock_hide_ms: f32,
@@ -293,6 +308,18 @@ pub struct Desktop {
     srects: Vec<(String, Rect)>,
     sp: settings_ui::Pane,
     set_scroll: f32,
+    side_scroll: f32,
+    /// The open drop-down list (keyed by its row's label), the choice waiting for that row, and wheel movement for it.
+    pub dropdown: Option<(String, glass_ui::dropdown::Dropdown)>,
+    dropdown_pick: Option<(String, usize)>,
+    dropdown_wheel: f32,
+    dropdown_seen: bool,
+    /// Taskbar window previews.
+    pub peek: peek::Peek,
+    /// The Task Manager.
+    pub tasks: TaskState,
+    anim_demo: Spring,
+    anim_demo_at: f32,
     set_content_h: f32,
     set_page_prev: usize,
     ui_row_clicked: bool,
@@ -333,14 +360,12 @@ pub struct Desktop {
     pub set_query: String,
     pub set_search_focus: bool,
     /// Keyboard page: the layout picker, its filter text and the box for trying the layout out.
-    pub kb_picker: bool,
     /// Bluetooth page: the device whose details are open, a pending 'forget', game controllers and the live tester.
     pub bt_open: Option<String>,
     pub bt_forget_armed: Option<String>,
     pub controllers: Vec<crate::controllers::Controller>,
     pub controllers_at: f32,
     pub tester: Option<crate::controllers::Tester>,
-    pub kb_filter: String,
     pub kb_test: String,
     pub kb_test_focus: bool,
     pub search_index: Option<Vec<settings_ui::SearchEntry>>,
@@ -405,18 +430,31 @@ static BUTTONS_LEFT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 pub fn buttons_left() -> bool {
     BUTTONS_LEFT.load(std::sync::atomic::Ordering::Relaxed)
 }
+static BUTTON_SIZE_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// The window buttons' size (a setting; never taller than the title bar allows).
+pub fn button_size() -> f32 {
+    let v = f32::from_bits(BUTTON_SIZE_BITS.load(std::sync::atomic::Ordering::Relaxed));
+    (if v > 0.0 { v } else { 24.0 }).min(title_h() - 2.0)
+}
+/// The rect of the button `slot` places from the window's edge (left: close, minimize, maximize; right: close, maximize, minimize).
+fn button_rect(win: Rect, slot: usize) -> Rect {
+    let s = button_size();
+    let step = s + s / 6.0;
+    let x = if buttons_left() { win.x + 12.0 + slot as f32 * step } else { win.right() - 10.0 - s - slot as f32 * (step + 2.0) };
+    Rect::new(x, win.y + (title_h() - s) / 2.0, s, s)
+}
 pub fn close_rect(win: Rect) -> Rect {
-    if buttons_left() { Rect::new(win.x + 12.0, win.y + (title_h() - 24.0) / 2.0, 24.0, 24.0) } else { Rect::new(win.right() - 34.0, win.y + (title_h() - 24.0) / 2.0, 24.0, 24.0) }
+    button_rect(win, 0)
 }
 pub fn maximize_rect(win: Rect) -> Rect {
-    if buttons_left() { Rect::new(win.x + 68.0, win.y + (title_h() - 24.0) / 2.0, 24.0, 24.0) } else { Rect::new(win.right() - 64.0, win.y + (title_h() - 24.0) / 2.0, 24.0, 24.0) }
+    button_rect(win, if buttons_left() { 2 } else { 1 })
 }
 pub fn minimize_rect(win: Rect) -> Rect {
-    if buttons_left() { Rect::new(win.x + 40.0, win.y + (title_h() - 24.0) / 2.0, 24.0, 24.0) } else { Rect::new(win.right() - 94.0, win.y + (title_h() - 24.0) / 2.0, 24.0, 24.0) }
+    button_rect(win, if buttons_left() { 1 } else { 2 })
 }
 /// x where the title area starts and ends (between the app icon and the buttons).
 pub fn title_span(win: Rect) -> (f32, f32) {
-    if buttons_left() { (win.x + 132.0, win.right() - 14.0) } else { (win.x + 46.0, minimize_rect(win).x - 12.0) }
+    if buttons_left() { (maximize_rect(win).right() + 40.0, win.right() - 14.0) } else { (win.x + 46.0, minimize_rect(win).x - 12.0) }
 }
 pub fn grip_rect(win: Rect) -> Rect {
     Rect::new(win.right() - 22.0, win.bottom() - 22.0, 22.0, 22.0)
@@ -447,7 +485,7 @@ impl Desktop {
             scale_ready: false,
             phys: (w, h),
             icon_cache: Default::default(),
-            icon_tint_key: None,
+            icon_tint_key: (0, None),
             icon_roots: None,
             icon_budget: 8,
             direct_ok: false,
@@ -513,6 +551,15 @@ impl Desktop {
             srects: vec![],
             sp: Default::default(),
             set_scroll: 0.0,
+            side_scroll: 0.0,
+            dropdown: None,
+            dropdown_pick: None,
+            dropdown_wheel: 0.0,
+            dropdown_seen: false,
+            peek: Default::default(),
+            tasks: Default::default(),
+            anim_demo: Spring::new(0.0, SPRING_POP),
+            anim_demo_at: 0.0,
             set_content_h: 0.0,
             set_page_prev: usize::MAX,
             ui_row_clicked: false,
@@ -548,13 +595,11 @@ impl Desktop {
             wp_thumbs: vec![],
             set_query: String::new(),
             set_search_focus: false,
-            kb_picker: false,
             bt_open: None,
             bt_forget_armed: None,
             controllers: vec![],
             controllers_at: -1e9,
             tester: None,
-            kb_filter: String::new(),
             kb_test: String::new(),
             kb_test_focus: false,
             search_index: None,
@@ -694,6 +739,9 @@ impl Desktop {
         }
         if self.add_ui.is_some() {
             self.add_ui = None;
+            return;
+        }
+        if self.dropdown.take().is_some() {
             return;
         }
         if self.share_ask.is_some() {
@@ -869,7 +917,21 @@ impl Desktop {
         id
     }
     /// The themed icon of an installed application (loaded lazily, a few per frame; None until it is ready or if absent).
+    /// The icon of an open window, the same everywhere (title bar, taskbar, switcher, overview).
+    pub(super) fn draw_window_icon(&mut self, c: &mut Canvas, r: Rect, i: usize) {
+        if matches!(self.windows[i].app, AppKind::External(id) if self.externals.get(&id).is_some_and(|e| e.app_id == "glass-installer")) {
+            return glass_ui::brand::mark(c, r);
+        }
+        match self.installed_idx_of_window(i).and_then(|k| self.installed_icon(k)) {
+            Some(pm) => glass_ui::icons::themed_icon(c, r, &pm),
+            None => app_icon(c, r, self.window_icon(i)),
+        }
+    }
     pub fn installed_icon(&mut self, idx: usize) -> Option<std::sync::Arc<Pixmap>> {
+        // Glass's own apps always use Glass's icons, whatever the system icon theme has under those names
+        if self.installed.get(idx)?.id.starts_with("glass-") {
+            return None;
+        }
         let name = self.installed.get(idx)?.icon.clone();
         if name.is_empty() {
             return None;
@@ -882,11 +944,8 @@ impl Desktop {
         }
         self.icon_budget -= 1;
         let roots = self.icon_roots.get_or_insert_with(|| iconload::theme_roots(&iconload::icon_dirs())).clone();
-        let tint = self.tokens.icon_tint;
-        let pm = iconload::find(&name, &roots).and_then(|p| iconload::load(&p, 128)).map(|pm| std::sync::Arc::new(match tint {
-            Some(t) => glass_ui::icons::colorize(&pm, t),
-            None => pm,
-        }));
+        let (mode, tint) = (self.tokens.icon_style, self.tokens.icon_tint.unwrap_or([90, 160, 255]));
+        let pm = iconload::find(&name, &roots).and_then(|p| iconload::load(&p, 128)).map(|pm| std::sync::Arc::new(glass_ui::icons::restyle(&pm, mode, tint)));
         self.icon_cache.insert(name, pm.clone());
         pm
     }
@@ -898,6 +957,11 @@ impl Desktop {
     }
     pub fn refresh_installed(&mut self) {
         self.installed = crate::apps::scan(&crate::apps::app_dirs());
+    }
+    pub fn set_external_pid(&mut self, id: u32, pid: u32) {
+        if let Some(e) = self.externals.get_mut(&id) {
+            e.pid = Some(pid);
+        }
     }
     pub fn set_external_app_id(&mut self, id: u32, app_id: &str) {
         if let Some(e) = self.externals.get_mut(&id) {
@@ -1177,7 +1241,7 @@ impl Desktop {
     pub fn add_external(&mut self, id: u32, title: &str) {
         let n = self.windows.len() as f32;
         let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, self.work_bounds().y + 40.0 + n * 40.0, 480.0 + 2.0 * ext_pad(), 320.0 + title_h() + ext_pad()));
-        self.externals.insert(id, ExtSurface { title: title.into(), app_id: String::new(), pm: None, keyed: None, popups: vec![], bscale: 1.0, auto_fs: false, x11: false, placed: (i32::MIN, 0, 0, 0), csd: false, configured: ext_size(rect) });
+        self.externals.insert(id, ExtSurface { title: title.into(), app_id: String::new(), pm: None, keyed: None, popups: vec![], bscale: 1.0, auto_fs: false, x11: false, placed: (i32::MIN, 0, 0, 0), csd: false, pid: None, configured: ext_size(rect) });
         self.windows.push(Window { id: self.next_id, app: AppKind::External(id), rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, minimized: false, restore: None, fs_restore: None });
         self.next_id += 1;
     }
@@ -1679,6 +1743,7 @@ impl Desktop {
     pub fn frame(&mut self, dt_ms: f32, c: &mut Canvas) -> bool {
         self.poll_font_job();
         self.poll_screencast();
+        self.poll_tasks();
         c.set_font_family(&self.settings.font_family);
         // physical canvas -> UI scale -> logical size the layout works in
         self.phys = (c.pm.width(), c.pm.height());
@@ -1690,6 +1755,9 @@ impl Desktop {
             self.scale_ready = true;
         }
         c.set_scale(self.scale);
+        let held = self.hold_input_for_dropdown();
+        let under_peek = self.hold_pointer_over_peek();
+        let under_dialog = self.hold_input_for_dialog();
         let (lw, lh) = self.display.logical(self.scale);
         if (lw as f32, lh as f32) != (self.w, self.h) {
             self.resize(lw, lh);
@@ -1698,9 +1766,10 @@ impl Desktop {
         glass_ui::tokens::set_title_base(self.settings.title_height);
         self.tokens = Tokens::from_settings(&self.settings);
         c.icon_tint = self.tokens.icon_tint;
-        if self.icon_tint_key != self.tokens.icon_tint {
-            // the icon colour option changed: themed icons are recoloured as they are loaded again
-            self.icon_tint_key = self.tokens.icon_tint;
+        c.icon_style = self.tokens.icon_style;
+        if self.icon_tint_key != (self.tokens.icon_style, self.tokens.icon_tint) {
+            // the icon style changed: themed icons are recoloured as they are loaded again
+            self.icon_tint_key = (self.tokens.icon_style, self.tokens.icon_tint);
             self.icon_cache.clear();
         }
         // keep the link helpers (xdg-open shim + browser file) in step with the chosen browser
@@ -1712,6 +1781,7 @@ impl Desktop {
             }
         }
         BUTTONS_LEFT.store(self.settings.win_buttons_left, std::sync::atomic::Ordering::Relaxed);
+        BUTTON_SIZE_BITS.store(self.settings.win_button_size.to_bits(), std::sync::atomic::Ordering::Relaxed);
         self.icon_budget = 8;
         let want_pad = self.tokens.win_pad.round();
         if (ext_pad() - want_pad).abs() > 0.01 {
@@ -1728,6 +1798,8 @@ impl Desktop {
             }
         }
         let instant = self.tokens.reduced_motion;
+        glass_ui::anim::set_motion(self.settings.anim_speed, self.settings.anim_bounce);
+        let win_fx = self.settings.anim_window;
         self.tokens.anim_ms = if instant { 0.0 } else { 180.0 };
         self.clock_ms += dt_ms;
         // the taskbar moved or changed size: keep windows clear of it
@@ -1848,6 +1920,8 @@ impl Desktop {
             // locked: the wallpaper and the lock screen, nothing else
             self.ui.ids.clear();
             let a = self.draw_lock(c, dt_ms);
+            self.dropdown = None;
+            self.peek = Default::default();
             self.ui.end_frame();
             return a;
         }
@@ -1875,7 +1949,7 @@ impl Desktop {
                     (tw.omega, tw.zeta) = SPRING_POP; // restoring from the dock pops back
                 }
             }
-            tw.step(dt_ms, instant);
+            tw.step(dt_ms, instant || win_fx == glass_ui::anim::effect::NONE);
             self.windows[i].open = tw;
             animating |= tw.animating();
             let e = tw.x; // may overshoot 1.0 slightly (lively pop)
@@ -1904,9 +1978,15 @@ impl Desktop {
             if rec {
                 let r = self.windows[i].rect;
                 c.begin_layer(Rect::new(r.x - 3.0, r.y - 3.0 + (1.0 - e) * 14.0, r.w + 6.0, r.h + 6.0), eu);
-                // GPU only: windows grow out of / shrink into their taskbar icon, and stretch slightly while dragged
-                let anchor = self.window_anchor(i);
-                let mut sc = 0.1 + 0.9 * e.clamp(0.0, 1.06);
+                // GPU only: the chosen window effect, and a slight stretch while dragged
+                use glass_ui::anim::effect;
+                let centre = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+                let (anchor, mut sc) = match win_fx {
+                    effect::GENIE => (self.window_anchor(i), 0.1 + 0.9 * e.clamp(0.0, 1.06)),
+                    effect::ZOOM => (centre, 0.86 + 0.14 * e.clamp(0.0, 1.06)),
+                    effect::POP => (centre, 0.55 + 0.45 * e.clamp(0.0, 1.12)),
+                    _ => (centre, 1.0),
+                };
                 if matches!(&self.drag, Some(d) if d.id == wid) {
                     sc *= self.drag_stretch.x;
                 }
@@ -1964,7 +2044,7 @@ impl Desktop {
             let q = self.qs_rect();
             let tr = self.tray_rect();
             c.begin_layer(Rect::new(q.x - 4.0, q.y - 4.0, q.w + 8.0, q.h + 8.0), self.qs_anim.unit());
-            c.set_layer_transform(0.9 + 0.1 * self.qs_anim.x.clamp(0.0, 1.04), (tr.x + tr.w / 2.0, tr.y + tr.h / 2.0));
+            c.set_layer_transform(glass_ui::anim::popup_scale(self.settings.anim_window, 0.9, self.qs_anim.x), (tr.x + tr.w / 2.0, tr.y + tr.h / 2.0));
             let (smx, smy, sclk) = (self.ui.mx, self.ui.my, self.ui.clicked);
             if !self.qs_open {
                 self.ui.mx = -1000.0;
@@ -1993,16 +2073,25 @@ impl Desktop {
             self.draw_calendar(c);
             animating = true;
         }
+        // the previews get the pointer back (it was hidden from everything underneath them)
+        self.restore_peek_pointer(under_peek);
+        let peeking = self.update_peek(dt_ms);
         let tip_active = self.update_tooltip(dt_ms);
-        if tip_active {
+        if tip_active && self.peek.open.is_none() {
             self.draw_tooltip(c);
+            animating = true;
+        }
+        if peeking {
+            self.draw_peek(c);
             animating = true;
         }
         self.draw_switcher(c);
         animating |= self.draw_osd(c, dt_ms);
         animating |= std::mem::take(&mut self.settings_busy);
         animating |= self.draw_desk_osd(c, dt_ms);
+        self.restore_dialog_input(under_dialog);
         self.draw_polkit(c, dt_ms);
+        self.finish_dropdown(c, held);
         self.draw_cropper(c);
         self.draw_add_picker(c);
         self.draw_font_picker(c);
@@ -2087,7 +2176,7 @@ impl Desktop {
         if c.recording {
             c.begin_layer(Rect::new(0.0, 0.0, self.w, self.h), e);
             let lr = self.launcher_rect();
-            c.set_layer_transform(0.94 + 0.06 * e, (lr.x + lr.w / 2.0, lr.y + lr.h / 2.0));
+            c.set_layer_transform(glass_ui::anim::popup_scale(self.settings.anim_window, 0.94, e), (lr.x + lr.w / 2.0, lr.y + lr.h / 2.0));
             c.dim(70);
         } else {
             c.fill_rrect(Rect::new(0.0, 0.0, self.w, self.h), 0.0, [0, 0, 0, (70.0 * e) as u8]);
@@ -2135,8 +2224,9 @@ impl Desktop {
                 }
                 LaunchTarget::Installed(_) if en.app.and_then(|i| self.installed_icon(i)).is_some() => {
                     let pm = en.app.and_then(|i| self.installed_icon(i)).unwrap();
-                    c.draw_image_fit(ir, &pm);
+                    glass_ui::icons::themed_icon(c, ir, &pm);
                 }
+                LaunchTarget::Installed(_) if en.app.is_some_and(|i| self.installed.get(i).is_some_and(|a| a.id == "glass-files.desktop")) => app_icon(c, ir, Icon::Files),
                 LaunchTarget::Installed(_) => {
                     // no icon found in the theme: a gradient tile with the app's initial
                     let hue = en.name.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 6;
@@ -2191,7 +2281,11 @@ impl Desktop {
     fn draw_window(&mut self, c: &mut Canvas, i: usize, is_top: bool, e: f32) {
         let t = self.tokens.clone();
         let mut r = self.windows[i].rect;
-        r.y += (1.0 - e) * 14.0;
+        r.y += (1.0 - e) * match self.settings.anim_window {
+            glass_ui::anim::effect::FADE | glass_ui::anim::effect::NONE => 0.0,
+            glass_ui::anim::effect::SLIDE => 72.0,
+            _ => 14.0,
+        };
         let app = self.windows[i].app;
         if let AppKind::External(id) = app {
             if self.externals.get(&id).is_some_and(|e| e.csd) && self.windows[i].fs_restore.is_none() {
@@ -2206,7 +2300,10 @@ impl Desktop {
                 return;
             }
         }
-        c.soft_shadow(r, t.radius_window, if is_top { 30.0 } else { 16.0 }, if is_top { 0.9 } else { 0.5 });
+        let sh = self.settings.win_shadow;
+        if sh > 0.01 {
+            c.soft_shadow(r, t.radius_window, (if is_top { 30.0 } else { 16.0 }) * (0.5 + sh / 2.0), (if is_top { 0.9 } else { 0.5 } * sh).min(1.0));
+        }
         c.glass(r, t.radius_window, &t);
         if t.opaque {
             // solid mode: the title bar is its own tone so the window has structure
@@ -2218,54 +2315,59 @@ impl Desktop {
         let tc = if is_top { t.text } else { t.text_dim };
         let (tx0, tx1) = title_span(r);
         let icon_r = Rect::new(tx0 - 32.0, r.y + (title_h() - 22.0) / 2.0, 22.0, 22.0);
-        app_icon(c, icon_r, app_icon_of(app));
+        self.draw_window_icon(c, icon_r, i);
         let title = self.window_title(i);
-        let title = c.ellipsize(&title, 15.0, true, tx1 - tx0);
-        c.text(tx0, r.y + title_h() / 2.0 + 5.5, &title, 15.0, true, tc);
+        let ts = self.settings.win_title_size;
+        let title = c.ellipsize(&title, ts, true, tx1 - tx0);
+        c.text(tx0, r.y + title_h() / 2.0 + ts * 0.37, &title, ts, true, tc);
         let maxed = self.windows[i].restore.is_some();
         let group_hover = [close_rect(r), minimize_rect(r), maximize_rect(r)].iter().any(|b| b.contains(self.ui.mx, self.ui.my));
         for (btn, kind) in [(close_rect(r), 2), (maximize_rect(r), 1), (minimize_rect(r), 0)] {
             let bh = btn.contains(self.ui.mx, self.ui.my);
-            let (cx, cy) = (btn.x + 12.0, btn.y + 12.0);
+            let (cx, cy) = (btn.x + btn.w / 2.0, btn.y + btn.h / 2.0);
+            // every measure below is for a 24 px button
+            let z = btn.w / 24.0;
             let ink = if buttons_left() { [60, 30, 20, 220] } else { t.text };
             if buttons_left() {
                 // traffic lights: red / yellow / green dots, glyphs appear while the pointer is over the group
                 let col = [[255, 95, 87, 255], [254, 188, 46, 255], [40, 200, 64, 255]][[1usize, 2, 0][kind]];
                 let col = if is_top || group_hover { col } else { t.wash(70) };
-                c.fill_circle(cx, cy, 6.8, col);
-                c.stroke_rrect(Rect::new(cx - 6.8, cy - 6.8, 13.6, 13.6), 6.8, 0.8, [0, 0, 0, 40]);
+                c.fill_circle(cx, cy, 6.8 * z, col);
+                c.stroke_rrect(Rect::new(cx - 6.8 * z, cy - 6.8 * z, 13.6 * z, 13.6 * z), 6.8 * z, 0.8, [0, 0, 0, 40]);
                 if !group_hover {
                     continue;
                 }
             } else if kind == 2 {
-                c.fill_circle(cx, cy, 10.0, if bh { t.danger } else { t.wash(40) });
+                c.fill_circle(cx, cy, 10.0 * z, if bh { t.danger } else { t.wash(40) });
             } else {
-                c.fill_circle(cx, cy, 10.0, if bh { t.control_hover } else { t.wash(40) });
+                c.fill_circle(cx, cy, 10.0 * z, if bh { t.control_hover } else { t.wash(40) });
             }
-            let k = if buttons_left() { 0.62 } else { 1.0 };
+            let k = if buttons_left() { 0.62 } else { 1.0 } * z;
             let gl = if kind == 2 && bh && !buttons_left() { [30, 10, 10, 255] } else { ink };
             match kind {
                 2 => {
-                    let d = 4.0 * k + if buttons_left() { 0.0 } else { 0.0 };
+                    let d = 4.0 * k;
                     c.line(cx - d, cy - d, cx + d, cy + d, if buttons_left() { 1.3 } else { 1.8 }, gl);
                     c.line(cx + d, cy - d, cx - d, cy + d, if buttons_left() { 1.3 } else { 1.8 }, gl);
                 }
                 0 => {
                     let d = 5.0 * k;
-                    c.line(cx - d, cy + if buttons_left() { 0.0 } else { 3.0 }, cx + d, cy + if buttons_left() { 0.0 } else { 3.0 }, if buttons_left() { 1.4 } else { 1.8 }, gl);
+                    let dy = if buttons_left() { 0.0 } else { 3.0 * z };
+                    c.line(cx - d, cy + dy, cx + d, cy + dy, if buttons_left() { 1.4 } else { 1.8 }, gl);
                 }
                 _ if buttons_left() => {
                     // zoom: two small triangles pointing outwards (or inwards when maximized)
-                    let (a, b2) = if maxed { (1.0, 3.2) } else { (3.2, 1.0) };
-                    c.fill_poly(&[(cx - a, cy + a), (cx - b2 - 1.5, cy + b2 + 1.5), (cx - b2 - 1.5, cy + a), (cx - a, cy + a)], gl);
-                    c.fill_poly(&[(cx + a, cy - a), (cx + b2 + 1.5, cy - b2 - 1.5), (cx + b2 + 1.5, cy - a), (cx + a, cy - a)], gl);
+                    let (a, b2) = if maxed { (z, 3.2 * z) } else { (3.2 * z, z) };
+                    let e = 1.5 * z;
+                    c.fill_poly(&[(cx - a, cy + a), (cx - b2 - e, cy + b2 + e), (cx - b2 - e, cy + a), (cx - a, cy + a)], gl);
+                    c.fill_poly(&[(cx + a, cy - a), (cx + b2 + e, cy - b2 - e), (cx + b2 + e, cy - a), (cx + a, cy - a)], gl);
                 }
                 _ if maxed => {
-                    c.stroke_rrect(Rect::new(btn.x + 6.5, btn.y + 9.5, 8.0, 8.0), 1.5, 1.5, gl);
-                    c.line(btn.x + 9.5, btn.y + 7.5, btn.x + 17.0, btn.y + 7.5, 1.5, gl);
-                    c.line(btn.x + 17.0, btn.y + 7.5, btn.x + 17.0, btn.y + 14.5, 1.5, gl);
+                    c.stroke_rrect(Rect::new(cx - 5.5 * z, cy - 2.5 * z, 8.0 * z, 8.0 * z), 1.5, 1.5, gl);
+                    c.line(cx - 2.5 * z, cy - 4.5 * z, cx + 5.0 * z, cy - 4.5 * z, 1.5, gl);
+                    c.line(cx + 5.0 * z, cy - 4.5 * z, cx + 5.0 * z, cy + 2.5 * z, 1.5, gl);
                 }
-                _ => c.stroke_rrect(Rect::new(btn.x + 7.0, btn.y + 7.0, 10.0, 10.0), 1.5, 1.6, gl),
+                _ => c.stroke_rrect(Rect::new(cx - 5.0 * z, cy - 5.0 * z, 10.0 * z, 10.0 * z), 1.5, 1.6, gl),
             }
         }
         c.fill_rrect(Rect::new(r.x + 14.0, r.y + title_h() - 1.0, r.w - 28.0, 1.0), 0.0, t.wash(28));
@@ -2278,6 +2380,7 @@ impl Desktop {
             AppKind::Settings => self.draw_settings(c, i, content, ownid),
             AppKind::Notes => self.draw_notes(c, i, content, ownid, is_top),
             AppKind::External(id) => self.draw_external(c, content, id),
+            AppKind::Tasks => self.draw_tasks(c, i, content, ownid, is_top),
         }
         c.pop_clip();
         c.pop_clip();

@@ -40,6 +40,59 @@ pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
+/// How windows appear, leave and minimize.
+pub mod effect {
+    /// Grows out of (and shrinks into) its taskbar icon.
+    pub const GENIE: usize = 0;
+    /// Scales gently about its own centre.
+    pub const ZOOM: usize = 1;
+    pub const FADE: usize = 2;
+    pub const SLIDE: usize = 3;
+    /// A bigger, springy scale.
+    pub const POP: usize = 4;
+    pub const NONE: usize = 5;
+    pub const NAMES: [&str; 6] = ["From the taskbar", "Zoom", "Fade", "Slide up", "Pop", "None"];
+}
+/// What a taskbar icon does under the pointer.
+pub mod hover {
+    pub const MAGNIFY: usize = 0;
+    pub const LIFT: usize = 1;
+    pub const GLOW: usize = 2;
+    pub const NONE: usize = 3;
+    pub const NAMES: [&str; 4] = ["Magnify", "Lift", "Glow", "None"];
+}
+
+/// An animation pack: a name, what it feels like, window effect, speed, bounciness, hover effect, press feedback.
+pub const PACKS: [(&str, &str, usize, f32, f32, usize, bool); 6] = [
+    ("Glass", "Fluid and lively: windows flow from the taskbar", effect::GENIE, 1.0, 1.0, hover::MAGNIFY, true),
+    ("Snappy", "Quick and tight, no overshoot to wait for", effect::ZOOM, 1.6, 0.35, hover::LIFT, true),
+    ("Bouncy", "Playful, springy pops", effect::POP, 0.9, 2.0, hover::MAGNIFY, true),
+    ("Calm", "Slow, soft fades", effect::FADE, 0.65, 0.0, hover::GLOW, false),
+    ("Slide", "Windows rise into place", effect::SLIDE, 1.15, 0.7, hover::LIFT, true),
+    ("Minimal", "Nothing moves; changes are immediate", effect::NONE, 2.0, 0.0, hover::NONE, false),
+];
+
+static SPEED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000); // 1.0
+static BOUNCE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+/// The session's animation speed and bounciness (settings), applied by every spring.
+pub fn set_motion(speed: f32, bounce: f32) {
+    SPEED.store(speed.clamp(0.25, 3.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
+    BOUNCE.store(bounce.clamp(0.0, 2.5).to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+fn motion() -> (f32, f32) {
+    let get = |a: &std::sync::atomic::AtomicU32| f32::from_bits(a.load(std::sync::atomic::Ordering::Relaxed));
+    (get(&SPEED), get(&BOUNCE))
+}
+/// The scale of a pop-up (menu, panel) at animation position `x`, for a window effect; `from` is the usual starting scale.
+pub fn popup_scale(effect_id: usize, from: f32, x: f32) -> f32 {
+    let from = match effect_id {
+        effect::FADE | effect::NONE => 1.0,
+        effect::POP => 1.0 - (1.0 - from) * 2.2,
+        _ => from,
+    };
+    from + (1.0 - from) * x.clamp(0.0, 1.06)
+}
+
 /// Damped spring. Changing `target` mid-flight keeps position AND velocity, so interrupted
 /// animations (open then immediately close, hover in/out) stay smooth instead of jumping.
 #[derive(Clone, Copy, Debug)]
@@ -73,7 +126,11 @@ impl Spring {
         }
         // Fixed 4 ms substeps keep the semi-implicit Euler integration stable at any frame time.
         let mut left = (dt_ms / 1000.0).clamp(0.0, 2.0);
-        let (k, c) = (self.omega * self.omega, 2.0 * self.zeta * self.omega);
+        let (speed, bounce) = motion();
+        let omega = self.omega * speed;
+        // bounciness scales how far a lively spring is from critical damping
+        let zeta = if self.zeta < 1.0 { (1.0 - (1.0 - self.zeta) * bounce).clamp(0.25, 1.0) } else { self.zeta };
+        let (k, c) = (omega * omega, 2.0 * zeta * omega);
         while left > 0.0 {
             let h = left.min(0.004);
             let a = -k * (self.x - self.target) - c * self.v;

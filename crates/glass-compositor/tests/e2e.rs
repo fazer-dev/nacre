@@ -412,7 +412,7 @@ fn launcher_starts_installed_apps() {
     c.desktop.toggle_launcher();
     frames(&mut c, 8);
     let names: Vec<String> = c.desktop.launcher_entries().into_iter().map(|e| e.name).collect();
-    assert_eq!(names, ["Settings", "Notes", "Glass Test Client", "Terminal App"], "hidden/unlaunchable entries must be excluded, console apps are listed");
+    assert_eq!(names, ["Settings", "Notes", "Task Manager", "Glass Test Client", "Terminal App"], "hidden/unlaunchable entries must be excluded, console apps are listed");
     log_line(&format!("[PASS] launcher lists built-in apps plus installed ones (console apps included), excluding NoDisplay/OnlyShowIn/missing-TryExec entries: {names:?}"));
     for ch in "glass t".chars() {
         c.desktop.key_text(&ch.to_string());

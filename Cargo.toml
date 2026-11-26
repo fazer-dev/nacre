@@ -5,3 +5,6 @@ members = ["crates/glass-ui", "crates/glass-shell", "crates/glass-gpu", "crates/
 [profile.release]
 opt-level = 3
 debug = false
+# the desktop is drawn on the processor: let the compiler see across crates (noticeably faster frames)
+lto = "thin"
+codegen-units = 1

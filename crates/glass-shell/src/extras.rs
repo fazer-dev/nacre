@@ -153,10 +153,7 @@ impl Desktop {
                 c.fill_rrect(card, 16.0, t.wash(24));
             }
             let ic = Rect::new(card.x + (card.w - 56.0) / 2.0, card.y + 16.0, 56.0, 56.0);
-            match self.installed_idx_of_window(wi).and_then(|i| self.installed_icon(i)) {
-                Some(pm) => c.draw_image_fit(ic, &pm),
-                None => app_icon(c, ic, self.window_icon(wi)),
-            }
+            self.draw_window_icon(c, ic, wi);
             if self.windows[wi].minimized {
                 c.fill_rrect(ic, 14.0, [10, 14, 28, 110]);
             }
@@ -499,8 +496,14 @@ impl Desktop {
             (mode.to_string(), CtxAct::ToggleTheme),
             ("Taskbar settings…".to_string(), CtxAct::Page(P_TASKBAR)),
             ("Settings".to_string(), CtxAct::Page(P_NETWORK)),
+            ("Task Manager".to_string(), CtxAct::OpenApp(AppKind::Tasks)),
             ("Log out".to_string(), CtxAct::Logout),
         ];
+        self.open_ctx_at(items, x, y);
+    }
+    /// Right-click on a part of the taskbar with no app.
+    pub(super) fn bar_menu(&mut self, x: f32, y: f32) {
+        let items = vec![("Task Manager".to_string(), CtxAct::OpenApp(AppKind::Tasks)), ("Taskbar settings…".to_string(), CtxAct::Page(P_TASKBAR))];
         self.open_ctx_at(items, x, y);
     }
     pub(super) fn widget_menu(&mut self, i: usize, x: f32, y: f32) {

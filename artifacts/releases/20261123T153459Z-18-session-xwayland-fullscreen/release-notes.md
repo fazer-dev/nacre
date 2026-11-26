@@ -130,3 +130,13 @@ Found by the user in a QEMU VM, reproduced and fixed; verified in a second VM wi
 - **Also found in the VM's log**: the polkit agent could never register with the real polkit (object path sent with the wrong D-Bus type; the test's fake authority had the same mistake). Fixed; the VM log shows it registered.
 - Frame timing is written to the session log every 5 s while drawing; `GLASS_DEBUG_INPUT=1` logs button events; `GLASS_NO_HW_CURSOR=1` turns the cursor plane off.
 - Not verified: a full install from this ISO; real hardware (hardware cursor, hotplug).
+
+## Settings, Task Manager, branding and polish (2026-11-26, round 24)
+- Settings reorganised (macOS-like tree from one page registry, sub-pages with back button, scrolling sidebar); drop-downs for long choices in Settings and the installer (time zone, language, searchable).
+- Task Manager (Processes, Performance, Startup) — docs/TASK_MANAGER.md.
+- Icon styles (Tinted/Clear/Dark) for all icons including other apps'; animation packs and settings; window button size, title text size and shadow; taskbar hover previews.
+- Glass logo on the launcher button, installer, About, greeter and SDDM theme.
+- Fixes: Files and installer are real glass (alpha, no black boxes); the Settings glass preview no longer scrolls off its page; silk wallpaper edges and downscaled pictures are smooth; arrows no longer render as boxes.
+- Speed: clip masks built directly, pixel-exact app surfaces blitted, layer buffers reused, thin LTO: scene benchmark (1280x800, Settings + hosted app) 15.9 -> 9.9 ms per frame on this machine.
+- Found by the final test run and fixed: clicks on a dialog (cropper, add picture, fonts, screen share, password prompt) also reached what was underneath; Settings rows scrolled under the title/search box and could be hidden or mis-clicked there (the page header is now fixed). The install-script test had been failing since the wallpapers were added (stale file count; install/uninstall themselves were correct).
+- Test status for this round: all shell focused tests, the long scenario, 28 compositor end-to-end tests, GPU, UI, installer, auth, greeter, files, screen-share portal test and install scripts pass (the last fixes were re-verified by rerunning the affected suites rather than one single full run).

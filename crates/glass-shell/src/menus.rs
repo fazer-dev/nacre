@@ -165,6 +165,7 @@ impl Desktop {
             self.open_ctx(items, r);
             return;
         }
+        self.bar_menu(mx, my);
     }
     pub fn ctx_item_rect(&self, k: usize) -> Option<Rect> {
         let m = self.ctx.as_ref()?;
@@ -243,7 +244,7 @@ impl Desktop {
         let t = self.tokens.clone();
         let e = self.ctx_anim.unit();
         c.begin_layer(Rect::new(m.rect.x - 30.0, m.rect.y - 30.0, m.rect.w + 60.0, m.rect.h + 60.0), e);
-        c.set_layer_transform(0.94 + 0.06 * self.ctx_anim.x.clamp(0.0, 1.04), (m.rect.x + m.rect.w / 2.0, m.rect.y + m.rect.h / 2.0));
+        c.set_layer_transform(glass_ui::anim::popup_scale(self.settings.anim_window, 0.94, self.ctx_anim.x), (m.rect.x + m.rect.w / 2.0, m.rect.y + m.rect.h / 2.0));
         c.soft_shadow(m.rect, 16.0, 18.0, 0.6);
         c.glass(m.rect, t.rad(16.0), &t);
         for (k, (label, act)) in m.items.iter().enumerate() {
@@ -363,7 +364,7 @@ impl Desktop {
         let e = self.snap_anim.unit();
         c.begin_layer(Rect::new(fly.x - 30.0, fly.y - 30.0, fly.w + 60.0, fly.h + 60.0), e);
         let btn = maximize_rect(self.windows[i].rect);
-        c.set_layer_transform(0.9 + 0.1 * self.snap_anim.x.clamp(0.0, 1.04), (btn.x + btn.w / 2.0, btn.bottom()));
+        c.set_layer_transform(glass_ui::anim::popup_scale(self.settings.anim_window, 0.9, self.snap_anim.x), (btn.x + btn.w / 2.0, btn.bottom()));
         c.soft_shadow(fly, 16.0, 18.0, 0.6);
         c.glass(fly, t.rad(16.0), &t);
         for l in 0..SNAP_LAYOUTS.len() {

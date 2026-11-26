@@ -1156,6 +1156,7 @@ dependencies = [
  "futures-channel",
  "glass-auth",
  "glass-ui",
+ "libc",
  "pipewire",
  "resvg",
  "serde_json",

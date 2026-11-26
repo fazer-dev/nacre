@@ -10,6 +10,8 @@ pub struct Fonts {
     /// The built-in fonts, used for any character the chosen family does not have (arrows, symbols, other scripts).
     pub fallback: fontdue::Font,
     pub fallback_medium: fontdue::Font,
+    /// For arrows and other symbols the text fonts do not have.
+    pub symbols: Option<fontdue::Font>,
     pub family: String,
 }
 fn load_font(paths: &[&str]) -> Option<fontdue::Font> {
@@ -35,7 +37,8 @@ impl Fonts {
             "/usr/share/fonts/TTF/DejaVuSans.ttf",
         ])
         .unwrap_or_else(|| load_font(&["/usr/share/fonts/TTF/DejaVuSans.ttf"]).unwrap());
-        Fonts { fallback: reg.clone(), fallback_medium: med.clone(), regular: reg, medium: med, family: String::new() }
+        let symbols = load_font(&["/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/dejavu/DejaVuSans.ttf"]);
+        Fonts { fallback: reg.clone(), fallback_medium: med.clone(), regular: reg, medium: med, symbols, family: String::new() }
     }
     /// Switch to an installed family (empty or unknown = the built-in one). Returns whether the family is in use.
     pub fn use_family(&mut self, name: &str) -> bool {
@@ -120,6 +123,10 @@ pub struct Canvas {
     scale: f32,
     /// Recolour app icons with this colour when set (the colour tint option).
     pub icon_tint: Option<[u8; 3]>,
+    /// The icon style (see `icons::style`).
+    pub icon_style: u8,
+    /// Layer buffers kept for the next frame (see [`Canvas::recycle`]).
+    pool: Vec<Pixmap>,
 }
 
 pub fn rrect_path(r: Rect, rad: f32) -> Path {
@@ -151,7 +158,7 @@ fn paint_color(c: Rgba) -> Paint<'static> {
 
 impl Canvas {
     pub fn new(w: u32, h: u32) -> Canvas {
-        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], cur: None, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0, icon_tint: None }
+        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], cur: None, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0, icon_tint: None, icon_style: 0, pool: vec![] }
     }
     pub fn width(&self) -> f32 {
         self.pm.width() as f32
@@ -189,12 +196,26 @@ impl Canvas {
         self.end_layer();
         let (x0, y0) = (bounds.x.floor() as i32, bounds.y.floor() as i32);
         let (w, h) = ((bounds.right().ceil() as i32 - x0).max(1) as u32, (bounds.bottom().ceil() as i32 - y0).max(1) as u32);
-        let pm = Pixmap::new(w, h).unwrap();
+        let pm = match self.pool.iter().position(|p| p.width() == w && p.height() == h) {
+            Some(i) => {
+                let mut p = self.pool.swap_remove(i);
+                p.data_mut().fill(0);
+                p
+            }
+            None => Pixmap::new(w, h).unwrap(),
+        };
         let mut layer = Layer { origin: (x0, y0), pm, ops: vec![], alpha, scale: 1.0, anchor: (0.0, 0.0), drawn: false, bounds };
         std::mem::swap(&mut self.pm, &mut layer.pm);
         self.origin = (x0 as f32, y0 as f32);
         self.cur = Some(layer);
         self.rebuild_mask();
+    }
+    /// Hand back the layers of a finished frame: their buffers are used again, which spares the system fresh memory (and
+    /// its page faults) every frame.
+    pub fn recycle(&mut self, layers: Vec<Layer>) {
+        self.pool.extend(layers.into_iter().map(|l| l.pm));
+        let excess = self.pool.len().saturating_sub(24);
+        self.pool.drain(..excess);
     }
     pub fn end_layer(&mut self) {
         if let Some(mut l) = self.cur.take() {
@@ -631,34 +652,59 @@ impl Canvas {
         self.clip.pop();
         self.rebuild_mask();
     }
+    /// The coverage mask of the current clips. Built directly (rows of full coverage, then the rounded corners): clips are
+    /// pushed many times a frame, and rasterizing a path over a whole window for each was a large part of its cost.
     fn rebuild_mask(&mut self) {
         self.mask = None;
         if self.clip.is_empty() {
             return;
         }
         let (ox, oy) = (self.origin.0 as i32, self.origin.1 as i32);
-        let (w, h) = (self.pm.width(), self.pm.height());
-        let Some(mut m) = Mask::new(w, h) else { return };
-        let mut first = true;
-        for &(x0, y0, x1, y1, rad) in &self.clip {
-            let (x0, y0, x1, y1) = (x0 - ox, y0 - oy, x1 - ox, y1 - oy);
-            let path = if x1 > x0 && y1 > y0 { Some(rrect_path(Rect::new(x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32), rad)) } else { None };
-            let Some(path) = path else {
-                // empty clip: nothing may be drawn
-                return self.mask = Some(Mask::new(w, h).unwrap());
-            };
-            if first {
-                m.fill_path(&path, FillRule::Winding, rad > 0.0, Transform::identity());
-                first = false;
-            } else {
-                m.intersect_path(&path, FillRule::Winding, rad > 0.0, Transform::identity());
+        let (w, h) = (self.pm.width() as i32, self.pm.height() as i32);
+        let Some(mut m) = Mask::new(w as u32, h as u32) else { return };
+        let (mut xa, mut ya, mut xb, mut yb) = (0, 0, w, h);
+        for &(x0, y0, x1, y1, _) in &self.clip {
+            (xa, ya, xb, yb) = (xa.max(x0 - ox), ya.max(y0 - oy), xb.min(x1 - ox), yb.min(y1 - oy));
+        }
+        if xa < xb && ya < yb {
+            let data = m.data_mut();
+            for y in ya..yb {
+                data[(y * w + xa) as usize..(y * w + xb) as usize].fill(255);
+            }
+            for &(x0, y0, x1, y1, rad) in &self.clip {
+                let (x0, y0, x1, y1) = (x0 - ox, y0 - oy, x1 - ox, y1 - oy);
+                let rad = rad.min((x1 - x0) as f32 / 2.0).min((y1 - y0) as f32 / 2.0);
+                if rad <= 0.0 {
+                    continue;
+                }
+                let n = rad.ceil() as i32;
+                for (cx, cy, bx, by) in [(x0 as f32 + rad, y0 as f32 + rad, x0, y0), (x1 as f32 - rad, y0 as f32 + rad, x1 - n, y0), (x0 as f32 + rad, y1 as f32 - rad, x0, y1 - n), (x1 as f32 - rad, y1 as f32 - rad, x1 - n, y1 - n)] {
+                    for y in by.max(ya)..(by + n).min(yb) {
+                        for x in bx.max(xa)..(bx + n).min(xb) {
+                            let (dx, dy) = ((x as f32 + 0.5 - cx).abs(), (y as f32 + 0.5 - cy).abs());
+                            // only the quarter beyond the corner's centre is rounded
+                            let outside = (x as f32 + 0.5 < cx) == (bx == x0) && (y as f32 + 0.5 < cy) == (by == y0);
+                            if outside {
+                                let cov = ((rad - dx.hypot(dy) + 0.5).clamp(0.0, 1.0) * 255.0) as u32;
+                                let p = &mut data[(y * w + x) as usize];
+                                *p = (*p as u32 * cov / 255) as u8;
+                            }
+                        }
+                    }
+                }
             }
         }
         self.mask = Some(m);
     }
     fn font(&self, medium: bool, ch: char) -> &fontdue::Font {
         let (main, back) = if medium { (&self.fonts.medium, &self.fonts.fallback_medium) } else { (&self.fonts.regular, &self.fonts.fallback) };
-        if self.fonts.family.is_empty() || main.lookup_glyph_index(ch) != 0 || ch == ' ' { main } else { back }
+        if main.lookup_glyph_index(ch) != 0 || ch == ' ' {
+            return main;
+        }
+        if back.lookup_glyph_index(ch) != 0 {
+            return back;
+        }
+        self.fonts.symbols.as_ref().filter(|s| s.lookup_glyph_index(ch) != 0).unwrap_or(main)
     }
     /// Use another font family for all text (empty = built-in). Cached glyphs are dropped.
     pub fn set_font_family(&mut self, name: &str) -> bool {
@@ -895,11 +941,67 @@ impl Canvas {
         let s = self.scale;
         self.draw_image_rounded_p((x as f32 * s).round() as i32, (y as f32 * s).round() as i32, img, rad * s)
     }
+    /// `img` at pixel (x0, y0), premultiplied over what is there, under the current clip, with corners rounded by `rad`.
+    fn blit(&mut self, x0: i32, y0: i32, img: &Pixmap, rad: f32) {
+        let (cw, ch) = (self.pm.width() as i32, self.pm.height() as i32);
+        let (iw, ih) = (img.width() as i32, img.height() as i32);
+        let (xa, xb) = (x0.max(0), (x0 + iw).min(cw));
+        let (ya, yb) = (y0.max(0), (y0 + ih).min(ch));
+        if xa >= xb || ya >= yb {
+            return;
+        }
+        let rad = rad.max(0.0).min(iw as f32 / 2.0).min(ih as f32 / 2.0);
+        let mask = self.mask.as_ref().map(|m| m.data());
+        let src = img.data();
+        let dst = self.pm.data_mut();
+        let n = (xb - xa) as usize;
+        for y in ya..yb {
+            let iy = y - y0;
+            let s = &src[((iy * iw + (xa - x0)) * 4) as usize..][..n * 4];
+            let row = (y * cw + xa) as usize;
+            let m = mask.map(|m| &m[row..row + n]);
+            let d = &mut dst[row * 4..row * 4 + n * 4];
+            // how far this row is inside a rounded corner's band
+            let dy = if (iy as f32) < rad { rad - iy as f32 - 0.5 } else if (iy as f32) > ih as f32 - 1.0 - rad { iy as f32 + 0.5 - (ih as f32 - rad) } else { -1.0 };
+            let plain = dy <= 0.0 && m.is_none_or(|m| m.iter().all(|&c| c == 255)) && s.chunks_exact(4).all(|p| p[3] == 255);
+            if plain {
+                d.copy_from_slice(s);
+                continue;
+            }
+            for k in 0..n {
+                let mut cov = m.map_or(255u32, |m| m[k] as u32);
+                if dy > 0.0 {
+                    let ix = (xa - x0) as f32 + k as f32;
+                    let dx = if ix < rad { rad - ix - 0.5 } else if ix > iw as f32 - 1.0 - rad { ix + 0.5 - (iw as f32 - rad) } else { -1.0 };
+                    if dx > 0.0 {
+                        cov = cov * ((rad - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0) * 255.0) as u32 / 255;
+                    }
+                }
+                if cov == 0 {
+                    continue;
+                }
+                let p = &s[k * 4..k * 4 + 4];
+                let o = &mut d[k * 4..k * 4 + 4];
+                let a = p[3] as u32 * cov / 255;
+                if a == 255 {
+                    o.copy_from_slice(p);
+                } else if a > 0 || p[0] > 0 || p[1] > 0 || p[2] > 0 {
+                    for c in 0..4 {
+                        o[c] = ((p[c] as u32 * cov + o[c] as u32 * (255 - a)) / 255).min(255) as u8;
+                    }
+                }
+            }
+        }
+    }
     /// Draw `img` scaled by `k` (physical pixels per image pixel) with its top-left at logical (x, y), clipped to a rounded
     /// rectangle of that size. Hosted apps: k = ui scale / the app's buffer scale (1.0 when they render at our scale).
     pub fn draw_image_k(&mut self, x: f32, y: f32, img: &Pixmap, k: f32, rad: f32) {
         let s = self.scale;
         let (px, py) = (x * s - self.origin.0, y * s - self.origin.1);
+        if (k - 1.0).abs() < 1e-3 && (px - px.round()).abs() < 1e-2 && (py - py.round()).abs() < 1e-2 {
+            // a surface drawn at its own size on the pixel grid (every app window): blend rows directly
+            return self.blit(px.round() as i32, py.round() as i32, img, rad * s);
+        }
         let (w, h) = (img.width() as f32 * k, img.height() as f32 * k);
         let Some(rect) = tiny_skia::Rect::from_xywh(px, py, w, h) else { return };
         let mut paint = Paint::default();
@@ -1231,4 +1333,46 @@ mod scale_tests {
         assert!(px(&g, 80, 80) < 250, "glass tinted the middle of the 40..160 px area");
         assert_eq!(px(&g, 20, 20), 255, "and nothing outside it");
     }
+
+    #[test]
+    fn arrows_have_a_glyph_even_though_the_text_font_lacks_them() {
+        let c = Canvas::new(4, 4);
+        for ch in ['↑', '↓', '←', '→'] {
+            let f = c.font(false, ch);
+            assert!(f.lookup_glyph_index(ch) != 0 || c.fonts.symbols.is_none(), "{ch} would be a missing-glyph box");
+        }
+    }
+
+    #[test]
+    fn the_fast_blit_matches_the_general_path() {
+        let mut img = Pixmap::new(60, 40).unwrap();
+        for (i, p) in img.data_mut().chunks_exact_mut(4).enumerate() {
+            let (x, y) = (i % 60, i / 60);
+            let a = if x < 20 { 120u8 } else { 255 };
+            let m = |v: usize| ((v % 256) as u32 * a as u32 / 255) as u8;
+            p.copy_from_slice(&[m(x * 4), m(y * 6), m(90), a]);
+        }
+        let draw = |fast: bool| {
+            let mut c = Canvas::new(100, 80);
+            c.fill_rrect(Rect::new(0.0, 0.0, 100.0, 80.0), 0.0, [20, 60, 30, 255]);
+            c.push_clip(Rect::new(10.0, 10.0, 70.0, 50.0));
+            // a hair off the pixel grid takes the general path and looks the same
+            c.draw_image_k(if fast { 8.0 } else { 8.02 }, 12.0, &img, 1.0, 9.0);
+            c.pop_clip();
+            c.pm
+        };
+        let (a, b) = (draw(true), draw(false));
+        let mut far = 0;
+        for (p, q) in a.data().chunks_exact(4).zip(b.data().chunks_exact(4)) {
+            if (0..4).any(|k| (p[k] as i32 - q[k] as i32).abs() > 12) {
+                far += 1;
+            }
+        }
+        assert!(far < 30, "{far} pixels differ (only anti-aliased corner pixels may)");
+        let px = |m: &Pixmap, x: u32, y: u32| m.pixel(x, y).unwrap();
+        assert_eq!(px(&a, 5, 30).green(), 60, "outside the clip");
+        assert_eq!(px(&a, 50, 30), px(&b, 50, 30));
+    }
 }
+
+

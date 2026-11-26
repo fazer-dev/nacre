@@ -227,6 +227,7 @@ impl Greeter {
             c.pm.draw_pixmap(0, 0, wp.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
         }
         c.fill_rrect(Rect::new(0.0, 0.0, w, h), 0.0, [0, 0, 0, 90]);
+        glass_ui::brand::lockup(c, 28.0, 44.0, 36.0, "", [255, 255, 255, 240], [255, 255, 255, 170]);
         let now = chrono::Local::now();
         let cx = w / 2.0;
         let time = now.format("%-I:%M").to_string();

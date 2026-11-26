@@ -31,6 +31,13 @@ Rectangle {
         opacity: config.dim ? Number(config.dim) : 0.28
     }
 
+    // ---- the Glass brand, top left
+    Row {
+        x: 28; y: 24; spacing: 12
+        Image { source: "logo.png"; width: 34; height: 34; sourceSize.width: 68; sourceSize.height: 68; smooth: true }
+        Text { anchors.verticalCenter: parent.verticalCenter; text: "Glass"; color: "#f0ffffff"; font.pixelSize: 20; font.weight: Font.DemiBold }
+    }
+
     // ---- clock
     property date now: new Date()
     Timer {

@@ -5,6 +5,8 @@ pub mod canvas;
 pub mod display;
 pub mod icons;
 pub mod input;
+pub mod brand;
+pub mod dropdown;
 pub mod fonts;
 pub mod library;
 pub mod video;

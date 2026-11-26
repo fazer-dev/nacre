@@ -9,9 +9,98 @@ pub enum Icon {
     Files,
     /// Fallback for windows owned by external clients.
     Generic,
+    Tasks,
 }
 
 /// Draw an app tile icon filling `r`: gradient squircle with a white glyph.
+/// How icons look: their own colours, or like iOS' icon modes.
+pub mod style {
+    pub const DEFAULT: u8 = 0;
+    /// Every icon in shades of one colour on a dark tile.
+    pub const TINTED: u8 = 1;
+    /// White glyphs on a see-through glass tile.
+    pub const CLEAR: u8 = 2;
+    /// Their own colours, on dark tiles.
+    pub const DARK: u8 = 3;
+    pub const NAMES: [&str; 4] = ["Default", "Tinted", "Clear", "Dark"];
+}
+
+fn lum(c: [u8; 4]) -> f32 {
+    (0.299 * c[0] as f32 + 0.587 * c[1] as f32 + 0.114 * c[2] as f32) / 255.0
+}
+fn blend(a: [u8; 3], b: [u8; 3], k: f32) -> [u8; 3] {
+    let m = |i: usize| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * k).round().clamp(0.0, 255.0) as u8;
+    [m(0), m(1), m(2)]
+}
+/// The tile every icon sits on, in the current icon style. Returns (glyph colour, colour for details cut out of the glyph).
+pub fn icon_tile(c: &mut Canvas, r: Rect, rad: f32, top: [u8; 4], bot: [u8; 4]) -> ([u8; 4], [u8; 4]) {
+    let tint = c.icon_tint.unwrap_or([90, 160, 255]);
+    let rgb = |v: [u8; 4]| [v[0], v[1], v[2]];
+    let solid = |v: [u8; 3]| [v[0], v[1], v[2], 255];
+    let (top, bot, glyph, detail, edge) = match c.icon_style {
+        style::TINTED => {
+            let (hi, lo) = (blend([30, 33, 46], tint, 0.22), blend([12, 14, 22], tint, 0.10));
+            // brighter icons stay brighter, so neighbours remain distinguishable
+            let glyph = blend(tint, [255, 255, 255], 0.18 + 0.35 * lum(top));
+            (solid(hi), solid(lo), solid(glyph), solid(lo), [tint[0], tint[1], tint[2], 90])
+        }
+        style::CLEAR => ([255, 255, 255, 62], [255, 255, 255, 28], [255, 255, 255, 240], [120, 130, 160, 220], [255, 255, 255, 110]),
+        style::DARK => (solid(blend([14, 16, 24], rgb(top), 0.20)), solid(blend([8, 9, 14], rgb(bot), 0.12)), solid(blend(rgb(top), [255, 255, 255], 0.12)), solid(blend([10, 11, 18], rgb(bot), 0.15)), [255, 255, 255, 40]),
+        _ => (top, bot, [255, 255, 255, 235], bot, [255, 255, 255, 70]),
+    };
+    c.vgradient_rrect(r, rad, top, bot);
+    c.stroke_rrect(r.inset(0.5), rad, 1.0, edge);
+    (glyph, detail)
+}
+/// Recolour an installed app's own icon for the current style (it is then drawn on a tile by [`themed_icon`]).
+pub fn restyle(pm: &tiny_skia::Pixmap, mode: u8, tint: [u8; 3]) -> tiny_skia::Pixmap {
+    let mut out = pm.clone();
+    if mode == style::DEFAULT {
+        return out;
+    }
+    // stretch the icon's own brightness range, so dark and flat logos stay readable
+    let luminance = |p: &[u8]| {
+        let a = p[3] as f32;
+        (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) / a.max(1.0)
+    };
+    let (mut lo, mut hi) = (1.0f32, 0.0f32);
+    for p in pm.data().chunks_exact(4).filter(|p| p[3] > 127) {
+        let l = luminance(p);
+        lo = lo.min(l);
+        hi = hi.max(l);
+    }
+    let span = (hi - lo).max(0.25);
+    for p in out.data_mut().chunks_exact_mut(4) {
+        if p[3] == 0 {
+            continue;
+        }
+        let a = p[3] as f32 / 255.0;
+        let l = ((luminance(p) - lo) / span).clamp(0.0, 1.0);
+        let col: [f32; 3] = match mode {
+            style::TINTED => {
+                let (from, to) = (blend(tint, [10, 12, 20], 0.25), blend(tint, [255, 255, 255], 0.8));
+                let v = blend(from, to, l);
+                [v[0] as f32, v[1] as f32, v[2] as f32]
+            }
+            style::CLEAR => [150.0 + 105.0 * l; 3],
+            _ => [p[0] as f32 / a * 0.85, p[1] as f32 / a * 0.85, p[2] as f32 / a * 0.85],
+        };
+        for k in 0..3 {
+            p[k] = (col[k] * a).clamp(0.0, 255.0) as u8;
+        }
+    }
+    out
+}
+/// An installed app's icon (already passed through [`restyle`]): as it is, or on the style's tile.
+pub fn themed_icon(c: &mut Canvas, r: Rect, pm: &tiny_skia::Pixmap) {
+    if c.icon_style == style::DEFAULT {
+        c.draw_image_fit(r, pm);
+    } else {
+        icon_tile(c, r, r.w * 0.26, [150, 160, 190, 255], [90, 100, 130, 255]);
+        c.draw_image_fit(r.inset(r.w * 0.16), pm);
+    }
+}
+
 pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
     let (top, bot) = match icon {
         Icon::Launcher => ([120, 130, 160, 255], [60, 68, 96, 255]),
@@ -19,24 +108,10 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
         Icon::Notes => ([255, 214, 102, 255], [240, 150, 60, 255]),
         Icon::Files => ([96, 190, 255, 255], [48, 110, 230, 255]),
         Icon::Generic => ([110, 214, 190, 255], [40, 140, 150, 255]),
+        Icon::Tasks => ([60, 214, 140, 255], [16, 120, 130, 255]),
     };
-    let (top, bot) = match c.icon_tint {
-        // the colour tint option: every icon becomes a light-to-dark ramp of the chosen colour
-        Some(t) => {
-            let lum = |c: [u8; 4]| (0.299 * c[0] as f32 + 0.587 * c[1] as f32 + 0.114 * c[2] as f32) / 255.0;
-            let mk = |base: [u8; 4], k: f32| {
-                let l = (lum(base) * 0.6 + 0.4) * k;
-                let f = |v: u8| ((v as f32 * l * 1.35).min(255.0)) as u8;
-                [f(t[0]), f(t[1]), f(t[2]), 255]
-            };
-            (mk(top, 1.15), mk(bot, 0.85))
-        }
-        None => (top, bot),
-    };
-    c.vgradient_rrect(r, r.w * 0.26, top, bot);
-    c.stroke_rrect(r.inset(0.5), r.w * 0.26, 1.0, [255, 255, 255, 70]);
+    let (white, detail) = icon_tile(c, r, r.w * 0.26, top, bot);
     let (cx, cy, u) = (r.x + r.w / 2.0, r.y + r.h / 2.0, r.w);
-    let white = [255, 255, 255, 235];
     match icon {
         Icon::Launcher => {
             for i in 0..3 {
@@ -51,17 +126,21 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
                 c.line(cx + a.cos() * u * 0.2, cy + a.sin() * u * 0.2, cx + a.cos() * u * 0.3, cy + a.sin() * u * 0.3, u * 0.09, white);
             }
             c.fill_circle(cx, cy, u * 0.22, white);
-            c.fill_circle(cx, cy, u * 0.09, [90, 98, 124, 255]);
+            c.fill_circle(cx, cy, u * 0.09, detail);
         }
         Icon::Notes => {
             c.fill_rrect(Rect::new(cx - u * 0.2, cy - u * 0.26, u * 0.4, u * 0.52), u * 0.05, white);
             for i in 0..3 {
-                c.line(cx - u * 0.12, cy - u * 0.12 + i as f32 * u * 0.12, cx + u * 0.12, cy - u * 0.12 + i as f32 * u * 0.12, u * 0.035, [220, 130, 40, 255]);
+                c.line(cx - u * 0.12, cy - u * 0.12 + i as f32 * u * 0.12, cx + u * 0.12, cy - u * 0.12 + i as f32 * u * 0.12, u * 0.035, detail);
             }
         }
         Icon::Generic => {
             c.fill_rrect(Rect::new(cx - u * 0.27, cy - u * 0.22, u * 0.54, u * 0.44), u * 0.06, white);
-            c.fill_rrect(Rect::new(cx - u * 0.27, cy - u * 0.22, u * 0.54, u * 0.1), u * 0.04, [40, 140, 150, 255]);
+            c.fill_rrect(Rect::new(cx - u * 0.27, cy - u * 0.22, u * 0.54, u * 0.1), u * 0.04, detail);
+        }
+        Icon::Tasks => {
+            let pts: Vec<(f32, f32)> = [(-0.3, 0.08), (-0.14, 0.08), (-0.05, -0.2), (0.06, 0.22), (0.14, -0.02), (0.3, -0.02)].iter().map(|(x, y)| (cx + x * u, cy + y * u)).collect();
+            c.polyline(&pts, u * 0.075, white);
         }
         Icon::Files => {
             c.fill_rrect(Rect::new(cx - u * 0.27, cy - u * 0.2, u * 0.2, u * 0.12), u * 0.04, white);
@@ -127,10 +206,9 @@ pub fn settings_icon(c: &mut Canvas, r: Rect, g: SettingsGlyph) {
         Keyboard => ([160, 170, 190, 255], [90, 100, 125, 255]),
         Mouse => ([255, 170, 90, 255], [235, 110, 40, 255]),
     };
-    c.vgradient_rrect(r, r.w * 0.24, top, bot);
-    c.stroke_rrect(r.inset(0.5), r.w * 0.24, 1.0, [255, 255, 255, 60]);
+    let (glyph, _) = icon_tile(c, r, r.w * 0.24, top, bot);
     let (cx, cy, u) = (r.x + r.w / 2.0, r.y + r.h / 2.0, r.w);
-    let w = [255, 255, 255, 245];
+    let w = glyph;
     let lw = (u * 0.075).max(1.4);
     match g {
         Keyboard => {

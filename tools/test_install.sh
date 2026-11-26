@@ -21,7 +21,9 @@ echo "keep me" > "$P/bin/unrelated"; echo "[Desktop Entry]" > "$P/share/applicat
 check "binaries installed and executable" test -x "$P/bin/glass-shell" -a -x "$P/bin/glass-session" -a -x "$P/bin/glass-files"
 check "desktop entry points at the installed binary" grep -qx "Exec=$P/bin/glass-session" "$P/share/applications/glass-desktop.desktop"
 check "docs installed" test -f "$P/share/doc/glass-desktop/UX.md"
-check "manifest lists 9 files" test "$(grep -c '^F ' "$P/share/glass-desktop/install-manifest.txt")" -eq 9
+# the programs and files, plus every shipped wallpaper
+N=$((13 + $(find "$(dirname "$0")/../assets/wallpapers" -name '*.jpg' | wc -l)))
+check "manifest lists $N files" test "$(grep -c '^F ' "$P/share/glass-desktop/install-manifest.txt")" -eq "$N"
 check "session starter installed and executable" test -x "$P/bin/glass-start"
 check "session entry template points at the installed starter" grep -qx "Exec=$P/bin/glass-start" "$P/share/wayland-sessions/glass.desktop"
 check "Files has its own desktop entry pointing at its binary" grep -qx "Exec=$P/bin/glass-files %U" "$P/share/applications/glass-files.desktop"
@@ -36,7 +38,7 @@ echo "$out" | grep -q "^WAYLAND_DISPLAY=glass-inst-$$" && ok "installed glass-se
 
 # upgrade in place
 "$INSTALL" --prefix "$P" >"$T/out2" 2>&1 && ok "re-install (upgrade) succeeds" || bad "upgrade failed: $(cat "$T/out2")"
-check "upgrade keeps the manifest at 9 files" test "$(grep -c '^F ' "$P/share/glass-desktop/install-manifest.txt")" -eq 9
+check "upgrade keeps the manifest at $N files" test "$(grep -c '^F ' "$P/share/glass-desktop/install-manifest.txt")" -eq "$N"
 
 # uninstall removes exactly ours
 "$INSTALL" --prefix "$P" --uninstall >"$T/out3" 2>&1 && ok "uninstall succeeds" || bad "uninstall failed: $(cat "$T/out3")"

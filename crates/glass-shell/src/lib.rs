@@ -8,4 +8,6 @@ pub mod links;
 pub mod notifyd;
 pub mod polkit;
 pub mod screencast;
+pub mod startup;
+pub mod sysmon;
 pub mod controllers;

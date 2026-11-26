@@ -11,9 +11,10 @@ use std::io::Write;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+mod choices;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::platform::wayland::WindowAttributesExtWayland;
@@ -65,6 +66,14 @@ struct Installer {
     mouse: (f32, f32),
     /// How much the 940 x 660 layout is scaled to fill the window.
     zoom: f32,
+    /// Time zones and languages offered, and the open drop-down (for field `.0`) with the input waiting for it.
+    timezones: Vec<(String, String)>,
+    locales: Vec<(String, String)>,
+    dropdown: Option<(usize, glass_ui::dropdown::Dropdown)>,
+    dd_input: glass_ui::dropdown::Input,
+    dd_typed: String,
+    /// The list just closed: draw once more so it disappears and the field shows the choice.
+    dd_redraw: bool,
     tokens: Tokens,
     serial: Option<std::fs::File>,
     logfile: Option<std::fs::File>,
@@ -101,6 +110,12 @@ impl Installer {
             order: vec![],
             mouse: (0.0, 0.0),
             zoom: 1.0,
+            timezones: choices::timezones(),
+            locales: choices::locales(),
+            dropdown: None,
+            dd_input: Default::default(),
+            dd_typed: String::new(),
+            dd_redraw: false,
             tokens: Tokens::from_settings(&Settings::load()),
             serial,
             logfile,
@@ -232,6 +247,28 @@ impl Installer {
         }
         changed
     }
+    /// The choices of a drop-down field (4: time zone, 5: language).
+    fn choices_for(&self, i: usize) -> &[(String, String)] {
+        match i {
+            4 => &self.timezones,
+            5 => &self.locales,
+            _ => &[],
+        }
+    }
+    fn open_dropdown(&mut self, i: usize) {
+        let Some((r, _)) = self.hits.iter().find(|(_, h)| *h == Hit::Field(i)).copied() else { return };
+        let list = self.choices_for(i);
+        let at = list.iter().position(|(v, _)| *v == self.fields[i]).unwrap_or(0);
+        let box_r = Rect::new(r.x, r.y + 18.0, r.w, 32.0);
+        self.dropdown = Some((i, glass_ui::dropdown::Dropdown::new(list.iter().map(|(_, l)| l.clone()).collect(), at, box_r)));
+        self.dd_input = Default::default();
+        self.dd_typed.clear();
+    }
+    /// The mouse wheel (only the open list scrolls).
+    fn wheel(&mut self, lines: f32) {
+        self.dd_input.wheel += lines;
+    }
+
     fn activate(&mut self, h: Hit) {
         match h {
             Hit::Next => self.next(),
@@ -247,12 +284,35 @@ impl Installer {
                 self.note("reboot requested");
                 let _ = std::process::Command::new("systemctl").arg("reboot").status();
             }
+            Hit::Field(i @ (4 | 5)) => self.open_dropdown(i),
             Hit::Field(_) => {}
         }
     }
 
     fn key(&mut self, k: &Key, text: Option<&str>, mods: ModifiersState) {
+        if self.dropdown.is_some() {
+            match k {
+                Key::Named(NamedKey::Escape) => self.dd_input.escape = true,
+                Key::Named(NamedKey::Enter) => self.dd_input.enter = true,
+                Key::Named(NamedKey::ArrowUp) => self.dd_input.up = true,
+                Key::Named(NamedKey::ArrowDown) => self.dd_input.down = true,
+                Key::Named(NamedKey::Backspace) => self.dd_input.backspace = true,
+                Key::Named(NamedKey::Space) => self.dd_typed.push(' '),
+                Key::Named(NamedKey::Tab) => self.dropdown = None,
+                _ => self.dd_typed.extend(text.unwrap_or("").chars().filter(|c| !c.is_control())),
+            }
+            return;
+        }
         let n = self.order.len().max(1);
+        // a drop-down field opens with Space, Enter or the arrows
+        if let Some(Hit::Field(i @ (4 | 5))) = self.order.get(self.focus).copied() {
+            if matches!(k, Key::Named(NamedKey::Space | NamedKey::Enter | NamedKey::ArrowDown | NamedKey::ArrowUp)) {
+                return self.open_dropdown(i);
+            }
+            if !matches!(k, Key::Named(NamedKey::Tab | NamedKey::Escape)) {
+                return;
+            }
+        }
         match k {
             Key::Named(NamedKey::Tab) => {
                 self.focus = if mods.shift_key() { (self.focus + n - 1) % n } else { (self.focus + 1) % n };
@@ -306,6 +366,10 @@ impl Installer {
     }
     fn click(&mut self, x: f32, y: f32) {
         let (x, y) = (x / self.zoom, y / self.zoom);
+        if self.dropdown.is_some() {
+            self.dd_input.clicked = true;
+            return;
+        }
         let hit = self.hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, h)| *h);
         if let Some(h) = hit {
             if let Some(p) = self.order.iter().position(|o| *o == h) {
@@ -327,11 +391,15 @@ impl Installer {
         c.fill_rrect(Rect::new(0.0, 0.0, w, h), 0.0, bg);
         self.hits.clear();
         self.order.clear();
+        let mouse = self.mouse;
+        if self.dropdown.is_some() {
+            self.mouse = (-1.0e4, -1.0e4);
+        }
         let cw = 600.0f32.min(w - 48.0);
         let x = (w - cw) / 2.0;
         let mut y = 34.0;
         // header
-        c.text(x, y + 22.0, "Glass OS", 26.0, true, t.text);
+        glass_ui::brand::lockup(c, x, y + 14.0, 34.0, "OS", t.text, t.text_dim);
         let steps = ["Welcome", "Disk", "Account", "Review", "Install"];
         let cur = match self.page {
             Page::Welcome => 0,
@@ -349,6 +417,11 @@ impl Installer {
         y += 64.0;
         match self.page {
             Page::Welcome => {
+                // the brand, large, where the page has room for it
+                let mark = (h - y - 330.0).clamp(0.0, 120.0);
+                if mark >= 56.0 {
+                    glass_ui::brand::mark(c, Rect::new(x + cw - mark, y + 214.0, mark, mark));
+                }
                 c.text(x, y + 20.0, "Install Glass OS", 22.0, true, t.text);
                 let lines = ["This installs Arch Linux with the Glass desktop on a disk of this computer.", "", "• You will pick the disk, create your account and review everything first.", "• Nothing is changed on any disk until you confirm on the last page.", "• You can keep using the live desktop (Wi-Fi, apps) before you start.", "", &format!("This computer starts in {} mode.", if self.firmware == Firmware::Uefi { "UEFI" } else { "BIOS (legacy)" })];
                 for (i, l) in lines.iter().enumerate() {
@@ -452,6 +525,29 @@ impl Installer {
             let e = c.ellipsize(&self.error, 13.0, true, cw);
             c.text(x, h - 96.0, &e, 13.0, true, t.danger);
         }
+        self.mouse = mouse;
+        if self.page != Page::Account {
+            self.dropdown = None;
+        }
+        if let Some((i, d)) = self.dropdown.as_mut() {
+            let i = *i;
+            d.type_text(&std::mem::take(&mut self.dd_typed));
+            let mut input = std::mem::take(&mut self.dd_input);
+            (input.mx, input.my) = (mouse.0 / self.zoom, mouse.1 / self.zoom);
+            match d.draw(c, &t, w, h, input) {
+                glass_ui::dropdown::Outcome::Open => {}
+                glass_ui::dropdown::Outcome::Pick(k) => {
+                    self.fields[i] = self.choices_for(i)[k].0.clone();
+                    self.dropdown = None;
+                    self.error.clear();
+                    self.dd_redraw = true;
+                }
+                glass_ui::dropdown::Outcome::Close => {
+                    self.dropdown = None;
+                    self.dd_redraw = true;
+                }
+            }
+        }
     }
     fn item(&mut self, c: &mut Canvas, r: Rect, selected: bool, hit: Hit) {
         let t = self.tokens.clone();
@@ -470,6 +566,12 @@ impl Installer {
         self.hits.push((r, hit));
         c.text(r.x + 2.0, r.y + 13.0, FIELD_LABELS[i], 12.0, false, t.text_dim);
         let box_r = Rect::new(r.x, r.y + 18.0, r.w, 32.0);
+        if matches!(i, 4 | 5) {
+            let label = self.choices_for(i).iter().find(|(v, _)| *v == self.fields[i]).map(|(_, l)| l.clone()).unwrap_or_else(|| self.fields[i].clone());
+            let hov = box_r.contains(self.mouse.0 / self.zoom, self.mouse.1 / self.zoom);
+            glass_ui::dropdown::button(c, &t, box_r, &label, hov, focused);
+            return;
+        }
         c.fill_rrect(box_r, 9.0, t.wash(20));
         c.stroke_rrect(box_r.inset(0.5), 9.0, if focused { 2.0 } else { 1.0 }, if focused { t.accent } else { t.wash(34) });
         let shown = if mask { "•".repeat(self.fields[i].chars().count()) } else { self.fields[i].clone() };
@@ -566,10 +668,16 @@ impl ApplicationHandler for App {
                     }
                 }
                 // keep redrawing while an install runs (progress) and for the caret
-                if self.inst.rx.is_some() {
+                if self.inst.rx.is_some() || std::mem::take(&mut self.inst.dd_redraw) {
                     win.request_redraw();
                 }
                 return;
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                self.inst.wheel(match delta {
+                    MouseScrollDelta::LineDelta(_, y) => -y,
+                    MouseScrollDelta::PixelDelta(p) => -(p.y as f32) / 40.0,
+                });
             }
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::CursorMoved { position, .. } => self.inst.mouse = (position.x as f32, position.y as f32),
@@ -664,4 +772,50 @@ mod tests {
         inst.click((r.x + r.w / 2.0) * 0.5, (r.y + r.h / 2.0) * 0.5);
         assert!(inst.page == Page::Disk, "Get started at half size: {:?}", inst.page);
     }
+
+    #[test]
+    fn time_zone_and_language_are_drop_downs_with_search() {
+        use winit::keyboard::{Key, ModifiersState, NamedKey};
+        let mut inst = Installer::new(true);
+        let mut c = Canvas::new(940, 660);
+        inst.page = Page::Account;
+        inst.render(&mut c);
+        let click = |inst: &mut Installer, c: &mut Canvas, h: Hit| {
+            let (r, _) = inst.hits.iter().find(|(_, x)| *x == h).copied().unwrap();
+            inst.mouse = (r.x + r.w / 2.0, r.y + 34.0);
+            inst.click(r.x + r.w / 2.0, r.y + 34.0);
+            inst.render(c);
+        };
+        click(&mut inst, &mut c, Hit::Field(4));
+        assert!(inst.dropdown.as_ref().is_some_and(|(i, d)| *i == 4 && d.searchable()), "the time zone list opens");
+        for ch in "berlin".chars() {
+            inst.key(&Key::Character(ch.to_string().into()), Some(&ch.to_string()), ModifiersState::empty());
+        }
+        inst.render(&mut c);
+        if let Ok(dir) = std::env::var("GLASS_SHOTS") {
+            c.save_png(std::path::Path::new(&dir).join("installer-timezone.png").as_path()).unwrap();
+        }
+        inst.key(&Key::Named(NamedKey::Enter), None, ModifiersState::empty());
+        inst.render(&mut c);
+        assert_eq!(inst.fields[4], "Europe/Berlin");
+        assert!(inst.dropdown.is_none());
+        // the language list: pick with the mouse
+        click(&mut inst, &mut c, Hit::Field(5));
+        for ch in "french france".chars() {
+            let k = if ch == ' ' { Key::Named(NamedKey::Space) } else { Key::Character(ch.to_string().into()) };
+            inst.key(&k, Some(&ch.to_string()), ModifiersState::empty());
+        }
+        inst.render(&mut c);
+        let (_, row) = inst.dropdown.as_ref().unwrap().1.rows[0];
+        inst.mouse = (row.x + 10.0, row.y + 10.0);
+        inst.click(row.x + 10.0, row.y + 10.0);
+        inst.render(&mut c);
+        assert_eq!(inst.fields[5], "fr_FR.UTF-8");
+        // Escape closes the list without going back a page
+        click(&mut inst, &mut c, Hit::Field(4));
+        inst.key(&Key::Named(NamedKey::Escape), None, ModifiersState::empty());
+        inst.render(&mut c);
+        assert!(inst.dropdown.is_none() && inst.page == Page::Account && inst.fields[4] == "Europe/Berlin");
+    }
 }
+
