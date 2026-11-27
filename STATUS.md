@@ -3,13 +3,13 @@
 ## Current (2026-11-27, session continuing after an API error ended the previous one)
 User's latest requests, in order:
 1. Widget menus + free resize — DONE (commit 0395bdc).
-2. Desktop sticky notes with Markdown and text colours — IN PROGRESS (glass-ui/src/markdown.rs + canvas `Face`, uncommitted; then shared text-editing core, then the note widget).
+2. Desktop sticky notes with Markdown and text colours — IN PROGRESS. Done+committed: markdown renderer, editing core (glass-ui/src/edit.rs, 13 tests). Next: glass-shell/src/notes.rs (layer, editing, menus, persistence), compositor keys + clipboard.
 3. Markdown viewer app, default for .md/README — pending.
 4. Slim VS Code-like editor (VS Code shortcuts), default for text — pending.
 5. Calendar app syncing Google Calendar; end the report with the user's Google setup steps — pending.
 Then still open from the earlier batch: Graphics/NVIDIA settings + gaming readiness; installer graphics step + ISO boot entries;
 long-uptime stability (leaks, compositor `State.log` grows unbounded, crash restart); final docs/tests/evidence/ISO (ISO build needs sudo: ask the user).
-Resume: `cd ~/Projects/glass-desktop && git status && cargo test --release -p glass-ui markdown`
+Resume: `cd ~/Projects/glass-desktop && git status && cargo test --release -p glass-ui && cargo test --release -p glass-shell notes`
 
 ---
 (Older notes below; the first block dates from 2026-11-23.)

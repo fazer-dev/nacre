@@ -1247,6 +1247,7 @@ dependencies = [
  "fontdue",
  "jpeg-decoder",
  "pulldown-cmark",
+ "regex",
  "serde",
  "serde_json",
  "tiny-skia 0.12.0",

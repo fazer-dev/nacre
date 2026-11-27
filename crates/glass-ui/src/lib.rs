@@ -19,6 +19,7 @@ pub mod ui;
 
 pub use canvas::{Canvas, Face};
 pub mod markdown;
+pub mod edit;
 pub use settings::Settings;
 pub use tokens::Tokens;
 pub use ui::Ui;

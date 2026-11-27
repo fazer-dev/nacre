@@ -10,6 +10,7 @@ Generated from `cargo metadata` (2026-11-23). Direct dependencies of the workspa
 | naga | 30.0.2 | MIT OR Apache-2.0 | glass-gpu |
 | pollster | 1.0.3 | MIT OR Apache-2.0 | glass-gpu |
 | pulldown-cmark | 0.13.6 | MIT | glass-ui |
+| regex | 1.13.2 | MIT OR Apache-2.0 | glass-ui |
 | serde | 1.0.229 | MIT OR Apache-2.0 | glass-ui |
 | serde_json | 1.0.154 | MIT OR Apache-2.0 | glass-shell, glass-ui |
 | smithay | 0.7.0 | MIT | glass-compositor |
