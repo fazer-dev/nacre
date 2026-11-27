@@ -112,6 +112,7 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 7.8 | Terminal, image viewer, media player | K M W | 🟡 | own Photos library and Image Viewer (animations included); VLC is the media player, Kitty the terminal; docs/APPS.md |
 | 7.10 | Open with / change default from the file manager | K M W | ✅ | right-click or Menu key in Files |
 | 7.9 | Emoji picker | M W | ⬜ | |
+| 7.11 | Document viewer for Markdown / README | K M | ✅ | Reader: formatted view, contents, find, links, live reload (docs/APPS.md) |
 
 ## 8. Compatibility and performance
 | # | Feature | Src | Status | Note |

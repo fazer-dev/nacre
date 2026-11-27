@@ -1,0 +1,16 @@
+[package]
+name = "glass-reader"
+version = "0.1.0"
+edition = "2024"
+description = "Reader: shows README and other Markdown files as formatted documents"
+
+[[bin]]
+name = "glass-reader"
+path = "src/main.rs"
+
+[dependencies]
+glass-ui = { version = "0.1.0", path = "../glass-ui" }
+glass-app = { version = "0.1.0", path = "../glass-app" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.154"
+tiny-skia = "0.12.0"

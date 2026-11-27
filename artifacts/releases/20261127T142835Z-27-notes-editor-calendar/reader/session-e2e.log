@@ -1,0 +1,3 @@
+[PASS] glass-reader opened the README in the session (app id and title)
+[PASS] wheel scrolling and Ctrl+F reach the Reader (screenshot)
+[PASS] Ctrl+W closes the Reader

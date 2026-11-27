@@ -42,7 +42,11 @@ fn globs() -> &'static HashMap<String, (u32, String)> {
 /// The MIME type of a file or folder.
 /// The type a file name suggests, without looking at the file.
 pub fn mime_of_name(name: &str) -> String {
-    by_ending(&name.to_ascii_lowercase()).unwrap_or_else(|| "application/octet-stream".into())
+    let name = name.to_ascii_lowercase();
+    if name == "readme" {
+        return "text/markdown".into();
+    }
+    by_ending(&name).unwrap_or_else(|| "application/octet-stream".into())
 }
 fn by_ending(name: &str) -> Option<String> {
     // the longest known ending first ("tar.gz" before "gz")
@@ -69,6 +73,7 @@ pub fn mime_of(path: &Path) -> String {
     if let Some(m) = by_ending(&name) {
         return m;
     }
+    let readme = name == "readme";
     // no known ending: text or not?
     let mut head = [0u8; 2048];
     let n = std::fs::File::open(path).and_then(|mut f| std::io::Read::read(&mut f, &mut head)).unwrap_or(0);
@@ -84,19 +89,21 @@ pub fn mime_of(path: &Path) -> String {
     } else if h.starts_with(b"#!") {
         "application/x-shellscript".into()
     } else if n > 0 && !h.contains(&0) && std::str::from_utf8(h).map(|_| true).unwrap_or_else(|e| e.valid_up_to() + 4 >= n) {
-        "text/plain".into()
+        // a README with no ending is written to be read formatted
+        if readme { "text/markdown".into() } else { "text/plain".into() }
     } else {
         "application/octet-stream".into()
     }
 }
 
 /// Groups of types that Settings lets you choose a default for: (id, label, the types written for the choice).
-pub const CATEGORIES: [(&str, &str, &[&str]); 6] = [
+pub const CATEGORIES: [(&str, &str, &[&str]); 7] = [
     ("video", "Video", &["video/mp4", "video/x-matroska", "video/webm", "video/quicktime", "video/x-msvideo", "video/mpeg", "video/x-flv", "video/ogg", "video/3gpp", "video/x-ms-wmv", "video/mp2t", "video/dvd"]),
     ("audio", "Music and audio", &["audio/mpeg", "audio/flac", "audio/ogg", "audio/opus", "audio/wav", "audio/x-wav", "audio/mp4", "audio/aac", "audio/x-ms-wma", "audio/midi"]),
     ("image", "Pictures", &["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/tiff", "image/avif", "image/heic", "image/heif", "image/jxl", "image/vnd.microsoft.icon", "image/x-tga", "image/qoi", "image/apng", "image/x-portable-pixmap"]),
     ("pdf", "PDF documents", &["application/pdf"]),
-    ("text", "Text and code", &["text/plain", "text/markdown", "text/csv", "application/json", "application/toml", "application/yaml", "text/rust", "text/x-python", "text/x-csrc", "text/x-chdr", "text/x-c++src", "text/javascript", "text/css", "application/x-shellscript"]),
+    ("markdown", "Markdown and README", &["text/markdown"]),
+    ("text", "Text and code", &["text/plain", "text/csv", "application/json", "application/toml", "application/yaml", "text/rust", "text/x-python", "text/x-csrc", "text/x-chdr", "text/x-c++src", "text/javascript", "text/css", "application/x-shellscript"]),
     ("archive", "Archives", &["application/zip", "application/x-tar", "application/x-compressed-tar", "application/gzip", "application/x-bzip2", "application/x-xz", "application/zstd", "application/x-7z-compressed", "application/vnd.rar"]),
 ];
 
@@ -128,6 +135,10 @@ fn glass_preference(mime: &str, browser: &str) -> Vec<String> {
         return if browser.is_empty() { vec![] } else { vec![browser.to_string()] };
     } else if mime == "inode/directory" {
         &["glass-files.desktop"]
+    } else if mime == "text/markdown" {
+        &["glass-reader.desktop", "glass-editor.desktop"]
+    } else if textual(mime) {
+        &["glass-editor.desktop"]
     } else {
         &[]
     };
@@ -355,6 +366,14 @@ mod tests {
         assert_eq!(def(&a, "image/svg+xml"), "firefox.desktop");
         assert_eq!(def(&a, "text/plain"), "editor.desktop");
         assert_eq!(def(&a, "text/x-python"), "editor.desktop", "any text can use a plain text editor");
+        // Glass's own reader and editor come before the system's generic choice
+        let with_glass = [apps[1].clone(), app("glass-reader.desktop", &["text/markdown"], false), app("glass-editor.desktop", &["text/plain"], false), apps[2].clone()];
+        let pick = |m: &str| a.default_for(m, &with_glass, "firefox.desktop").map(|x| x.id.as_str()).unwrap_or_default();
+        assert_eq!(pick("text/markdown"), "glass-reader.desktop", "README files open formatted");
+        assert_eq!(pick("text/plain"), "glass-editor.desktop");
+        assert_eq!(pick("text/x-python"), "glass-editor.desktop");
+        assert_eq!(pick("application/x-shellscript"), "glass-editor.desktop");
+        assert_eq!(pick("text/html"), "firefox.desktop", "web pages stay with the browser");
         // with no editor installed the browser shows text
         let only = [apps[2].clone()];
         assert_eq!(a.default_for("text/plain", &only, "firefox.desktop").map(|x| x.id.as_str()), Some("firefox.desktop"));
@@ -371,6 +390,10 @@ mod tests {
         assert!(set_default(&["video/mp4"], "evil\n[x]").is_err());
         assert_eq!(open_with(&apps[5], Path::new("/a b/c.mp4")), ["vlc", "/a b/c.mp4"]);
         assert_eq!(path_of("file:///tmp/a%20b%25.png"), Path::new("/tmp/a b%.png"));
+        assert_eq!(mime_of_name("README"), "text/markdown");
+        assert_eq!(mime_of_name("Guide.MD"), "text/markdown");
+        std::fs::write(d.join("README"), "# hi\n").unwrap();
+        assert_eq!(mime_of(&d.join("README")), "text/markdown");
         assert_eq!(path_of("/tmp/x%20.png"), Path::new("/tmp/x%20.png"));
         assert_eq!(browser_id("", &apps), "firefox.desktop");
         let _ = std::fs::remove_dir_all(d);

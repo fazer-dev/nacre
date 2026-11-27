@@ -10,3 +10,9 @@ Git revision: the commit that adds each section.
   colour/delete/persist/lock; GPU-layer check; real-session end-to-end with xkb key codes and wl-copy/wl-paste.
 - Screenshots: sticky-notes/70-sticky-editing.png, 71-sticky-notes.png, sticky-note-session.png.
 - Not tested: on a physical display session; input methods; the full regression run (done at the end of the round).
+
+## Markdown reader (glass-reader)
+- Formatted README view with contents, find, links, copy, zoom, live reload; default for Markdown and README (docs/APPS.md).
+- Checks (reader/tests.log, reader/session-e2e.log): 3 app tests, glass-ui tests, install script, real process in the
+  headless compositor (open, wheel, Ctrl+F, Ctrl+W).
+- Screenshots: reader/8*.png (rendered by the app's tests), reader/reader-session*.png (in the compositor).

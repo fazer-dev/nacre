@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Reader
+Comment=Read Markdown and README files formatted
+Exec=@BINDIR@/glass-reader %F
+Icon=accessories-dictionary
+Terminal=false
+Categories=Utility;Viewer;
+MimeType=text/markdown;text/x-markdown;
+StartupWMClass=glass-reader

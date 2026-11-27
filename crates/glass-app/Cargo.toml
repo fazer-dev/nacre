@@ -1,0 +1,11 @@
+[package]
+name = "glass-app"
+version = "0.1.0"
+edition = "2024"
+description = "The window around a Glass application: events, drawing, theme and clipboard"
+
+[dependencies]
+glass-ui = { version = "0.1.0", path = "../glass-ui" }
+softbuffer = "0.4.8"
+winit = "0.30.13"
+wl-clipboard-rs = "0.9"

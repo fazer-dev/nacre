@@ -14,12 +14,12 @@ Generated from `cargo metadata` (2026-11-23). Direct dependencies of the workspa
 | serde | 1.0.229 | MIT OR Apache-2.0 | glass-ui |
 | serde_json | 1.0.154 | MIT OR Apache-2.0 | glass-shell, glass-ui |
 | smithay | 0.7.0 | MIT | glass-compositor |
-| softbuffer | 0.4.8 | MIT OR Apache-2.0 | glass-compositor, glass-shell |
+| softbuffer | 0.4.8 | MIT OR Apache-2.0 | glass-compositor, glass-shell, glass-app |
 | tiny-skia | 0.12.0 | BSD-3-Clause | glass-compositor, glass-gpu, glass-shell, glass-ui |
 | wayland-client | 0.31.15 | MIT | glass-compositor |
 | wayland-protocols | 0.32.13 | MIT | glass-compositor |
 | wgpu | 30.0.2 | MIT OR Apache-2.0 | glass-gpu |
-| winit | 0.30.13 | Apache-2.0 | glass-compositor, glass-shell |
+| winit | 0.30.13 | Apache-2.0 | glass-compositor, glass-shell, glass-app |
 
 ## All transitive crates by declared license (306 crates)
 

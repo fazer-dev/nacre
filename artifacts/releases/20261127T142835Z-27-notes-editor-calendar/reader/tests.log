@@ -1,0 +1,44 @@
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test where_links_lead ... ok
+test a_readme_is_shown_formatted_with_contents_links_find_and_copy ... ok
+test live_reload_plain_text_bad_files_narrow_and_light ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.16s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 78 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 10.52s
+[PASS] install into a temp prefix succeeds
+[PASS] binaries installed and executable
+[PASS] desktop entry points at the installed binary
+[PASS] docs installed
+[PASS] manifest lists 70 files
+[PASS] session starter installed and executable
+[PASS] session entry template points at the installed starter
+[PASS] Files has its own desktop entry pointing at its binary
+[PASS] Files declares its window class for dock matching
+[PASS] Photos and the Image Viewer have desktop entries pointing at the binary
+[PASS] the Image Viewer takes GIFs
+[PASS] the Reader has a desktop entry for Markdown
+[PASS] installed glass-reader --help works
+[PASS] Photos entry
+[PASS] installed glass-photos --help works
+[PASS] installed glass-files --help works
+[PASS] desktop entry validates
+[PASS] installed glass-session starts and listens: WAYLAND_DISPLAY=glass-inst-289616
+[PASS] installed glass-shell --help prints usage and exits
+[PASS] re-install (upgrade) succeeds
+[PASS] upgrade keeps the manifest at 70 files
+[PASS] uninstall succeeds
+[PASS] our binaries and entries are gone
+[PASS] unrelated files untouched
+[PASS] directories we created are removed
+[PASS] directories that pre-existed are kept
+[PASS] second uninstall is a harmless no-op
+[PASS] refuses to overwrite a file it does not own
+[PASS] foreign file intact and nothing else created
+[PASS] refuses /usr without --allow-system
+[PASS] refuses /
+[PASS] refuses a relative prefix
+[PASS] tells you to build first when binaries are missing
+settings now: {"accent":2}
+[PASS] settings file untouched
+[PASS] notes untouched

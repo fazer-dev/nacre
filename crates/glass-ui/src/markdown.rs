@@ -75,6 +75,10 @@ pub struct Doc {
     pub tasks: Vec<(Rect, usize, bool)>,
     /// Headings: anchor name and height from the top.
     pub anchors: Vec<(String, f32)>,
+    /// Headings in order: level (1 to 6), text and height from the top.
+    pub headings: Vec<(u8, String, f32)>,
+    /// Code blocks: where each is, and its text.
+    pub code: Vec<(Rect, String)>,
 }
 impl Doc {
     fn push(&mut self, top: f32, bottom: f32, d: Draw) {
@@ -118,6 +122,61 @@ impl Doc {
             }
         }
         out.into_iter().map(|(_, s)| s.trim().to_string()).collect()
+    }
+    /// Every place `query` appears (ignoring case), top to bottom; a match is one box per run of text it crosses.
+    pub fn find(&self, c: &mut Canvas, query: &str) -> Vec<Vec<Rect>> {
+        let lower = |s: &str| s.chars().map(|ch| ch.to_lowercase().next().unwrap_or(ch)).collect::<Vec<char>>();
+        let needle = lower(query);
+        if needle.is_empty() {
+            return vec![];
+        }
+        // runs sharing a baseline make a line
+        let mut lines: Vec<(f32, Vec<(f32, &str, f32, Face)>)> = vec![];
+        for (_, _, d) in &self.items {
+            if let Draw::Text { x, y, text, size, face, .. } = d {
+                match lines.last_mut() {
+                    Some((ly, runs)) if (*ly - y).abs() < 0.5 => runs.push((*x, text, *size, *face)),
+                    _ => lines.push((*y, vec![(*x, text, *size, *face)])),
+                }
+            }
+        }
+        let mut found = vec![];
+        for (y, runs) in lines {
+            let mut chars = vec![];
+            let mut at = vec![];
+            for (k, run) in runs.iter().enumerate() {
+                for (i, ch) in lower(run.1).into_iter().enumerate() {
+                    chars.push(ch);
+                    at.push((k, i));
+                }
+            }
+            let mut from = 0;
+            while from + needle.len() <= chars.len() && found.len() < 5000 {
+                if chars[from..from + needle.len()] != needle[..] {
+                    from += 1;
+                    continue;
+                }
+                let mut boxes = vec![];
+                let mut i = from;
+                while i < from + needle.len() {
+                    let (k, first) = at[i];
+                    let mut end = i;
+                    while end < from + needle.len() && at[end].0 == k {
+                        end += 1;
+                    }
+                    let (x, text, size, face) = runs[k];
+                    let before: String = text.chars().take(first).collect();
+                    let part: String = text.chars().skip(first).take(end - i).collect();
+                    let a = c.text_width_face(&before, size, face);
+                    let w = c.text_width_face(&part, size, face);
+                    boxes.push(Rect::new(x + a, y - size, w, size * 1.35));
+                    i = end;
+                }
+                found.push(boxes);
+                from += needle.len();
+            }
+        }
+        found
     }
     /// The colour a word is drawn in (tests).
     pub fn color_of(&self, word: &str) -> Option<Rgba> {
@@ -604,6 +663,7 @@ impl Builder<'_> {
         }
         if let Some(level) = self.heading {
             self.doc.anchors.push((anchor(&heading_text), top));
+            self.doc.headings.push((level, heading_text.trim().to_string(), top));
             if level <= 2 {
                 let y = self.y + 3.0;
                 self.doc.push(y, y + 1.0, Draw::Fill { rect: Rect::new(x, y, width, 1.0), radius: 0.0, color: self.s.rule });
@@ -636,6 +696,7 @@ impl Builder<'_> {
         }
         self.y += pad;
         let bottom = self.y;
+        self.doc.code.push((Rect::new(x, top, width, bottom - top), text.strip_suffix('\n').unwrap_or(text).to_string()));
         self.doc.items.insert(start, (top, bottom, Draw::Fill { rect: Rect::new(x, top, width, bottom - top), radius: 8.0, color: self.s.panel }));
         self.bars(top);
         self.y += self.s.size * 0.65;
@@ -928,6 +989,21 @@ mod tests {
         assert!(toggle_task(&ticked, d.tasks[1].1).unwrap().contains("- [ ] bread"));
         assert!(color("#abc", true) == Some([170, 187, 204, 255]) && color("nope", true).is_none() && color("#12", false).is_none());
     }
+    #[test]
+    fn headings_code_blocks_and_find() {
+        let mut c = Canvas::new(8, 8);
+        let d = layout(&mut c, "# One\n\nfind **me** and ME\n\n## Two\n\n```sh\nrun me\n```\n", 400.0, &style(), &mut |_| None);
+        let h: Vec<_> = d.headings.iter().map(|h| (h.0, h.1.as_str())).collect();
+        assert_eq!(h, [(1, "One"), (2, "Two")]);
+        assert!(d.headings[1].2 > d.headings[0].2);
+        assert_eq!(d.code.len(), 1);
+        assert_eq!(d.code[0].1, "run me");
+        assert_eq!(d.find(&mut c, "me").len(), 3, "any case, plain and bold and code");
+        let across = d.find(&mut c, "find me and");
+        assert!(across.len() == 1 && across[0].len() >= 2 && across[0][1].x > across[0][0].x, "{across:?}");
+        assert!(d.find(&mut c, "").is_empty() && d.find(&mut c, "absent").is_empty());
+    }
+
     #[test]
     fn single_line_ends_break_only_for_notes() {
         let mut c = Canvas::new(8, 8);

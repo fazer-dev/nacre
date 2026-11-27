@@ -1550,3 +1550,66 @@ fn program(name: &str, args: &[&str]) -> Command {
     c.args(args);
     c
 }
+
+/// The release build of one of Glass's applications (built here if it is missing).
+fn glass_binary(name: &str) -> std::path::PathBuf {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let bin = root.join("target/release").join(name);
+    if !bin.exists() {
+        let ok = Command::new("cargo").args(["build", "--release", "-p", name]).current_dir(&root).status().map(|s| s.success()).unwrap_or(false);
+        assert!(ok, "could not build {name}");
+    }
+    bin
+}
+/// Press and release a key, or a chord with one modifier.
+fn press_keys(c: &mut Compositor, modifier: Option<u32>, code: u32) {
+    if let Some(m) = modifier {
+        c.key(m, true);
+        frames(c, 1);
+    }
+    c.key(code, true);
+    frames(c, 2);
+    c.key(code, false);
+    if let Some(m) = modifier {
+        c.key(m, false);
+    }
+    frames(c, 2);
+}
+
+#[test]
+fn reader_in_the_session() {
+    let dir = std::env::temp_dir().join(format!("glass-e2e-reader-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let readme = dir.join("README.md");
+    let body: String = (1..40).map(|i| format!("Line {i} of the document.\n\n")).collect();
+    std::fs::write(&readme, format!("# Reading in Glass\n\nA **formatted** README with `code`, a list and a table.\n\n- [x] headings\n- [ ] more\n\n## Details\n\n{body}")).unwrap();
+    let mut c = setup("reader");
+    let mut cmd = Command::new(glass_binary("glass-reader"));
+    cmd.arg(&readme);
+    let _app = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 30, |c| c.desktop.externals.values().any(|e| e.pm.is_some() && e.app_id == "glass-reader")), "Reader never mapped; log={:?}", c.state.log);
+    assert!(run_until(&mut c, 10, |c| c.desktop.externals.values().any(|e| e.title == "README.md — Reader")));
+    frames(&mut c, 30);
+    log_line("[PASS] glass-reader opened the README in the session (app id and title)");
+    save(&c, "reader-session.png");
+    let r = ext_rect(&c);
+    c.pointer_move(r.x + r.w / 2.0, r.y + r.h / 2.0);
+    frames(&mut c, 4);
+    let before = c.canvas.pm.data().to_vec();
+    c.wheel(8.0);
+    assert!(run_until(&mut c, 10, |c| c.canvas.pm.data() != &before[..]), "the wheel scrolls the document");
+    frames(&mut c, 20);
+    // Ctrl+F, then type "39": the match is scrolled into view
+    assert!(c.keyboard_goes_to_client());
+    press_keys(&mut c, Some(29), 33);
+    press_keys(&mut c, None, 4);
+    press_keys(&mut c, None, 10);
+    frames(&mut c, 40);
+    save(&c, "reader-session-find.png");
+    log_line("[PASS] wheel scrolling and Ctrl+F reach the Reader (screenshot)");
+    // Ctrl+W closes the window
+    press_keys(&mut c, Some(29), 17);
+    assert!(run_until(&mut c, 15, |c| c.desktop.externals.is_empty()), "Ctrl+W closes it");
+    log_line("[PASS] Ctrl+W closes the Reader");
+}

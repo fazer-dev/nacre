@@ -12,6 +12,8 @@ pub enum Icon {
     Tasks,
     Photos,
     Viewer,
+    Reader,
+    Editor,
 }
 
 /// The icon of one of Glass's own applications, by desktop id or window app id.
@@ -20,6 +22,8 @@ pub fn for_app(id: &str) -> Option<Icon> {
         "glass-files" => Some(Icon::Files),
         "glass-photos" => Some(Icon::Photos),
         "glass-viewer" => Some(Icon::Viewer),
+        "glass-reader" => Some(Icon::Reader),
+        "glass-editor" => Some(Icon::Editor),
         _ => None,
     }
 }
@@ -123,6 +127,8 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
         Icon::Tasks => ([60, 214, 140, 255], [16, 120, 130, 255]),
         Icon::Photos => ([255, 138, 128, 255], [190, 70, 190, 255]),
         Icon::Viewer => ([150, 130, 255, 255], [70, 70, 200, 255]),
+        Icon::Reader => ([110, 214, 208, 255], [24, 120, 150, 255]),
+        Icon::Editor => ([92, 104, 140, 255], [30, 36, 60, 255]),
     };
     let (white, detail) = icon_tile(c, r, r.w * 0.26, top, bot);
     let (cx, cy, u) = (r.x + r.w / 2.0, r.y + r.h / 2.0, r.w);
@@ -168,6 +174,25 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
             c.stroke_rrect(Rect::new(cx - u * 0.25, cy - u * 0.27, u * 0.38, u * 0.38), u * 0.19, u * 0.075, white);
             c.line(cx + u * 0.08, cy + u * 0.06, cx + u * 0.25, cy + u * 0.25, u * 0.1, white);
             c.fill_poly(&[(cx - u * 0.16, cy - u * 0.02), (cx - u * 0.07, cy - u * 0.16), (cx + u * 0.04, cy - u * 0.02)], white);
+        }
+        Icon::Reader => {
+            // an open book
+            c.fill_poly(&[(cx - u * 0.29, cy - u * 0.2), (cx - u * 0.025, cy - u * 0.13), (cx - u * 0.025, cy + u * 0.25), (cx - u * 0.29, cy + u * 0.17)], white);
+            c.fill_poly(&[(cx + u * 0.29, cy - u * 0.2), (cx + u * 0.025, cy - u * 0.13), (cx + u * 0.025, cy + u * 0.25), (cx + u * 0.29, cy + u * 0.17)], white);
+            for k in 0..3 {
+                let y = cy - u * 0.07 + k as f32 * u * 0.09;
+                c.line(cx - u * 0.23, y - u * 0.015, cx - u * 0.09, y + u * 0.022, u * 0.028, detail);
+                c.line(cx + u * 0.23, y - u * 0.015, cx + u * 0.09, y + u * 0.022, u * 0.028, detail);
+            }
+        }
+        Icon::Editor => {
+            // angle brackets and a slash
+            let w = u * 0.07;
+            c.line(cx - u * 0.15, cy - u * 0.17, cx - u * 0.3, cy, w, white);
+            c.line(cx - u * 0.3, cy, cx - u * 0.15, cy + u * 0.17, w, white);
+            c.line(cx + u * 0.15, cy - u * 0.17, cx + u * 0.3, cy, w, white);
+            c.line(cx + u * 0.3, cy, cx + u * 0.15, cy + u * 0.17, w, white);
+            c.line(cx + u * 0.07, cy - u * 0.22, cx - u * 0.07, cy + u * 0.22, w, white);
         }
         Icon::Files => {
             c.fill_rrect(Rect::new(cx - u * 0.27, cy - u * 0.2, u * 0.2, u * 0.12), u * 0.04, white);

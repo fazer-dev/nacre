@@ -35,7 +35,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 command -v mkarchiso >/dev/null || die "mkarchiso not found - install archiso (sudo pacman -S archiso)"
-for b in glass-session glass-shell glass-files glass-photos glass-installer; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - run: cargo build --release"; done
+for b in glass-session glass-shell glass-files glass-photos glass-reader glass-installer; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - run: cargo build --release"; done
 BASELINE=/usr/share/archiso/configs/baseline
 [ -d "$BASELINE" ] || die "archiso baseline profile not found at $BASELINE"
 
@@ -77,6 +77,7 @@ file_permissions=(
   ["/usr/local/bin/glass-shell"]="0:0:755"
   ["/usr/local/bin/glass-files"]="0:0:755"
   ["/usr/local/bin/glass-photos"]="0:0:755"
+  ["/usr/local/bin/glass-reader"]="0:0:755"
   ["/usr/local/bin/glass-installer"]="0:0:755"
   ["/usr/local/bin/glass-start"]="0:0:755"
   ["/usr/local/bin/glass-useradd"]="0:0:755"
@@ -121,9 +122,10 @@ install -Dm755 "$SRC/glass-shell"     "$AIR/usr/local/bin/glass-shell"
 install -Dm755 "$SRC/glass-files"     "$AIR/usr/local/bin/glass-files"
 install -Dm755 "$SRC/glass-installer" "$AIR/usr/local/bin/glass-installer"
 install -Dm755 "$SRC/glass-photos"    "$AIR/usr/local/bin/glass-photos"
+install -Dm755 "$SRC/glass-reader"    "$AIR/usr/local/bin/glass-reader"
 install -Dm755 "$ROOT/tools/glass-start" "$AIR/usr/local/bin/glass-start"
 sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/wayland-sessions/glass.desktop" | install -Dm644 /dev/stdin "$AIR/usr/share/wayland-sessions/glass.desktop"
-for a in glass-files glass-photos glass-viewer; do
+for a in glass-files glass-photos glass-viewer glass-reader; do
   sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/applications/$a.desktop" | install -Dm644 /dev/stdin "$AIR/usr/share/applications/$a.desktop"
 done
 # Files is the file manager: it opens folders and answers "Show in folder" from other programs
@@ -145,6 +147,7 @@ usr/local/bin/glass-session
 usr/local/bin/glass-shell
 usr/local/bin/glass-files
 usr/local/bin/glass-photos
+usr/local/bin/glass-reader
 usr/local/bin/glass-start
 usr/local/bin/glass-useradd
 usr/share/xdg-desktop-portal/portals/glass.portal
@@ -153,6 +156,7 @@ usr/share/wayland-sessions/glass.desktop
 usr/share/applications/glass-files.desktop
 usr/share/applications/glass-photos.desktop
 usr/share/applications/glass-viewer.desktop
+usr/share/applications/glass-reader.desktop
 usr/share/applications/glass-mimeapps.list
 usr/local/share/dbus-1/services/org.freedesktop.FileManager1.service
 usr/share/doc/glass-desktop/README.md

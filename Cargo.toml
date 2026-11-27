@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/glass-ui", "crates/glass-shell", "crates/glass-gpu", "crates/glass-compositor", "crates/glass-files", "crates/glass-installer", "crates/glass-iso-builder", "crates/glass-auth", "crates/glass-greeter", "crates/glass-photos"]
+members = ["crates/glass-ui", "crates/glass-shell", "crates/glass-gpu", "crates/glass-compositor", "crates/glass-files", "crates/glass-installer", "crates/glass-iso-builder", "crates/glass-auth", "crates/glass-greeter", "crates/glass-photos", "crates/glass-app", "crates/glass-reader"]
 
 [profile.release]
 opt-level = 3
