@@ -1,12 +1,10 @@
-//! glass-calendar: a calendar with events kept on this computer and two-way sync with Google Calendar.
+//! glass-calendar: a calendar with events kept on this computer.
 //!   glass-calendar               open the calendar
 //! Keys: arrows move the day, PageUp/PageDown the screen, T today, M/W/D month, week and day, N new event,
-//!       Tab picks an event, Enter opens, Delete removes, Ctrl+R or F5 sync, Ctrl+W close.
-//! Connecting Google: docs/CALENDAR.md. Files: ~/.config/glass-desktop/calendar/ (private to you).
-use glass_calendar::google::{Account, Web};
+//!       Tab picks an event, Enter opens, Delete removes, Ctrl+W close.
+//! Files: ~/.config/glass-desktop/calendar/ (private to you). See docs/CALENDAR.md.
 use glass_calendar::store::Store;
 use glass_calendar::App;
-use std::sync::Arc;
 
 fn main() {
     if std::env::args().skip(1).any(|a| a == "--help" || a == "-h") {
@@ -30,7 +28,7 @@ fn main() {
         }
     };
     let (store, problem) = Store::open(dir.join("events.json"));
-    let app = App::new(store, Account { dir }, Arc::new(Web::default()), problem);
+    let app = App::new(store, problem);
     let result = glass_app::run(app);
     drop(lock);
     if let Err(e) = result {

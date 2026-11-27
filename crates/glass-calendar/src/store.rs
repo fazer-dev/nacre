@@ -1,26 +1,14 @@
-//! Everything kept on this computer: calendars, events and what still has to be sent to Google.
-use crate::model::{Calendar, Event, LOCAL, Pending};
+//! Everything kept on this computer: calendars and events.
+use crate::model::{Calendar, Event, LOCAL};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-
-/// An event removed here that Google has not heard about yet.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Removed {
-    pub calendar: String,
-    pub id: String,
-}
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Data {
     pub calendars: Vec<Calendar>,
     pub events: Vec<Event>,
-    pub removed: Vec<Removed>,
-    /// Google's marker per calendar for "everything since".
-    pub sync_tokens: BTreeMap<String, String>,
-    pub last_sync: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 pub struct Store {
@@ -34,8 +22,7 @@ pub fn random_bytes(n: usize) -> std::io::Result<Vec<u8>> {
     std::fs::File::open("/dev/urandom")?.read_exact(&mut v)?;
     Ok(v)
 }
-/// A new event id in the alphabet Google accepts (a-v and digits), so the same id serves both sides and sending
-/// an event twice cannot make two of it.
+/// A new event id.
 pub fn new_id() -> String {
     const ABC: &[u8] = b"0123456789abcdefghijklmnopqrstuv";
     let bytes = random_bytes(26).unwrap_or_else(|_| {
@@ -97,7 +84,7 @@ impl Store {
     }
     fn ensure_local(&mut self) {
         if !self.data.calendars.iter().any(|c| c.id == LOCAL) {
-            self.data.calendars.insert(0, Calendar { id: LOCAL.into(), name: "On this computer".into(), color: [64, 156, 255], google: false, writable: true, visible: true, primary: false });
+            self.data.calendars.insert(0, Calendar { id: LOCAL.into(), name: "On this computer".into(), color: [64, 156, 255], visible: true });
         }
     }
     pub fn save(&self) -> Result<(), String> {
@@ -111,71 +98,20 @@ impl Store {
     pub fn event(&self, calendar: &str, id: &str) -> Option<&Event> {
         self.data.events.iter().find(|e| e.calendar == calendar && e.id == id)
     }
-    fn is_google(&self, calendar: &str) -> bool {
-        self.calendar(calendar).is_some_and(|c| c.google)
-    }
-    /// Add or change an event made here; Google calendars are told at the next sync.
-    pub fn put(&mut self, mut e: Event) {
-        let google = self.is_google(&e.calendar);
+    /// Add or change an event.
+    pub fn put(&mut self, e: Event) {
         match self.data.events.iter().position(|x| x.calendar == e.calendar && x.id == e.id) {
-            Some(i) => {
-                let old = &self.data.events[i];
-                e.revision = old.revision + 1;
-                e.pending = if !google { Pending::No } else if old.pending == Pending::Create { Pending::Create } else { Pending::Update };
-                self.data.events[i] = e;
-            }
-            None => {
-                e.revision += 1;
-                e.pending = if google { Pending::Create } else { Pending::No };
-                self.data.events.push(e);
-            }
+            Some(i) => self.data.events[i] = e,
+            None => self.data.events.push(e),
         }
     }
     /// Move an event to another calendar (a new event there, removed here).
     pub fn move_to(&mut self, from: &str, id: &str, mut e: Event) {
         self.remove(from, id);
         e.id = new_id();
-        e.etag = None;
-        e.series = None;
-        e.link = None;
-        e.pending = Pending::No;
         self.put(e);
     }
     pub fn remove(&mut self, calendar: &str, id: &str) {
-        let Some(i) = self.data.events.iter().position(|x| x.calendar == calendar && x.id == id) else { return };
-        let e = self.data.events.remove(i);
-        // never sent: nothing to tell Google (if a send was under way, the sync notices and removes it there)
-        if self.is_google(calendar) && e.pending != Pending::Create {
-            self.data.removed.push(Removed { calendar: calendar.into(), id: id.into() });
-        }
-    }
-    /// Remove every occurrence of a Google repeating event.
-    pub fn remove_series(&mut self, calendar: &str, series: &str) {
-        self.data.events.retain(|e| !(e.calendar == calendar && e.series.as_deref() == Some(series)));
-        self.data.removed.push(Removed { calendar: calendar.into(), id: series.into() });
-    }
-    pub fn waiting(&self) -> usize {
-        self.data.removed.len() + self.data.events.iter().filter(|e| e.pending != Pending::No).count()
-    }
-    /// Forget everything from Google (disconnecting). Unsent changes are kept as events on this computer.
-    pub fn forget_google(&mut self) -> usize {
-        let google: Vec<String> = self.data.calendars.iter().filter(|c| c.google).map(|c| c.id.clone()).collect();
-        let mut kept = 0;
-        for e in &mut self.data.events {
-            if google.contains(&e.calendar) && e.pending != Pending::No {
-                e.calendar = LOCAL.into();
-                e.id = new_id();
-                e.pending = Pending::No;
-                e.series = None;
-                e.etag = None;
-                kept += 1;
-            }
-        }
-        self.data.events.retain(|e| !google.contains(&e.calendar));
-        self.data.calendars.retain(|c| !c.google);
-        self.data.removed.clear();
-        self.data.sync_tokens.clear();
-        self.data.last_sync = None;
-        kept
+        self.data.events.retain(|e| !(e.calendar == calendar && e.id == id));
     }
 }

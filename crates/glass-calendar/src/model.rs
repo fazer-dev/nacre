@@ -63,15 +63,6 @@ impl Repeat {
     }
 }
 
-/// Whether an event still has to reach Google.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Pending {
-    #[default]
-    No,
-    Create,
-    Update,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Event {
     pub id: String,
@@ -85,29 +76,16 @@ pub struct Event {
     pub start: When,
     /// Where it ends; for all-day events the day after the last.
     pub end: When,
-    /// Repeating events kept on this computer (Google sends each occurrence by itself).
     #[serde(default)]
     pub repeat: Repeat,
     /// Occurrences of a local repeating event that were removed.
     #[serde(default)]
     pub skipped: Vec<NaiveDate>,
-    /// The Google repeating event this is one occurrence of.
-    #[serde(default)]
-    pub series: Option<String>,
-    #[serde(default)]
-    pub etag: Option<String>,
-    #[serde(default)]
-    pub link: Option<String>,
-    #[serde(default)]
-    pub pending: Pending,
-    /// Counts local changes, so a sync does not mark newer edits as sent.
-    #[serde(default)]
-    pub revision: u64,
 }
 
 impl Event {
     pub fn new(id: String, calendar: &str, start: When, end: When) -> Event {
-        Event { id, calendar: calendar.into(), title: String::new(), location: String::new(), notes: String::new(), start, end, repeat: Repeat::Never, skipped: vec![], series: None, etag: None, link: None, pending: Pending::No, revision: 0 }
+        Event { id, calendar: calendar.into(), title: String::new(), location: String::new(), notes: String::new(), start, end, repeat: Repeat::Never, skipped: vec![] }
     }
     pub fn all_day(&self) -> bool {
         matches!(self.start, When::Date(_))
@@ -204,14 +182,8 @@ pub struct Calendar {
     pub id: String,
     pub name: String,
     pub color: [u8; 3],
-    #[serde(default)]
-    pub google: bool,
-    #[serde(default = "yes")]
-    pub writable: bool,
     #[serde(default = "yes")]
     pub visible: bool,
-    #[serde(default)]
-    pub primary: bool,
 }
 fn yes() -> bool {
     true

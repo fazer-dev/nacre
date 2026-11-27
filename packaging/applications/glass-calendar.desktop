@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Calendar
-Comment=Events on this computer, in two-way sync with Google Calendar
+Comment=Your events, kept on this computer
 Exec=@BINDIR@/glass-calendar
 Icon=x-office-calendar
 Terminal=false

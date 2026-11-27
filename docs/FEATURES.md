@@ -105,7 +105,7 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 7.2 | Create/copy/move/delete/rename, Trash, undo, permissions | K M W | ✅ | asks before overwriting; freedesktop Trash |
 | 7.11 | Pack and unpack archives, with passwords | K M W | ✅ | docs/FILES.md |
 | 7.12 | Code / text editor (Kate, VS Code essentials) | K W | ✅ | Glass Editor: tabs, tree, quick open, command palette, find/replace, search in files, multi-cursor, highlighting, VS Code keys, hot exit (docs/EDITOR.md); no extensions or language servers |
-| 7.13 | Calendar with online sync | M W | 🟡 | month/week/day, local and repeating events, Google two-way sync (docs/CALENDAR.md); not yet tried with a real account; no reminders or invitations |
+| 7.13 | Calendar | M W | 🟡 | month/week/day, local and repeating events (docs/CALENDAR.md); no reminders, invitations, extra calendars or online sync |
 | 7.14 | Markdown editor with preview (Ghostwriter, MarkText) | K | ✅ | split preview, toolbar, colours, check boxes (docs/APPS.md) |
 | 7.15 | Graphics driver and gaming readiness page | K | ✅ | cards, driver/Vulkan/32-bit/Proton/ntsync checks, NVIDIA Settings, other-card launch (docs/GRAPHICS.md) |
 | 7.16 | Installer graphics step and safe-graphics boot entry | K | 🟡 | tests only: no install or ISO boot with them yet; AMD/Intel/hybrid untested on hardware |

@@ -1,24 +1,16 @@
-//! The calendar driven like a person would: no display and no network.
+//! The calendar driven like a person would, without a display.
 use chrono::{Datelike, Duration, NaiveDate, Timelike};
 use glass_app::{Button, Program, Request};
-use glass_calendar::google::{Account, Request as Http, Token, Transport};
 use glass_calendar::model::{from_local, Calendar, Event, Repeat, When, LOCAL};
 use glass_calendar::store::{new_id, Store};
 use glass_calendar::{App, Dialog, Field, View, HOUR};
 use glass_ui::edit::{Key, Mods};
 use glass_ui::{Canvas, Settings};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 const NONE: Mods = Mods { ctrl: false, shift: false, alt: false };
 const CTRL: Mods = Mods { ctrl: true, shift: false, alt: false };
 
-struct NoNetwork;
-impl Transport for NoNetwork {
-    fn send(&self, _: Http) -> Result<(u16, Vec<u8>), String> {
-        Err("no network in this test".into())
-    }
-}
 struct Cal {
     a: App,
     c: Canvas,
@@ -30,7 +22,7 @@ impl Cal {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (store, _) = Store::open(dir.join("events.json"));
-        let mut a = App::new(store, Account { dir: dir.clone() }, Arc::new(NoNetwork), None);
+        let mut a = App::new(store, None);
         let mut s = Settings::default();
         s.theme = 1;
         s.opaque = true;
@@ -223,8 +215,8 @@ fn making_editing_and_deleting_events() {
 #[test]
 fn views_dragging_and_screens() {
     let mut c = Cal::new("views", 1100, 740);
-    c.a.lock().data.calendars.push(Calendar { id: "work".into(), name: "Work".into(), color: [230, 124, 115], google: false, writable: true, visible: true, primary: false });
-    c.a.lock().data.calendars.push(Calendar { id: "birthdays:x".into(), name: "Birthdays".into(), color: [51, 182, 121], google: false, writable: true, visible: true, primary: false });
+    c.a.lock().data.calendars.push(Calendar { id: "work".into(), name: "Work".into(), color: [230, 124, 115], visible: true });
+    c.a.lock().data.calendars.push(Calendar { id: "birthdays:x".into(), name: "Birthdays".into(), color: [51, 182, 121], visible: true });
     c.a.select(friday());
     let d = friday();
     for (cal, title, day, h, m, len) in [
@@ -312,7 +304,7 @@ fn views_dragging_and_screens() {
     c.shot("116-calendar-month-light.png");
     c.c = Canvas::new(520, 640);
     c.draw();
-    assert!(c.a.control("new").is_some() && c.a.control("connect").is_some(), "reachable without the side bar");
+    assert!(c.a.control("new").is_some(), "reachable without the side bar");
     c.shot("117-calendar-narrow.png");
     for (w, h) in [(1, 1), (120, 90), (330, 260)] {
         c.c = Canvas::new(w, h);
@@ -324,80 +316,19 @@ fn views_dragging_and_screens() {
     }
 }
 
+/// A file written by the version that could sync with Google still opens: its extra fields are ignored.
 #[test]
-fn connecting_google_and_offline() {
-    let mut c = Cal::new("google", 1100, 740);
-    c.click("connect");
-    assert!(matches!(c.a.dialog, Some(Dialog::Connect { .. })));
-    let field = |c: &mut Cal, text: &str| {
-        c.key(Key::Char('a'), CTRL);
-        c.typed(text);
-    };
-    // helpful errors for the wrong files
-    field(&mut c, "/nonexistent/file.json");
-    c.key(Key::Enter, NONE);
-    let error = |c: &Cal| match &c.a.dialog {
-        Some(Dialog::Connect { error, .. }) => error.clone(),
-        _ => None,
-    };
-    assert!(error(&c).unwrap().contains("Cannot open"));
-    let web = c.dir.join("web.json");
-    std::fs::write(&web, r#"{"web":{"client_id":"x"}}"#).unwrap();
-    field(&mut c, &web.display().to_string());
-    c.click("signin");
-    assert!(error(&c).unwrap().contains("Desktop app"));
-    c.shot("118-calendar-connect-wrong-file.png");
-    // the right file: the browser is opened at Google's page; cancelling stops waiting
-    let good = c.dir.join("client_secret_x.json");
-    std::fs::write(&good, r#"{"installed":{"client_id":"abc.apps.googleusercontent.com","client_secret":"zzz"}}"#).unwrap();
-    field(&mut c, &good.display().to_string());
-    c.click("signin");
-    assert!(c.a.signing_in());
-    let mut opened = None;
-    for _ in 0..100 {
-        c.a.tick();
-        if let Some(Request::Spawn(argv)) = c.a.requests().into_iter().next() {
-            opened = Some(argv);
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let argv = opened.expect("the browser is asked to open");
-    assert!(argv[0] == "xdg-open" && argv[1].starts_with("https://accounts.google.com/o/oauth2/v2/auth?client_id=abc") && !argv[1].contains("zzz"), "{argv:?}");
-    c.draw();
-    c.shot("119-calendar-waiting-for-browser.png");
-    c.click("copy-url");
-    assert!(matches!(c.a.requests().as_slice(), [Request::Copy(u)] if u.starts_with("https://")));
-    c.click("cancel");
-    assert!(!c.a.signing_in() && c.a.dialog.is_none() && !c.a.connected());
-    // signed in but offline: it says so, keeps changes, and does not hammer the network
-    c.a.account.save_token(&Token { refresh_token: "r".into(), access_token: "a".into(), expires_at: 0 }).unwrap();
-    c.a.lock().data.calendars.push(Calendar { id: "me@example.com".into(), name: "me@example.com".into(), color: [159, 225, 231], google: true, writable: true, visible: true, primary: true });
-    c.draw();
-    c.ch('n');
-    c.typed("Offline meeting");
-    c.key(Key::Enter, NONE);
-    assert_eq!(c.event("Offline meeting").calendar, "me@example.com", "new events go to the main calendar");
-    c.a.sync_now();
-    for _ in 0..200 {
-        c.a.tick();
-        if !c.a.syncing() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert!(matches!(c.a.sync_error, Some(glass_calendar::google::Error::Offline(_))), "{:?}", c.a.sync_error);
-    for _ in 0..20 {
-        c.a.tick();
-    }
-    assert!(!c.a.syncing(), "the next try waits");
-    c.draw();
-    assert_eq!(c.a.lock().waiting(), 1);
-    c.shot("120-calendar-offline.png");
-    c.click("disconnect");
-    c.click("disconnect:yes");
-    assert!(!c.a.connected());
-    assert_eq!(c.event("Offline meeting").calendar, LOCAL, "unsent work is kept");
+fn an_older_calendar_file_opens() {
+    let dir = std::env::temp_dir().join(format!("glass-calui-{}-older", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("events.json");
+    std::fs::write(&file, r#"{"calendars":[{"id":"local","name":"On this computer","color":[1,2,3],"google":false,"writable":true,"visible":true,"primary":false}],
+        "events":[{"id":"abc","calendar":"local","title":"Dentist","start":{"Date":"2026-12-01"},"end":{"Date":"2026-12-02"},"pending":"No","revision":3,"etag":null}],
+        "removed":[],"sync_tokens":{},"last_sync":null}"#).unwrap();
+    let (store, problem) = Store::open(file);
+    assert_eq!(problem, None);
+    assert_eq!((store.data.events.len(), store.data.events[0].title.as_str()), (1, "Dentist"));
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -421,16 +352,14 @@ fn random_input_does_not_break_anything() {
                 c.draw();
                 // mostly on controls, so dialogs and events get exercised
                 let names = c.a.controls("");
-                // connecting would start a real browser wait: leave it alone
-                let usable: Vec<&String> = names.iter().filter(|n| !["connect", "signin", "console", "disconnect:yes", "sync"].contains(&n.as_str())).collect();
+                let usable: Vec<&String> = names.iter().collect();
                 let (x, y) = if !usable.is_empty() && rnd(3) > 0 {
                     let r = c.a.control(usable[rnd(usable.len())]).unwrap();
                     (r.x + rnd(r.w.max(1.0) as usize) as f32, r.y + rnd(r.h.max(1.0) as usize) as f32)
                 } else {
                     (rnd(900) as f32, rnd(600) as f32)
                 };
-                let hit_forbidden = ["connect", "signin", "console", "disconnect:yes", "sync"].iter().any(|n| c.a.control(n).is_some_and(|r| r.contains(x, y)));
-                if !hit_forbidden {
+                {
                     c.a.pointer_move(x, y);
                     c.a.press(Button::Left, x, y, NONE);
                     if rnd(3) == 0 {

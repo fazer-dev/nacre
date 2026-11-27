@@ -1,0 +1,1 @@
+cargo test -p glass-calendar: 3 model/unit tests and 4 interface tests passed (includes opening an older file with sync fields, and random input)

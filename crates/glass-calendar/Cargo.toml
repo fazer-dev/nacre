@@ -2,7 +2,7 @@
 name = "glass-calendar"
 version = "0.1.0"
 edition = "2024"
-description = "Calendar: events on this computer and two-way sync with Google Calendar"
+description = "Calendar: events kept on this computer"
 
 [[bin]]
 name = "glass-calendar"
@@ -14,5 +14,3 @@ glass-app = { version = "0.1.0", path = "../glass-app" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.154"
-ureq = "3.5.2"
-sha2 = "0.11.2"

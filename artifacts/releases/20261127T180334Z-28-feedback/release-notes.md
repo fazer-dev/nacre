@@ -26,3 +26,7 @@ The copy being run (~/.local) predated them. The current build was installed wit
   a widget on first start (docs/STICKY_NOTES.md).
 - Checks: notes-widgets/tests.log. Screenshots: notes-widgets/*.png (shell test renders and a headless session).
 - Change from before: free placement is now grid placement, and notes are on the primary screen only.
+
+## Calendar is local only
+- Google sign-in, sync, their screens, tests and the network libraries are removed. Older calendar files still open.
+- Checks: calendar-local/tests.log. Screenshots: calendar-local/*.png (rendered by the app's tests).

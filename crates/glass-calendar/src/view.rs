@@ -1,9 +1,7 @@
 //! Drawing the calendar and turning the pointer into actions.
 use crate::app::{App, Chosen, Dialog, Drag, Field, Form, View};
-use crate::google::Error;
 use crate::model::{from_local, Event, Occurrence, Repeat, When};
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime};
-use glass_app::Request;
 use glass_ui::edit::Editor;
 use glass_ui::{Canvas, Rect, Tokens};
 
@@ -145,31 +143,6 @@ impl App {
             self.draw_dialog(c);
         }
     }
-    fn sync_line(&self) -> (String, bool) {
-        let waiting = self.lock().waiting();
-        let unsent = if waiting > 0 { format!(" · {waiting} to send") } else { String::new() };
-        if self.syncing() {
-            return ("Syncing…".into(), false);
-        }
-        match &self.sync_error {
-            Some(Error::Offline(_)) => (format!("Offline{unsent}"), true),
-            Some(Error::SignIn(_)) => ("Sign in again to sync".into(), true),
-            Some(e) => (e.to_string(), true),
-            None => match self.lock().data.last_sync {
-                Some(at) => {
-                    let m = (chrono::Utc::now() - at).num_minutes().max(0);
-                    let ago = match m {
-                        0 => "just now".to_string(),
-                        1..=59 => format!("{m} min ago"),
-                        60..=1439 => format!("{} h ago", m / 60),
-                        _ => at.with_timezone(&Local).format("%-d %b").to_string(),
-                    };
-                    (format!("Synced {ago}{unsent}"), false)
-                }
-                None => (format!("Not synced yet{unsent}"), false),
-            },
-        }
-    }
     fn draw_sidebar(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
         let h = self.h;
@@ -210,10 +183,10 @@ impl App {
         c.text(18.0, y, "Calendars", 12.0, true, t.text_dim);
         y += 10.0;
         let calendars = self.lock().data.calendars.clone();
-        let google_top = h - 118.0;
+        let list_end = h - 8.0;
         for cal in &calendars {
             let r = Rect::new(10.0, y, SIDE_W - 20.0, 27.0);
-            if r.bottom() > google_top - 4.0 {
+            if r.bottom() > list_end {
                 c.text(18.0, y + 16.0, "…", 13.0, false, t.text_dim);
                 break;
             }
@@ -234,19 +207,6 @@ impl App {
             self.hits.push((format!("cal:{}", cal.id), r));
             y += 28.0;
         }
-        c.fill_rrect(Rect::new(16.0, google_top, SIDE_W - 32.0, 1.0), 0.0, t.wash(36));
-        if self.connected() {
-            let (line, bad) = self.sync_line();
-            c.text(18.0, google_top + 24.0, "Google Calendar", 12.0, true, t.text);
-            let line = c.ellipsize(&line, 12.0, false, SIDE_W - 36.0);
-            c.text(18.0, google_top + 43.0, &line, 12.0, false, if bad { [235, 150, 60, 255] } else { t.text_dim });
-            let again = matches!(self.sync_error, Some(Error::SignIn(_)));
-            self.button(c, if again { "connect" } else { "sync" }, Rect::new(16.0, google_top + 54.0, SIDE_W - 32.0, 28.0), if again { "Sign in again" } else { "Sync now" }, if again { 1 } else { 0 });
-            self.button(c, "disconnect", Rect::new(16.0, google_top + 86.0, SIDE_W - 32.0, 24.0), "Disconnect", 0);
-        } else {
-            c.text(18.0, google_top + 30.0, "See your Google events here", 12.0, false, t.text_dim);
-            self.button(c, "connect", Rect::new(16.0, google_top + 44.0, SIDE_W - 32.0, 32.0), "Connect Google…", 0);
-        }
     }
     fn draw_toolbar(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
@@ -266,13 +226,6 @@ impl App {
         if side == 0.0 {
             right -= 40.0;
             self.button(c, "new", Rect::new(right, 13.0, 32.0, 30.0), "+", 1);
-            let bw = if compact { 32.0 } else { 66.0 };
-            right -= bw + 6.0;
-            if !self.connected() {
-                self.button(c, "connect", Rect::new(right, 13.0, bw, 30.0), if compact { "G" } else { "Google…" }, 0);
-            } else {
-                self.button(c, "sync", Rect::new(right, 13.0, bw, 30.0), if compact { "⟳" } else { "Sync" }, 0);
-            }
         }
         for (k, (name, label, view)) in [("view:month", "Month", View::Month), ("view:week", "Week", View::Week), ("view:day", "Day", View::Day)].into_iter().enumerate() {
             let r = Rect::new(views_at + k as f32 * seg, 13.0, seg - 2.0, 30.0);
@@ -632,65 +585,6 @@ impl App {
                     self.button(c, "cancel", Rect::new(r.right() - 202.0, y, 84.0, 32.0), "Cancel", 0);
                 }
             }
-            Dialog::Connect { path, error } => {
-                let t = self.tokens.clone();
-                let have = self.account.client().is_some();
-                let r = self.card(c, 560.0, 430.0);
-                c.text(r.x + 22.0, r.y + 36.0, "Connect Google Calendar", 18.0, true, t.text);
-                let steps = [
-                    "Once, in the Google Cloud console (console.cloud.google.com):",
-                    "1.  Create a project and enable the \"Google Calendar API\".",
-                    "2.  Google Auth platform: set up Branding; Audience \"External\".",
-                    "3.  Audience: press \"Publish app\" so sign-in lasts.",
-                    "4.  Clients: Create client, type \"Desktop app\", download the JSON.",
-                    "Then give that file here and sign in. The full guide: docs/CALENDAR.md",
-                ];
-                for (k, s) in steps.iter().enumerate() {
-                    let s = c.ellipsize(s, 13.0, false, r.w - 44.0);
-                    c.text(r.x + 22.0, r.y + 68.0 + k as f32 * 22.0, &s, 13.0, false, if k == 0 || k == 5 { t.text_dim } else { t.text });
-                }
-                c.text(r.x + 22.0, r.y + 222.0, if have { "Client file (already imported; give a path only to replace it)" } else { "Client file you downloaded" }, 12.0, true, t.text_dim);
-                let input = Rect::new(r.x + 22.0, r.y + 232.0, r.w - 44.0, 34.0);
-                Self::text_box(c, &t, input, path, "~/Downloads/client_secret_….json", !self.signing_in());
-                let mut y = r.y + 292.0;
-                if self.signing_in() {
-                    c.text(r.x + 22.0, y, "Waiting for you to finish in the browser…", 13.0, true, t.text);
-                    c.text(r.x + 22.0, y + 20.0, "Google may warn that the app is unverified: it is your own project.", 12.0, false, t.text_dim);
-                    if self.sign_in_url.is_some() {
-                        self.button(c, "copy-url", Rect::new(r.x + 22.0, y + 34.0, 190.0, 28.0), "Copy the sign-in address", 0);
-                    }
-                } else if let Some(e) = error {
-                    // long messages wrap
-                    let mut line = String::new();
-                    for word in e.split(' ') {
-                        let next = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
-                        if c.text_width(&next, 12.5, false) > r.w - 44.0 && !line.is_empty() {
-                            c.text(r.x + 22.0, y, &line, 12.5, false, t.danger);
-                            y += 18.0;
-                            line = word.to_string();
-                        } else {
-                            line = next;
-                        }
-                    }
-                    let line = c.ellipsize(&line, 12.5, false, r.w - 44.0);
-                    c.text(r.x + 22.0, y, &line, 12.5, false, t.danger);
-                }
-                let y = r.bottom() - 48.0;
-                if !self.signing_in() {
-                    self.button(c, "signin", Rect::new(r.right() - 190.0, y, 168.0, 32.0), "Sign in with Google", 1);
-                }
-                self.button(c, "cancel", Rect::new(r.right() - 282.0, y, 84.0, 32.0), "Cancel", 0);
-                self.button(c, "console", Rect::new(r.x + 22.0, y, (r.w - 320.0).clamp(80.0, 130.0), 32.0), "Open console", 0);
-            }
-            Dialog::Disconnect => {
-                let t = self.tokens.clone();
-                let r = self.card(c, 440.0, 150.0);
-                c.text(r.x + 20.0, r.y + 36.0, "Disconnect Google Calendar?", 16.0, true, t.text);
-                let s = c.ellipsize("Google events leave this computer; nothing changes at Google.", 13.0, false, r.w - 40.0);
-                c.text(r.x + 20.0, r.y + 66.0, &s, 13.0, false, t.text_dim);
-                self.button(c, "disconnect:yes", Rect::new(r.right() - 138.0, r.bottom() - 48.0, 120.0, 32.0), "Disconnect", 3);
-                self.button(c, "cancel", Rect::new(r.right() - 230.0, r.bottom() - 48.0, 84.0, 32.0), "Cancel", 0);
-            }
             Dialog::Notes(notes) => {
                 let t = self.tokens.clone();
                 let shown = notes.len().min(6);
@@ -728,7 +622,7 @@ impl App {
         let k = ((r.h - 70.0) / 398.0).clamp(0.55, 1.0);
         let at = |y: f32| r.y + 16.0 + y * k;
         let bh = (32.0 * k).max(22.0);
-        let focus = |field: Field| f.focus == field && !f.read_only;
+        let focus = |field: Field| f.focus == field;
         let title = Rect::new(x, at(0.0), w, bh + 4.0);
         Self::text_box(c, &t, title, &f.title, "Add a title", focus(Field::Title));
         self.hits.push(("field:title".into(), title));
@@ -777,7 +671,7 @@ impl App {
         let half = (w - 8.0) / 2.0;
         self.button(c, "calendar", Rect::new(x, y, half, bh), &format!("    {calendar}"), 0);
         c.fill_circle(x + 15.0, y + bh / 2.0, 5.0, alpha(colour, 255));
-        let repeat = if f.series { "Repeats (set at Google)" } else { f.repeat.label() };
+        let repeat = f.repeat.label();
         self.button(c, "repeat", Rect::new(x + half + 8.0, y, half, bh), repeat, 0);
         let loc = Rect::new(x, at(206.0), w, bh);
         Self::text_box(c, &t, loc, &f.location, "Location", focus(Field::Location));
@@ -789,26 +683,13 @@ impl App {
         if let Some(e) = &f.error {
             let s = c.ellipsize(e, 12.5, false, w);
             c.text(x, y - 8.0, &s, 12.5, false, t.danger);
-        } else if f.read_only {
-            c.text(x, y - 8.0, "This calendar is read only.", 12.5, false, t.text_dim);
-        } else if f.series {
-            c.text(x, y - 8.0, "Changes apply to this occurrence only.", 12.5, false, t.text_dim);
         } else if f.original.is_some() && f.repeat != Repeat::Never {
             c.text(x, y - 8.0, "Changes apply to every occurrence.", 12.5, false, t.text_dim);
         }
-        if f.read_only {
-            self.button(c, "cancel", Rect::new(r.right() - 106.0, y, 84.0, 32.0), "Close", 1);
-        } else {
-            self.button(c, "save", Rect::new(r.right() - 106.0, y, 84.0, 32.0), "Save", 1);
-            self.button(c, "cancel", Rect::new(r.right() - 198.0, y, 84.0, 32.0), "Cancel", 0);
-        }
-        let mut left = x;
-        if f.original.is_some() && !f.read_only {
-            self.button(c, "delete", Rect::new(left, y, 80.0, 32.0), "Delete", 0);
-            left += 88.0;
-        }
-        if f.link.is_some() && r.w >= 440.0 {
-            self.button(c, "open-link", Rect::new(left, y, 116.0, 32.0), "Open in Google", 0);
+        self.button(c, "save", Rect::new(r.right() - 106.0, y, 84.0, 32.0), "Save", 1);
+        self.button(c, "cancel", Rect::new(r.right() - 198.0, y, 84.0, 32.0), "Cancel", 0);
+        if f.original.is_some() {
+            self.button(c, "delete", Rect::new(x, y, 80.0, 32.0), "Delete", 0);
         }
     }
 
@@ -837,7 +718,7 @@ impl App {
         // calendar ids may contain colons: match whole names
         let i = list.iter().position(|o| o.start.date() == day && format!("{}:{}", events[o.event].calendar, events[o.event].id) == rest)?;
         let e = &events[list[i].event];
-        let movable = e.repeat == Repeat::Never && self.lock().calendar(&e.calendar).is_some_and(|c| c.writable);
+        let movable = e.repeat == Repeat::Never;
         Some((i, Chosen { calendar: e.calendar.clone(), id: e.id.clone(), day }, list[i].clone(), movable))
     }
     pub(crate) fn pressed(&mut self, x: f32, y: f32) {
@@ -862,9 +743,6 @@ impl App {
                 self.view = view;
                 return;
             }
-            "connect" => return self.open_connect(),
-            "sync" => return self.sync_now(),
-            "disconnect" => return self.dialog = Some(Dialog::Disconnect),
             _ => {}
         }
         if let Some(d) = day("mini:") {
@@ -996,22 +874,12 @@ impl App {
             return;
         }
         match name {
-            "cancel" => {
-                self.cancel_sign_in();
-                self.dialog = None;
-            }
+            "cancel" => self.dialog = None,
             "save" => self.save_form(),
             "delete" => {
                 if let Some(Dialog::Event(f)) = &self.dialog {
                     if let Some(o) = f.original.clone() {
                         self.ask_delete(o);
-                    }
-                }
-            }
-            "open-link" => {
-                if let Some(Dialog::Event(f)) = &self.dialog {
-                    if let Some(link) = f.link.clone().filter(|l| l.starts_with("https://")) {
-                        self.requests.push(Request::Spawn(vec!["xdg-open".into(), link]));
                     }
                 }
             }
@@ -1027,17 +895,6 @@ impl App {
             "start:next" => self.nudge(Field::StartDate, 1),
             "end:prev" => self.nudge(Field::EndDate, -1),
             "end:next" => self.nudge(Field::EndDate, 1),
-            "signin" => self.start_sign_in(),
-            "copy-url" => {
-                if let Some(u) = self.sign_in_url.clone() {
-                    self.requests.push(Request::Copy(u));
-                }
-            }
-            "console" => self.requests.push(Request::Spawn(vec!["xdg-open".into(), "https://console.cloud.google.com/flows/enableapi?apiid=calendar-json.googleapis.com".into()])),
-            "disconnect:yes" => {
-                self.dialog = None;
-                self.disconnect();
-            }
             _ => {
                 if let (Some(field), Some(Dialog::Event(f))) = (name.strip_prefix("field:"), &mut self.dialog) {
                     let which = match field {

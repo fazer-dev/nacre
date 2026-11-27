@@ -30,7 +30,7 @@ including safe saving and recovery of unsaved text. Tick check boxes in the prev
 file → **Open with Markdown Editor** (or *Always open .md files with…*); the Reader stays the default for reading.
 
 ## Calendar
-`glass-calendar`: events on this computer and two-way Google Calendar sync (docs/CALENDAR.md).
+`glass-calendar`: events kept on this computer (docs/CALENDAR.md).
 
 ## Editor
 Text and code open in Glass Editor (docs/EDITOR.md).
