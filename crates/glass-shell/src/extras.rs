@@ -266,6 +266,7 @@ impl Desktop {
     pub(super) fn draw_calendar(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
         let r = self.calendar_rect();
+        c.begin_layer(r.inset(-44.0), 1.0);
         c.soft_shadow(r, 22.0, 22.0, 0.7);
         c.glass(r, t.rad(22.0), &t);
         let today = Local::now().date_naive();
@@ -348,6 +349,7 @@ impl Desktop {
             let more = format!("+{} more", self.history.len() - rows);
             c.text(x0 + 4.0, r.bottom() - 10.0, &more, 11.0, false, t.text_dim);
         }
+        c.end_layer();
     }
 
     // ------------------------------------------------------------------ taskbar tooltips

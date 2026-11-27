@@ -328,6 +328,8 @@ impl Desktop {
                     r = Rect::new(self.ui.mx - ox, self.ui.my - oy, r.w, r.h);
                 }
             }
+            // its own layer: the GPU renderer shows only what is drawn into layers
+            c.begin_layer(r.inset(-34.0), 1.0);
             c.soft_shadow(r, 18.0, 18.0, 0.5);
             c.glass(r, t.rad(18.0), &t);
             let content = r.inset(14.0);
@@ -348,6 +350,7 @@ impl Desktop {
             if editing {
                 c.stroke_rrect(r.inset(0.5), t.rad(18.0), 2.0, t.accent);
             }
+            c.end_layer();
         }
         self.widgets.items = items;
         if let Some(a) = action {
@@ -372,6 +375,8 @@ impl Desktop {
         }
         let t = self.tokens.clone();
         let wb = self.work_bounds();
+        let screen = Rect::new(0.0, 0.0, self.w, self.h);
+        c.begin_layer(screen, 1.0);
         c.fill_rrect(wb, 0.0, [0, 0, 0, 90]);
         let (cols, rows) = self.widget_grid();
         // grid guides
@@ -393,7 +398,9 @@ impl Desktop {
                 c.fill_rrect(r, 18.0, if ok { [255, 255, 255, 40] } else { [255, 80, 80, 50] });
             }
         }
+        c.end_layer();
         self.widgets_draw_all(c, dt_ms, false, true);
+        c.begin_layer(screen, 1.0);
         // handles and dragging
         let (mx, my) = (self.ui.mx, self.ui.my);
         let n = self.widgets.items.len();
@@ -469,6 +476,7 @@ impl Desktop {
             }
         }
         self.draw_widget_gallery(c);
+        c.end_layer();
         true
     }
 

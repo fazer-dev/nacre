@@ -219,6 +219,9 @@ pub struct Desktop {
     pub installed: Vec<crate::apps::DesktopApp>,
     pub external_launch: bool,
     pub launcher_sel: usize,
+    /// Wheel movement not yet worth a whole row (touchpads send small steps), and a scroll bar being dragged.
+    launcher_wheel_acc: f32,
+    launcher_bar_drag: bool,
     /// Keyboard focus inside the dock (F2): index of the focused slot.
     pub dock_focus: Option<usize>,
     desktop_shown: Vec<u32>,
@@ -477,6 +480,8 @@ impl Desktop {
             installed: vec![],
             external_launch: false,
             launcher_sel: 0,
+            launcher_wheel_acc: 0.0,
+            launcher_bar_drag: false,
             dock_focus: None,
             desktop_shown: vec![],
             drag_stretch: Spring::new(1.0, SPRING_HOVER),
@@ -1476,6 +1481,7 @@ impl Desktop {
         self.query.clear();
         self.launcher_sel = 0;
         self.launcher_row0 = 0;
+        (self.launcher_wheel_acc, self.launcher_bar_drag) = (0.0, false);
         if self.launcher_open && self.external_launch {
             self.installed = crate::apps::scan(&crate::apps::app_dirs());
         }
@@ -1511,6 +1517,11 @@ impl Desktop {
         }
         v
     }
+    /// Where the grid's scroll bar is (when there are more apps than fit).
+    pub fn launcher_scrollbar(&self) -> Rect {
+        let r = self.launcher_rect();
+        Rect::new(r.right() - 17.0, r.y + 84.0, 6.0, LAUNCHER_ROWS as f32 * 104.0 - 4.0)
+    }
     /// Screen rect of the tile at visible slot `slot` (0-based within the visible grid).
     pub fn launcher_tile(&self, slot: usize) -> Rect {
         let r = self.launcher_rect();
@@ -1521,6 +1532,36 @@ impl Desktop {
     fn launcher_visible(&self, n: usize) -> std::ops::Range<usize> {
         let start = self.launcher_row0 * LAUNCHER_COLS;
         start.min(n)..(start + LAUNCHER_COLS * LAUNCHER_ROWS).min(n)
+    }
+    /// The first row shown.
+    pub fn launcher_first_row(&self) -> usize {
+        self.launcher_row0
+    }
+    /// Scroll the grid so that `row` is at the top (as far as there are rows), keeping the selection in view.
+    fn launcher_scroll_to(&mut self, row: usize) {
+        let n = self.launcher_entries().len();
+        let last = n.div_ceil(LAUNCHER_COLS).saturating_sub(LAUNCHER_ROWS);
+        self.launcher_row0 = row.min(last);
+        let sel_row = self.launcher_sel / LAUNCHER_COLS;
+        let col = self.launcher_sel % LAUNCHER_COLS;
+        let want = sel_row.clamp(self.launcher_row0, self.launcher_row0 + LAUNCHER_ROWS - 1);
+        if want != sel_row {
+            self.launcher_sel = (want * LAUNCHER_COLS + col).min(n.saturating_sub(1));
+        }
+    }
+    /// The wheel (or two fingers) over the open launcher.
+    pub(super) fn launcher_wheel(&mut self, lines: f32) {
+        if lines * self.launcher_wheel_acc < 0.0 {
+            self.launcher_wheel_acc = 0.0; // changing direction starts afresh
+        }
+        self.launcher_wheel_acc += lines;
+        // one row per wheel notch
+        let rows = self.launcher_wheel_acc.trunc();
+        if rows != 0.0 {
+            self.launcher_wheel_acc -= rows;
+            let to = (self.launcher_row0 as i64 + rows as i64).max(0) as usize;
+            self.launcher_scroll_to(to);
+        }
     }
     fn launcher_clamp(&mut self, n: usize) {
         self.launcher_sel = self.launcher_sel.min(n.saturating_sub(1));
@@ -1694,7 +1735,10 @@ impl Desktop {
             if lr.contains(mx, my) {
                 let entries = self.launcher_entries();
                 let vis = self.launcher_visible(entries.len());
-                if let Some(slot) = (0..vis.len()).find(|&s| self.launcher_tile(s).contains(mx, my)) {
+                let bar = self.launcher_scrollbar();
+                if entries.len() > LAUNCHER_COLS * LAUNCHER_ROWS && Rect::new(bar.x - 8.0, bar.y, bar.w + 14.0, bar.h).contains(mx, my) {
+                    self.launcher_bar_drag = true;
+                } else if let Some(slot) = (0..vis.len()).find(|&s| self.launcher_tile(s).contains(mx, my)) {
                     self.activate_entry(entries[vis.start + slot].clone());
                 }
             } else {
@@ -1941,7 +1985,9 @@ impl Desktop {
         if self.locked {
             // locked: the wallpaper and the lock screen, nothing else
             self.ui.ids.clear();
+            c.begin_layer(Rect::new(0.0, 0.0, self.w, self.h), 1.0);
             let a = self.draw_lock(c, dt_ms);
+            c.end_layer();
             self.dropdown = None;
             self.peek = Default::default();
             self.ui.end_frame();
@@ -2285,11 +2331,21 @@ impl Desktop {
         }
         if entries.len() > LAUNCHER_COLS * LAUNCHER_ROWS {
             let total_rows = entries.len().div_ceil(LAUNCHER_COLS);
-            let track = Rect::new(r.right() - 16.0, r.y + 84.0, 4.0, LAUNCHER_ROWS as f32 * 104.0);
-            c.fill_rrect(track, 2.0, t.wash(30));
-            let th = (track.h * LAUNCHER_ROWS as f32 / total_rows as f32).max(18.0);
-            let ty = track.y + (track.h - th) * self.launcher_row0 as f32 / (total_rows - LAUNCHER_ROWS).max(1) as f32;
-            c.fill_rrect(Rect::new(track.x, ty, 4.0, th), 2.0, t.wash(120));
+            let track = self.launcher_scrollbar();
+            let last = (total_rows - LAUNCHER_ROWS).max(1);
+            let th = (track.h * LAUNCHER_ROWS as f32 / total_rows as f32).max(28.0);
+            // the bar can be pressed and dragged (a wider target than it looks)
+            let grab = Rect::new(track.x - 8.0, track.y, track.w + 14.0, track.h);
+            if self.launcher_bar_drag {
+                let at = ((self.ui.my - track.y - th / 2.0) / (track.h - th).max(1.0)).clamp(0.0, 1.0);
+                self.launcher_scroll_to((at * last as f32).round() as usize);
+                self.launcher_bar_drag = self.ui.down;
+            }
+            let active = self.launcher_bar_drag || grab.contains(self.ui.mx, self.ui.my);
+            let w = if active { 8.0 } else { 5.0 };
+            c.fill_rrect(Rect::new(track.x + (track.w - w) / 2.0, track.y, w, track.h), w / 2.0, t.wash(30));
+            let ty = track.y + (track.h - th) * self.launcher_row0.min(last) as f32 / last as f32;
+            c.fill_rrect(Rect::new(track.x + (track.w - w) / 2.0, ty, w, th), w / 2.0, t.wash(if active { 180 } else { 120 }));
         }
         let hint = format!("{} application{}  ·  arrows to browse  ·  Enter to open  ·  Esc to close", entries.len(), if entries.len() == 1 { "" } else { "s" });
         c.text(r.x + 24.0, r.bottom() - 16.0, &hint, 12.0, false, t.text_dim);

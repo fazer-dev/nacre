@@ -3759,6 +3759,169 @@ mod focused {
         assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
     }
 
+    /// The GPU renderer shows only what was drawn into layers: anything drawn straight onto the canvas is invisible in a
+    /// real session. Every screen state is recorded here and checked for that.
+    #[test]
+    fn everything_the_shell_draws_reaches_the_gpu_renderer() {
+        let _turn = serial();
+        let mut h = fresh("gpulayers");
+        let s = &mut h;
+        s.d.windows.clear();
+        for kind in ["clock", "calendar", "system", "notifications"] {
+            s.d.widgets.items.retain(|p| p.kind != kind);
+            s.d.add_widget(kind);
+        }
+        s.d.settings.widgets_show = true;
+        /// Record a few frames; returns the bounding box of anything drawn outside a layer, and the layer count.
+        fn leaked(s: &mut Harness) -> (Option<(u32, u32, u32, u32)>, usize) {
+            let mut found = None;
+            let mut layers = 0;
+            for _ in 0..6 {
+                s.c.clear();
+                s.c.begin_recording();
+                s.d.frame(DT, &mut s.c);
+                s.c.end_layer();
+                layers = s.c.layers.len();
+                let w = s.c.pm.width();
+                for (i, p) in s.c.pm.data().chunks_exact(4).enumerate() {
+                    if p != [0, 0, 0, 0] {
+                        let (x, y) = (i as u32 % w, i as u32 / w);
+                        let b = found.get_or_insert((x, y, x, y));
+                        *b = (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y));
+                    }
+                }
+            }
+            s.c.recording = false;
+            (found, layers)
+        }
+        let mut check = |s: &mut Harness, state: &str| {
+            let (l, n) = leaked(s);
+            s.check(&format!("{state}: nothing drawn outside the GPU layers"), l.is_none() && n > 0, format!("outside: {l:?}, {n} layers"));
+        };
+        check(s, "desktop with widgets");
+        // a widget's pixels are really in a layer
+        let r = s.d.widget_rect(0);
+        s.c.clear();
+        s.c.begin_recording();
+        s.d.frame(DT, &mut s.c);
+        s.c.end_layer();
+        let (cx, cy) = ((r.x + r.w / 2.0) as i32, (r.y + r.h / 2.0) as i32);
+        let covered = s.c.layers.iter().any(|l| {
+            let (x, y) = (cx - l.origin.0, cy - l.origin.1);
+            l.drawn && x >= 0 && y >= 0 && (x as u32) < l.pm.width() && (y as u32) < l.pm.height() && l.ops.iter().any(|o| matches!(o, glass_ui::canvas::Op::Glass(g) if g.rect.contains(cx as f32, cy as f32)))
+        }) || s.c.layers.iter().any(|l| l.ops.iter().any(|o| matches!(o, glass_ui::canvas::Op::Glass(g) if g.rect.contains(cx as f32, cy as f32))));
+        s.check("the widgets have glass cards in the GPU picture", covered, format!("{r:?}"));
+        s.c.recording = false;
+        s.d.toggle_widget_edit();
+        check(s, "widget editor");
+        s.d.toggle_widget_edit();
+        s.d.toggle_launcher();
+        check(s, "launcher");
+        s.d.toggle_launcher();
+        s.d.toggle_quick_settings();
+        check(s, "quick settings");
+        s.d.toggle_quick_settings();
+        s.d.toggle_calendar();
+        check(s, "calendar");
+        s.d.toggle_calendar();
+        s.d.pointer_move(500.0, 400.0);
+        s.d.pointer_button_right(true);
+        s.d.pointer_button_right(false);
+        check(s, "desktop menu");
+        s.d.key_escape();
+        let dock = s.d.dock_item(1);
+        s.d.pointer_move(dock.x + dock.w / 2.0, dock.y + dock.h / 2.0);
+        for _ in 0..60 {
+            s.frame();
+        }
+        check(s, "tooltip");
+        s.d.pointer_move(500.0, 300.0);
+        s.d.notify("Hello", "A notification");
+        check(s, "notification");
+        s.d.show_osd(crate::desktop::OsdKind::Volume, 0.4, false);
+        check(s, "volume pop-up");
+        s.d.open_app(AppKind::Notes);
+        s.d.open_app(AppKind::Settings);
+        check(s, "windows");
+        s.d.open_app(AppKind::Tasks);
+        check(s, "task manager");
+        s.d.settings.desktops = 4;
+        s.d.toggle_overview();
+        check(s, "overview");
+        s.d.toggle_overview();
+        s.d.settings.desktops = 1;
+        s.d.lock_now();
+        check(s, "lock screen");
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
+    fn the_launcher_scrolls_with_the_wheel_the_scroll_bar_and_the_keyboard() {
+        use crate::apps::DesktopApp;
+        let _turn = serial();
+        let mut h = fresh("launcherscroll");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        let s = &mut h;
+        s.d.windows.clear();
+        s.d.external_launch = true;
+        let many: Vec<DesktopApp> = (0..90).map(|i| DesktopApp { id: format!("app{i:02}.desktop"), name: format!("Application {i:02}"), argv: vec![format!("app{i:02}")], ..Default::default() }).collect();
+        s.d.toggle_launcher();
+        s.d.installed = many.clone();
+        s.settle();
+        let n = s.d.launcher_entries().len();
+        let names = |s: &Harness| s.d.launcher_entries().iter().map(|e| e.name.clone()).collect::<Vec<_>>();
+        let r = s.d.launcher_rect();
+        s.d.pointer_move(r.x + 200.0, r.y + 200.0);
+        s.frame();
+        s.check("many apps need more than one screen", n > 60, format!("{n}"));
+        let took = s.d.wheel(1.0);
+        s.frame();
+        s.check("a wheel notch scrolls one row, and the launcher takes the wheel", took && s.d.launcher_first_row() == 1, format!("{took} row {}", s.d.launcher_first_row()));
+        // small touchpad steps add up to rows
+        for _ in 0..8 {
+            s.d.wheel(0.25);
+        }
+        s.frame();
+        s.check("small steps add up", s.d.launcher_first_row() == 3, format!("{}", s.d.launcher_first_row()));
+        for _ in 0..100 {
+            s.d.wheel(1.0);
+        }
+        s.frame();
+        let cols = crate::desktop::LAUNCHER_COLS;
+        let rows = crate::desktop::LAUNCHER_ROWS;
+        let last = n.div_ceil(cols) - rows;
+        s.check("it stops at the end", s.d.launcher_first_row() == last, format!("{} of {last}", s.d.launcher_first_row()));
+        // the selection came along, so Enter opens something visible
+        s.check("the selection stays in view", (s.d.launcher_sel / cols) >= last, format!("{}", s.d.launcher_sel));
+        s.shot(shots, "62-launcher-scrolled.png");
+        // clicking a tile opens the app shown there, not the one that was there before scrolling
+        let expect = names(s)[last * cols].clone();
+        let tile = s.d.launcher_tile(0);
+        s.d.events.clear();
+        s.click(tile.x + tile.w / 2.0, tile.y + tile.h / 2.0);
+        s.settle();
+        let argv = format!("{:?}", s.d.events);
+        s.check("a click opens the app under the pointer", argv.contains(&format!("app{}", &expect[expect.len() - 2..])), format!("{expect}: {argv}"));
+        // the scroll bar: drag from the bottom back to the top, then half way
+        s.d.toggle_launcher();
+        s.d.installed = many.clone(); // opening scans this machine's applications again
+        s.settle();
+        s.check("it opens at the top again", s.d.launcher_first_row() == 0, "top".into());
+        let bar = s.d.launcher_scrollbar();
+        s.drag((bar.x + 3.0, bar.y + 10.0), (bar.x + 3.0, bar.bottom() - 2.0));
+        s.settle();
+        s.check("dragging the scroll bar reaches the end", s.d.launcher_open && s.d.launcher_first_row() == last, format!("{} of {last}", s.d.launcher_first_row()));
+        s.drag((bar.x + 3.0, bar.bottom() - 4.0), (bar.x + 3.0, bar.y + bar.h / 2.0));
+        s.settle();
+        let mid = s.d.launcher_first_row();
+        s.check("...and stops where it is let go", mid > 0 && mid < last && s.d.launcher_open, format!("{mid}"));
+        s.d.pointer_move(bar.x - 200.0, bar.y);
+        s.frame();
+        s.check("moving without the button does not scroll", s.d.launcher_first_row() == mid, "held".into());
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
     fn spick_default(s: &mut Harness) {
         let d = Settings::default();
         (s.d.settings.anim_window, s.d.settings.anim_speed, s.d.settings.anim_bounce, s.d.settings.anim_hover, s.d.settings.anim_press) = (d.anim_window, d.anim_speed, d.anim_bounce, d.anim_hover, d.anim_press);

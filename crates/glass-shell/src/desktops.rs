@@ -179,6 +179,7 @@ impl Desktop {
         }
         let t = self.tokens.clone();
         let wb = self.work_bounds();
+        c.begin_layer(Rect::new(0.0, 0.0, self.w, self.h), 1.0);
         c.fill_rrect(Rect::new(0.0, 0.0, self.w, self.h), 0.0, [0, 0, 0, 120]);
         let n = self.desktop_count();
         let per_row = ((wb.w - 40.0) / (OVERVIEW_CARD_W + 24.0)).floor().clamp(1.0, n as f32) as usize;
@@ -244,6 +245,7 @@ impl Desktop {
             self.overview = false; // click on the backdrop
             self.ui.clicked = false;
         }
+        c.end_layer();
         true
     }
 }
