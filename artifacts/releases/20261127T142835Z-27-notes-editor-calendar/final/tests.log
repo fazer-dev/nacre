@@ -1,0 +1,387 @@
+# Full workspace run (cargo test --release --workspace --all-targets -- --test-threads=1)
+     Running unittests src/lib.rs (target/release/build/glass-app/857ce573a3dd6946/out/glass_app-857ce573a3dd6946)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/release/build/glass-auth/78abc42ec6614ae0/out/glass_auth-78abc42ec6614ae0)
+test accounts::tests::avatar_initials_and_colour ... ok
+test accounts::tests::only_real_people_are_listed_with_roles_and_groups ... ok
+test accounts::tests::sessions_are_read_from_desktop_entries ... ok
+test accounts::tests::the_running_user_can_be_found ... ok
+test greetd::tests::a_full_login_with_the_right_password_starts_the_session ... ok
+test greetd::tests::a_wrong_password_fails_cleanly_and_the_session_is_cancelled_so_one_can_retry ... ok
+test greetd::tests::messages_round_trip_in_greetds_wire_format ... ok
+test pam::tests::nul_bytes_are_never_a_valid_password ... ok
+test pam::tests::pam_is_wired_up_and_refuses_without_touching_real_accounts ... ok
+test pam::tests::the_fake_authenticator_behaves ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/release/build/glass-calendar/f39f3f75f6049902/out/glass_calendar-f39f3f75f6049902)
+test google::tests::encodings_and_pkce ... ok
+test google::tests::only_a_desktop_client_file_is_accepted ... ok
+test model::tests::repetition_rules ... ok
+test model::tests::timed_events_and_midnight ... ok
+test view::tests::overlapping_events_share_the_width ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (target/release/build/glass-calendar/0df7437ee5488f28/out/glass_calendar-0df7437ee5488f28)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/sync.rs (target/release/build/glass-calendar/710fdd1f5aac31d3/out/sync-710fdd1f5aac31d3)
+test bad_networks_expired_markers_and_withdrawn_permission ... ok
+test conflicts_never_lose_what_was_typed ... ok
+test live_google_refuses_an_unsigned_request ... ignored, contacts Google
+test repeating_events_and_the_file ... ok
+test signing_in_through_the_browser ... ok
+test two_way_sync ... ok
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.37s
+     Running tests/ui.rs (target/release/build/glass-calendar/8a41ae82c796252f/out/ui-8a41ae82c796252f)
+test connecting_google_and_offline ... ok
+test making_editing_and_deleting_events ... ok
+test random_input_does_not_break_anything ... ok
+test views_dragging_and_screens ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 41.83s
+     Running unittests src/lib.rs (target/release/build/glass-compositor/7a8a88facb795eee/out/glass_compositor-7a8a88facb795eee)
+test surfaces::tests::blit_composites_premultiplied_pixels ... ok
+test surfaces::tests::crop_takes_the_window_geometry_out_of_a_bigger_buffer ... ok
+test xtray::tests::x_pixels_become_pictures ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (target/release/build/glass-compositor/89f7365feb076793/out/glass_session-89f7365feb076793)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/test_client.rs (target/release/build/glass-compositor/a5c1734defc02248/out/glass_test_client-a5c1734defc02248)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/e2e.rs (target/release/build/glass-compositor/25d7b5c2c8d51cb2/out/e2e-25d7b5c2c8d51cb2)
+test a_fullscreen_app_gets_the_pointer_over_the_taskbar_strip_too ... ok
+test a_kiosk_session_has_no_shell_ui_and_gives_every_key_and_click_to_the_one_app ... ok
+test a_locked_screen_gives_no_input_to_any_client_and_shows_none_of_them ... ok
+test a_screen_sized_window_is_treated_as_borderless_fullscreen ... ok
+test an_app_that_asks_for_client_side_decorations_gets_them_and_the_default_keeps_the_glass_frame ... ok
+test application_keys_go_to_the_focused_application ... ok
+test apps_that_ignore_the_output_scale_are_enlarged_to_match ... ok
+test apps_with_client_side_decorations_get_no_shell_frame ... ok
+test calendar_in_the_session ... ok
+test client_side_shadow_margins_are_cropped_to_the_window_geometry ... ok
+test clipboard_text_and_primary_selection_travel_between_clients ... ok
+test editor_in_the_session ... ok
+test external_client_end_to_end ... ok
+test files_package_from_the_dock_end_to_end ... ok
+test fullscreen_fast_path_is_much_cheaper_than_composing_the_desktop ... ok
+test fullscreen_request_takes_the_whole_screen_and_uses_the_direct_path ... ok
+test gpu_clients_vulkan_and_x11_opengl_render_zero_copy ... Selected GPU 0: NVIDIA GeForce RTX 3060, type: DiscreteGpu, apiVersion: 4211045 (1.4.357), driverVersion: -1693302528 (108.292.256) 
+test gpu_composites_client_pixels_where_the_window_is_and_keeps_input ... ok
+test gpu_fullscreen_client_is_offered_for_direct_scanout ... ok
+test hidpi_aware_apps_render_at_the_output_scale_and_input_stays_in_logical_units ... ok
+test idle_frames_are_skipped_but_input_wakes_the_renderer ... ok
+test idle_inhibit_is_tracked_while_a_client_holds_it ... ok
+test input_method_protocols_are_offered_to_clients ... ok
+test keyboard_layout_caps_lock_and_switching_apply_live ... ok
+test launcher_shows_theme_icons_and_runs_console_apps_in_a_terminal ... ok
+test launcher_starts_installed_apps ... ok
+test markdown_editor_in_the_session ... ok
+test old_x11_tray_icons_join_the_tray ... ~/Projects/glass-desktop/crates/glass-compositor/tests/fixtures/x11_tray.py:11: DeprecationWarning: Gtk.StatusIcon.new_from_pixbuf is deprecated
+test pointer_lock_and_relative_motion_reach_a_client ... ok
+test raw_evdev_keys_drive_the_shell_like_the_nested_window_does ... ok
+test reader_in_the_session ... ok
+test real_terminal_kitty_accepts_typing ... ok
+test soak_client_churn ... ignored, soak test
+test sticky_note_keyboard_and_clipboard_in_the_session ... ok
+test subsurfaces_and_popups_are_composited_and_get_input ... ok
+test the_taskbar_and_launcher_are_laid_out_in_logical_units_at_any_scale ... ok
+test third_party_wev_receives_input ... ok
+test vulkan_client_renders_through_linear_dmabuf ... ok
+test x11_apps_run_through_xwayland ... ok
+test result: ok. 38 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 52.68s
+     Running unittests src/lib.rs (target/release/build/glass-editor/68254806c42ee6f8/out/glass_editor-68254806c42ee6f8)
+test files::tests::loading_refuses_binary_and_marks_other_encodings ... ok
+test files::tests::saving_keeps_permissions_and_links_and_respects_read_only ... ok
+test files::tests::walking_searching_and_fuzzy_order ... ok
+test syntax::tests::config_markup_markdown_and_shell ... ok
+test syntax::tests::languages_by_name_and_shebang ... ok
+test syntax::tests::rust_and_multi_line_constructs ... ok
+test syntax::tests::spans_always_cover_the_line ... ok
+test tab::tests::colouring_follows_edits ... ok
+test tab::tests::columns_rows_and_wrapped_movement ... ok
+test tab::tests::rows_are_safe_to_ask_for_after_an_edit ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/main.rs (target/release/build/glass-editor/1f4f552562629876/out/glass_editor-1f4f552562629876)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/markdown_main.rs (target/release/build/glass-editor/eabee4f37943fdf3/out/glass_markdown-eabee4f37943fdf3)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/editor.rs (target/release/build/glass-editor/151cfc74dfda36e7/out/editor-151cfc74dfda36e7)
+test clipboard_wrap_zoom_light_and_small_windows ... ok
+test naming_files_and_changes_from_outside ... ok
+test quick_open_palette_find_replace_and_search ... ok
+test random_input_does_not_break_anything ... ok
+test the_markdown_editor_formats_previews_and_saves ... ok
+test tree_tabs_editing_and_saving ... ok
+test unsaved_text_survives_a_crash ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.57s
+     Running unittests src/lib.rs (target/release/build/glass-files/5ff30d4bfd0172aa/out/glass_files-5ff30d4bfd0172aa)
+test dbus::tests::requests_become_windows ... ok
+test drives::tests::lsblk_shows_data_disks_and_sticks_but_not_the_system ... ok
+test props::tests::modes_read_like_ls ... ok
+test props::tests::the_disk_of_a_file_is_found ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (target/release/build/glass-files/68d2de3fdd26c5d3/out/glass_files-68d2de3fdd26c5d3)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/files.rs (target/release/build/glass-files/6b35edf56582fc21/out/files-6b35edf56582fc21)
+test a_stopped_copy_leaves_no_half_files_and_changes_show_up ... ok
+test archives_compress_extract_passwords_and_stay_inside_their_folder ... ok
+test browsing_selection_history_address_tabs_and_never_writing ... ok
+test copy_cut_paste_and_conflicts_never_overwrite_without_asking ... ok
+test create_rename_batch_rename_duplicate_and_undo ... ok
+test drag_and_drop_moves_copies_and_trashes ... ok
+test drawing_every_size_empty_states_and_contrast ... ok
+test listing_sorting_types_and_places ... ok
+test menus_open_with_properties_and_programs ... ok
+test mouse_selection_rubber_band_and_scrolling ... ok
+test properties_window_renames_sets_permissions_default_app_and_checks_sums ... ok
+test search_looks_below_and_filters_here ... ok
+test send_with_bluetooth_from_the_file_menu ... ok
+test sort_by_button_and_trash_question_in_narrow_windows ... ok
+test system_clipboard_round_trip ... ignored, needs a Wayland session (see docs/FILES.md)
+test trash_restore_purge_empty_and_protection ... ok
+test result: ok. 15 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 26.85s
+     Running unittests src/lib.rs (target/release/build/glass-gpu/dba5020ea138432e/out/glass_gpu-dba5020ea138432e)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/gpu_render.rs (target/release/build/glass-gpu/96509544b99f55a3/out/gpu_render-96509544b99f55a3)
+test frame_cost ... ignored
+test glass_and_shadows_stay_inside_their_scrolling_area ... ok
+test gpu_frame_matches_the_cpu_frame ... ok
+test gpu_glass_keeps_text_readable_over_white_per_pixel ... ok
+test gpu_light_mode_matches_cpu_and_keeps_dark_text_readable ... ok
+test gpu_timing_harness ... ok
+test shader_validates_without_a_gpu ... ok
+test window_opens_out_of_its_taskbar_icon_on_the_gpu ... ok
+test result: ok. 7 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.19s
+     Running unittests examples/gallery.rs (target/release/build/glass-gpu/5ed011103ce1dfa3/out/gallery-5ed011103ce1dfa3)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/release/build/glass-greeter/8ffed82d97cecb2d/out/glass_greeter-8ffed82d97cecb2d)
+test tests::a_wrong_password_shows_an_error_pauses_and_allows_a_retry ... ok
+test tests::the_right_password_signs_in_and_starts_the_chosen_session ... ok
+test tests::the_screen_draws_and_clicks_hit_the_right_things ... ok
+test tests::unreachable_greetd_is_reported_not_crashed ... ok
+test tests::users_and_sessions_can_be_switched_and_switching_clears_the_password ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+     Running unittests src/main.rs (target/release/build/glass-greeter/28739a6804441d7d/out/glass_greeter-28739a6804441d7d)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/release/build/glass-installer/74bdacc777d8b4d0/out/glass_installer-74bdacc777d8b4d0)
+test tests::bios_plan_uses_a_bios_boot_partition_and_grub_i386 ... ok
+test tests::graphics_are_detected_and_planned ... ok
+test tests::lsblk_filtering_never_offers_the_live_medium_or_tiny_or_readonly_disks ... ok
+test tests::partition_names ... ok
+test tests::runner_writes_files_runs_commands_and_stops_at_the_first_failure ... ok
+test tests::serial_console_is_added_only_when_asked ... ok
+test tests::the_login_screen_is_sddm_with_the_glass_theme_and_can_be_left_out ... ok
+test tests::the_password_never_appears_in_a_plan_description ... ok
+test tests::uefi_plan_is_complete_and_in_the_right_order ... ok
+test tests::validation_rules ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (target/release/build/glass-installer/a67d8042d1c85c2f/out/glass_installer-a67d8042d1c85c2f)
+test choices::tests::lists_are_usable_and_every_value_is_accepted ... ok
+test tests::every_page_fits_its_window_and_clicks_follow_the_scale ... ok
+test tests::time_zone_and_language_are_drop_downs_with_search ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s
+     Running unittests src/lib.rs (target/release/build/glass-iso-builder/35a6afc85ed3cf91/out/glass_iso_builder-35a6afc85ed3cf91)
+test tests::free_space_is_reported_for_an_existing_or_future_folder ... ok
+test tests::launch_commands_are_exact_and_keep_the_password_out_of_the_text ... ok
+test tests::names_and_packages_are_validated ... ok
+test tests::preflight_reports_what_is_missing_and_how_to_fix_it ... ok
+test tests::progress_follows_the_build_output_and_never_goes_backwards ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (target/release/build/glass-iso-builder/1fb4bbfedab9a1d1/out/glass_iso_builder-1fb4bbfedab9a1d1)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/release/build/glass-photos/9635bbd612d2f996/out/glass_photos-9635bbd612d2f996)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (target/release/build/glass-photos/b834d9ffce1a892b/out/glass_photos-b834d9ffce1a892b)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/photos.rs (target/release/build/glass-photos/a1c859dcb6cdb1d9/out/photos-a1c859dcb6cdb1d9)
+test every_format_decodes_and_animations_keep_their_timing ... ok
+test library_browses_folders_and_opens_pictures ... ok
+test thumbnails_arrive_from_the_background ... ok
+test turning_a_picture ... ok
+test viewer_zoom_pan_rotate_step_and_animation ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.06s
+     Running unittests src/lib.rs (target/release/build/glass-reader/fb9f86ebc2768500/out/glass_reader-fb9f86ebc2768500)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (target/release/build/glass-reader/60742f0fc5e8fdf4/out/glass_reader-60742f0fc5e8fdf4)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/reader.rs (target/release/build/glass-reader/acb7055bb479821f/out/reader-acb7055bb479821f)
+test a_readme_is_shown_formatted_with_contents_links_find_and_copy ... ok
+test live_reload_plain_text_bad_files_narrow_and_light ... ok
+test where_links_lead ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.41s
+     Running unittests src/lib.rs (target/release/build/glass-shell/9f6c44b47bdf93c7/out/glass_shell-9f6c44b47bdf93c7)
+test bluez::tests::errors_become_sentences ... ok
+test bluez::tests::names_from_other_devices_are_made_harmless ... ok
+test controllers::tests::battery_is_found_by_the_controllers_address ... ok
+test controllers::tests::controllers_are_found_by_their_joystick_handler ... ok
+test controllers::tests::joystick_events_move_the_sticks_and_press_the_buttons ... ok
+test desktop::accounts_ui::tests::automatic_login_is_read_from_sddm_and_greetd_without_being_changed ... ok
+test desktop::accounts_ui::tests::the_login_manager_is_the_target_of_display_manager_service ... ok
+test desktop::extras::calc_tests::arithmetic ... ok
+test desktop::extras::calc_tests::month_grid_math ... ok
+test desktop::extras::calc_tests::not_calculations ... ok
+test desktop::extras::calc_tests::number_formatting ... ok
+test desktop::extras::calc_tests::web_addresses ... ok
+test desktop::monitors_ui::tests::a_dropped_screen_snaps_beside_or_above_its_neighbour ... ok
+test desktop::notes::tests::a_damaged_file_is_kept_and_nothing_unread_is_overwritten ... ok
+test desktop::notes::tests::wrapping_breaks_at_spaces_and_long_words ... ok
+test desktop::settings_pages::tests::the_tree_is_complete_and_every_page_is_reachable ... ok
+test desktop::widgets::tests::apps_can_register_their_own_widgets ... ok
+test desktop::widgets::tests::layout_round_trips_and_ignores_unknown_widgets ... ok
+test desktop::widgets::tests::placement_never_overlaps_and_prefers_the_top_right ... ok
+test desktop::widgets::tests::time_and_date_text ... ok
+test gpustat::tests::fdinfo_engines_become_percentages_and_shared_clients_count_once ... ok
+test gpustat::tests::pmon_columns_are_read_by_name ... ok
+test graphics::tests::a_ready_nvidia_gaming_computer ... ok
+test graphics::tests::live_graphics_report ... ignored, reads this computer
+test graphics::tests::what_is_missing_is_said ... ok
+test notifyd::tests::markup_becomes_plain_text ... ok
+test scenario::focused::apps_asking_for_administrator_rights_get_a_dialog_and_polkit_gets_the_answer ... ok
+test scenario::focused::bluetooth_device_details_and_game_controllers ... ok
+test scenario::focused::bluetooth_taskbar_popup_pairing_settings_and_received_files ... ok
+test scenario::focused::colour_tint_settings_and_gallery ... ok
+test scenario::focused::default_apps_are_chosen_in_settings ... ok
+test scenario::focused::everything_the_shell_draws_reaches_the_gpu_renderer ... ok
+test scenario::focused::fonts_system_google_and_themes ... ok
+test scenario::focused::glass_apps_always_keep_the_glass_frame_and_background ... ok
+test scenario::focused::keyboard_and_mouse_pages ... ok
+test scenario::focused::lock_screen_styles_and_settings ... ok
+test scenario::focused::other_apps_notifications_arrive_replace_close_and_respect_do_not_disturb ... ok
+test scenario::focused::screen_sharing_question_indicator_and_stop ... FAILED
+test scenario::focused::settings_search ... ok
+test scenario::focused::settings_tree_window_sizes_icons_and_animations ... ok
+test scenario::focused::solid_mode_gallery ... ok
+test scenario::focused::sticky_notes_on_the_desktop ... ok
+test scenario::focused::task_manager_processes_performance_and_startup ... ok
+test scenario::focused::taskbar_hover_shows_the_apps_windows_to_choose_from ... ok
+test scenario::focused::taskbar_settings_page ... ok
+test scenario::focused::taskbar_styles_floating_length_and_panel ... ok
+test scenario::focused::the_graphics_page_reports_cards_drivers_and_games ... ok
+test scenario::focused::the_launcher_scrolls_with_the_wheel_the_scroll_bar_and_the_keyboard ... ok
+test scenario::focused::tray_icons_from_other_apps_with_menus ... ok
+test scenario::focused::tray_with_real_programs ... ignored, starts real programs; see docs/TRAY.md
+test scenario::focused::two_screens_have_their_own_maximize_fullscreen_and_arrangement ... ok
+test scenario::focused::wallpaper_library_cropping_custom_pictures_and_animation ... ok
+test scenario::focused::widget_menus_work_in_the_editor_and_widgets_resize_freely ... ok
+test scenario::tests::glass_text_contrast_over_the_wallpaper ... ok
+test scenario::tests::layout_holds_at_every_viewport ... ok
+test scenario::tests::milestone1_scenario ... ok
+test scenario::tests::services_panels_with_fake_machine ... ok
+test scenario::tests::window_manager_minimize_maximize_restore ... ok
+test services::tests::background_polling_pauses_for_games_and_resumes_with_a_refresh ... ok
+test services::tests::percent_parsing ... ok
+test services::tests::real_backend_read_is_safe_on_this_machine ... ok
+test services::tests::terse_splitting_handles_escapes ... ok
+test services::tests::wifi_list_dedupes_sorts_and_skips_hidden ... ok
+test services::tests::worker_applies_commands_and_reports_errors_without_blocking ... ok
+test startup::tests::list_toggle_add_remove_round_trip_through_what_login_starts ... ok
+test sysmon::tests::adapters_are_read_from_sysfs_and_sleeping_ones_left_alone ... ok
+test sysmon::tests::nvidia_answers_are_matched_to_their_card ... ok
+test sysmon::tests::shares_and_rates_come_from_the_difference_between_samples ... ok
+test sysmon::tests::this_machine_can_be_sampled_and_sizes_read_well ... ok
+test tray::tests::argb_pictures_become_premultiplied_and_empty_ones_are_ignored ... ok
+test tray::tests::labels_lose_their_keyboard_marks ... ok
+test tray::tests::programs_without_a_name_are_called_after_their_binary ... ok
+test result: FAILED. 69 passed; 1 failed; 2 ignored; 0 measured; 0 filtered out; finished in 1250.49s
+     Running unittests src/main.rs (target/release/build/glass-shell/acf7e6a03fb5f7df/out/glass_shell-acf7e6a03fb5f7df)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/icons.rs (target/release/build/glass-shell/dd3f131123e6e446/out/icons-dd3f131123e6e446)
+test canvas_scales_an_icon_to_fit_without_distortion ... ok
+test lookup_prefers_hicolor_and_understands_both_theme_layouts ... ok
+test png_and_svg_icons_decode_to_pixels ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/links.rs (target/release/build/glass-shell/2f97d5bef9703eb7/out/links-2f97d5bef9703eb7)
+test only_web_links_are_accepted_and_desktop_entries_are_classified ... ok
+test xdg_open_shim_routes_links_to_the_chosen_browser ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/screencast.rs (target/release/build/glass-shell/b54e3bb6b2f24f4d/out/screencast-b54e3bb6b2f24f4d)
+test an_app_can_share_the_screen_through_the_portal ... dbus-daemon[385691]: [session uid=1000 pid=385691 pidfd=4] Activating service name='org.freedesktop.portal.Desktop' requested by ':1.1' (uid=1000 pid=385687 comm="~/Projects/glass-desktop/target/release")
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s
+     Running unittests src/lib.rs (target/release/build/glass-ui/ff61ad209884639e/out/glass_ui-ff61ad209884639e)
+test a11y::tests::known_ratios ... ok
+test anim::spring_tests::converges_and_settles ... ok
+test anim::spring_tests::retargeting_keeps_position_and_velocity ... ok
+test anim::spring_tests::stable_at_huge_frame_times_and_instant_snaps ... ok
+test anim::spring_tests::underdamped_overshoots_critical_does_not ... ok
+test apps::tests::autostart_entries_start_once_and_the_user_can_switch_them_off ... ok
+test apps::tests::console_apps_actions_and_dbus_apps_are_launchable ... ok
+test apps::tests::entry_filtering ... ok
+test apps::tests::exec_splitting ... ok
+test apps::tests::scan_precedence_and_sorting ... ok
+test brand::tests::export_logo ... ok
+test brand::tests::the_mark_draws_and_scales ... ok
+test canvas::clip_tests::ellipsize_always_fits_and_keeps_short_text ... ok
+test canvas::clip_tests::image_drawn_rounded_has_transparent_corners ... ok
+test canvas::clip_tests::nested_clips_intersect ... ok
+test canvas::clip_tests::rounded_clip_cuts_the_corners_but_keeps_the_middle ... ok
+test canvas::legibility_tests::dark_backdrops_keep_the_users_clear_look ... ok
+test canvas::legibility_tests::default_and_clear_glass_stay_wcag_aa_over_any_backdrop ... ok
+test canvas::legibility_tests::without_legibility_the_problem_is_real ... ok
+test canvas::optics_tests::chromatic_aberration_separates_channels ... ok
+test canvas::optics_tests::refraction_only_changes_the_bezel ... ok
+test canvas::optics_tests::sdf_is_sane ... ok
+test canvas::scale_tests::arrows_have_a_glyph_even_though_the_text_font_lacks_them ... ok
+test canvas::scale_tests::clips_glass_and_images_follow_the_scale ... ok
+test canvas::scale_tests::logical_units_become_physical_pixels ... ok
+test canvas::scale_tests::text_measures_in_logical_units_at_any_scale ... ok
+test canvas::scale_tests::the_fast_blit_matches_the_general_path ... ok
+test display::layout_tests::screens_line_up_scale_and_follow_the_saved_arrangement ... ok
+test display::tests::automatic_scale_follows_pixel_density ... ok
+test display::tests::mode_lists_are_deduplicated_and_ordered ... ok
+test display::tests::the_layout_always_keeps_enough_logical_width ... ok
+test display::tests::user_settings_adjust_or_replace_the_automatic_value ... ok
+test display::tests::without_a_physical_size_the_resolution_decides ... ok
+test dropdown::tests::pick_search_keys_and_dismiss ... ok
+test edit::tests::brackets_changes_and_trimming ... ok
+test edit::tests::clipboard_with_and_without_a_selection ... ok
+test edit::tests::enter_indents_and_braces_outdent ... ok
+test edit::tests::find_and_replace ... ok
+test edit::tests::indent_and_comments ... ok
+test edit::tests::line_commands ... ok
+test edit::tests::many_carets_edit_together ... ok
+test edit::tests::markdown_formatting ... ok
+test edit::tests::movement_by_word_line_and_column ... ok
+test edit::tests::next_occurrence_and_all_occurrences ... ok
+test edit::tests::random_commands_stay_consistent ... ok
+test edit::tests::saved_state_line_ends_and_indent_detection ... ok
+test edit::tests::typing_over_a_selection_undoes_in_one_step ... ok
+test edit::tests::typing_pairs_and_undo_by_word ... ok
+test edit::tests::vs_code_keys ... ok
+test fonts::net_tests::google_download ... ignored
+test fonts::tests::css_parsing_and_scanning ... ok
+test icons::tint_tests::colorize_keeps_shape_and_moves_colour_toward_the_tint ... ok
+test input::tests::bad_values_are_cleaned_up_when_loading ... ok
+test input::tests::layout_list_is_read_from_the_rules_file ... ok
+test input::tests::mouse_and_touchpad_options ... ok
+test input::tests::xkb_spec_from_the_settings ... ok
+test library::tests::file_names_become_titles ... ok
+test library::tests::the_library_is_grouped_by_folder_and_later_directories_win ... ok
+test markdown::tests::a_readme_is_formatted_not_shown_raw ... ok
+test markdown::tests::colours_by_mark_or_html_and_check_boxes ... ok
+test markdown::tests::headings_code_blocks_and_find ... ok
+test markdown::tests::readme_html_wrapping_and_hostile_input ... ok
+test markdown::tests::single_line_ends_break_only_for_notes ... ok
+test mime::tests::types_defaults_and_your_choices ... ok
+test settings::tests::corrupt_file_is_backed_up_not_destroyed ... ok
+test settings::tests::out_of_range_values_are_clamped ... ok
+test settings::tests::reset_keeps_a_backup ... ok
+test settings::tests::roundtrip_and_partial ... ok
+test settings::tests::unknown_fields_survive_a_save ... ok
+test tokens::solid_tests::solid_palettes_have_layers_and_each_palette_has_its_own_character ... ok
+test tokens::solid_tests::solid_text_is_readable_on_every_tone_of_every_palette_with_and_without_tint ... ok
+test tokens::solid_tests::the_colour_tint_moves_glass_solid_and_icons_toward_the_chosen_hue ... ok
+test video::tests::a_clip_plays_cropped_loops_and_pauses_without_decoding ... ok
+test video::tests::the_filter_crops_to_the_screens_shape_and_scales ... ok
+test wallpaper::crop_tests::auto_crop_keeps_the_busy_part_when_the_picture_must_be_trimmed ... ok
+test wallpaper::crop_tests::rendering_hits_the_requested_size_and_zoom_shows_the_chosen_spot ... ok
+test wallpaper::crop_tests::shrinking_averages_instead_of_skipping_pixels ... ok
+test wallpaper::crop_tests::silk_snapshots ... ok
+test wallpaper::crop_tests::the_crop_window_has_the_screens_shape_and_stays_inside_the_picture ... ok
+test wallpaper::picture_tests::every_picture_decodes_and_covers_any_screen_shape ... ok
+test wallpaper::picture_tests::the_colours_are_what_their_names_say ... ok
+test result: ok. 80 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 18.11s
+     Running unittests examples/wallpapers.rs (target/release/build/glass-ui/d491b7ce168c7408/out/wallpapers-d491b7ce168c7408)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+# After the sharing-indicator fix: the failed test and the GPU-layer test
+test scenario::focused::everything_the_shell_draws_reaches_the_gpu_renderer ... ok
+test scenario::focused::screen_sharing_question_indicator_and_stop ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 70 filtered out; finished in 144.27s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 70 filtered out; finished in 144.27s

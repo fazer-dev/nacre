@@ -71,14 +71,15 @@ impl Desktop {
         }
         self.share_apps.clear();
     }
-    pub(super) fn draw_share(&mut self, c: &mut Canvas) {
-        let t = self.tokens.clone();
-        // ---- the indicator: shown whenever an app is watching, over everything except the lock screen question
+    /// The red pill with Stop: shown whenever an app is watching, over everything except the lock screen.
+    pub(super) fn draw_share_indicator(&mut self, c: &mut Canvas) {
         if self.is_sharing() && !self.locked {
             let label = if self.share_apps.len() == 1 { format!("Sharing your screen with {}", pretty_app(&self.share_apps[0])) } else { format!("Sharing your screen with {} apps", self.share_apps.len()) };
             let lw = c.text_width(&label, 12.5, true);
             let screen = self.primary();
             let pill = Rect::new(screen.x + (screen.w - (lw + 100.0)) / 2.0, screen.y + 8.0, lw + 100.0, 30.0);
+            // a layer of its own (with room for the shadow), so the GPU renderer shows it
+            c.begin_layer(Rect::new(pill.x - 20.0, screen.y, pill.w + 40.0, 68.0), 1.0);
             c.soft_shadow(pill, 15.0, 10.0, 0.5);
             c.fill_rrect(pill, 15.0, [200, 40, 48, 235]);
             c.fill_circle(pill.x + 15.0, pill.y + 15.0, 4.0, [255, 255, 255, 255]);
@@ -92,9 +93,13 @@ impl Desktop {
                 self.ui.clicked = false;
                 self.stop_sharing();
             }
+            c.end_layer();
             self.settings_busy = true;
         }
-        // ---- the question
+    }
+    /// The question an app's request opens (the caller gives it a full-screen layer).
+    pub(super) fn draw_share_question(&mut self, c: &mut Canvas) {
+        let t = self.tokens.clone();
         let Some((_, app)) = self.share_ask.clone() else { return };
         c.fill_rrect(Rect::new(0.0, 0.0, self.w, self.h), 0.0, [0, 0, 0, 150]);
         let screen = self.primary();

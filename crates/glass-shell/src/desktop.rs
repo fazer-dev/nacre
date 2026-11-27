@@ -2293,8 +2293,9 @@ impl Desktop {
         if self.font_ui.is_some() {
             self.in_full_layer(c, Desktop::draw_font_picker);
         }
+        self.draw_share_indicator(c);
         if self.share_ask.is_some() {
-            self.in_full_layer(c, Desktop::draw_share);
+            self.in_full_layer(c, Desktop::draw_share_question);
         }
         self.draw_lock_warning(c);
         self.check_battery();

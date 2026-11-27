@@ -1,4 +1,4 @@
-# Round 27: sticky notes, Markdown reader, editor, calendar (in progress)
+# Round 27: sticky notes, Markdown reader, editor, calendar, Files, graphics
 
 Environment: Arch Linux 7.3.5-arch1-1, NVIDIA RTX 3060 host; captures are 1280x800 renders of the shell's own
 framebuffer (headless test harness and headless compositor), not photographs of a physical screen.
@@ -64,3 +64,13 @@ Git revision: the commit that adds each section.
   all added package names found in the host's package database, a printed plan (installer/plan-nvidia-gaming.txt).
 - Screenshot installer/installer-review.png: test render (no disk selected), placed on a dark background.
 - Not tested: a real installation or ISO boot with these choices; AMD, Intel and hybrid hardware.
+
+## Final verification
+- Full workspace run: 294 passed, 1 failed, 7 ignored. The failure was real: since the drop-down fix above, the red
+  "Sharing your screen" pill with Stop was drawn only while the permission question was open, so it vanished once
+  sharing was allowed. Fixed (own GPU layer); that test and the GPU-layer test then passed. The rest of the workspace
+  was not re-run after this one-file drawing fix.
+- Scripts (final/scripts.log): install, glass-start, boot entries, greeter, SDDM theme, session install, recovery: pass.
+- Screenshot final/57-share-indicator.png (shell test render).
+- Not done: ISO rebuild and boot (needs administrator rights), a login on a physical display, a real Google account,
+  THE FINALS.

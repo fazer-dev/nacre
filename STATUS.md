@@ -1,22 +1,21 @@
 # Status
 
-## Current (2026-11-27, session continuing after an API error ended the previous one)
-User's latest requests, in order:
-1. Widget menus + free resize — DONE (commit 0395bdc).
-2. Desktop sticky notes with Markdown and text colours — DONE (docs/STICKY_NOTES.md; evidence in the *-27-* release dir).
-3. Markdown viewer app, default for .md/README — pending.
-4. Slim VS Code-like editor (VS Code shortcuts), default for text — DONE (crate glass-editor, docs/EDITOR.md).
-5. Calendar app syncing Google Calendar — DONE in code (crate glass-calendar, docs/CALENDAR.md); NOT tried against a real Google account. End the report with the user's setup steps.
-Then still open from the earlier batch: Graphics/NVIDIA settings + gaming readiness; installer graphics step + ISO boot entries;
-long-uptime stability (leaks, compositor `State.log` grows unbounded, crash restart); final docs/tests/evidence/ISO (ISO build needs sudo: ask the user).
-Fixed since: drop-downs and dialogs invisible under GPU rendering (animation packs bug); bounded log, thumbnail cap,
-crash restart (tools/test_glass_start.sh); soak test (ignored e2e `soak`).
-DONE: Files "Sort by", Trash confirmation, tabbed Properties window; separate Markdown Editor app (glass-markdown);
-Settings → Graphics page (docs/GRAPHICS.md). DONE: installer graphics step (detect/choose, gaming set) and "safe graphics" boot entry (unit tests,
-tools/test_boot_entries.sh; no real install run with them yet). NEXT: final verification, then ISO rebuild (needs sudo). Then graphics/NVIDIA settings, installer graphics step, final verify/ISO.
-The installed copy in ~/.local is from 2026-11-26 21:24 and lacks everything since: `bash tools/install.sh` updates it.
-Testing: targeted tests only; one full run at the end (see memory: fewer-test-runs).
-Resume: `cd ~/Projects/glass-desktop && git status && cargo build --release`
+## Current (2026-11-27)
+All requests from the last two sessions are implemented: widget menus and free resize; sticky notes; Markdown reader and
+Markdown Editor; code editor; calendar with Google sync; drop-down/animation-pack fix; Files "Sort by", Trash
+confirmation and Properties; Settings → Graphics; installer graphics step and safe-graphics boot entry; long-uptime
+fixes. Evidence: artifacts/releases/20261127T142835Z-27-notes-editor-calendar/.
+Verification: full run 294 passed / 1 failed / 7 ignored; the failure (screen-sharing pill invisible) is fixed and its
+tests pass; install and recovery scripts pass.
+
+Needs the owner:
+- `bash tools/install.sh` — the copy in ~/.local is from 2026-11-26 21:24 and lacks all of the above.
+- ISO rebuild (administrator): `sudo tools/iso/build-iso.sh --out "$PWD/build/iso/next" --owner "$(id -u):$(id -g)"`,
+  then boot it in a VM (add `--serial` for tools/iso/vmtest.py). Not done for these changes.
+- Google Calendar: create your own OAuth client (docs/CALENDAR.md); never tried with a real account.
+Untested: physical-display login for the new features; real install with the graphics/gaming choices; AMD/Intel/hybrid
+hardware; THE FINALS. Known: CJK text draws as boxes.
+Testing: targeted tests; full run only at the end of a round.
 
 ---
 (Older notes below; the first block dates from 2026-11-23.)

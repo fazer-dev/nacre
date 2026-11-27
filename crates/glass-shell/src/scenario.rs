@@ -4963,6 +4963,12 @@ mod focused {
         s.d.share_ask = Some((1, "Recorder".into()));
         check(s, "screen sharing question");
         s.d.share_ask = None;
+        s.d.share_apps = vec!["Recorder".into()];
+        check(s, "screen sharing indicator");
+        let stop = s.d.crop_rect_of("share stop").expect("the Stop button");
+        let shown = s.c.layers.iter().any(|l| (l.origin.0 as f32) <= stop.x && (l.origin.0 + l.pm.width() as i32) as f32 >= stop.right() && (l.origin.1 + l.pm.height() as i32) as f32 >= stop.bottom());
+        s.check("the sharing indicator is in a layer", shown, format!("{stop:?}"));
+        s.d.share_apps.clear();
         s.d.open_app(AppKind::Settings);
         s.d.windows.last_mut().unwrap().page = P_ANIMATIONS;
         s.settle();
