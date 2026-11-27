@@ -2,7 +2,7 @@
 name = "glass-files"
 version = "0.1.0"
 edition = "2024"
-description = "Files: the Glass desktop's file browser (a separate application, read-only for now)"
+description = "Files: the Glass desktop's file manager (a separate application)"
 
 [[bin]]
 name = "glass-files"
@@ -14,3 +14,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 softbuffer = "0.4.8"
 tiny-skia = "0.12.0"
 winit = "0.30.13"
+wl-clipboard-rs = "0.9"
+libc = "0.2.191"
+serde_json = "1.0.154"
+zbus = "5"

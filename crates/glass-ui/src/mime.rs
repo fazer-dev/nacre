@@ -40,24 +40,34 @@ fn globs() -> &'static HashMap<String, (u32, String)> {
 }
 
 /// The MIME type of a file or folder.
+/// The type a file name suggests, without looking at the file.
+pub fn mime_of_name(name: &str) -> String {
+    by_ending(&name.to_ascii_lowercase()).unwrap_or_else(|| "application/octet-stream".into())
+}
+fn by_ending(name: &str) -> Option<String> {
+    // the longest known ending first ("tar.gz" before "gz")
+    let mut rest = name;
+    while let Some((_, ext)) = rest.split_once('.') {
+        if ext == "tar.gz" {
+            return Some("application/x-compressed-tar".into());
+        }
+        if let Some((_, m)) = TABLE.iter().find(|(e, _)| *e == ext) {
+            return Some((*m).into());
+        }
+        if let Some((_, m)) = globs().get(ext) {
+            return Some(m.clone());
+        }
+        rest = ext;
+    }
+    None
+}
 pub fn mime_of(path: &Path) -> String {
     if path.is_dir() {
         return "inode/directory".into();
     }
     let name = path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    // the longest known ending first ("tar.gz" before "gz")
-    let mut rest = name.as_str();
-    while let Some((_, ext)) = rest.split_once('.') {
-        if ext == "tar.gz" {
-            return "application/x-compressed-tar".into();
-        }
-        if let Some((_, m)) = TABLE.iter().find(|(e, _)| *e == ext) {
-            return (*m).into();
-        }
-        if let Some((_, m)) = globs().get(ext) {
-            return m.clone();
-        }
-        rest = ext;
+    if let Some(m) = by_ending(&name) {
+        return m;
     }
     // no known ending: text or not?
     let mut head = [0u8; 2048];
@@ -101,7 +111,11 @@ fn is_picture(mime: &str) -> bool {
 pub fn handles(app: &DesktopApp, mime: &str) -> bool {
     app.mime.iter().any(|m| m == mime)
         || (app.browser && (browser_type(mime) || is_picture(mime) || mime.starts_with("text/")))
-        || (mime.starts_with("text/") && app.mime.iter().any(|m| m == "text/plain"))
+        || (textual(mime) && app.mime.iter().any(|m| m == "text/plain"))
+}
+/// Types that are text underneath, so a text editor can open them.
+fn textual(mime: &str) -> bool {
+    mime.starts_with("text/") || matches!(mime, "application/x-shellscript" | "application/json" | "application/toml" | "application/yaml" | "application/x-yaml" | "application/xml")
 }
 
 /// What Glass prefers when you have not chosen.

@@ -20,6 +20,10 @@ seatd
 libxkbcommon
 xorg-xwayland
 wl-clipboard
+# Files: drives, and unpacking archives (libarchive comes with the base system)
+udisks2
+7zip
+unrar
 kitty
 noto-fonts
 ttf-dejavu

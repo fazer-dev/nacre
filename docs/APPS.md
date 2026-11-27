@@ -15,9 +15,11 @@ Links and files opened by other programs through `xdg-open` inside a Glass sessi
 
 ## Open with (Files)
 Right-click a file or folder, or press the Menu key / Shift+F10:
-- **Open with …** (the default), then up to six applications that can open it (the default is ticked);
-- **Another application…**: every installed application, searchable, used once;
+- **Open with …** (the default), then up to five other applications that can open it;
+- **Open with another application…**: every installed application, searchable, used once;
 - **Always open .ext files with…**: the same list, and it becomes the default for that type.
+
+The file manager itself is described in docs/FILES.md.
 
 ## Photos (`glass-photos`)
 A grid of your Pictures, Downloads, Desktop, Documents, Videos and Home folders (those that exist), with sub-folders and thumbnails (cached; prepared in the background; GIFs are badged). Click a picture to view it. Arrows, Enter, Backspace and F5 work from the keyboard.

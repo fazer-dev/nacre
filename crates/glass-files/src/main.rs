@@ -1,15 +1,21 @@
-//! glass-files: the Glass desktop's file browser. Runs as a normal Wayland (or X11) application.
-//!   glass-files [DIR]      browse DIR (default: your home folder)
-//! Keys: arrows/PageUp/PageDown/Home/End move, Enter opens, Backspace (or Alt+Up) goes up, Alt+Left/Right back/forward,
-//!       just type to filter, Esc clears the filter, Ctrl+H toggles hidden files, F5 reloads.
-//! Right-click (or the Menu key) a file for "Open with". Files never changes your files. Opening uses the default
-//! application (Settings > General > Default Apps), else xdg-open; $GLASS_FILES_OPENER overrides both.
-use glass_files::model::home_dir;
-use glass_files::{Files, Key, Mods};
+//! glass-files: the Glass desktop's file manager. Runs as a normal Wayland (or X11) application.
+//!   glass-files [DIR...]            open folders (each in a tab; default: your home folder)
+//!   glass-files FILE...             show files in their folder, selected
+//!   glass-files --properties PATH   show a file's or folder's properties
+//!   glass-files trash:              open the Trash
+//!   glass-files --dbus-service      serve org.freedesktop.FileManager1 (used by other programs; see docs/FILES.md)
+//! Keys: arrows/PageUp/PageDown/Home/End select (Shift extends), Space toggles, Enter opens, Backspace/Alt+Up goes up,
+//!       Alt+Left/Right back/forward, type to filter, Ctrl+F searches, Ctrl+L edits the path, Ctrl+C/X/V, Ctrl+Z undo,
+//!       Del to Trash (Shift+Del for good), F2 rename, Ctrl+Shift+N new folder, Ctrl+T/W tabs, Ctrl+N window,
+//!       F4 terminal, Alt+Enter properties, Ctrl+1/2 details/icons, Ctrl+H hidden files, F5 reload, Menu right-clicks.
+//! Opening uses the default application (Settings > General > Default Apps), else xdg-open; $GLASS_FILES_OPENER
+//! overrides both.
+use glass_files::model::{home_dir, Kind};
+use glass_files::{clip, Cmd, Files, Key, Mods};
 use glass_ui::{Canvas, Settings, Tokens};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -30,6 +36,28 @@ struct App {
     last_theme: Instant,
 }
 
+impl App {
+    fn redraw(&self) {
+        if let Some(w) = &self.window {
+            w.request_redraw();
+        }
+    }
+    /// What the view asked of the window.
+    fn requests(&mut self, el: &ActiveEventLoop) {
+        for dir in std::mem::take(&mut self.files.new_windows) {
+            if let Ok(exe) = std::env::current_exe() {
+                let argv = vec![exe.display().to_string(), dir.display().to_string()];
+                if let Err(e) = glass_ui::mime::spawn(&argv) {
+                    self.files.status = Some(format!("Could not open a window: {e}"));
+                }
+            }
+        }
+        if self.files.quit {
+            el.exit();
+        }
+    }
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.window.is_some() {
@@ -37,7 +65,7 @@ impl ApplicationHandler for App {
         }
         // app id "glass-files" lets the desktop match this window to its dock entry; the desktop draws the frame
         // (title bar, buttons), so the app asks for no decorations of its own
-        let attrs = Window::default_attributes().with_title(self.files.title()).with_inner_size(LogicalSize::new(960.0, 620.0)).with_decorations(false).with_name("glass-files", "glass-files");
+        let attrs = Window::default_attributes().with_title(self.files.title()).with_inner_size(LogicalSize::new(1000.0, 640.0)).with_decorations(false).with_name("glass-files", "glass-files");
         let win = Arc::new(el.create_window(attrs).expect("create window"));
         let ctx = softbuffer::Context::new(win.clone()).expect("softbuffer context");
         self.surface = Some(softbuffer::Surface::new(&ctx, win.clone()).expect("softbuffer surface"));
@@ -48,7 +76,10 @@ impl ApplicationHandler for App {
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
         match ev {
-            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::CloseRequested => return el.exit(),
+            WindowEvent::Focused(true) => {
+                self.files.refresh_clipboard();
+            }
             WindowEvent::RedrawRequested => {
                 let Some(win) = self.window.clone() else { return };
                 let size = win.inner_size();
@@ -88,13 +119,18 @@ impl ApplicationHandler for App {
                 self.mods = Mods { ctrl: s.control_key(), alt: s.alt_key(), shift: s.shift_key() };
             }
             WindowEvent::CursorMoved { position, .. } => self.files.mouse_move(position.x as f32, position.y as f32),
-            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
+            WindowEvent::MouseInput { state, button, .. } => {
                 let (x, y) = (self.files.mx, self.files.my);
-                self.files.click(x, y, self.started.elapsed().as_secs_f64() * 1000.0);
-            }
-            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. } => {
-                let (x, y) = (self.files.mx, self.files.my);
-                self.files.right_click(x, y);
+                match (button, state) {
+                    (MouseButton::Left, ElementState::Pressed) => self.files.press(x, y, self.started.elapsed().as_secs_f64() * 1000.0, self.mods),
+                    (MouseButton::Left, ElementState::Released) => self.files.release(x, y, self.mods),
+                    (MouseButton::Right, ElementState::Pressed) => self.files.right_click(x, y),
+                    // middle click: open a folder in a new tab, close a tab
+                    (MouseButton::Middle, ElementState::Pressed) => self.files.middle_click(x, y),
+                    (MouseButton::Back, ElementState::Pressed) => self.files.run(Cmd::Back),
+                    (MouseButton::Forward, ElementState::Pressed) => self.files.run(Cmd::Forward),
+                    _ => {}
+                }
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let lines = match delta {
@@ -115,12 +151,25 @@ impl ApplicationHandler for App {
                     WKey::Named(NamedKey::PageDown) => Some(Key::PageDown),
                     WKey::Named(NamedKey::Enter) => Some(Key::Enter),
                     WKey::Named(NamedKey::Backspace) => Some(Key::Backspace),
+                    WKey::Named(NamedKey::Delete) => Some(Key::Delete),
                     WKey::Named(NamedKey::Escape) => Some(Key::Escape),
+                    WKey::Named(NamedKey::Tab) => Some(Key::Tab),
+                    WKey::Named(NamedKey::F2) => Some(Key::F2),
+                    WKey::Named(NamedKey::F4) => Some(Key::F4),
                     WKey::Named(NamedKey::F5) => Some(Key::F5),
                     WKey::Named(NamedKey::ContextMenu) => Some(Key::Menu),
                     WKey::Named(NamedKey::F10) if self.mods.shift => Some(Key::Menu),
+                    // the clipboard keys on some keyboards
+                    WKey::Named(NamedKey::Copy) => {
+                        self.files.run(Cmd::Copy);
+                        None
+                    }
+                    WKey::Named(NamedKey::Paste) => {
+                        self.files.run(Cmd::Paste);
+                        None
+                    }
                     WKey::Named(NamedKey::Space) => Some(Key::Char(" ".into())),
-                    WKey::Character(c) => Some(Key::Char(if self.mods.ctrl { c.to_string() } else { event.text.as_ref().map(|t| t.to_string()).unwrap_or_else(|| c.to_string()) })),
+                    WKey::Character(c) => Some(Key::Char(if self.mods.ctrl || self.mods.alt { c.to_string() } else { event.text.as_ref().map(|t| t.to_string()).unwrap_or_else(|| c.to_string()) })),
                     _ => None,
                 };
                 if let Some(k) = key {
@@ -129,44 +178,75 @@ impl ApplicationHandler for App {
             }
             _ => {}
         }
-        if let Some(w) = &self.window {
-            w.request_redraw();
+        self.requests(el);
+        self.redraw();
+    }
+    /// Background work: operations, searches, drives and changes on disk.
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        self.files.now_ms = self.started.elapsed().as_secs_f64() * 1000.0;
+        let (changed, next) = self.files.tick();
+        if changed {
+            self.redraw();
         }
+        self.requests(el);
+        el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(next)));
     }
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("{}", include_str!("main.rs").lines().take(6).map(|l| l.trim_start_matches("//! ").trim_start_matches("//!")).collect::<Vec<_>>().join("\n"));
+        println!("{}", include_str!("main.rs").lines().take_while(|l| l.starts_with("//!")).map(|l| l.trim_start_matches("//! ").trim_start_matches("//!")).collect::<Vec<_>>().join("\n"));
         return;
     }
-    let dir = args.iter().find(|a| !a.starts_with('-')).map(PathBuf::from).unwrap_or_else(home_dir);
-    let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+    if args.iter().any(|a| a == "--dbus-service") {
+        if let Err(e) = glass_files::dbus::serve() {
+            eprintln!("glass-files: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    let paths: Vec<PathBuf> = args.iter().filter(|a| !a.starts_with("--") && !a.starts_with("trash:")).map(|a| glass_ui::mime::path_of(a)).map(|p| std::fs::canonicalize(&p).unwrap_or(p)).collect();
+    let dirs: Vec<PathBuf> = paths.iter().filter(|p| p.is_dir()).cloned().collect();
+    let files_named: Vec<PathBuf> = paths.iter().filter(|p| !p.is_dir() && p.symlink_metadata().is_ok()).cloned().collect();
+    // with --select the named folders are items to show, not places to open
+    let dirs = if args.iter().any(|a| a == "--select") { vec![] } else { dirs };
+    let first = dirs.first().cloned().or_else(|| files_named.first().and_then(|f| f.parent().map(|p| p.to_path_buf()))).unwrap_or_else(home_dir);
     let tokens = Tokens::from_settings(&Settings::load());
     let opener: Box<dyn FnMut(&std::path::Path) -> Result<(), String>> = Box::new(|p| {
         let prog = std::env::var("GLASS_FILES_OPENER").unwrap_or_else(|_| "xdg-open".into());
-        let mut child = std::process::Command::new(&prog)
-            .arg(p)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .map_err(|e| format!("{prog}: {e}"))?;
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
-        Ok(())
+        glass_ui::mime::spawn(&[prog, p.display().to_string()])
     });
-    let mut files = Files::new(dir, tokens, (960.0, 620.0), opener);
+    let mut files = Files::new(first, tokens, (1000.0, 640.0), opener);
     files.apps = glass_ui::apps::scan(&glass_ui::apps::app_dirs());
     files.browser = Settings::load().default_browser;
     // tests and scripts can send every open to one program instead
     if std::env::var_os("GLASS_FILES_OPENER").is_some() {
         files.apps.clear();
     }
+    files.clipboard = Box::new(clip::System);
+    files.refresh_clipboard();
+    files.watch_drives();
+    for d in dirs.iter().skip(1) {
+        files.new_tab(d.clone());
+    }
+    files.tab = 0;
+    if args.iter().any(|a| a == "--properties") {
+        if let Some(p) = paths.first() {
+            files.reveal(std::slice::from_ref(p));
+            files.run(Cmd::Properties);
+        }
+    } else if args.iter().any(|a| a == "--select") && !paths.is_empty() {
+        // show these items (folders too) selected in their folder
+        files.reveal(&paths);
+    } else if !files_named.is_empty() {
+        files.reveal(&files_named);
+    }
+    if args.iter().any(|a| a.starts_with("trash:")) {
+        let home = files.home.clone();
+        files.open_location(home, Kind::Trash);
+    }
     let el = EventLoop::new().expect("event loop (needs a Wayland or X11 display)");
-    el.set_control_flow(ControlFlow::Wait);
-    let mut app = App { files, canvas: Canvas::new(960, 620), window: None, ctx: None, surface: None, mods: Mods::default(), started: Instant::now(), title: String::new(), last_theme: Instant::now() };
+    let mut app = App { files, canvas: Canvas::new(1000, 640), window: None, ctx: None, surface: None, mods: Mods::default(), started: Instant::now(), title: String::new(), last_theme: Instant::now() };
     el.run_app(&mut app).expect("run");
 }

@@ -100,8 +100,9 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 ## 7. Files and apps
 | # | Feature | Src | Status | Note |
 |---|---|---|---|---|
-| 7.1 | File manager (places, breadcrumbs, history, filter) | K M W | ✅ | read-only |
-| 7.2 | Copy/move/delete/rename, trash | K M W | ⬜ | ▶ |
+| 7.1 | File manager (tabs, places, breadcrumbs, history, search, thumbnails, preview, drives) | K M W | ✅ | docs/FILES.md |
+| 7.2 | Create/copy/move/delete/rename, Trash, undo, permissions | K M W | ✅ | asks before overwriting; freedesktop Trash |
+| 7.11 | Pack and unpack archives, with passwords | K M W | ✅ | docs/FILES.md |
 | 7.3 | Drag and drop between apps | K M W | 🟡 | data-device DnD globals + grabs enabled; not exercised between real apps yet |
 | 7.4 | Clipboard between apps | K M W | ✅ | clipboard and primary selection between Wayland clients (wl-clipboard round trip tested); wlr-data-control for clipboard tools |
 | 7.5 | Clipboard history | W K | ⬜ | |

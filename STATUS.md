@@ -8,7 +8,7 @@ BLOCKED / needs you:
 2. 13c standalone login session (DRM/KMS): still not built/tested (cannot be tried safely inside your running GNOME session).
 3. Real-world service behaviour: services are tested against a fake machine; the real backends were only probed read-only. Lock/Power buttons act on your real session when you use them (Power needs two clicks).
 
-KNOWN GAPS: no HiDPI scaling; no screen reader; popups/clipboard for hosted apps; GPU path re-uploads layers every animating frame (no cache yet); Files is read-only (no create/rename/delete); supervisor untested against the real service; project licence not chosen.
+KNOWN GAPS: no HiDPI scaling; no screen reader; popups/clipboard for hosted apps; GPU path re-uploads layers every animating frame (no cache yet); supervisor untested against the real service; project licence not chosen.
 
 Resume: `cd ~/Projects/glass-desktop && cat STATUS.md docs/GPU.md && cargo build --release && cargo test --release`
 Next suggested: after the reboot, measure the GPU path and cache unchanged layers; then HiDPI scale factor; then DRM session with a spare VT.

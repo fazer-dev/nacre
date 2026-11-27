@@ -1,21 +1,45 @@
-//! Files: the Glass desktop's file browser. A separate application (its own binary and desktop entry); it only
-//! depends on the shared UI library. View + input handling live here so they can be tested without a window.
+//! Files: the Glass desktop's file manager. A separate application (its own binary and desktop entry); it only depends
+//! on the shared UI library. State and input live here, drawing in `view`, actions in `commands`, so everything can be
+//! tested without a window.
+pub mod archive;
+pub mod clip;
+pub mod commands;
+pub mod dbus;
+pub mod dialogs;
+pub mod drives;
 pub mod menu;
 pub mod model;
+pub mod ops;
+pub mod trash;
+mod view;
 
-use glass_ui::{Canvas, Rect, Tokens};
+use glass_ui::{Rect, Tokens};
 use model::*;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Instant, SystemTime};
 
-pub const SIDEBAR_W: f32 = 190.0;
-/// Below this window width the sidebar is hidden; below these the Modified / Size columns are dropped.
-pub const HIDE_SIDEBAR_BELOW: f32 = 560.0;
-pub const HIDE_MODIFIED_BELOW: f32 = 520.0;
+pub use commands::Cmd;
+
+pub const SIDEBAR_W: f32 = 200.0;
+/// Below this window width the sidebar is hidden; below these the Modified / Type / Size columns are dropped.
+pub const HIDE_SIDEBAR_BELOW: f32 = 620.0;
+pub const HIDE_MODIFIED_BELOW: f32 = 560.0;
+pub const HIDE_TYPE_BELOW: f32 = 760.0;
 pub const HIDE_SIZE_BELOW: f32 = 380.0;
-pub const TOOLBAR_H: f32 = 54.0;
+pub const PREVIEW_W: f32 = 260.0;
+pub const TABS_H: f32 = 36.0;
+pub const TOOLBAR_H: f32 = 52.0;
+pub const COMMANDS_H: f32 = 40.0;
 pub const HEADER_H: f32 = 28.0;
 pub const STATUS_H: f32 = 28.0;
 pub const ROW_H: f32 = 30.0;
+/// Grid cell (icon view).
+pub const CELL_W: f32 = 124.0;
+pub const CELL_H: f32 = 132.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Mods {
@@ -36,106 +60,385 @@ pub enum Key {
     PageDown,
     Enter,
     Backspace,
+    Delete,
     Escape,
+    Tab,
+    F2,
+    F4,
     F5,
     /// The context-menu key (or Shift+F10).
     Menu,
     Char(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum View {
+    #[default]
+    Details,
+    Grid,
+}
+
 type Opener = Box<dyn FnMut(&Path) -> Result<(), String>>;
 /// Runs a command line (an application opening a file).
 type Runner = Box<dyn FnMut(&[String]) -> Result<(), String>>;
 
-pub struct Files {
+pub struct Tab {
     pub b: Browser,
+    pub scroll: f32,
+    /// A running search: results arrive here until `stop` or the end.
+    search: Option<(Receiver<Vec<Entry>>, Arc<AtomicBool>)>,
+    pub searching: bool,
+    stamp: Option<SystemTime>,
+}
+impl Tab {
+    pub fn new(dir: PathBuf) -> Tab {
+        let b = Browser::new(dir);
+        let stamp = modified(&b.dir);
+        Tab { b, scroll: 0.0, search: None, searching: false, stamp }
+    }
+    fn stop_search(&mut self) {
+        if let Some((_, stop)) = self.search.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        self.searching = false;
+    }
+}
+fn modified(p: &Path) -> Option<SystemTime> {
+    std::fs::metadata(p).ok().and_then(|m| m.modified().ok())
+}
+
+/// A file operation running in the background.
+pub struct Running {
+    pub job: ops::Job,
+    /// Where its results appear (they are selected when it finishes).
+    pub dest: Option<PathBuf>,
+    /// Remember it for Undo.
+    pub undoable: bool,
+    /// A password to ask for again if the archive refuses.
+    pub archive: Option<(PathBuf, PathBuf)>,
+    pub started: Instant,
+}
+
+/// The result of a mount, unmount or eject.
+struct DriveDone {
+    drive: drives::Drive,
+    new_tab: bool,
+    eject: bool,
+    /// Ok with a folder: mounted there. Ok without: removed.
+    result: Result<Option<PathBuf>, String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Focus {
+    List,
+    /// The address bar is a text field.
+    Address,
+    /// The search box.
+    Search,
+}
+
+#[derive(Clone, Debug)]
+pub enum Drag {
+    /// Pressed on an item; it becomes a drag once the pointer moves (`band`: a selection rectangle, when pressed on a
+    /// column other than the name of an item that was not selected).
+    Pending { x: f32, y: f32, index: usize, band: bool },
+    Items { paths: Vec<PathBuf>, x: f32, y: f32 },
+    /// A selection rectangle drawn from (x, y) (list coordinates, including scrolling).
+    Band { x: f32, y: f32, keep: Vec<PathBuf> },
+    Scrollbar,
+}
+
+pub struct Files {
+    pub tabs: Vec<Tab>,
+    pub tab: usize,
     pub home: PathBuf,
     pub places: Vec<Place>,
+    pub pins: Vec<PathBuf>,
+    pub drives: Vec<drives::Drive>,
+    drive_rx: Option<Receiver<Vec<drives::Drive>>>,
+    /// A mount or eject under way (it can wait for a password).
+    drive_task: Option<Receiver<DriveDone>>,
     pub w: f32,
     pub h: f32,
     pub tokens: Tokens,
-    /// Scroll offset of the list in pixels.
-    pub scroll: f32,
     pub mx: f32,
     pub my: f32,
+    pub view: View,
+    pub preview: bool,
     pub status: Option<String>,
+    pub focus: Focus,
+    pub address: dialogs::TextField,
+    pub search_text: dialogs::TextField,
     last_click: Option<(usize, f64)>,
-    crumb_hits: Vec<(Rect, PathBuf)>,
+    pub drag: Option<Drag>,
+    /// Pressed on an already selected item: a plain release selects only it.
+    pending_single: Option<usize>,
+    /// Controls drawn last frame, by label.
+    pub hits: Vec<(String, Rect)>,
     opener: Opener,
     /// Installed applications (for opening files) and the web browser chosen in Settings.
     pub apps: Vec<glass_ui::apps::DesktopApp>,
     pub browser: String,
     pub runner: Runner,
+    pub clipboard: Box<dyn clip::Clipboard>,
+    /// What is on the clipboard (checked now and then), for enabling Paste and dimming cut files.
+    pub clip: Option<clip::Files>,
     pub menu: Option<menu::Menu>,
+    /// The folder a sidebar or breadcrumb menu is about.
+    menu_dir: Option<PathBuf>,
+    menu_was_space: bool,
     pub picker: Option<menu::Picker>,
-    picker_input: glass_ui::dropdown::Input,
+    pub(crate) picker_input: glass_ui::dropdown::Input,
+    pub dialog: Option<dialogs::Dialog>,
+    pub jobs: Vec<Running>,
+    pub undo: Vec<ops::Done>,
+    thumbs: HashMap<PathBuf, Option<Arc<tiny_skia::Pixmap>>>,
+    thumb_tx: Option<Sender<(PathBuf, u32)>>,
+    thumb_rx: Option<Receiver<(PathBuf, Option<tiny_skia::Pixmap>)>>,
+    thumbs_pending: usize,
+    /// Preview of the selected file: (path, first lines of text).
+    pub(crate) preview_text: Option<(PathBuf, Vec<String>)>,
+    /// A request for the window: open another window on this folder.
+    pub new_windows: Vec<PathBuf>,
+    pub quit: bool,
     /// Something changed during drawing: draw once more.
     pub redraw: bool,
-}
-
-pub fn back_rect() -> Rect {
-    Rect::new(14.0, 10.0, 34.0, 34.0)
-}
-pub fn forward_rect() -> Rect {
-    Rect::new(52.0, 10.0, 34.0, 34.0)
-}
-pub fn up_rect() -> Rect {
-    Rect::new(90.0, 10.0, 34.0, 34.0)
-}
-pub fn place_rect(k: usize) -> Rect {
-    Rect::new(10.0, TOOLBAR_H + 14.0 + k as f32 * 36.0, SIDEBAR_W - 20.0, 32.0)
+    last_watch: Instant,
+    /// Operations run on the calling thread (tests).
+    pub synchronous: bool,
+    pub now_ms: f64,
 }
 
 impl Files {
     pub fn new(dir: PathBuf, tokens: Tokens, size: (f32, f32), opener: Opener) -> Files {
         let home = home_dir();
-        Files { b: Browser::new(dir), places: places(&home), home, w: size.0, h: size.1, tokens, scroll: 0.0, mx: -1.0, my: -1.0, status: None, last_click: None, crumb_hits: vec![], opener, apps: vec![], browser: String::new(), runner: Box::new(|argv| glass_ui::mime::spawn(argv)), menu: None, picker: None, picker_input: Default::default(), redraw: false }
+        let mut f = Files {
+            tabs: vec![Tab::new(dir)], tab: 0, places: places(&home), pins: vec![], drives: vec![], drive_rx: None, drive_task: None, home, w: size.0, h: size.1, tokens, mx: -1.0, my: -1.0, view: View::Details, preview: false, status: None, focus: Focus::List, address: Default::default(), search_text: Default::default(), last_click: None, drag: None, pending_single: None, hits: vec![], opener, apps: vec![], browser: String::new(),
+            runner: Box::new(|argv| glass_ui::mime::spawn(argv)), clipboard: Box::new(clip::Local::default()), clip: None, menu: None, menu_dir: None, menu_was_space: false, picker: None, picker_input: Default::default(), dialog: None, jobs: vec![], undo: vec![], thumbs: HashMap::new(), thumb_tx: None, thumb_rx: None, thumbs_pending: 0, preview_text: None, new_windows: vec![], quit: false, redraw: false, last_watch: Instant::now(), synchronous: false, now_ms: 0.0,
+        };
+        f.pins = load_pins();
+        f
+    }
+    /// Start listing drives in the background (the real window).
+    pub fn watch_drives(&mut self) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut last = None;
+            loop {
+                let now = drives::list();
+                if last.as_ref() != Some(&now) {
+                    if tx.send(now.clone()).is_err() {
+                        break;
+                    }
+                    last = Some(now);
+                } else if tx.send(now).is_err() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(3));
+            }
+        });
+        self.drive_rx = Some(rx);
+    }
+    pub fn t(&self) -> &Tab {
+        &self.tabs[self.tab]
+    }
+    pub fn t_mut(&mut self) -> &mut Tab {
+        &mut self.tabs[self.tab]
+    }
+    pub fn b(&self) -> &Browser {
+        &self.tabs[self.tab].b
+    }
+    pub fn b_mut(&mut self) -> &mut Browser {
+        &mut self.tabs[self.tab].b
     }
     pub fn resize(&mut self, w: f32, h: f32) {
         self.w = w;
         self.h = h;
         self.clamp_scroll();
     }
+
+    // ------------------------------------------------------------------ geometry
+    pub fn tabs_h(&self) -> f32 {
+        if self.tabs.len() > 1 { TABS_H } else { 0.0 }
+    }
     pub fn sidebar_w(&self) -> f32 {
         if self.w < HIDE_SIDEBAR_BELOW { 0.0 } else { SIDEBAR_W }
     }
+    pub fn preview_w(&self) -> f32 {
+        if self.preview && self.w >= 860.0 { PREVIEW_W } else { 0.0 }
+    }
+    pub fn header_h(&self) -> f32 {
+        if self.view == View::Details { HEADER_H } else { 0.0 }
+    }
     pub fn list_rect(&self) -> Rect {
-        let sw = self.sidebar_w();
-        Rect::new(sw, TOOLBAR_H + HEADER_H, (self.w - sw).max(1.0), (self.h - TOOLBAR_H - HEADER_H - STATUS_H).max(1.0))
+        let (sw, top) = (self.sidebar_w(), self.tabs_h() + TOOLBAR_H + COMMANDS_H + self.header_h());
+        Rect::new(sw, top, (self.w - sw - self.preview_w()).max(1.0), (self.h - top - STATUS_H).max(1.0))
     }
-    pub fn filter_rect(&self) -> Rect {
-        let wd = (self.w * 0.34).clamp(110.0, 236.0);
-        Rect::new((self.w - wd - 14.0).max(140.0), 12.0, wd, 30.0)
+    pub fn columns(&self) -> usize {
+        match self.view {
+            View::Details => 1,
+            View::Grid => ((self.list_rect().w - 16.0) / CELL_W).floor().max(1.0) as usize,
+        }
     }
+    /// Where item `i` is drawn.
     pub fn row_rect(&self, i: usize) -> Rect {
         let l = self.list_rect();
-        Rect::new(l.x + 8.0, l.y + i as f32 * ROW_H - self.scroll, l.w - 16.0, ROW_H - 2.0)
+        let s = self.t().scroll;
+        match self.view {
+            View::Details => Rect::new(l.x + 8.0, l.y + i as f32 * ROW_H - s, l.w - 16.0, ROW_H - 2.0),
+            View::Grid => {
+                let n = self.columns();
+                Rect::new(l.x + 8.0 + (i % n) as f32 * CELL_W, l.y + 8.0 + (i / n) as f32 * CELL_H - s, CELL_W - 8.0, CELL_H - 8.0)
+            }
+        }
     }
-    fn max_scroll(&self) -> f32 {
-        (self.b.visible().len() as f32 * ROW_H - self.list_rect().h).max(0.0)
+    pub fn index_at(&self, x: f32, y: f32) -> Option<usize> {
+        let l = self.list_rect();
+        if !l.contains(x, y) {
+            return None;
+        }
+        let n = self.b().visible().len();
+        let i = match self.view {
+            View::Details => ((y - l.y + self.t().scroll) / ROW_H).floor() as usize,
+            View::Grid => {
+                let cols = self.columns();
+                let col = ((x - l.x - 8.0) / CELL_W).floor();
+                if col < 0.0 || col as usize >= cols {
+                    return None;
+                }
+                let row = ((y - l.y - 8.0 + self.t().scroll) / CELL_H).floor().max(0.0) as usize;
+                let i = row * cols + col as usize;
+                if i < n && !self.row_rect(i).contains(x, y) {
+                    return None;
+                }
+                i
+            }
+        };
+        (i < n).then_some(i)
     }
-    fn clamp_scroll(&mut self) {
-        self.scroll = self.scroll.clamp(0.0, self.max_scroll());
+    pub(crate) fn content_h(&self) -> f32 {
+        let n = self.b().visible().len();
+        match self.view {
+            View::Details => n as f32 * ROW_H,
+            View::Grid => n.div_ceil(self.columns()) as f32 * CELL_H + 16.0,
+        }
     }
-    fn ensure_visible(&mut self) {
-        let (top, h) = (self.b.sel as f32 * ROW_H, self.list_rect().h);
-        if top < self.scroll {
-            self.scroll = top;
-        } else if top + ROW_H > self.scroll + h {
-            self.scroll = top + ROW_H - h;
+    pub(crate) fn max_scroll(&self) -> f32 {
+        (self.content_h() - self.list_rect().h).max(0.0)
+    }
+    pub(crate) fn clamp_scroll(&mut self) {
+        let m = self.max_scroll();
+        let t = self.t_mut();
+        t.scroll = t.scroll.clamp(0.0, m);
+    }
+    pub(crate) fn ensure_visible(&mut self) {
+        let h = self.list_rect().h;
+        let (top, size) = match self.view {
+            View::Details => (self.b().sel as f32 * ROW_H, ROW_H),
+            View::Grid => ((self.b().sel / self.columns()) as f32 * CELL_H, CELL_H + 8.0),
+        };
+        let t = self.t_mut();
+        if top < t.scroll {
+            t.scroll = top;
+        } else if top + size > t.scroll + h {
+            t.scroll = top + size - h;
         }
         self.clamp_scroll();
     }
+    pub fn hit(&self, label: &str) -> Option<Rect> {
+        self.hits.iter().find(|(l, _)| l == label).map(|(_, r)| *r)
+    }
+    fn hit_at(&self, x: f32, y: f32) -> Option<String> {
+        self.hits.iter().rev().find(|(_, r)| r.contains(x, y)).map(|(l, _)| l.clone())
+    }
     pub fn title(&self) -> String {
-        let name = self.b.dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "/".into());
+        let name = match &self.b().kind {
+            Kind::Trash => "Trash".into(),
+            Kind::Search(q) => format!("Search: {q}"),
+            Kind::Folder => self.b().dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "/".into()),
+        };
         format!("Files — {name}")
     }
 
+    // ------------------------------------------------------------------ navigation
+    pub fn navigate(&mut self, p: PathBuf) {
+        self.open_location(p, Kind::Folder);
+    }
+    pub fn open_location(&mut self, dir: PathBuf, kind: Kind) {
+        let t = self.t_mut();
+        t.stop_search();
+        t.b.open_location(dir, kind);
+        t.scroll = 0.0;
+        self.after_move();
+    }
+    pub(crate) fn after_move(&mut self) {
+        let t = self.t_mut();
+        if !matches!(t.b.kind, Kind::Search(_)) {
+            t.stop_search();
+            self.search_text.set("");
+        }
+        let d = self.b().dir.clone();
+        self.t_mut().stamp = modified(&d);
+        self.focus = Focus::List;
+        self.status = None;
+        self.drag = None;
+    }
+    pub fn new_tab(&mut self, dir: PathBuf) {
+        let mut t = Tab::new(dir);
+        t.b.show_hidden = self.b().show_hidden;
+        t.b.reload();
+        self.tabs.insert(self.tab + 1, t);
+        self.tab += 1;
+        self.after_move();
+    }
+    pub fn close_tab(&mut self, k: usize) {
+        if self.tabs.len() == 1 {
+            self.quit = true;
+            return;
+        }
+        self.tabs[k].stop_search();
+        self.tabs.remove(k);
+        if self.tab > k || self.tab >= self.tabs.len() {
+            self.tab = self.tab.saturating_sub(1);
+        }
+        self.focus = Focus::List;
+    }
+    /// Search below the current folder for names containing `query`.
+    pub fn start_search(&mut self, query: &str) {
+        let query = query.trim().to_string();
+        if query.is_empty() {
+            return;
+        }
+        let root = if self.b().kind == Kind::Trash { self.home.clone() } else { self.b().dir.clone() };
+        let hidden = self.b().show_hidden;
+        let t = self.t_mut();
+        t.stop_search();
+        t.b.open_location(root.clone(), Kind::Search(query.clone()));
+        t.scroll = 0.0;
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let flag = stop.clone();
+        let work = move || search(&root, &query, hidden, &flag, &mut |batch| tx.send(batch).is_ok());
+        if self.synchronous {
+            work();
+        } else {
+            std::thread::spawn(work);
+        }
+        let t = self.t_mut();
+        t.search = Some((rx, stop));
+        t.searching = true;
+        self.focus = Focus::List;
+    }
+
     /// Open a file with its default application; with none known, the opener (xdg-open) is asked.
-    fn open(&mut self, p: &Path) {
+    pub(crate) fn open_file(&mut self, p: &Path) {
         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let app = glass_ui::mime::Associations::load().default_for(&glass_ui::mime::mime_of(p), &self.apps, &glass_ui::mime::browser_id(&self.browser, &self.apps)).cloned();
         let result = match &app {
+            // Files opening an archive means unpacking it, not another copy of Files
+            _ if archive::is_archive(p) && app.as_ref().is_none_or(|a| a.id == "glass-files.desktop") => {
+                return self.run(Cmd::ExtractHere);
+            }
             Some(a) => (self.runner)(&glass_ui::mime::open_with(a, p)),
             None => (self.opener)(p),
         };
@@ -147,305 +450,809 @@ impl Files {
             Err(e) => Some(format!("Could not open: {e}")),
         };
     }
-    fn activate(&mut self, i: usize) {
-        match self.b.activate(i) {
-            Some(Activation::Open(p)) => self.open(&p),
-            Some(Activation::Entered(_)) => {
-                self.scroll = 0.0;
-                self.status = None;
-            }
-            None => {}
+    pub(crate) fn activate(&mut self, i: usize) {
+        if self.b().kind == Kind::Trash {
+            return self.run(Cmd::Properties);
+        }
+        let Some(e) = self.b().visible().get(i).map(|e| (*e).clone()) else { return };
+        if e.is_dir {
+            self.navigate(e.path);
+        } else if e.is_exec || e.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("appimage") || x.eq_ignore_ascii_case("desktop")) {
+            self.dialog = Some(dialogs::Dialog::run_program(&e));
+        } else {
+            self.open_file(&e.path);
         }
     }
-    fn navigate(&mut self, p: PathBuf) {
-        self.b.go(p);
-        self.scroll = 0.0;
-        self.status = None;
+
+    // ------------------------------------------------------------------ background work
+    /// Poll background work and watch for changes. Returns how soon to be called again (milliseconds), and whether
+    /// anything visible changed.
+    pub fn tick(&mut self) -> (bool, u64) {
+        let mut changed = false;
+        // drives
+        if let Some(rx) = &self.drive_rx {
+            while let Ok(d) = rx.try_recv() {
+                if d != self.drives {
+                    self.drives = d;
+                    changed = true;
+                }
+            }
+        }
+        if let Some(done) = self.drive_task.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.drive_task = None;
+            self.drive_done(done);
+            changed = true;
+        }
+        // search results
+        for t in self.tabs.iter_mut() {
+            let Some((rx, _)) = &t.search else { continue };
+            loop {
+                match rx.try_recv() {
+                    Ok(batch) => {
+                        t.b.add_results(batch);
+                        changed = true;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        t.search = None;
+                        t.searching = false;
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+        }
+        changed |= self.poll_jobs();
+        // thumbnails
+        if let Some(rx) = &self.thumb_rx {
+            while let Ok((p, pm)) = rx.try_recv() {
+                self.thumbs.insert(p, pm.map(Arc::new));
+                self.thumbs_pending = self.thumbs_pending.saturating_sub(1);
+                changed = true;
+            }
+        }
+        // the folder changed on disk
+        if self.last_watch.elapsed().as_millis() >= 900 {
+            self.last_watch = Instant::now();
+            let t = self.t_mut();
+            let stamp = modified(&if t.b.kind == Kind::Trash { trash::home_bin().join("info") } else { t.b.dir.clone() });
+            if stamp != t.stamp && !matches!(t.b.kind, Kind::Search(_)) {
+                t.stamp = stamp;
+                t.b.reload();
+                changed = true;
+            }
+            self.clamp_scroll();
+        }
+        let busy = !self.jobs.is_empty() || self.drive_task.is_some() || self.tabs.iter().any(|t| t.searching) || self.thumbs_pending > 0;
+        (changed, if busy { 50 } else { 1000 })
+    }
+    /// Look at the clipboard again: another program may have copied something while this window was not in front.
+    pub fn refresh_clipboard(&mut self) -> bool {
+        let c = self.clipboard.get();
+        let changed = c != self.clip;
+        self.clip = c;
+        changed
+    }
+    pub(crate) fn thumbnail(&mut self, p: &Path, side: u32) -> Option<Arc<tiny_skia::Pixmap>> {
+        if let Some(t) = self.thumbs.get(p) {
+            return t.clone();
+        }
+        if self.synchronous {
+            let t = glass_ui::library::thumbnail(p, side, side).map(Arc::new);
+            self.thumbs.insert(p.to_path_buf(), t.clone());
+            return t;
+        }
+        if self.thumbs_pending < 4 {
+            if self.thumb_tx.is_none() {
+                let (tx, jobs) = std::sync::mpsc::channel::<(PathBuf, u32)>();
+                let (done, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    for (p, side) in jobs {
+                        if done.send((p.clone(), glass_ui::library::thumbnail(&p, side, side))).is_err() {
+                            break;
+                        }
+                    }
+                });
+                (self.thumb_tx, self.thumb_rx) = (Some(tx), Some(rx));
+            }
+            if self.thumb_tx.as_ref().is_some_and(|t| t.send((p.to_path_buf(), side)).is_ok()) {
+                self.thumbs_pending += 1;
+                // asked for: not asked again while it is on its way
+                self.thumbs.insert(p.to_path_buf(), None);
+            }
+        }
+        // a very large folder must not keep every picture forever
+        if self.thumbs.len() > 2000 {
+            self.thumbs.clear();
+            self.thumbs_pending = 0;
+        }
+        None
     }
 
     // ------------------------------------------------------------------ input
     pub fn key(&mut self, k: Key, m: Mods) {
+        if self.dialog.is_some() {
+            return self.dialog_key(k, m);
+        }
         if self.overlay_key(&k) {
             return;
         }
-        let page = (self.list_rect().h / ROW_H).floor().max(1.0) as isize;
+        match self.focus {
+            Focus::Address => return self.address_key(k, m),
+            Focus::Search => return self.search_key(k, m),
+            Focus::List => {}
+        }
+        let page = (self.list_rect().h / if self.view == View::Details { ROW_H } else { CELL_H }).floor().max(1.0) as isize * self.columns() as isize;
+        let cols = self.columns() as isize;
+        let grid = self.view == View::Grid;
         match k {
-            Key::Down => self.b.select_delta(1),
-            Key::Up if m.alt => {
-                self.b.up();
-                self.scroll = 0.0;
+            Key::Up if m.alt => self.run(Cmd::Up),
+            Key::Left if m.alt => self.run(Cmd::Back),
+            Key::Right if m.alt => self.run(Cmd::Forward),
+            Key::Down => self.b_mut().select_delta(cols, m.shift),
+            Key::Up => self.b_mut().select_delta(-cols, m.shift),
+            Key::Left if grid => self.b_mut().select_delta(-1, m.shift),
+            Key::Right if grid => self.b_mut().select_delta(1, m.shift),
+            Key::PageDown => self.b_mut().select_delta(page, m.shift),
+            Key::PageUp => self.b_mut().select_delta(-page, m.shift),
+            Key::Home if m.alt => self.navigate(self.home.clone()),
+            Key::Home => {
+                if m.shift { self.b_mut().select_range(0, false) } else { self.b_mut().select(0) }
             }
-            Key::Up => self.b.select_delta(-1),
-            Key::PageDown => self.b.select_delta(page),
-            Key::PageUp => self.b.select_delta(-page),
-            Key::Home => self.b.select(0),
-            Key::End => self.b.select(usize::MAX),
-            Key::Left if m.alt => {
-                self.b.back();
-                self.scroll = 0.0;
+            Key::End => {
+                if m.shift { self.b_mut().select_range(usize::MAX, false) } else { self.b_mut().select(usize::MAX) }
             }
-            Key::Right if m.alt => {
-                self.b.forward();
-                self.scroll = 0.0;
-            }
-            Key::Enter => self.activate(self.b.sel),
-            Key::Backspace if !self.b.filter.is_empty() => {
-                let mut f = self.b.filter.clone();
+            Key::Enter if m.alt => self.run(Cmd::Properties),
+            Key::Enter if m.ctrl => self.run(Cmd::OpenInTab),
+            Key::Enter => self.run(Cmd::Open),
+            Key::Delete if m.shift => self.run(Cmd::DeleteForever),
+            Key::Delete => self.run(Cmd::Delete),
+            Key::Backspace if !self.b().filter.is_empty() => {
+                let mut f = self.b().filter.clone();
                 f.pop();
-                self.b.set_filter(&f);
+                self.b_mut().set_filter(&f);
             }
-            Key::Backspace => {
-                self.b.up();
-                self.scroll = 0.0;
+            Key::Backspace => self.run(Cmd::Up),
+            Key::Escape => {
+                if matches!(self.b().kind, Kind::Search(_)) {
+                    let d = self.b().dir.clone();
+                    self.navigate(d);
+                } else if !self.b().filter.is_empty() {
+                    self.b_mut().set_filter("");
+                } else {
+                    self.b_mut().select_none();
+                }
             }
-            Key::Escape => self.b.set_filter(""),
-            Key::F5 => self.b.reload(),
+            Key::F2 => self.run(Cmd::Rename),
+            Key::F4 => self.run(Cmd::Terminal),
+            Key::F5 => self.run(Cmd::Refresh),
             Key::Menu => self.menu_for_selection(),
-            Key::Char(s) if m.ctrl && s.eq_ignore_ascii_case("h") => self.b.toggle_hidden(),
-            Key::Char(s) if m.ctrl && s.eq_ignore_ascii_case("r") => self.b.reload(),
-            Key::Char(s) if !m.ctrl && !m.alt && !s.chars().any(|c| c.is_control()) => {
-                let f = format!("{}{}", self.b.filter, s);
-                self.b.set_filter(&f);
+            Key::Tab if m.ctrl => {
+                let n = self.tabs.len();
+                self.tab = (self.tab + if m.shift { n - 1 } else { 1 }) % n;
+            }
+            Key::Char(s) if m.ctrl => {
+                let c = s.to_lowercase();
+                let cmd = match c.as_str() {
+                    "c" if m.shift => Some(Cmd::CopyPath),
+                    "c" => Some(Cmd::Copy),
+                    "x" => Some(Cmd::Cut),
+                    "v" => Some(Cmd::Paste),
+                    "a" => Some(Cmd::SelectAll),
+                    "z" => Some(Cmd::Undo),
+                    "n" if m.shift => Some(Cmd::NewFolder),
+                    "n" => Some(Cmd::OpenWindow),
+                    "t" => Some(Cmd::NewTab),
+                    "w" => Some(Cmd::CloseTab),
+                    "h" => Some(Cmd::ToggleHidden),
+                    "r" => Some(Cmd::Refresh),
+                    "i" => Some(Cmd::Properties),
+                    "d" => Some(Cmd::Delete),
+                    "1" => Some(Cmd::SetView(View::Details)),
+                    "2" => Some(Cmd::SetView(View::Grid)),
+                    "p" => Some(Cmd::TogglePreview),
+                    _ => None,
+                };
+                if c == "l" {
+                    self.focus_address();
+                } else if c == "f" || c == "e" {
+                    self.focus = Focus::Search;
+                    self.search_text.select_all();
+                } else if let Some(cmd) = cmd {
+                    self.run(cmd);
+                }
+            }
+            Key::Char(s) if m.alt && s.eq_ignore_ascii_case("d") => self.focus_address(),
+            Key::Char(s) if m.alt && s.eq_ignore_ascii_case("p") => self.run(Cmd::TogglePreview),
+            Key::Char(s) if !m.alt && !s.chars().any(|c| c.is_control()) => {
+                if s == " " && self.b().filter.is_empty() {
+                    if let Some(i) = Some(self.b().sel) {
+                        self.b_mut().toggle(i);
+                    }
+                } else {
+                    let f = format!("{}{}", self.b().filter, s);
+                    self.b_mut().set_filter(&f);
+                    // the first match is ready for Enter
+                    self.b_mut().select(0);
+                }
             }
             _ => {}
         }
         self.ensure_visible();
     }
+    pub(crate) fn focus_address(&mut self) {
+        let text = self.b().dir.display().to_string();
+        self.address.set(&text);
+        self.address.select_all();
+        self.focus = Focus::Address;
+    }
+    fn address_key(&mut self, k: Key, m: Mods) {
+        match k {
+            Key::Escape => self.focus = Focus::List,
+            Key::Enter => {
+                let text = self.address.text.trim().to_string();
+                match self.resolve_typed(&text) {
+                    Some(p) if p.is_dir() => self.navigate(p),
+                    Some(p) if p.exists() => {
+                        if let Some(d) = p.parent() {
+                            self.navigate(d.to_path_buf());
+                            self.b_mut().select_paths(std::slice::from_ref(&p));
+                            self.ensure_visible();
+                        }
+                    }
+                    _ => self.status = Some(format!("There is nothing at “{text}”")),
+                }
+            }
+            // complete the folder name being typed
+            Key::Tab => {
+                let text = self.address.text.clone();
+                let (head, tail) = match text.rfind('/') {
+                    Some(i) => (&text[..=i], &text[i + 1..]),
+                    None => return,
+                };
+                if let Some(dir) = self.resolve_typed(head) {
+                    let mut found: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.to_lowercase().starts_with(&tail.to_lowercase()) && (!n.starts_with('.') || tail.starts_with('.'))).collect();
+                    found.sort();
+                    if let Some(first) = found.first() {
+                        // the part they all share
+                        let common = found.iter().skip(1).fold(first.clone(), |acc, n| acc.chars().zip(n.chars()).take_while(|(a, b)| a == b).map(|(a, _)| a).collect());
+                        let done = if found.len() == 1 { format!("{first}/") } else { common };
+                        self.address.set(&format!("{head}{done}"));
+                    }
+                }
+            }
+            k => self.address.key(&k, m),
+        }
+    }
+    /// A typed path: "~", relative to the current folder, or a file:// address.
+    pub fn resolve_typed(&self, text: &str) -> Option<PathBuf> {
+        if text.is_empty() {
+            return None;
+        }
+        if text.eq_ignore_ascii_case("trash:") || text.eq_ignore_ascii_case("trash:///") {
+            return None;
+        }
+        let p = if text == "~" {
+            self.home.clone()
+        } else if let Some(rest) = text.strip_prefix("~/") {
+            self.home.join(rest)
+        } else if text.starts_with("file://") {
+            glass_ui::mime::path_of(text)
+        } else if text.starts_with('/') {
+            PathBuf::from(text)
+        } else {
+            self.b().dir.join(text)
+        };
+        Some(std::fs::canonicalize(&p).unwrap_or(p))
+    }
+    fn search_key(&mut self, k: Key, m: Mods) {
+        match k {
+            Key::Escape => {
+                self.search_text.set("");
+                self.b_mut().set_filter("");
+                if matches!(self.b().kind, Kind::Search(_)) {
+                    let d = self.b().dir.clone();
+                    self.navigate(d);
+                }
+                self.focus = Focus::List;
+            }
+            Key::Enter => {
+                let q = self.search_text.text.clone();
+                self.b_mut().set_filter("");
+                self.start_search(&q);
+            }
+            Key::Down => {
+                self.focus = Focus::List;
+                self.b_mut().select(0);
+            }
+            k => {
+                self.search_text.key(&k, m);
+                // filters the folder as you type; Enter looks in the folders below as well
+                if !matches!(self.b().kind, Kind::Search(_)) {
+                    let f = self.search_text.text.clone();
+                    self.b_mut().set_filter(&f);
+                }
+            }
+        }
+        self.clamp_scroll();
+    }
     pub fn mouse_move(&mut self, x: f32, y: f32) {
         self.mx = x;
         self.my = y;
+        match self.drag.clone() {
+            Some(Drag::Pending { x: sx, y: sy, band: true, .. }) if (x - sx).hypot(y - sy) > 6.0 => {
+                self.last_click = None;
+                let top = self.list_rect().y;
+                self.drag = Some(Drag::Band { x: sx, y: sy - top + self.t().scroll, keep: vec![] });
+                self.mouse_move(x, y);
+            }
+            Some(Drag::Pending { x: sx, y: sy, index, .. }) if (x - sx).hypot(y - sy) > 6.0 => {
+                // what was dragged is not half of a double click
+                self.last_click = None;
+                if !self.b().visible().get(index).is_some_and(|e| self.b().selected.contains(&e.path)) {
+                    self.b_mut().select(index);
+                }
+                let paths = self.b().selected_paths();
+                if !paths.is_empty() && self.b().kind != Kind::Trash {
+                    self.drag = Some(Drag::Items { paths, x, y });
+                    self.pending_single = None;
+                }
+            }
+            Some(Drag::Items { paths, .. }) => self.drag = Some(Drag::Items { paths, x, y }),
+            Some(Drag::Band { x: sx, y: sy, keep }) => {
+                let l = self.list_rect();
+                // dragging past the edge scrolls
+                if y < l.y {
+                    self.t_mut().scroll -= (l.y - y).min(40.0);
+                } else if y > l.bottom() {
+                    self.t_mut().scroll += (y - l.bottom()).min(40.0);
+                }
+                self.clamp_scroll();
+                let cy = y.clamp(l.y, l.bottom()) - l.y + self.t().scroll;
+                let band = Rect::new(sx.min(x) - l.x, sy.min(cy), (x - sx).abs(), (cy - sy).abs());
+                let hits: Vec<PathBuf> = (0..self.b().visible().len())
+                    .filter(|&i| {
+                        let r = self.row_rect(i);
+                        let r = Rect::new(r.x - l.x, r.y - l.y + self.t().scroll, r.w, r.h);
+                        r.x < band.right() && band.x < r.right() && r.y < band.bottom() && band.y < r.bottom()
+                    })
+                    .map(|i| self.b().visible()[i].path.clone())
+                    .collect();
+                let b = self.b_mut();
+                b.selected = keep.iter().cloned().chain(hits).collect();
+            }
+            Some(Drag::Scrollbar) => self.scroll_to_pointer(),
+            _ => {}
+        }
+    }
+    fn scroll_to_pointer(&mut self) {
+        let l = self.list_rect();
+        let max = self.max_scroll();
+        let th = (l.h * l.h / (l.h + max)).max(30.0);
+        let at = ((self.my - l.y - th / 2.0) / (l.h - th).max(1.0)).clamp(0.0, 1.0);
+        self.t_mut().scroll = at * max;
     }
     pub fn wheel(&mut self, lines: f32) {
         if self.picker.is_some() {
             self.picker_input.wheel += lines;
             return;
         }
+        if self.dialog.is_some() {
+            return;
+        }
         self.menu = None;
-        self.scroll += lines * ROW_H * 1.5;
+        self.t_mut().scroll += lines * ROW_H * 1.5;
         self.clamp_scroll();
     }
-    /// Left click at (x, y); `now_ms` is any monotonic clock (for double-click detection).
-    pub fn click(&mut self, x: f32, y: f32, now_ms: f64) {
+    /// Left button pressed at (x, y); `now_ms` is any monotonic clock (for double-clicks).
+    pub fn press(&mut self, x: f32, y: f32, now_ms: f64, m: Mods) {
         self.mx = x;
         self.my = y;
+        self.now_ms = now_ms;
+        self.drag = None;
+        self.pending_single = None;
+        if self.dialog.is_some() {
+            return self.dialog_click(x, y);
+        }
         if self.overlay_click(x, y) {
             return;
         }
-        if back_rect().contains(x, y) {
-            self.b.back();
-            self.scroll = 0.0;
-        } else if forward_rect().contains(x, y) {
-            self.b.forward();
-            self.scroll = 0.0;
-        } else if up_rect().contains(x, y) {
-            self.b.up();
-            self.scroll = 0.0;
-        } else if let Some(p) = self.crumb_hits.iter().find(|(r, _)| r.contains(x, y)).map(|(_, p)| p.clone()) {
-            self.navigate(p);
-        } else if let Some(p) = (0..self.places.len()).filter(|_| self.sidebar_w() > 0.0).find(|&k| place_rect(k).contains(x, y)).map(|k| self.places[k].path.clone()) {
-            self.navigate(p);
-        } else if self.filter_rect().contains(x, y) && !self.b.filter.is_empty() && x > self.filter_rect().right() - 28.0 {
-            self.b.set_filter(""); // the clear (x) button
-        } else if self.list_rect().contains(x, y) {
-            let i = ((y - self.list_rect().y + self.scroll) / ROW_H).floor() as usize;
-            if i < self.b.visible().len() {
-                self.b.select(i);
-                if matches!(self.last_click, Some((j, t)) if j == i && now_ms - t < 400.0) {
+        let hit = self.hit_at(x, y);
+        if self.focus != Focus::List && !matches!(hit.as_deref(), Some("address") | Some("search")) {
+            self.focus = Focus::List;
+        }
+        if let Some(h) = hit {
+            return self.control(&h, m);
+        }
+        let l = self.list_rect();
+        if !l.contains(x, y) {
+            return;
+        }
+        if self.max_scroll() > 0.0 && x >= l.right() - 14.0 {
+            self.drag = Some(Drag::Scrollbar);
+            self.scroll_to_pointer();
+            return;
+        }
+        match self.index_at(x, y) {
+            Some(i) => {
+                let double = matches!(self.last_click, Some((j, t)) if j == i && now_ms - t < 400.0);
+                self.last_click = Some((i, now_ms));
+                if m.ctrl {
+                    self.b_mut().toggle(i);
+                } else if m.shift {
+                    self.b_mut().select_range(i, false);
+                } else if double {
                     self.last_click = None;
+                    self.b_mut().select(i);
                     self.activate(i);
+                    return;
                 } else {
-                    self.last_click = Some((i, now_ms));
+                    let already = self.b().visible().get(i).is_some_and(|e| self.b().selected.contains(&e.path));
+                    if already {
+                        self.b_mut().sel = i;
+                        self.pending_single = Some(i);
+                    } else {
+                        self.b_mut().select(i);
+                    }
+                    let beside_name = self.view == View::Details && x >= self.name_column_end();
+                    self.drag = Some(Drag::Pending { x, y, index: i, band: !already && beside_name });
+                }
+            }
+            None => {
+                let keep = if m.ctrl { self.b().selected.iter().cloned().collect() } else { vec![] };
+                if !m.ctrl {
+                    self.b_mut().select_none();
+                }
+                self.last_click = None;
+                self.drag = Some(Drag::Band { x, y: y - l.y + self.t().scroll, keep });
+            }
+        }
+    }
+    pub fn release(&mut self, x: f32, y: f32, m: Mods) {
+        self.mx = x;
+        self.my = y;
+        match self.drag.take() {
+            Some(Drag::Items { paths, .. }) => self.drop_on(paths, x, y, m),
+            _ => {
+                if let Some(i) = self.pending_single.take() {
+                    self.b_mut().select(i);
                 }
             }
         }
+    }
+    /// A press and release in one (tests and simple callers).
+    pub fn click(&mut self, x: f32, y: f32, now_ms: f64) {
+        self.press(x, y, now_ms, Mods::default());
+        self.release(x, y, Mods::default());
+    }
+    /// Where dropped files would go: a folder under the pointer, a sidebar place, a breadcrumb or a tab.
+    pub fn drop_target(&self, x: f32, y: f32) -> Option<DropTarget> {
+        if let Some(h) = self.hit_at(x, y) {
+            if h == "trash" {
+                return Some(DropTarget::Trash);
+            }
+            for prefix in ["place:", "crumb:", "pin:"] {
+                if let Some(p) = h.strip_prefix(prefix) {
+                    return Some(DropTarget::Folder(PathBuf::from(p)));
+                }
+            }
+            if let Some(d) = h.strip_prefix("drive:") {
+                return self.drives.iter().find(|x| x.device == d).and_then(|x| x.mounted.clone()).map(DropTarget::Folder);
+            }
+            if let Some(k) = h.strip_prefix("tab:").and_then(|k| k.parse::<usize>().ok()) {
+                let b = &self.tabs.get(k)?.b;
+                return match b.kind {
+                    Kind::Trash => Some(DropTarget::Trash),
+                    _ => Some(DropTarget::Folder(b.dir.clone())),
+                };
+            }
+        }
+        if let Some(i) = self.index_at(x, y) {
+            let e = self.b().visible().get(i).map(|e| (*e).clone())?;
+            if e.is_dir && self.b().kind != Kind::Trash {
+                return Some(DropTarget::Folder(e.path));
+            }
+        }
+        if self.list_rect().contains(x, y) {
+            return match self.b().kind {
+                Kind::Trash => Some(DropTarget::Trash),
+                Kind::Folder => Some(DropTarget::Folder(self.b().dir.clone())),
+                Kind::Search(_) => None,
+            };
+        }
+        None
+    }
+    fn drop_on(&mut self, paths: Vec<PathBuf>, x: f32, y: f32, m: Mods) {
+        match self.drop_target(x, y) {
+            Some(DropTarget::Trash) => self.trash_paths(paths),
+            Some(DropTarget::Folder(d)) => {
+                // dropping onto itself or where it already is does nothing
+                let moving: Vec<PathBuf> = paths.into_iter().filter(|p| p != &d && (m.ctrl || p.parent() != Some(&d))).collect();
+                if !moving.is_empty() {
+                    self.transfer(moving, d, !m.ctrl);
+                }
+            }
+            None => {}
+        }
+    }
+    /// Right button: choose what is under the pointer and open its menu.
+    pub fn right_click(&mut self, x: f32, y: f32) {
+        self.mx = x;
+        self.my = y;
+        self.menu = None;
+        self.picker = None;
+        self.drag = None;
+        if self.dialog.is_some() {
+            return;
+        }
+        self.focus = Focus::List;
+        if let Some(h) = self.hit_at(x, y) {
+            return self.control_menu(&h, x, y);
+        }
+        if !self.list_rect().contains(x, y) {
+            return;
+        }
+        match self.index_at(x, y) {
+            Some(i) => {
+                if !self.b().visible().get(i).is_some_and(|e| self.b().selected.contains(&e.path)) {
+                    self.b_mut().select(i);
+                } else {
+                    self.b_mut().sel = i;
+                }
+                self.last_click = None;
+                self.open_item_menu(x, y);
+            }
+            None => {
+                self.b_mut().select_none();
+                self.open_space_menu(x, y);
+            }
+        }
+    }
+    /// Middle button: a folder opens in a new tab; a tab closes.
+    pub fn middle_click(&mut self, x: f32, y: f32) {
+        self.mx = x;
+        self.my = y;
+        if self.dialog.is_some() || self.menu.is_some() {
+            return;
+        }
+        match self.hit_at(x, y) {
+            Some(h) => {
+                if let Some(k) = h.strip_prefix("tab:").and_then(|k| k.parse().ok()) {
+                    self.close_tab(k);
+                } else if let Some(p) = h.strip_prefix("crumb:").or_else(|| h.strip_prefix("place:")).or_else(|| h.strip_prefix("pin:")) {
+                    let p = PathBuf::from(p);
+                    self.new_tab(p);
+                }
+            }
+            None => {
+                if let Some(p) = self.index_at(x, y).and_then(|i| self.b().visible().get(i).filter(|e| e.is_dir).map(|e| e.path.clone())) {
+                    let at = self.tab;
+                    self.new_tab(p);
+                    // opened behind: you stay where you are
+                    self.tab = at;
+                }
+            }
+        }
+    }
+    /// The menu of the selected row (the Menu key, Shift+F10).
+    pub fn menu_for_selection(&mut self) {
+        if self.b().selected.is_empty() {
+            let l = self.list_rect();
+            return self.open_space_menu(l.x + 40.0, l.y + 20.0);
+        }
+        let r = self.row_rect(self.b().sel);
+        self.open_item_menu(r.x + 60.0, r.bottom());
+    }
+    /// A named control was pressed.
+    fn control(&mut self, h: &str, m: Mods) {
+        match h {
+            "back" => self.run(Cmd::Back),
+            "forward" => self.run(Cmd::Forward),
+            "up" => self.run(Cmd::Up),
+            "address" => {
+                if self.focus != Focus::Address {
+                    self.focus_address();
+                }
+            }
+            "search" => {
+                self.focus = Focus::Search;
+                if self.search_text.text.is_empty() && !self.b().filter.is_empty() {
+                    let f = self.b().filter.clone();
+                    self.search_text.set(&f);
+                }
+            }
+            "search clear" => {
+                self.search_text.set("");
+                self.b_mut().set_filter("");
+                if matches!(self.b().kind, Kind::Search(_)) {
+                    let d = self.b().dir.clone();
+                    self.navigate(d);
+                }
+            }
+            "newtab" => self.run(Cmd::NewTab),
+            "trash" => self.open_location(self.home.clone(), Kind::Trash),
+            "trash empty" => self.run(Cmd::EmptyTrash),
+            _ => {
+                if let Some(p) = h.strip_prefix("crumb:").or_else(|| h.strip_prefix("place:")).or_else(|| h.strip_prefix("pin:")) {
+                    let p = PathBuf::from(p);
+                    if m.ctrl { self.new_tab(p) } else { self.navigate(p) }
+                } else if let Some(k) = h.strip_prefix("tabclose:").and_then(|k| k.parse().ok()) {
+                    self.close_tab(k);
+                } else if let Some(k) = h.strip_prefix("tab:").and_then(|k| k.parse::<usize>().ok()) {
+                    self.tab = k.min(self.tabs.len() - 1);
+                    self.focus = Focus::List;
+                } else if let Some(k) = h.strip_prefix("stop job:").and_then(|k| k.parse::<usize>().ok()) {
+                    if let Some(j) = self.jobs.get(k) {
+                        j.job.cancel();
+                    }
+                } else if let Some(d) = h.strip_prefix("eject:") {
+                    self.run(Cmd::Eject(d.to_string()));
+                } else if let Some(d) = h.strip_prefix("drive:") {
+                    self.open_drive(d, m.ctrl);
+                } else if let Some(c) = h.strip_prefix("col:") {
+                    let key = match c {
+                        "Size" => SortKey::Size,
+                        "Type" => SortKey::Type,
+                        "Modified" => SortKey::Modified,
+                        _ => SortKey::Name,
+                    };
+                    self.run(Cmd::SortBy(key));
+                } else if let Some(c) = h.strip_prefix("cmd:") {
+                    self.command_bar(c);
+                }
+            }
+        }
+    }
+    /// Open a drive, mounting it first if needed.
+    pub fn open_drive(&mut self, device: &str, new_tab: bool) {
+        let Some(d) = self.drives.iter().find(|d| d.device == device).cloned() else { return };
+        match d.mounted.clone() {
+            Some(p) => {
+                if new_tab { self.new_tab(p) } else { self.navigate(p) }
+            }
+            None => self.drive_work(format!("Opening {}…", d.label), move || {
+                let result = drives::mount(&d).map(Some);
+                DriveDone { drive: d, new_tab, eject: false, result }
+            }),
+        }
+    }
+    /// Unmount a drive, or eject a removable one.
+    pub(crate) fn remove_drive(&mut self, device: &str) {
+        let Some(d) = self.drives.iter().find(|d| d.device == device).cloned() else { return };
+        // leave the drive first, so it is not kept busy by this window
+        if let Some(m) = &d.mounted {
+            let home = self.home.clone();
+            for t in self.tabs.iter_mut() {
+                if t.b.dir.starts_with(m) {
+                    t.stop_search();
+                    t.b.go(home.clone());
+                    t.scroll = 0.0;
+                }
+            }
+        }
+        self.drive_work(format!("Removing {}…", d.label), move || {
+            let eject = d.removable;
+            let result = if eject { drives::eject(&d) } else { drives::unmount(&d) }.map(|()| None);
+            DriveDone { drive: d, new_tab: false, eject, result }
+        });
+    }
+    fn drive_work(&mut self, what: String, work: impl FnOnce() -> DriveDone + Send + 'static) {
+        if self.drive_task.is_some() {
+            self.status = Some("Still busy with a drive".into());
+            return;
+        }
+        self.status = Some(what);
+        if self.synchronous {
+            let done = work();
+            return self.drive_done(done);
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(work());
+        });
+        self.drive_task = Some(rx);
+    }
+    fn drive_done(&mut self, done: DriveDone) {
+        let DriveDone { drive, new_tab, eject, result } = done;
+        let known = self.drives.iter_mut().find(|x| x.device == drive.device);
+        match result {
+            Ok(Some(p)) => {
+                if let Some(x) = known {
+                    x.mounted = Some(p.clone());
+                }
+                if new_tab { self.new_tab(p) } else { self.navigate(p) }
+                self.status = None;
+            }
+            Ok(None) => {
+                if let Some(x) = known {
+                    x.mounted = None;
+                }
+                self.status = Some(if eject { format!("{} can be removed now", drive.label) } else { format!("{} is unmounted", drive.label) });
+            }
+            Err(e) => self.status = Some(format!("Could not {} {}: {e}", if drive.mounted.is_none() { "open" } else { "remove" }, drive.label)),
+        }
+    }
+    pub fn pin(&mut self, p: PathBuf) {
+        if !self.pins.contains(&p) && !self.places.iter().any(|x| x.path == p) {
+            self.pins.push(p);
+            save_pins(&self.pins);
+        }
+    }
+    pub fn unpin(&mut self, p: &Path) {
+        self.pins.retain(|x| x != p);
+        save_pins(&self.pins);
+    }
+    /// Show these files (used when another program asks to reveal downloads).
+    pub fn reveal(&mut self, paths: &[PathBuf]) {
+        let Some(first) = paths.first() else { return };
+        let Some(dir) = first.parent() else { return };
+        self.navigate(dir.to_path_buf());
+        if paths.iter().any(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))) && !self.b().show_hidden {
+            self.b_mut().toggle_hidden();
+        }
+        let list: Vec<PathBuf> = paths.to_vec();
+        self.b_mut().select_paths(&list);
         self.ensure_visible();
     }
+}
 
-    // ------------------------------------------------------------------ drawing
-    pub fn render(&mut self, c: &mut Canvas) {
-        let t = self.tokens.clone();
-        let (w, h) = (self.w, self.h);
-        // Background: nothing (the shell's glass shows through) unless glass is off or contrast is maxed.
-        let panel = if t.high_contrast {
-            if t.dark { [0, 0, 0, 255] } else { [255, 255, 255, 255] }
-        } else if t.opaque {
-            t.opaque_surface
-        } else {
-            [0, 0, 0, 0]
-        };
-        c.clear();
-        c.fill_rrect(Rect::new(0.0, 0.0, w, h), 0.0, panel);
-        // sidebar (hidden in narrow windows)
-        let sw = self.sidebar_w();
-        if sw > 0.0 {
-            if t.opaque || t.high_contrast {
-                c.fill_rrect(Rect::new(0.0, 0.0, sw, h), 0.0, t.wash(10));
-            }
-            c.fill_rrect(Rect::new(sw - 1.0, 0.0, 1.0, h), 0.0, t.wash(26));
+#[derive(Clone, Debug, PartialEq)]
+pub enum DropTarget {
+    Folder(PathBuf),
+    Trash,
+}
+
+fn pins_path() -> PathBuf {
+    glass_ui::settings::config_dir().join("files-pins.txt")
+}
+fn load_pins() -> Vec<PathBuf> {
+    std::fs::read_to_string(pins_path()).unwrap_or_default().lines().filter(|l| l.starts_with('/')).map(PathBuf::from).filter(|p| p.is_dir()).collect()
+}
+fn save_pins(pins: &[PathBuf]) {
+    let p = pins_path();
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(p, pins.iter().map(|x| format!("{}\n", x.display())).collect::<String>());
+}
+
+/// Walk below `root` (not following links, skipping other file systems like /proc) reporting names that contain
+/// `query`, in batches, until `stop` or `limit` results.
+fn search(root: &Path, query: &str, hidden: bool, stop: &AtomicBool, send: &mut dyn FnMut(Vec<Entry>) -> bool) {
+    let q = query.to_lowercase();
+    let words: Vec<&str> = q.split_whitespace().collect();
+    let mut queue = std::collections::VecDeque::from([root.to_path_buf()]);
+    let (mut batch, mut found, mut last) = (vec![], 0usize, Instant::now());
+    while let Some(dir) = queue.pop_front() {
+        if stop.load(Ordering::Relaxed) || found >= 5000 {
+            break;
         }
-        for (k, p) in self.places.clone().iter().enumerate().filter(|_| sw > 0.0) {
-            let r = place_rect(k);
-            let here = self.b.dir == p.path;
-            if here {
-                c.fill_rrect(r, 9.0, [t.accent[0], t.accent[1], t.accent[2], 70]);
-            } else if r.contains(self.mx, self.my) {
-                c.fill_rrect(r, 9.0, t.wash(22));
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !hidden && name.starts_with('.') {
+                continue;
             }
-            let col = if p.name == "Root" { [150, 160, 190, 255] } else { [64, 156, 255, 255] };
-            c.fill_rrect(Rect::new(r.x + 10.0, r.y + 8.0, 7.0, 4.0), 1.5, col);
-            c.fill_rrect(Rect::new(r.x + 10.0, r.y + 11.0, 18.0, 13.0), 3.0, col);
-            c.text(r.x + 38.0, r.y + 21.0, &p.name, 14.0, here, t.text);
-        }
-        // toolbar
-        for (r, glyph, enabled) in [(back_rect(), 0, self.b.can_back()), (forward_rect(), 1, self.b.can_forward()), (up_rect(), 2, self.b.dir.parent().is_some())] {
-            let hov = r.contains(self.mx, self.my) && enabled;
-            c.fill_rrect(r, 9.0, if hov { t.control_hover } else { t.control_fill });
-            let col = if enabled { t.text } else { t.wash(70) };
-            let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-            match glyph {
-                0 => {
-                    c.line(cx + 4.0, cy - 7.0, cx - 4.0, cy, 2.0, col);
-                    c.line(cx - 4.0, cy, cx + 4.0, cy + 7.0, 2.0, col);
-                }
-                1 => {
-                    c.line(cx - 4.0, cy - 7.0, cx + 4.0, cy, 2.0, col);
-                    c.line(cx + 4.0, cy, cx - 4.0, cy + 7.0, 2.0, col);
-                }
-                _ => {
-                    c.line(cx - 7.0, cy + 3.0, cx, cy - 4.0, 2.0, col);
-                    c.line(cx, cy - 4.0, cx + 7.0, cy + 3.0, 2.0, col);
+            let lower = name.to_lowercase();
+            let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
+            let path = e.path();
+            if words.iter().all(|w| lower.contains(w)) {
+                if let Some(entry) = entry(path.clone(), name) {
+                    batch.push(entry);
+                    found += 1;
                 }
             }
-        }
-        // breadcrumbs (leading segments collapse into "…" when the bar is too narrow)
-        self.crumb_hits.clear();
-        let crumbs = crumbs(&self.b.dir, &self.home);
-        let avail = (self.filter_rect().x - 12.0) - 134.0;
-        let avail = avail.max(40.0);
-        let widths: Vec<f32> = crumbs.iter().map(|(n, _)| c.text_width(n, 14.0, true) + 26.0).collect();
-        let mut first = 0;
-        while first + 1 < crumbs.len() && widths[first..].iter().sum::<f32>() > avail {
-            first += 1;
-        }
-        let mut x = 134.0;
-        if first > 0 {
-            c.text(x, 33.0, "…", 14.0, false, t.text_dim);
-            x += 22.0;
-        }
-        for (i, (name, path)) in crumbs.iter().enumerate().skip(first) {
-            let wd = c.text_width(name, 14.0, true);
-            let r = Rect::new(x - 6.0, 12.0, wd + 12.0, 30.0);
-            let last = i + 1 == crumbs.len();
-            if r.contains(self.mx, self.my) && !last {
-                c.fill_rrect(r, 8.0, t.wash(22));
-            }
-            c.text(x, 33.0, name, 14.0, last, if last { t.text } else { t.text_dim });
-            self.crumb_hits.push((r, path.clone()));
-            x += wd;
-            if !last {
-                c.text(x + 6.0, 33.0, "›", 14.0, false, t.text_dim);
-                x += 20.0;
+            if is_dir && !(dir == Path::new("/") && ["proc", "sys", "dev", "run"].iter().any(|s| path.ends_with(s))) {
+                queue.push_back(path);
             }
         }
-        // filter field
-        let f = self.filter_rect();
-        c.fill_rrect(f, 10.0, t.wash(26));
-        c.stroke_rrect(f.inset(0.5), 10.0, 1.0, if self.b.filter.is_empty() { t.wash(40) } else { t.accent });
-        if self.b.filter.is_empty() {
-            c.text(f.x + 12.0, f.y + 20.0, "Type to filter", 13.0, false, t.text_dim);
-        } else {
-            c.push_clip(Rect::new(f.x, f.y, f.w - 28.0, f.h));
-            c.text(f.x + 12.0, f.y + 20.0, &self.b.filter, 13.0, false, t.text);
-            c.pop_clip();
-            c.text(f.right() - 20.0, f.y + 20.0, "×", 16.0, false, t.text_dim);
-        }
-        // column header
-        let l = self.list_rect();
-        c.fill_rrect(Rect::new(l.x, TOOLBAR_H, l.w, 1.0), 0.0, t.wash(26));
-        let show_mod = self.w >= HIDE_MODIFIED_BELOW;
-        let show_size = self.w >= HIDE_SIZE_BELOW;
-        let (size_x, mod_x) = (if show_mod { l.right() - 250.0 } else { l.right() - 110.0 }, l.right() - 150.0);
-        c.text(l.x + 52.0, TOOLBAR_H + 19.0, "Name", 12.0, true, t.text_dim);
-        if show_size {
-            c.text(size_x, TOOLBAR_H + 19.0, "Size", 12.0, true, t.text_dim);
-        }
-        if show_mod {
-            c.text(mod_x, TOOLBAR_H + 19.0, "Modified", 12.0, true, t.text_dim);
-        }
-        // rows
-        let rows: Vec<Entry> = self.b.visible().into_iter().cloned().collect();
-        c.push_clip(l);
-        let first_row = (self.scroll / ROW_H).floor().max(0.0) as usize;
-        let last_row = (((self.scroll + l.h) / ROW_H).ceil() as usize).min(rows.len());
-        for i in first_row..last_row {
-            let e = &rows[i];
-            let r = self.row_rect(i);
-            if i == self.b.sel {
-                c.fill_rrect(r, 8.0, [t.accent[0], t.accent[1], t.accent[2], 70]);
-                c.stroke_rrect(r.inset(0.5), 8.0, 1.0, [t.accent[0], t.accent[1], t.accent[2], 170]);
-            } else if r.contains(self.mx, self.my) {
-                c.fill_rrect(r, 8.0, t.wash(20));
-            }
-            let ic = Rect::new(r.x + 14.0, r.y + 7.0, 20.0, 15.0);
-            if e.is_dir {
-                c.fill_rrect(Rect::new(ic.x, ic.y - 2.0, 9.0, 5.0), 2.0, [96, 190, 255, 255]);
-                c.fill_rrect(ic, 3.0, [64, 156, 255, 255]);
-            } else {
-                c.fill_rrect(Rect::new(ic.x + 3.0, ic.y - 2.0, 13.0, 18.0), 2.5, [235, 240, 250, 255]);
-                c.line(ic.x + 6.0, ic.y + 4.0, ic.x + 13.0, ic.y + 4.0, 1.2, [120, 130, 160, 255]);
-                c.line(ic.x + 6.0, ic.y + 8.0, ic.x + 13.0, ic.y + 8.0, 1.2, [120, 130, 160, 255]);
-            }
-            let name_right = if show_size { size_x - 10.0 } else { r.right() - 8.0 };
-            c.push_clip(Rect::new(r.x, r.y, name_right - r.x, r.h));
-            c.text(r.x + 44.0, r.y + 20.0, &e.name, 14.0, false, t.text);
-            c.pop_clip();
-            if show_size {
-                let size = if e.is_dir { "—".to_string() } else { human_size(e.size) };
-                c.text(size_x, r.y + 20.0, &size, 12.0, false, t.text_dim);
-            }
-            if show_mod {
-                c.text(mod_x, r.y + 20.0, &human_time(e.modified), 12.0, false, t.text_dim);
+        if !batch.is_empty() && (batch.len() >= 100 || last.elapsed().as_millis() > 120) {
+            last = Instant::now();
+            if !send(std::mem::take(&mut batch)) {
+                return;
             }
         }
-        c.pop_clip();
-        if rows.is_empty() {
-            let msg = match (&self.b.error, self.b.filter.is_empty()) {
-                (Some(e), _) => format!("Can't open this folder: {e}"),
-                (None, false) => format!("No matches for “{}”", self.b.filter),
-                (None, true) => "This folder is empty".to_string(),
-            };
-            c.text(l.x + 32.0, l.y + 40.0, &msg, 15.0, false, t.text_dim);
-        }
-        // scrollbar
-        let ms = self.max_scroll();
-        if ms > 0.0 {
-            let track = Rect::new(l.right() - 8.0, l.y + 4.0, 4.0, l.h - 8.0);
-            c.fill_rrect(track, 2.0, t.wash(26));
-            let th = (track.h * l.h / (l.h + ms)).max(22.0);
-            c.fill_rrect(Rect::new(track.x, track.y + (track.h - th) * self.scroll / ms, 4.0, th), 2.0, t.wash(120));
-        }
-        // status bar
-        let sy = h - STATUS_H;
-        c.fill_rrect(Rect::new(sw, sy, w - sw, 1.0), 0.0, t.wash(26));
-        let shown = rows.len();
-        let mut left = format!("{shown} of {} item{}", self.b.total(), if self.b.total() == 1 { "" } else { "s" });
-        if let Some(e) = self.b.selected() {
-            if !e.is_dir {
-                left += &format!(" · {} selected", human_size(e.size));
-            }
-        }
-        if let Some(s) = &self.status {
-            left = s.clone();
-        }
-        let hint = format!("Ctrl+H: hidden files {}", if self.b.show_hidden { "shown" } else { "hidden" });
-        let hw = c.text_width(&hint, 12.0, false);
-        let lw = c.text_width(&left, 12.0, false);
-        c.push_clip(Rect::new(sw, sy, w - sw, STATUS_H));
-        c.text(sw + 16.0, sy + 19.0, &left, 12.0, false, t.text_dim);
-        if sw + 16.0 + lw + 24.0 + hw < w - 16.0 {
-            c.text(w - hw - 16.0, sy + 19.0, &hint, 12.0, false, t.text_dim);
-        }
-        c.pop_clip();
-        self.draw_overlays(c);
+    }
+    if !batch.is_empty() {
+        send(batch);
     }
 }

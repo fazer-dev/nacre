@@ -1,0 +1,46 @@
+# Files
+
+Glass's file manager (`glass-files`). It acts on real files, as you.
+
+## What it does
+| Area | Details |
+|---|---|
+| Browsing | tabs, back/forward/up, breadcrumbs or a typed path (Ctrl+L, Tab completes), pinned folders, details or icon view with thumbnails, sorting, hidden files, preview pane |
+| Selecting | click, Ctrl/Shift-click, selection rectangle (drag from beside the names, or from empty space), keyboard |
+| Opening | default application, Open with, "Always open … with", run programs and `.desktop` launchers after asking, terminal here |
+| Changing | new folder / text file / script, rename (several at once, numbered), cut, copy, paste, paste into folder, duplicate, make link, drag and drop (Ctrl copies), permissions, Undo |
+| Safety | nothing is overwritten without asking (Replace, Merge, Skip, Keep both, Cancel; "do this for all"); copies are written beside the target and renamed into place; a stopped copy leaves no half files; your home folder, `/` and system folders cannot be moved or trashed |
+| Trash | the freedesktop.org Trash (shared with other desktops), also on other drives; restore (asks if something is in the way), delete for good, empty |
+| Archives | unpack zip, 7z, rar, tar (gz, bz2, xz, zst, lz4), iso, cab, deb, rpm and single compressed files, with passwords; always into a new folder; pack to zip, tar.gz, tar.xz, tar.zst or 7z |
+| Search | typing filters the folder; Enter searches the folders below; "Show in folder" |
+| Drives | data disks and sticks in the sidebar: open (mounts), unmount, eject (removable only) |
+| Clipboard | files copied here paste in other file managers and the other way round (`text/uri-list`, GNOME and KDE cut markers) |
+
+Long operations run in the background with a progress card and a Stop button.
+
+## Keys
+Arrows, PageUp/Down, Home/End (Shift extends), Space toggles · Enter open, Ctrl+Enter in a new tab, Alt+Enter properties ·
+Backspace or Alt+Up up, Alt+Left/Right back/forward · type to filter, Ctrl+F search · Ctrl+C/X/V, Ctrl+Shift+C copy path,
+Ctrl+Z undo · Del to Trash, Shift+Del for good · F2 rename · Ctrl+Shift+N new folder · Ctrl+T/W tab, Ctrl+Tab switch,
+Ctrl+N window · Ctrl+1/2 view · Ctrl+H hidden · Alt+P preview · F4 terminal · F5 refresh · Menu or Shift+F10 menu.
+Middle click opens a folder in a new tab.
+
+## Command line
+`glass-files [DIR…]`, `glass-files FILE…` (shows it selected), `--select PATH…`, `--properties PATH`, `trash:`,
+`--dbus-service` (other applications' "Show in folder", see below). `GLASS_FILES_OPENER` sends every open to one program.
+
+## Needs
+`bsdtar` (libarchive) for archives, `7z` for password-protected ones, `unrar` is optional (libarchive reads most rar
+files), `udisksctl` (udisks2) for drives, `zstd`/`xz`/`gzip` for single files.
+
+## Not there
+Network locations (SMB, SFTP, MTP phones), tags, per-folder view settings, dragging files between Files and other
+applications (use copy and paste), editing archives in place, split view. Passwords for 7-Zip extraction are passed on the
+command line of `7z`/`bsdtar`, so other programs running as you could read them while unpacking.
+
+## Tests
+`cargo test -p glass-files` (temporary home, Trash and settings). The system clipboard test needs a Wayland session:
+```
+cargo test -p glass-files --test files --no-run
+dbus-run-session -- glass-session --headless --seconds 10 --spawn <that test binary> --exact system_clipboard_round_trip --ignored
+```
