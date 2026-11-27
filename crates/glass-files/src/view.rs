@@ -329,7 +329,8 @@ impl Files {
                 }
             }
             let dim = kind >= 2 && path.is_none();
-            let eject = hit.starts_with("drive:") && (kind == 3 || path.is_some());
+            // only things you can pull out get an eject button (unmounting a fixed disk is in its menu)
+            let eject = hit.starts_with("drive:") && kind == 3;
             let label = c.ellipsize(&label, 13.5, here, r.w - 40.0 - if eject { 24.0 } else { 0.0 });
             c.text(r.x + 36.0, mid + 4.8, &label, 13.5, here, if dim { t.text_dim } else { t.text });
             self.hits.push((hit.clone(), r));

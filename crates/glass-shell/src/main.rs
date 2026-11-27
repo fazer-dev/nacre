@@ -284,5 +284,9 @@ fn main() {
         eprintln!("{n}");
         app.desktop.notify("Settings reset", "Your old settings file was kept as a backup.");
     }
-    el.run_app(&mut app).expect("run");
+    // the display going away (the session ending) is a normal way to finish, not a crash
+    if let Err(e) = el.run_app(&mut app) {
+        eprintln!("glass-shell: {e}");
+        std::process::exit(1);
+    }
 }

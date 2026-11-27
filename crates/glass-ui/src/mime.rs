@@ -185,6 +185,10 @@ impl Associations {
         }
         a
     }
+    /// What was chosen for this type in Glass.
+    pub fn chosen(&self, mime: &str) -> Option<&str> {
+        self.mine.get(mime).and_then(|l| l.first()).map(String::as_str)
+    }
     /// The application that opens this type: your choice, Glass's preference, the system's, else any that can.
     pub fn default_for<'a>(&self, mime: &str, apps: &'a [DesktopApp], browser: &str) -> Option<&'a DesktopApp> {
         let by_id = |id: &String| apps.iter().find(|a| &a.id == id);

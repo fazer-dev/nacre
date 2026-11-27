@@ -126,6 +126,9 @@ sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/wayland-sessions/glass.deskto
 for a in glass-files glass-photos glass-viewer; do
   sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/applications/$a.desktop" | install -Dm644 /dev/stdin "$AIR/usr/share/applications/$a.desktop"
 done
+# Files is the file manager: it opens folders and answers "Show in folder" from other programs
+install -Dm644 "$ROOT/packaging/applications/glass-mimeapps.list" "$AIR/usr/share/applications/glass-mimeapps.list"
+sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/dbus/org.freedesktop.FileManager1.service" | install -Dm644 /dev/stdin "$AIR/usr/local/share/dbus-1/services/org.freedesktop.FileManager1.service"
 install -Dm644 "$ROOT/README.md" "$AIR/usr/share/doc/glass-desktop/README.md"
 # the Glass theme for the SDDM login screen (the installed system uses it)
 mkdir -p "$AIR/usr/share/sddm/themes" "$AIR/usr/share/glass-desktop"
@@ -150,6 +153,8 @@ usr/share/wayland-sessions/glass.desktop
 usr/share/applications/glass-files.desktop
 usr/share/applications/glass-photos.desktop
 usr/share/applications/glass-viewer.desktop
+usr/share/applications/glass-mimeapps.list
+usr/local/share/dbus-1/services/org.freedesktop.FileManager1.service
 usr/share/doc/glass-desktop/README.md
 usr/share/sddm/themes/glass
 usr/share/glass-desktop/wallpapers

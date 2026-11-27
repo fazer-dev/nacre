@@ -1,0 +1,28 @@
+hello {'applicationType': 'gecko', 'marionetteProtocol': 3}
+reveal called: {'value': [True, 'Firefox', '160.0.1']}
+--- bus owner
+(':1.1',)
+--- folder default seen by GLib
+Default application for “inode/directory”: glass-files.desktop
+Registered applications:
+	kitty-open.desktop
+	org.gnome.Nautilus.desktop
+	org.gnome.baobab.desktop
+	org.kde.dolphin.desktop
+	thunar.desktop
+Recommended applications:
+	kitty-open.desktop
+	org.gnome.Nautilus.desktop
+	org.gnome.baobab.desktop
+	org.kde.dolphin.desktop
+	thunar.desktop
+96298 /home/USER/.claude/jobs/791bcc83/tmp/ff/live2/prefix/bin/glass-files --dbus-service
+96755 /home/USER/.claude/jobs/791bcc83/tmp/ff/live2/prefix/bin/glass-files --select /home/USER/.claude/jobs/791bcc83/tmp/ff/live2/home/Downloads/quarterly report.pdf
+--- gio open
+gio exit 0
+96298 /home/USER/.claude/jobs/791bcc83/tmp/ff/live2/prefix/bin/glass-files --dbus-service
+96755 /home/USER/.claude/jobs/791bcc83/tmp/ff/live2/prefix/bin/glass-files --select /home/USER/.claude/jobs/791bcc83/tmp/ff/live2/home/Downloads/quarterly report.pdf
+96935 /home/USER/.claude/jobs/791bcc83/tmp/ff/live2/prefix/bin/glass-files /home/USER/.claude/jobs/791bcc83/tmp/ff/live2/home/Documents
+Io error: Broken pipe (os error 32)
+Io error: Broken pipe (os error 32)
+glass-files: Exit Failure: 1

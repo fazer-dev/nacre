@@ -136,5 +136,9 @@ fn main() {
     let el = EventLoop::new().expect("event loop (needs a Wayland display)");
     el.set_control_flow(ControlFlow::Wait);
     let mut app = App { g: build(demo), canvas: Canvas::new(1280, 800), window: None, surface: None, last: Instant::now() };
-    el.run_app(&mut app).expect("run");
+    // the display going away (the session ending) is a normal way to finish, not a crash
+    if let Err(e) = el.run_app(&mut app) {
+        eprintln!("glass-greeter: {e}");
+        std::process::exit(1);
+    }
 }

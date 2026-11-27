@@ -741,7 +741,11 @@ fn main() {
     let el = EventLoop::new().expect("event loop (needs a Wayland or X11 display)");
     el.set_control_flow(ControlFlow::Wait);
     let mut app = App { inst: Installer::new(flag("--dry-run")), canvas: Canvas::new(940, 660), window: None, surface: None, mods: ModifiersState::empty(), last_theme: Instant::now() };
-    el.run_app(&mut app).expect("run");
+    // the display going away (the session ending) is a normal way to finish, not a crash
+    if let Err(e) = el.run_app(&mut app) {
+        eprintln!("glass-installer: {e}");
+        std::process::exit(1);
+    }
 }
 
 #[cfg(test)]

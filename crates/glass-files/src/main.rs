@@ -248,5 +248,9 @@ fn main() {
     }
     let el = EventLoop::new().expect("event loop (needs a Wayland or X11 display)");
     let mut app = App { files, canvas: Canvas::new(1000, 640), window: None, ctx: None, surface: None, mods: Mods::default(), started: Instant::now(), title: String::new(), last_theme: Instant::now() };
-    el.run_app(&mut app).expect("run");
+    // the display going away (the session ending) is a normal way to finish, not a crash
+    if let Err(e) = el.run_app(&mut app) {
+        eprintln!("glass-files: {e}");
+        std::process::exit(1);
+    }
 }

@@ -102,6 +102,47 @@ fn start_xwayland(comp: &mut Compositor) {
     }
 }
 
+/// What a real Glass session provides to other programs, once its displays exist:
+/// - the activation environment, so services started on demand (portals, file choosers) appear on this desktop;
+/// - Files as the file manager: "Show in folder" in browsers and chat apps (`org.freedesktop.FileManager1`), and the
+///   application that opens folders. Both apply to Glass only; other desktops keep their own file manager.
+fn session_services(comp: &Compositor) {
+    let mut vars = vec![("WAYLAND_DISPLAY".to_string(), comp.socket_name.clone()), ("XDG_CURRENT_DESKTOP".into(), "Glass".into()), ("XDG_SESSION_TYPE".into(), "wayland".into())];
+    if let Some(n) = comp.x_display() {
+        vars.push(("DISPLAY".into(), format!(":{n}")));
+    }
+    let update = Command::new("dbus-update-activation-environment").arg("--systemd").args(vars.iter().map(|(k, v)| format!("{k}={v}"))).stdin(std::process::Stdio::null()).status();
+    if let Err(e) = update {
+        eprintln!("session: cannot update the activation environment: {e}");
+    }
+    let apps = glass_ui::apps::app_dirs();
+    if apps.iter().any(|d| d.join("glass-files.desktop").is_file()) && glass_ui::mime::Associations::load().chosen("inode/directory").is_none() {
+        if let Err(e) = glass_ui::mime::set_default(&["inode/directory"], "glass-files.desktop") {
+            eprintln!("session: cannot make Files the folder application: {e}");
+        }
+    }
+    let beside = std::env::current_exe().ok().map(|p| p.with_file_name("glass-files")).filter(|p| p.is_file());
+    let mut c = Command::new(beside.unwrap_or_else(|| "glass-files".into()));
+    glass_shell::links::apply_env(&mut c);
+    match c.arg("--dbus-service").envs(vars).env("GLASS_FILES_DBUS_PERSIST", "1").stdin(std::process::Stdio::null()).spawn() {
+        // reaped when it ends; it ends with this process
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        Err(e) => eprintln!("session: file manager service not started: {e}"),
+    }
+}
+
+/// The display session's second stage: X11 support, then the services that need both displays.
+fn start_session(comp: &mut Compositor) {
+    start_xwayland(comp);
+    if !comp.desktop.kiosk {
+        session_services(comp);
+    }
+}
+
 fn main() {
     let o = parse();
     if std::env::args().any(|a| a == "--reset-settings") {
@@ -192,14 +233,18 @@ fn main() {
             glass_compositor::kms_gl::prepare(software_ok).map_err(|e| println!("renderer: the GPU session is not available ({e}); using the CPU")).ok()
         };
         let result = match prepared {
-            Some(p) => glass_compositor::kms_gl::run(p, opts, comp, start_xwayland),
+            Some(p) => glass_compositor::kms_gl::run(p, opts, comp, start_session),
             None => {
                 println!("renderer: CPU");
                 comp.desktop.renderer_info = "CPU (software rasterizer), KMS scanout".into();
-                start_xwayland(&mut comp);
+                start_session(&mut comp);
                 glass_compositor::kms::run(opts, comp, None)
             }
         };
+        if !o.kiosk {
+            // nothing started later should be pointed at displays that are gone
+            let _ = Command::new("systemctl").args(["--user", "unset-environment", "WAYLAND_DISPLAY", "DISPLAY", "XDG_CURRENT_DESKTOP"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+        }
         if let Err(e) = result {
             eprintln!("glass-session: {e}");
             std::process::exit(1);
@@ -208,6 +253,11 @@ fn main() {
     }
     if o.headless {
         comp.desktop.kiosk = o.kiosk;
+        // testing the session services without a real display (only ever on a private session bus)
+        if std::env::var_os("GLASS_SESSION_SERVICES").is_some() {
+            session_services(&comp);
+            std::thread::sleep(Duration::from_millis(400));
+        }
         let mut child = spawn_client(&comp, &o.spawn);
         let gpu = comp.gpu_description().is_some();
         if o.gfx == GfxChoice::Cpu {
@@ -261,7 +311,11 @@ fn main() {
     el.set_control_flow(ControlFlow::Poll);
     let child = spawn_client(&comp, &o.spawn);
     let mut app = App { comp, window: None, gfx: None, last: Instant::now(), ctrl: false, alt: false, logo: false, logo_used: false, shift: false, started: Instant::now(), opts: o, shot_n: 0, child, locked: false, cursor_applied: glass_compositor::CursorView::Default(None) };
-    el.run_app(&mut app).expect("run");
+    // the display going away (the session ending) is a normal way to finish, not a crash
+    if let Err(e) = el.run_app(&mut app) {
+        eprintln!("glass-session: {e}");
+        std::process::exit(1);
+    }
 }
 
 fn save_rgba(p: &std::path::Path, data: Vec<u8>, (w, h): (u32, u32)) -> Result<(), String> {

@@ -29,6 +29,23 @@ Middle click opens a folder in a new tab.
 `glass-files [DIR…]`, `glass-files FILE…` (shows it selected), `--select PATH…`, `--properties PATH`, `trash:`,
 `--dbus-service` (other applications' "Show in folder", see below). `GLASS_FILES_OPENER` sends every open to one program.
 
+## Firefox and other programs
+In a Glass session on a real display, Files is the file manager other programs see:
+- **Show in folder** (Firefox downloads, chat apps, editors) calls `org.freedesktop.FileManager1`; the session runs
+  `glass-files --dbus-service` for it, which opens a window with the files selected (`ShowItems`, `ShowFolders`,
+  `ShowItemProperties`).
+- **Opening a folder** (`xdg-open`, "Open containing folder") uses Files: at session start Glass writes
+  `inode/directory=glass-files.desktop` to `~/.config/glass-mimeapps.list` unless you chose something else. Only Glass
+  reads that file, so Dolphin, Nautilus and the like stay the default in their own desktops.
+- On the Glass ISO and installed system a D-Bus service file also starts it on demand. A `~/.local` install adds no such
+  file, because it would take over from the host desktop's file manager.
+
+The session also updates the D-Bus/systemd activation environment, so portals and other services started on demand
+appear on the Glass displays; the variables are unset again when the session ends.
+
+Checked with Firefox 160 (`nsIFile.reveal()`, what "Show in folder" runs) and `gio open` on a private session bus in a
+headless Glass session; not yet by clicking in a real login session.
+
 ## Needs
 `bsdtar` (libarchive) for archives, `7z` for password-protected ones, `unrar` is optional (libarchive reads most rar
 files), `udisksctl` (udisks2) for drives, `zstd`/`xz`/`gzip` for single files.

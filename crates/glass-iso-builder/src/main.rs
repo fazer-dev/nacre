@@ -584,5 +584,9 @@ fn main() {
         b.build();
     }
     let mut app = App { b, canvas: Canvas::new(760, 700), window: None, surface: None, mods: ModifiersState::empty() };
-    el.run_app(&mut app).expect("run");
+    // the display going away (the session ending) is a normal way to finish, not a crash
+    if let Err(e) = el.run_app(&mut app) {
+        eprintln!("glass-iso-builder: {e}");
+        std::process::exit(1);
+    }
 }

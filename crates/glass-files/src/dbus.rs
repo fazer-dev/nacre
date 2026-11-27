@@ -83,8 +83,8 @@ impl Service {
     }
 }
 
-/// Serve until another file manager has the name (then there is nothing to do) or, unless `GLASS_FILES_DBUS_PERSIST`
-/// is set, until quiet for a minute.
+/// Serve until another file manager has the name (then there is nothing to do). Started by D-Bus it exits after a quiet
+/// minute; with `GLASS_FILES_DBUS_PERSIST` (a Glass session) it stays until the program that started it ends.
 pub fn serve() -> Result<(), String> {
     let persist = std::env::var_os("GLASS_FILES_DBUS_PERSIST").is_some();
     let started = Instant::now();
@@ -100,8 +100,17 @@ pub fn serve() -> Result<(), String> {
         Err(e) => return Err(format!("cannot provide {NAME}: {e}")),
     }
     println!("glass-files: serving {NAME}");
+    let parent = std::os::unix::process::parent_id();
     loop {
-        std::thread::sleep(Duration::from_secs(2));
+        std::thread::sleep(Duration::from_secs(1));
+        // started by a session: it ends with the session
+        if persist && std::os::unix::process::parent_id() != parent {
+            return Ok(());
+        }
+        // the session bus went away
+        if connection.inner().is_closed() {
+            return Ok(());
+        }
         if !persist && started.elapsed().as_secs().saturating_sub(last.load(Ordering::Relaxed)) >= QUIET_EXIT.as_secs() {
             return Ok(());
         }
