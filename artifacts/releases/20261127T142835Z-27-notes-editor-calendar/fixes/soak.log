@@ -1,0 +1,1 @@
+soak: 240 clients after warm-up; open files 11 -> 11, threads 4 -> 4, resident memory 85068 -> 85092 KiB, log 560 lines

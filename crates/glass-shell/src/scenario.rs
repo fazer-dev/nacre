@@ -4909,6 +4909,60 @@ mod focused {
         check(s, "overview");
         s.d.toggle_overview();
         s.d.settings.desktops = 1;
+        // pop-ups and dialogs drawn over everything
+        s.d.windows.clear();
+        s.d.settings.lock_warn_s = 30;
+        s.d.settings.autolock_min = 1;
+        s.d.idle_ms = 45_000.0;
+        check(s, "about to lock");
+        s.d.settings.autolock_min = 0;
+        s.d.open_font_picker();
+        check(s, "font picker");
+        s.d.font_ui = None;
+        s.d.open_add_picker();
+        check(s, "add a picture");
+        s.d.add_ui = None;
+        s.d.share_ask = Some((1, "Recorder".into()));
+        check(s, "screen sharing question");
+        s.d.share_ask = None;
+        s.d.open_app(AppKind::Settings);
+        s.d.windows.last_mut().unwrap().page = P_ANIMATIONS;
+        s.settle();
+        let r = s.d.srect("Pack").expect("the animation pack drop-down");
+        s.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        s.check("the animation pack list opens", s.d.dropdown.is_some(), "open".into());
+        check(s, "drop-down list");
+        s.d.dropdown = None;
+        s.d.windows.clear();
+        s.d.open_polkit(crate::polkit::Request { cookie: "c".into(), action_id: "org.example.run".into(), message: "Authentication is required to change the system".into(), details: vec![], identities: vec![(1000, "someone".into())] });
+        check(s, "administrator password prompt");
+        s.d.polkit_dialog = None;
+        // choosing from the list really changes the setting
+        s.d.open_app(AppKind::Settings);
+        s.d.windows.last_mut().unwrap().page = P_ANIMATIONS;
+        s.settle();
+        for (label, option) in [("Pack", "Bouncy"), ("Window effect", "Slide up"), ("Taskbar hover", "Lift"), ("Pack", "Calm")] {
+            let before = s.d.settings.clone();
+            // scroll the page until the row can be clicked, as a person would
+            let win = s.d.windows.last().unwrap().rect;
+            s.d.pointer_move(win.x + win.w * 0.7, win.y + win.h * 0.6);
+            for _ in 0..30 {
+                let r = s.d.srect(label).expect("drop-down");
+                if r.bottom() < win.bottom() - 12.0 && r.y > win.y + 100.0 {
+                    break;
+                }
+                s.d.wheel(if r.y > win.y + 100.0 { 1.0 } else { -1.0 });
+                s.settle();
+            }
+            let r = s.d.srect(label).expect("drop-down");
+            s.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
+            s.settle();
+            let o = s.d.srect(&format!("option:{option}")).unwrap_or_else(|| panic!("{label} offers {option}"));
+            s.click(o.x + 20.0, o.y + o.h / 2.0);
+            s.settle();
+            s.check(&format!("choosing {option} under {label} changes the animation settings"), s.d.settings != before && s.d.dropdown.is_none(), format!("effect {} hover {} speed {}", s.d.settings.anim_window, s.d.settings.anim_hover, s.d.settings.anim_speed));
+        }
+        s.d.windows.clear();
         s.d.lock_now();
         check(s, "lock screen");
         assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));

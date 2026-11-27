@@ -49,7 +49,7 @@ impl Desktop {
         }
         changed
     }
-    fn open_polkit(&mut self, req: Request) {
+    pub(crate) fn open_polkit(&mut self, req: Request) {
         // the user running the session is the natural choice, else the first one offered
         let me = std::env::var("USER").unwrap_or_default();
         let sel = req.identities.iter().position(|(_, n)| *n == me).unwrap_or(0);

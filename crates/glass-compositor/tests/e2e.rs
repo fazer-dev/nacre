@@ -1753,3 +1753,37 @@ fn calendar_in_the_session() {
     assert!(run_until(&mut c, 15, |c| c.desktop.externals.is_empty()));
     log_line("[PASS] only one calendar runs at a time, and Ctrl+W closes it");
 }
+
+/// Many clients coming and going must leave nothing behind. Slow; run by hand:
+/// `cargo test --release -p glass-compositor --test e2e -- --ignored soak --nocapture`
+#[test]
+#[ignore = "soak test"]
+fn soak_client_churn() {
+    let mut c = setup("soak");
+    let count = |dir: &str| std::fs::read_dir(dir).map(|d| d.count()).unwrap_or(0);
+    let rss_kb = || std::fs::read_to_string("/proc/self/status").unwrap().lines().find_map(|l| l.strip_prefix("VmRSS:")?.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0);
+    let mut round = |c: &mut Compositor| {
+        let mut clients: Vec<Client> = (0..4).map(|_| Client::spawn(Command::new(env!("CARGO_BIN_EXE_glass-test-client")), &c.socket_name)).collect();
+        assert!(run_until(c, 20, |c| c.desktop.externals.values().filter(|e| e.pm.is_some()).count() == 4), "clients did not all map");
+        c.pointer_move(400.0, 300.0);
+        c.pointer_button(true);
+        c.pointer_button(false);
+        clients.clear(); // killed
+        assert!(run_until(c, 20, |c| c.desktop.externals.is_empty() && c.desktop.windows.is_empty()), "windows left over");
+    };
+    for _ in 0..10 {
+        round(&mut c);
+    }
+    frames(&mut c, 30);
+    let before = (count("/proc/self/fd"), count("/proc/self/task"), rss_kb());
+    for _ in 0..60 {
+        round(&mut c);
+    }
+    frames(&mut c, 30);
+    let after = (count("/proc/self/fd"), count("/proc/self/task"), rss_kb());
+    log_line(&format!("soak: 240 clients after warm-up; open files {} -> {}, threads {} -> {}, resident memory {} -> {} KiB, log {} lines", before.0, after.0, before.1, after.1, before.2, after.2, c.state.log.len()));
+    assert!(after.0 <= before.0 + 4, "file descriptors leak");
+    assert!(after.1 <= before.1 + 4, "threads leak");
+    assert!(after.2 < before.2 + 40_000, "memory grows");
+    assert!(c.state.log.len() <= glass_compositor::LOG_LINES);
+}

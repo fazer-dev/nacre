@@ -197,7 +197,7 @@ pub struct State {
     frame_callbacks: Vec<WlCallback>,
     start: Instant,
     kbd_focus: Option<u32>,
-    /// Human-readable protocol log (kept for evidence).
+    /// Human-readable protocol log (kept for evidence). Only the newest lines are kept: a session runs for weeks.
     pub log: Vec<String>,
     /// The GPU compositor, when there is one (otherwise client pixels are copied and composed on the CPU).
     gpu: Option<Box<gl::GpuState>>,
@@ -709,6 +709,14 @@ impl XdgDecorationHandler for State {
 // Clipboard, primary selection and drag-and-drop follow keyboard focus (see SeatHandler::focus_changed).
 /// The forms of plain text offered and accepted, best first.
 const TEXT_MIMES: [&str; 5] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"];
+/// How many lines of the protocol log are kept.
+pub const LOG_LINES: usize = 2000;
+fn trim_log(log: &mut Vec<String>) {
+    if log.len() > LOG_LINES {
+        // half at a time, so trimming is rare
+        log.drain(..log.len() - LOG_LINES / 2);
+    }
+}
 impl SelectionHandler for State {
     /// What a sticky note put on the clipboard.
     type SelectionUserData = Arc<str>;
@@ -1091,6 +1099,7 @@ impl Compositor {
         let _ = self.display.dispatch_clients(&mut self.state);
         let _ = self.event_loop.dispatch(Some(std::time::Duration::ZERO), &mut self.state);
         self.dirty |= self.desktop.poll_services();
+        trim_log(&mut self.state.log);
         self.start_x11_tray();
         self.x11_tray_presses();
         self.apply_keyboard_settings();

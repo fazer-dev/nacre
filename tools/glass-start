@@ -14,10 +14,19 @@ export ELECTRON_OZONE_PLATFORM_HINT=auto
 export SDL_VIDEODRIVER="wayland,x11"
 export _JAVA_AWT_WM_NONREPARENTING=1
 
+# a session bus for the desktop and everything it starts (unless the login manager already provides one); this script
+# runs again inside it, so a restarted desktop keeps the same bus
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -z "${GLASS_BUS_TRIED:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
+  export GLASS_BUS_TRIED=1
+  exec dbus-run-session -- "$0" "$@"
+fi
+
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/glass-desktop"
 mkdir -p "$STATE" 2>/dev/null
 LOG="$STATE/session.log"
 [ -f "$LOG" ] && mv -f "$LOG" "$LOG.1" 2>/dev/null
+# if the log cannot be written the desktop still starts
+{ : >> "$LOG"; } 2>/dev/null || LOG=/dev/null
 
 here="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
 SESSION="$here/glass-session"
@@ -27,14 +36,32 @@ if [ -z "$SESSION" ] || [ ! -x "$SESSION" ]; then
   exit 127
 fi
 ARGS="${GLASS_SESSION_ARGS:---drm}"
-{
-  echo "glass-start $(date '+%F %T') user=$(id -un) seat=${XDG_SEAT:-?} vt=${XDG_VTNR:-?} args=$ARGS"
-} >> "$LOG" 2>/dev/null
+echo "glass-start $(date '+%F %T') user=$(id -un) seat=${XDG_SEAT:-?} vt=${XDG_VTNR:-?} args=$ARGS" >> "$LOG"
 
-# a session bus for the desktop and everything it starts (unless the login manager already provides one)
-if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
+# If the desktop crashes it is started again, so you are not thrown out to the login screen: at most three times in ten
+# minutes, and a crash soon after starting switches to the software renderer. Logging out (exit 0), being ended from
+# outside (signals such as TERM or KILL) and ordinary start-up errors are not retried.
+restarts=0
+window_start=$(date +%s)
+while :; do
+  started=$(date +%s)
   # shellcheck disable=SC2086
-  exec dbus-run-session -- "$SESSION" $ARGS >> "$LOG" 2>&1
-fi
-# shellcheck disable=SC2086
-exec "$SESSION" $ARGS >> "$LOG" 2>&1
+  "$SESSION" $ARGS >> "$LOG" 2>&1
+  status=$?
+  case "$status" in
+    101|132|134|135|136|139) ;;  # a panic, illegal instruction, abort, bus error, arithmetic error, segfault
+    *) exit "$status" ;;
+  esac
+  now=$(date +%s)
+  if [ $((now - window_start)) -gt 600 ]; then restarts=0; window_start=$now; fi
+  restarts=$((restarts + 1))
+  if [ "$restarts" -gt 3 ]; then
+    echo "glass-start $(date '+%F %T') crashed again (status $status); giving up after three restarts" >> "$LOG"
+    exit "$status"
+  fi
+  if [ $((now - started)) -lt 30 ]; then
+    case " $ARGS " in *" --cpu "*) ;; *) ARGS="$ARGS --cpu" ;; esac
+  fi
+  echo "glass-start $(date '+%F %T') the desktop stopped unexpectedly (status $status); starting it again: $ARGS" >> "$LOG"
+  sleep "${GLASS_RESTART_PAUSE:-1}"
+done

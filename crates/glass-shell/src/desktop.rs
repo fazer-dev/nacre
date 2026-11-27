@@ -2267,12 +2267,27 @@ impl Desktop {
         if self.polkit_dialog.is_none() {
             self.draw_bt_prompt(c);
         }
-        self.draw_polkit(c, dt_ms);
+        if self.polkit_dialog.is_some() {
+            c.begin_layer(Rect::new(0.0, 0.0, self.w, self.h), 1.0);
+            self.draw_polkit(c, dt_ms);
+            c.end_layer();
+        } else {
+            self.draw_polkit(c, dt_ms);
+        }
         self.finish_dropdown(c, held);
-        self.draw_cropper(c);
-        self.draw_add_picker(c);
-        self.draw_font_picker(c);
-        self.draw_share(c);
+        // dialogs over everything, each in a layer of its own: the GPU renderer shows only what is drawn into layers
+        if self.crop_ui.is_some() {
+            self.in_full_layer(c, Desktop::draw_cropper);
+        }
+        if self.add_ui.is_some() {
+            self.in_full_layer(c, Desktop::draw_add_picker);
+        }
+        if self.font_ui.is_some() {
+            self.in_full_layer(c, Desktop::draw_font_picker);
+        }
+        if self.share_ask.is_some() {
+            self.in_full_layer(c, Desktop::draw_share);
+        }
         self.draw_lock_warning(c);
         self.check_battery();
         // game mode: no pop-ups over a fullscreen window (they wait in the notification centre)
@@ -2594,6 +2609,12 @@ impl Desktop {
         }
     }
 
+    /// Draw something that may cover the whole screen in its own layer.
+    fn in_full_layer(&mut self, c: &mut Canvas, draw: fn(&mut Desktop, &mut Canvas)) {
+        c.begin_layer(Rect::new(0.0, 0.0, self.w, self.h), 1.0);
+        draw(self, c);
+        c.end_layer();
+    }
     fn draw_toasts(&mut self, c: &mut Canvas, instant: bool) {
         let t = self.tokens.clone();
         for k in 0..self.toasts.len() {

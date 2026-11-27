@@ -2464,7 +2464,10 @@ impl Desktop {
             None => glass_ui::dropdown::Input { mx: self.ui.mx, my: self.ui.my, ..Default::default() },
         };
         let t = self.tokens.clone();
+        // its own layer, on top: without one the GPU renderer never shows the list
+        c.begin_layer(Rect::new(0.0, 0.0, self.w, self.h), 1.0);
         let out = d.draw(c, &t, self.w, self.h, input);
+        c.end_layer();
         let key = key.clone();
         for (k, r) in d.rows.clone() {
             let label = format!("option:{}", d.options[k]);

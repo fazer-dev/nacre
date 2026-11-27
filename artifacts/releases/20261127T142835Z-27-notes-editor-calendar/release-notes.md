@@ -33,3 +33,12 @@ Git revision: the commit that adds each section.
   one credential-free request to the real Google API (TLS and refusals); real process in the headless compositor.
 - Screenshots: calendar/11*.png, 120*.png (app tests), calendar/calendar-session*.png.
 - NOT tested: a real Google account (needs the owner's project and sign-in).
+
+## Fixes
+- Settings drop-downs (including animation packs and styles), the font picker, "add a picture", the screen-sharing
+  question, the about-to-lock warning and the administrator password prompt were not drawn in GPU sessions (outside
+  any layer). Now layered; the GPU-layer test covers each and checks that choosing from the lists changes settings.
+- Long sessions: the compositor's protocol log is bounded; Photos keeps at most 1500 thumbnails; glass-start restarts a
+  crashed desktop (at most three times in ten minutes, software renderer after an early crash).
+- Checks: fixes/full-suite-before-fixes.log (whole workspace, 285 passed, 0 failed, before these fixes),
+  GPU-layer test after them, fixes/glass-start.log, fixes/soak.log (240 clients).

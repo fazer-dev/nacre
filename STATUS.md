@@ -9,6 +9,12 @@ User's latest requests, in order:
 5. Calendar app syncing Google Calendar — DONE in code (crate glass-calendar, docs/CALENDAR.md); NOT tried against a real Google account. End the report with the user's setup steps.
 Then still open from the earlier batch: Graphics/NVIDIA settings + gaming readiness; installer graphics step + ISO boot entries;
 long-uptime stability (leaks, compositor `State.log` grows unbounded, crash restart); final docs/tests/evidence/ISO (ISO build needs sudo: ask the user).
+Fixed since: drop-downs and dialogs invisible under GPU rendering (animation packs bug); bounded log, thumbnail cap,
+crash restart (tools/test_glass_start.sh); soak test (ignored e2e `soak`).
+New user requests (do next, in order): Files "Sort by" button, delete confirmation, full Properties window; separate
+Markdown Editor app offered for .md in Files. Then graphics/NVIDIA settings, installer graphics step, final verify/ISO.
+The installed copy in ~/.local is from 2026-11-26 21:24 and lacks everything since: `bash tools/install.sh` updates it.
+Testing: targeted tests only; one full run at the end (see memory: fewer-test-runs).
 Resume: `cd ~/Projects/glass-desktop && git status && cargo build --release`
 
 ---

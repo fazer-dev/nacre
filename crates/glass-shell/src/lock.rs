@@ -443,6 +443,7 @@ impl Desktop {
             return;
         }
         let k = 1.0 - left / (warn as f32 * 1000.0);
+        c.begin_layer(Rect::new(0.0, 0.0, self.w, self.h), 1.0);
         c.fill_rrect(Rect::new(0.0, 0.0, self.w, self.h), 0.0, [0, 0, 0, (150.0 * k.clamp(0.0, 1.0)) as u8]);
         let msg = format!("Locking in {} s: move the mouse or press a key to cancel", (left / 1000.0).ceil() as u32);
         let t = self.tokens.clone();
@@ -451,6 +452,7 @@ impl Desktop {
         let r = Rect::new(screen.x + (screen.w - w) / 2.0, screen.y + screen.h * 0.42, w, 46.0);
         c.glass(r, 23.0, &t);
         c.text(r.x + 24.0, r.y + 29.0, &msg, 15.0, true, t.text);
+        c.end_layer();
         self.settings_busy = true;
     }
 }

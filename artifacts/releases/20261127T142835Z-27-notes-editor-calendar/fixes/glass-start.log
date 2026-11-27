@@ -1,0 +1,7 @@
+[PASS] logging out ends the session
+[PASS] a start-up error is not retried
+[PASS] being terminated is not retried
+[PASS] a panic restarts the desktop
+[PASS] an early crash falls back to the software renderer
+[PASS] it gives up after three restarts
+[PASS] and says so in the log

@@ -76,6 +76,8 @@ struct Worker {
     done: Receiver<(PathBuf, Option<Pixmap>)>,
     pending: HashSet<PathBuf>,
 }
+/// Thumbnails held in memory at most.
+const THUMBS_KEPT: usize = 1500;
 const IN_FLIGHT: usize = 4;
 impl Worker {
     fn start() -> Worker {
@@ -689,6 +691,10 @@ impl Photos {
                 while let Ok((p, t)) = w.done.try_recv() {
                     w.pending.remove(&p);
                     l.thumbs.insert(p, t.map(Arc::new));
+                }
+                // browsing many folders must not keep every picture forever (those on screen are asked for again)
+                if l.thumbs.len() > THUMBS_KEPT {
+                    l.thumbs.clear();
                 }
             }
         }
