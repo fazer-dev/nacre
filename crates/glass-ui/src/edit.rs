@@ -281,6 +281,8 @@ pub struct Editor {
     pub auto_pairs: bool,
     /// The file used `\r\n` line ends.
     pub crlf: bool,
+    /// Markdown: Enter carries a list, check box or quote on to the next line.
+    pub markdown: bool,
 }
 impl Default for Editor {
     fn default() -> Self {
@@ -323,7 +325,7 @@ impl Editor {
         let crlf = source.contains("\r\n");
         let text = if crlf { source.replace("\r\n", "\n") } else { source.to_string() };
         let lines = line_starts(&text);
-        let mut e = Editor { text, lines, sels: vec![Sel::caret(0)], primary: 0, undo: vec![], redo: vec![], sealed: false, next_id: 1, saved: 0, revision: 0, tab_width: 4, hard_tabs: false, comment: None, auto_pairs: true, crlf };
+        let mut e = Editor { text, lines, sels: vec![Sel::caret(0)], primary: 0, undo: vec![], redo: vec![], sealed: false, next_id: 1, saved: 0, revision: 0, tab_width: 4, hard_tabs: false, comment: None, auto_pairs: true, crlf, markdown: false };
         e.detect_indent();
         e
     }
@@ -790,6 +792,9 @@ impl Editor {
     }
     /// Enter: a new line with the same indent (deeper after an opening bracket).
     pub fn newline(&mut self) {
+        if self.markdown && self.sels.len() == 1 && self.sels[0].is_empty() && self.continue_list() {
+            return;
+        }
         self.edit_each(Kind::Other, |e, _, s| {
             let line = e.line_of(s.start());
             let lead = e.indent_of(line);
@@ -806,6 +811,35 @@ impl Editor {
             }
             (s.range(), new, caret..caret)
         });
+    }
+    /// Enter inside a Markdown list item or quote: the next line gets the same mark; on an empty item the mark goes.
+    fn continue_list(&mut self) -> bool {
+        let at = self.sels[0].head;
+        let line = self.line_of(at);
+        let start = self.lines[line];
+        let lead = self.indent_of(line).to_string();
+        let rest = &self.line(line)[lead.len()..];
+        let numbered = rest.split_once(". ").and_then(|(n, _)| (n.len() <= 6).then(|| n.parse::<u32>().ok()).flatten().map(|v| (n.len() + 2, format!("{}. ", v + 1))));
+        let found = ["- [ ] ", "- [x] ", "- [X] ", "- ", "* ", "+ ", "> "]
+            .iter()
+            .find(|m| rest.starts_with(**m))
+            .map(|m| (m.len(), if m.starts_with("- [") { "- [ ] ".to_string() } else { m.to_string() }))
+            .or(numbered);
+        let Some((len, next)) = found else { return false };
+        if at < start + lead.len() + len {
+            return false;
+        }
+        if self.line(line).len() == lead.len() + len {
+            // a blank line ends the list, so what is typed next does not become part of its last item
+            let gap = if line > 0 && !self.line(line - 1).trim().is_empty() { "\n" } else { "" };
+            let r = start..self.line_end(line);
+            self.apply(vec![(r, gap.to_string())], vec![Sel::caret(start + gap.len())], 0, Kind::Other);
+        } else {
+            let new = format!("\n{lead}{next}");
+            let caret = at + new.len();
+            self.apply(vec![(at..at, new)], vec![Sel::caret(caret)], 0, Kind::Other);
+        }
+        true
     }
     /// Backspace (`word`: Ctrl+Backspace).
     pub fn backspace(&mut self, word: bool) {
@@ -1511,6 +1545,16 @@ mod tests {
         let mut e = ed("|");
         e.toggle_line_prefix("# ");
         assert_eq!(show(&e), "# |");
+        let mut e = ed("- [x] milk|");
+        e.markdown = true;
+        e.newline();
+        assert_eq!(show(&e), "- [x] milk\n- [ ] |");
+        e.newline();
+        assert_eq!(show(&e), "- [x] milk\n\n|", "an empty item ends the list, leaving a blank line");
+        let mut e = ed("  9. nine|");
+        e.markdown = true;
+        e.newline();
+        assert_eq!(show(&e), "  9. nine\n  10. |");
     }
 
     /// Random commands must never panic, leave a selection off a character boundary, or break undo.

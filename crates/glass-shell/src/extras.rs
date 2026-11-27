@@ -467,6 +467,7 @@ impl Desktop {
             "a" => self.toggle_quick_settings(),
             "n" => self.toggle_calendar(),
             "w" => self.toggle_widget_edit(),
+            "s" => self.new_note_somewhere(),
             "tab" => self.toggle_overview(),
             "desk-" => self.step_desktop(-1),
             "desk+" => self.step_desktop(1),
@@ -494,7 +495,8 @@ impl Desktop {
     pub(super) fn desktop_menu(&mut self, x: f32, y: f32) {
         let mode = if self.tokens.dark { "Switch to light mode" } else { "Switch to dark mode" };
         let items = vec![
-            ("New note".to_string(), CtxAct::OpenApp(AppKind::Notes)),
+            ("New sticky note".to_string(), CtxAct::NewSticky(x, y)),
+            ("Open Notes".to_string(), CtxAct::OpenApp(AppKind::Notes)),
             ("Edit widgets".to_string(), CtxAct::EditWidgets),
             ("Appearance…".to_string(), CtxAct::Page(P_APPEARANCE)),
             (mode.to_string(), CtxAct::ToggleTheme),
@@ -502,6 +504,17 @@ impl Desktop {
             ("Settings".to_string(), CtxAct::Page(P_NETWORK)),
             ("Task Manager".to_string(), CtxAct::OpenApp(AppKind::Tasks)),
             ("Log out".to_string(), CtxAct::Logout),
+        ];
+        self.open_ctx_at(items, x, y);
+    }
+    pub(super) fn note_menu(&mut self, id: u64, x: f32, y: f32) {
+        let items = vec![
+            ("Edit note".to_string(), CtxAct::EditSticky(id)),
+            ("Colour…".to_string(), CtxAct::StickyColours(id)),
+            ("Copy text".to_string(), CtxAct::CopySticky(id)),
+            ("Duplicate".to_string(), CtxAct::DuplicateSticky(id)),
+            ("New sticky note".to_string(), CtxAct::NewSticky(x + 24.0, y + 24.0)),
+            ("Delete note".to_string(), CtxAct::DeleteSticky(id)),
         ];
         self.open_ctx_at(items, x, y);
     }

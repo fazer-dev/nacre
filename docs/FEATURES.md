@@ -51,6 +51,7 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 3.7 | Badges / progress on icons | M W | ⬜ | |
 | 3.8 | Jump lists / app actions (desktop-entry Actions) | W K | 🟡 | desktop-entry Actions in right-click menus of pinned apps and launcher tiles; no per-window jump list |
 | 3.9 | Widgets / Plasmoids | K W | ✅ | desktop widget system: grid, edit mode + gallery, resize, Settings page, saved layout; clock, calendar, system, notifications; public `Widget` trait + registry for apps (docs/WIDGETS.md). No per-widget settings or third-party loading yet |
+| 3.10 | Desktop sticky notes (Stickies / KNotes) | M K | ✅ | Markdown with text colours and check boxes, in-place editing with VS Code keys, paper colours, clipboard, saved safely (docs/STICKY_NOTES.md); not per virtual desktop |
 | 3.10 | Reorder icons by dragging | M W | ⬜ | |
 
 ## 4. Launcher and search

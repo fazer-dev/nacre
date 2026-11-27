@@ -10,9 +10,11 @@ use std::rc::Rc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{MouseScrollDelta, ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, NamedKey};
+use glass_shell::desktop::ShellEvent;
+use glass_ui::edit::{Key as EditKey, Mods};
 use winit::window::{Window, WindowId};
 
 struct App {
@@ -98,6 +100,25 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CursorMoved { position, .. } => self.desktop.pointer_move(position.x as f32, position.y as f32),
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => self.desktop.pointer_button(state == ElementState::Pressed),
+            // typing into a sticky note (this window's own key events repeat by themselves)
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed && self.desktop.note_wants_keys() => {
+                if let Some(key) = edit_key(&event.logical_key, event.text.as_deref(), self.ctrl) {
+                    self.desktop.note_key(key, Mods { ctrl: self.ctrl, shift: self.shift, alt: self.alt });
+                }
+                // no host clipboard in this window: paste what was copied from a note
+                if self.desktop.events.contains(&ShellEvent::Paste) {
+                    self.desktop.events.retain(|e| !matches!(e, ShellEvent::Paste | ShellEvent::SetClipboard(_)));
+                    self.desktop.paste_text(None);
+                }
+            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. } => self.desktop.pointer_button_right(true),
+            WindowEvent::MouseWheel { delta, .. } => {
+                let lines = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => -y,
+                    MouseScrollDelta::PixelDelta(p) => -(p.y as f32) / 30.0,
+                };
+                self.desktop.wheel(lines);
+            }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => match &event.logical_key {
                 Key::Named(NamedKey::Backspace) => self.desktop.key_backspace(),
                 Key::Named(NamedKey::Tab) if !self.alt => self.desktop.key_tab(),
@@ -142,6 +163,28 @@ impl ApplicationHandler for App {
             w.request_redraw();
         }
     }
+}
+
+fn edit_key(key: &Key, text: Option<&str>, ctrl: bool) -> Option<EditKey> {
+    Some(match key {
+        Key::Named(NamedKey::ArrowUp) => EditKey::Up,
+        Key::Named(NamedKey::ArrowDown) => EditKey::Down,
+        Key::Named(NamedKey::ArrowLeft) => EditKey::Left,
+        Key::Named(NamedKey::ArrowRight) => EditKey::Right,
+        Key::Named(NamedKey::Home) => EditKey::Home,
+        Key::Named(NamedKey::End) => EditKey::End,
+        Key::Named(NamedKey::PageUp) => EditKey::PageUp,
+        Key::Named(NamedKey::PageDown) => EditKey::PageDown,
+        Key::Named(NamedKey::Enter) => EditKey::Enter,
+        Key::Named(NamedKey::Backspace) => EditKey::Backspace,
+        Key::Named(NamedKey::Delete) => EditKey::Delete,
+        Key::Named(NamedKey::Insert) => EditKey::Insert,
+        Key::Named(NamedKey::Escape) => EditKey::Escape,
+        Key::Named(NamedKey::Tab) => EditKey::Tab,
+        Key::Named(NamedKey::Space) => EditKey::Char(' '),
+        Key::Character(c) => EditKey::Char(if ctrl { c.chars().next()? } else { text.and_then(|t| t.chars().next()).or_else(|| c.chars().next())? }),
+        _ => return None,
+    })
 }
 
 const USAGE: &str = "glass-shell: the Glass desktop shell in one window (no external Wayland clients; see glass-session for those)
@@ -264,6 +307,7 @@ fn main() {
     let mut desktop = Desktop::new(1280, 800, settings);
     if std::env::var("GLASS_NO_WIDGETS").is_err() {
         desktop.load_widgets();
+        desktop.load_stickies();
     }
     let mut app = App {
         desktop,

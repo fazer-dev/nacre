@@ -1232,6 +1232,7 @@ dependencies = [
  "libc",
  "pipewire",
  "resvg",
+ "serde",
  "serde_json",
  "softbuffer",
  "tiny-skia 0.12.0",

@@ -115,6 +115,9 @@ impl Desktop {
         if self.tasks_wheel(lines) {
             return true;
         }
+        if self.notes_wheel(lines) {
+            return true;
+        }
         let (mx, my) = (self.ui.mx, self.ui.my);
         if let Some(i) = self.topmost_at(mx, my) {
             if self.windows[i].app == AppKind::Settings {

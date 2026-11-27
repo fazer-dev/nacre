@@ -19,6 +19,8 @@ pub struct Style {
     /// Behind code and quotes.
     pub panel: Rgba,
     pub rule: Rgba,
+    /// A single line end starts a new line (notes), rather than being a space (documents).
+    pub breaks: bool,
 }
 
 /// Colours that can be named in a document: (name, on dark, on light).
@@ -830,6 +832,7 @@ impl Builder<'_> {
                 self.look.code -= 1;
             }
             Event::Html(h) | Event::InlineHtml(h) => self.html(&h),
+            Event::SoftBreak if self.s.breaks => self.pieces.push(Piece::Break),
             Event::SoftBreak => self.words(" "),
             Event::HardBreak => self.pieces.push(Piece::Break),
             Event::Rule => {
@@ -884,7 +887,7 @@ pub fn layout(c: &mut Canvas, source: &str, width: f32, style: &Style, images: &
 mod tests {
     use super::*;
     fn style() -> Style {
-        Style { size: 14.0, text: [235, 238, 245, 255], dim: [160, 168, 185, 255], accent: [64, 156, 255, 255], panel: [255, 255, 255, 20], rule: [255, 255, 255, 50] }
+        Style { size: 14.0, text: [235, 238, 245, 255], dim: [160, 168, 185, 255], accent: [64, 156, 255, 255], panel: [255, 255, 255, 20], rule: [255, 255, 255, 50], breaks: false }
     }
     fn doc(src: &str, width: f32) -> Doc {
         let mut c = Canvas::new(8, 8);
@@ -925,6 +928,14 @@ mod tests {
         assert!(toggle_task(&ticked, d.tasks[1].1).unwrap().contains("- [ ] bread"));
         assert!(color("#abc", true) == Some([170, 187, 204, 255]) && color("nope", true).is_none() && color("#12", false).is_none());
     }
+    #[test]
+    fn single_line_ends_break_only_for_notes() {
+        let mut c = Canvas::new(8, 8);
+        let lines = |c: &mut Canvas, breaks| layout(c, "one\ntwo", 300.0, &Style { breaks, ..style() }, &mut |_| None).lines();
+        assert_eq!(lines(&mut c, false), ["one two"]);
+        assert_eq!(lines(&mut c, true), ["one", "two"]);
+    }
+
     #[test]
     fn readme_html_wrapping_and_hostile_input() {
         let src = "<p align=\"center\">\n  <img src=\"pic.png\" width=\"20\" alt=\"logo\">\n</p>\n<h1 align=\"center\">Project</h1>\n<!-- hidden -->\n<details><summary>More</summary>inside &amp; out</details>\n";

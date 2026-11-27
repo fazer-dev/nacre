@@ -46,6 +46,8 @@ mod panels;
 pub(crate) mod widgets;
 #[path = "desktops.rs"]
 mod desktops;
+#[path = "notes.rs"]
+pub mod notes;
 #[path = "lock.rs"]
 pub(crate) mod lock;
 #[path = "polkit_ui.rs"]
@@ -154,6 +156,10 @@ pub enum ShellEvent {
     Place { id: u32, x: i32, y: i32, w: u32, h: u32 },
     /// Start an installed application (argv from its desktop entry).
     Launch { argv: Vec<String> },
+    /// Put text on the clipboard.
+    SetClipboard(String),
+    /// Fetch the clipboard text and hand it to `Desktop::paste_text`.
+    Paste,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -256,6 +262,8 @@ pub struct Desktop {
     pub history: Vec<HistItem>,
     /// Desktop widgets (clock, calendar, ...) and their edit mode.
     pub widgets: WidgetLayer,
+    /// Sticky notes on the desktop.
+    pub notes: notes::NotesLayer,
     /// The notification service (set by real sessions): other apps' notifications arrive through it.
     pub notifyd: Option<crate::notifyd::Daemon>,
     /// Other programs' tray icons (real sessions).
@@ -524,6 +532,7 @@ impl Desktop {
             osd: None,
             history: vec![],
             widgets: WidgetLayer::new(),
+            notes: Default::default(),
             notifyd: None,
             tray: None,
             tray_ui: Default::default(),
@@ -933,6 +942,9 @@ impl Desktop {
     pub fn work_area_in(&self, screen: Rect) -> Rect {
         let b = self.work_bounds_in(screen);
         Rect::new(b.x + 6.0, b.y + 6.0, (b.w - 12.0).max(MIN_W), (b.h - 12.0).max(MIN_H))
+    }
+    fn toast_under(&self, x: f32, y: f32) -> bool {
+        (0..self.toasts.len()).any(|k| self.toast_rect(k).contains(x, y))
     }
     pub fn toast_rect(&self, k: usize) -> Rect {
         let b = self.work_bounds();
@@ -2076,7 +2088,9 @@ impl Desktop {
             return a;
         }
         if fs.is_none() && !self.kiosk {
+            self.notes_pointer();
             animating |= self.draw_widgets(c, dt_ms);
+            animating |= self.draw_stickies(c);
         }
 
         // Keyboard focus belongs to a window: switching the active window clears it.

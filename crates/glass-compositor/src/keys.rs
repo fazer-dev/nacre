@@ -2,6 +2,7 @@
 //! seat's xkb state, the shell's shortcuts (the same ones the nested window handles), and text for the shell's own
 //! text fields. Hosted apps get everything that is not a shell shortcut.
 use super::*;
+use glass_ui::edit::{Key as EditKey, Mods};
 use smithay::input::keyboard::{keysyms as ks, Keysym, ModifiersState};
 
 /// What a key press means to the shell.
@@ -27,6 +28,8 @@ pub enum Dec {
     TaskManager,
     /// Plain key for the shell's own widgets (launcher search, Notes, Tab navigation, ...).
     Text { sym: u32, ch: Option<char>, ctrl: bool },
+    /// A key for the sticky note being edited.
+    Edit { sym: u32, ch: Option<char>, ctrl: bool, shift: bool, alt: bool },
     /// A modifier or an unused combination: nothing to do.
     Nothing,
 }
@@ -37,6 +40,8 @@ struct Ctx {
     logo: bool,
     locked: bool,
     kiosk: bool,
+    /// A sticky note is being typed in.
+    editing: bool,
 }
 
 fn decide(c: &Ctx, mods: &ModifiersState, sym: Keysym) -> FilterResult<Dec> {
@@ -77,12 +82,22 @@ fn decide(c: &Ctx, mods: &ModifiersState, sym: Keysym) -> FilterResult<Dec> {
             ks::KEY_space => Some(Dec::Launcher),
             _ => match ch {
                 Some('f') => Some(Dec::Fullscreen),
-                Some(l) if "deianlw12345678".contains(l) => Some(Dec::Super(l.to_string())),
+                Some(l) if "deianlsw12345678".contains(l) => Some(Dec::Super(l.to_string())),
                 _ => None,
             },
         };
         if let Some(d) = d {
             return shell(d);
+        }
+    }
+    if c.editing && !is_mod {
+        // everything but the window switcher, function, media and screenshot keys belongs to the note
+        let shell_key = (ks::KEY_F1..=ks::KEY_F12).contains(&raw)
+            || (mods.alt && matches!(raw, ks::KEY_Tab | ks::KEY_ISO_Left_Tab))
+            || (mods.ctrl && mods.shift && raw == ks::KEY_Escape)
+            || matches!(raw, ks::KEY_Print | ks::KEY_XF86AudioRaiseVolume | ks::KEY_XF86AudioLowerVolume | ks::KEY_XF86AudioMute | ks::KEY_XF86MonBrightnessUp | ks::KEY_XF86MonBrightnessDown);
+        if !shell_key {
+            return shell(Dec::Edit { sym: raw, ch: sym.key_char(), ctrl: mods.ctrl, shift: mods.shift, alt: mods.alt });
         }
     }
     match raw {
@@ -129,6 +144,27 @@ fn decide(c: &Ctx, mods: &ModifiersState, sym: Keysym) -> FilterResult<Dec> {
     }
 }
 
+/// A key symbol as the text editor knows it.
+fn edit_key(sym: u32, ch: Option<char>) -> Option<EditKey> {
+    Some(match sym {
+        ks::KEY_Up | ks::KEY_KP_Up => EditKey::Up,
+        ks::KEY_Down | ks::KEY_KP_Down => EditKey::Down,
+        ks::KEY_Left | ks::KEY_KP_Left => EditKey::Left,
+        ks::KEY_Right | ks::KEY_KP_Right => EditKey::Right,
+        ks::KEY_Home | ks::KEY_KP_Home => EditKey::Home,
+        ks::KEY_End | ks::KEY_KP_End => EditKey::End,
+        ks::KEY_Page_Up | ks::KEY_KP_Page_Up => EditKey::PageUp,
+        ks::KEY_Page_Down | ks::KEY_KP_Page_Down => EditKey::PageDown,
+        ks::KEY_Return | ks::KEY_KP_Enter => EditKey::Enter,
+        ks::KEY_BackSpace => EditKey::Backspace,
+        ks::KEY_Delete | ks::KEY_KP_Delete => EditKey::Delete,
+        ks::KEY_Insert | ks::KEY_KP_Insert => EditKey::Insert,
+        ks::KEY_Escape => EditKey::Escape,
+        ks::KEY_Tab | ks::KEY_ISO_Left_Tab => EditKey::Tab,
+        _ => EditKey::Char(ch.filter(|c| !c.is_control())?),
+    })
+}
+
 impl Compositor {
     /// A raw key event (Linux evdev code, e.g. KEY_A = 30).
     pub fn key_event(&mut self, evdev: u32, pressed: bool) {
@@ -136,7 +172,7 @@ impl Compositor {
         let Some(kbd) = self.state.seat.get_keyboard() else { return };
         let t = self.state.time_ms();
         self.desktop.note_activity();
-        let ctx = Ctx { pressed, goes_to_client: self.keyboard_goes_to_client() && self.desktop.dock_focus.is_none(), logo: self.logo_down, locked: self.desktop.input_captured(), kiosk: self.desktop.kiosk };
+        let ctx = Ctx { pressed, goes_to_client: self.keyboard_goes_to_client() && self.desktop.dock_focus.is_none(), logo: self.logo_down, locked: self.desktop.input_captured(), kiosk: self.desktop.kiosk, editing: self.desktop.note_wants_keys() };
         let st = if pressed { KeyState::Pressed } else { KeyState::Released };
         let mut seen_sym = 0u32;
         let dec = kbd.input(&mut self.state, Keycode::new(evdev + 8), st, SERIAL_COUNTER.next_serial(), t, |_, mods, h| {
@@ -162,6 +198,9 @@ impl Compositor {
         if is_alt && !pressed && self.desktop.switcher.is_some() {
             self.desktop.switcher_commit();
         }
+        if !pressed && !is_logo {
+            self.desktop.note_key_release();
+        }
         let Some(dec) = dec else { return };
         let d = &mut self.desktop;
         match dec {
@@ -186,6 +225,13 @@ impl Compositor {
             Dec::Screenshot => self.screenshot_requested = true,
             Dec::TaskManager => d.open_task_manager(0),
             Dec::Nothing => {}
+            Dec::Edit { sym, ch, ctrl, shift, alt } => {
+                if let Some(key) = edit_key(sym, ch) {
+                    let m = Mods { ctrl, shift, alt };
+                    d.note_key(key, m);
+                    d.note_key_hold(key, m);
+                }
+            }
             Dec::Text { sym, ch, ctrl } => match sym {
                 ks::KEY_BackSpace => d.key_backspace(),
                 ks::KEY_Tab => d.key_tab(),

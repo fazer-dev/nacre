@@ -2386,6 +2386,164 @@ mod focused {
     }
 
     #[test]
+    fn sticky_notes_on_the_desktop() {
+        use glass_ui::edit::{Key, Mods};
+        let _turn = serial();
+        let mut h = fresh("stickies");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        let s = &mut h;
+        s.d.windows.clear();
+        s.d.load_stickies();
+        let none = Mods::default();
+        let ctrl = Mods { ctrl: true, ..none };
+        let shift = Mods { shift: true, ..none };
+        let typed = |s: &mut Harness, text: &str| {
+            for c in text.chars() {
+                s.d.note_key(if c == '\n' { Key::Enter } else { Key::Char(c) }, Mods::default());
+                s.frame();
+            }
+        };
+        // made from the desktop's right-click menu
+        s.mv(560.0, 190.0);
+        s.d.pointer_button_right(true);
+        s.frame();
+        s.settle();
+        let k = s.d.ctx.as_ref().and_then(|m| m.items.iter().position(|i| i.0 == "New sticky note"));
+        let item = k.and_then(|k| s.d.ctx_item_rect(k));
+        s.check("the desktop menu offers a new sticky note", item.is_some(), format!("{k:?}"));
+        let (x, y) = center(item.expect("menu item"));
+        s.click(x, y);
+        s.settle();
+        let id = s.d.editing_note().unwrap_or(0);
+        s.check("it appears ready for typing", s.d.notes.items.len() == 1 && id != 0 && s.d.note_wants_keys(), format!("{} notes, editing {id}", s.d.notes.items.len()));
+        typed(s, "# Shopping\n- [ ] oat milk\ncoffee beans\n");
+        s.check("Enter carries the check box on", s.d.note_text(id).as_deref() == Some("# Shopping\n- [ ] oat milk\n- [ ] coffee beans\n- [ ] "), format!("{:?}", s.d.note_text(id)));
+        typed(s, "\nRemember the ");
+        // a colour from the toolbar, then bold with the keyboard
+        let l = s.d.note_layout(id).unwrap();
+        let red = l.tools.iter().find(|t| t.0 == crate::desktop::notes::Tool::Color(0)).unwrap().1;
+        s.click(red.x + red.w / 2.0, red.y + red.h / 2.0);
+        typed(s, "bread");
+        for _ in 0..3 {
+            s.d.note_key(Key::Right, none);
+        }
+        s.d.note_key(Key::Right, none);
+        s.d.note_key(Key::End, none);
+        typed(s, " today, ");
+        s.d.note_key(Key::Char('b'), ctrl);
+        typed(s, "really");
+        s.frame();
+        let text = s.d.note_text(id).unwrap();
+        s.check("toolbar colour and Ctrl+B format the text", text.ends_with("Remember the {red}bread{/} today, **really**"), format!("{text:?}"));
+        for _ in 0..6 {
+            s.d.note_key(Key::Left, shift);
+        }
+        s.shot(shots, "70-sticky-editing.png");
+        // select a word, copy, paste elsewhere
+        s.d.note_key(Key::End, none);
+        s.d.events.clear();
+        s.d.note_key(Key::Char('c'), ctrl);
+        s.check("copy puts the line on the clipboard", s.d.events.iter().any(|e| matches!(e, ShellEvent::SetClipboard(t) if t.contains("Remember the"))), format!("{:?}", s.d.events));
+        s.d.events.clear();
+        s.d.note_key(Key::Char('v'), ctrl);
+        s.check("paste asks for the clipboard", s.d.events.contains(&ShellEvent::Paste), format!("{:?}", s.d.events));
+        s.d.paste_text(Some(" soon".into()));
+        s.check("and the text arrives", s.d.note_text(id).unwrap().ends_with(" soon"), format!("{:?}", s.d.note_text(id)));
+        s.d.note_key(Key::Escape, none);
+        s.settle();
+        let path = glass_ui::settings::config_dir().join("notes.json");
+        let saved = std::fs::read_to_string(&path).unwrap_or_default();
+        s.check("Escape finishes and the note is saved", s.d.editing_note().is_none() && saved.contains("oat milk"), path.display().to_string());
+        // the formatted view: the check box works
+        let r = s.d.note_task_rect(id, 0).expect("check box");
+        s.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        s.check("clicking a check box ticks it", s.d.note_text(id).unwrap().contains("- [x] oat milk"), format!("{:?}", s.d.note_text(id)));
+        // drag by the header, resize by the corner
+        let before = s.d.note_layout(id).unwrap().rect;
+        s.drag((before.x + 60.0, before.y + 12.0), (before.x - 140.0, before.y + 62.0));
+        let moved = s.d.note_layout(id).unwrap().rect;
+        s.check("dragging the header moves the note", (moved.x - (before.x - 200.0)).abs() < 1.0 && (moved.y - (before.y + 50.0)).abs() < 1.0, format!("{before:?} -> {moved:?}"));
+        s.drag((moved.right() - 7.0, moved.bottom() - 7.0), (moved.right() + 53.0, moved.bottom() + 73.0));
+        let sized = s.d.note_layout(id).unwrap().rect;
+        s.check("dragging the corner resizes it", (sized.w - moved.w - 60.0).abs() < 1.0 && (sized.h - moved.h - 80.0).abs() < 1.0, format!("{sized:?}"));
+        // double click edits again
+        s.click(sized.x + 100.0, sized.bottom() - 40.0);
+        s.click(sized.x + 100.0, sized.bottom() - 40.0);
+        s.check("a double click edits", s.d.editing_note() == Some(id), format!("{:?}", s.d.editing_note()));
+        s.click(1100.0, 640.0);
+        s.check("a click elsewhere finishes", s.d.editing_note().is_none(), "finished".into());
+        // colour from the note's own menu
+        s.mv(sized.x + 120.0, sized.y + 100.0);
+        s.d.pointer_button_right(true);
+        s.frame();
+        s.settle();
+        let k = s.d.ctx.as_ref().and_then(|m| m.items.iter().position(|i| i.0 == "Colour…")).expect("note menu");
+        let (x, y) = center(s.d.ctx_item_rect(k).unwrap());
+        s.click(x, y);
+        s.settle();
+        let l = s.d.note_layout(id).unwrap();
+        s.click(l.rect.x + 10.0 + 3.0 * ((l.rect.w - 20.0) / 7.0) + 10.0, l.rect.y + 44.0);
+        s.check("the note's menu changes its colour", s.d.notes.items[0].color == 3, format!("colour {}", s.d.notes.items[0].color));
+        // a window covers notes: its clicks do not reach them
+        s.d.open_app(AppKind::Settings);
+        s.settle();
+        let w = s.d.windows[0].rect;
+        let second = s.d.new_note(w.x + 100.0, w.y + 120.0).unwrap();
+        s.d.finish_note();
+        s.settle();
+        let hidden = s.d.note_at(w.x + 140.0, w.y + 200.0);
+        s.check("a window covers the notes under it", hidden.is_none(), format!("{hidden:?}"));
+        s.d.windows.clear();
+        // empty notes go at once; notes with text ask first
+        s.d.ask_delete_note(second);
+        s.check("an empty note is deleted without asking", s.d.notes.items.len() == 1, format!("{}", s.d.notes.items.len()));
+        let r = s.d.note_layout(id).unwrap().close;
+        s.mv(r.x + 11.0, r.y + 11.0);
+        s.click(r.x + 11.0, r.y + 11.0);
+        s.check("a note with text asks before it is deleted", s.d.notes.items.len() == 1, "asked".into());
+        s.settle();
+        let rect = s.d.note_layout(id).unwrap().rect;
+        s.click(rect.x + rect.w / 2.0 + 40.0, rect.bottom() - 30.0);
+        s.check("Keep keeps it", s.d.notes.items.len() == 1, format!("{}", s.d.notes.items.len()));
+        // a desktop full of notes beside a widget
+        let a = s.d.new_note(360.0, 90.0).unwrap();
+        typed(s, "## Ideas\n> small glass, big text\n\n1. `glass-notes`\n*italic*, ~~gone~~\n\n{green}done{/} · {blue}later{/}");
+        let b = s.d.new_note(660.0, 380.0).unwrap();
+        typed(s, "| Day | Plan |\n|---|---|\n| Mon | code |\n| Tue | rest |\n\n[website](https://example.org)");
+        s.d.set_note_colour(b, 6);
+        s.d.finish_note();
+        s.d.set_note_colour(a, 1);
+        s.mv(1200.0, 700.0);
+        s.shot(shots, "71-sticky-notes.png");
+        // held keys repeat in the session's own keyboard path
+        s.d.edit_note(a);
+        let n = s.d.note_text(a).unwrap().len();
+        s.d.note_key(Key::Char('z'), none);
+        s.d.note_key_hold(Key::Char('z'), none);
+        std::thread::sleep(std::time::Duration::from_millis(u64::from(s.d.settings.kb_repeat_delay) + 60));
+        s.frame();
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        s.frame();
+        s.d.note_key_release();
+        let after = s.d.note_text(a).unwrap().len();
+        s.frame();
+        s.check("a held key repeats until released", after >= n + 3 && s.d.note_text(a).unwrap().len() == after, format!("{n} -> {after}"));
+        // another desktop session reads the same notes back
+        s.d.finish_note();
+        let mine = s.d.notes.items.clone();
+        let mut again = Desktop::new(1280, 800, Settings::default());
+        again.load_stickies();
+        s.check("notes persist", again.notes.items == mine, format!("{} notes", again.notes.items.len()));
+        // locked: notes take no keys
+        s.d.edit_note(a);
+        s.d.lock_now();
+        s.frame();
+        s.check("the lock screen takes the keyboard from notes", !s.d.note_wants_keys(), "locked".into());
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
     fn settings_search() {
         let _turn = serial();
         let mut h = fresh("search");
@@ -4645,11 +4803,15 @@ mod focused {
             s.c.recording = false;
             (found, layers)
         }
-        let mut check = |s: &mut Harness, state: &str| {
+        let check = |s: &mut Harness, state: &str| {
             let (l, n) = leaked(s);
             s.check(&format!("{state}: nothing drawn outside the GPU layers"), l.is_none() && n > 0, format!("outside: {l:?}, {n} layers"));
         };
         check(s, "desktop with widgets");
+        s.d.new_note(300.0, 120.0);
+        check(s, "a sticky note being edited");
+        s.d.finish_note();
+        check(s, "a sticky note");
         // a widget's pixels are really in a layer
         let r = s.d.widget_rect(0);
         s.c.clear();

@@ -24,6 +24,13 @@ pub enum CtxAct {
     WidgetSize(usize, usize),
     /// Start a desktop-entry action ("New Window", ...).
     Launch(Vec<String>),
+    /// A new sticky note at this point.
+    NewSticky(f32, f32),
+    EditSticky(u64),
+    StickyColours(u64),
+    DuplicateSticky(u64),
+    CopySticky(u64),
+    DeleteSticky(u64),
 }
 #[derive(Clone, Debug)]
 pub struct CtxMenu {
@@ -148,9 +155,10 @@ impl Desktop {
                     self.title_menu(wid, mx, my);
                 }
                 Some(_) => {}
-                None => match self.widget_at(mx, my) {
-                    Some(i) => self.widget_menu(i, mx, my),
-                    None => self.desktop_menu(mx, my),
+                None => match (self.note_at(mx, my), self.widget_at(mx, my)) {
+                    (Some(id), _) => self.note_menu(id, mx, my),
+                    (None, Some(i)) => self.widget_menu(i, mx, my),
+                    (None, None) => self.desktop_menu(mx, my),
                 },
             }
             return;
@@ -215,6 +223,14 @@ impl Desktop {
             }
             CtxAct::Logout => self.events.push(ShellEvent::Quit),
             CtxAct::EditWidgets => self.toggle_widget_edit(),
+            CtxAct::NewSticky(x, y) => {
+                self.new_note(x, y);
+            }
+            CtxAct::EditSticky(id) => self.edit_note(id),
+            CtxAct::StickyColours(id) => self.show_note_colours(id),
+            CtxAct::DuplicateSticky(id) => self.duplicate_note(id),
+            CtxAct::CopySticky(id) => self.copy_note(id),
+            CtxAct::DeleteSticky(id) => self.ask_delete_note(id),
             CtxAct::MoveToDesktop(wid, d) => self.move_window_to_desktop(wid, d),
             CtxAct::RemoveWidget(i) => self.remove_widget(i),
             CtxAct::AddWidget(kind) => {

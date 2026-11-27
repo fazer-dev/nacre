@@ -1,0 +1,8 @@
+# glass-ui
+test result: ok. 77 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 10.49s
+# glass-shell (sticky notes, GPU layers)
+test desktop::notes::tests::a_damaged_file_is_kept_and_nothing_unread_is_overwritten ... ok
+test desktop::notes::tests::wrapping_breaks_at_spaces_and_long_words ... ok
+test scenario::focused::everything_the_shell_draws_reaches_the_gpu_renderer ... ok
+test scenario::focused::sticky_notes_on_the_desktop ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 64 filtered out; finished in 11.70s

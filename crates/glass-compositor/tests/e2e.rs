@@ -1475,3 +1475,78 @@ fn gpu_fullscreen_client_is_offered_for_direct_scanout() {
     assert!(c.client_surface(id).is_some());
     log_line("[PASS] a fullscreen client is offered to the display for direct scanout");
 }
+
+/// The real session's keyboard path into a sticky note (evdev codes through xkb), and the clipboard both ways
+/// with real programs (wl-copy and wl-paste).
+#[test]
+fn sticky_note_keyboard_and_clipboard_in_the_session() {
+    let mut c = setup("stickies");
+    c.desktop.load_stickies();
+    let tap = |c: &mut Compositor, code: u32| {
+        c.key_event(code, true);
+        c.key_event(code, false);
+        frames(c, 1);
+    };
+    let chord = |c: &mut Compositor, modifier: u32, code: u32| {
+        c.key_event(modifier, true);
+        c.key_event(code, true);
+        c.key_event(code, false);
+        c.key_event(modifier, false);
+        frames(c, 1);
+    };
+    const SUPER: u32 = 125;
+    const CTRL: u32 = 29;
+    const SHIFT: u32 = 42;
+    frames(&mut c, 3);
+    chord(&mut c, SUPER, 31); // Super+S
+    frames(&mut c, 3);
+    let id = c.desktop.editing_note().expect("Super+S makes a note and edits it");
+    assert!(!c.desktop.launcher_open, "releasing Super after a shortcut opens nothing");
+    chord(&mut c, SHIFT, 35); // H
+    tap(&mut c, 23); // i
+    tap(&mut c, 57); // space
+    tap(&mut c, 2); // 1
+    tap(&mut c, 14); // backspace
+    assert_eq!(c.desktop.note_text(id).as_deref(), Some("Hi "));
+    log_line("[PASS] keys reach the sticky note through the keymap (Super+S, shift, backspace)");
+
+    // wl-paste reads what the note copied
+    chord(&mut c, CTRL, 30); // Ctrl+A
+    chord(&mut c, CTRL, 46); // Ctrl+C
+    let mut paste = Client::spawn(program("wl-paste", &["--no-newline"]), &c.socket_name);
+    assert!(run_until(&mut c, 10, |_| paste.has("Hi ")), "wl-paste got: {:?}", paste.lines);
+    log_line("[PASS] text copied in a note is on the session clipboard (read by wl-paste)");
+
+    // and the note pastes what another program copied
+    let _copy = Client::spawn(program("wl-copy", &["--foreground", "from another app"]), &c.socket_name);
+    chord(&mut c, CTRL, 107); // Ctrl+End
+    // until wl-copy owns the clipboard a paste gives the note's own text back: take that back and try again
+    let mut pasted = false;
+    for _ in 0..40 {
+        frames(&mut c, 20);
+        chord(&mut c, CTRL, 47); // Ctrl+V
+        frames(&mut c, 20);
+        pasted = c.desktop.note_text(id).is_some_and(|t| t.contains("from another app"));
+        if pasted {
+            break;
+        }
+        chord(&mut c, CTRL, 44); // Ctrl+Z
+    }
+    assert!(pasted, "note text: {:?}", c.desktop.note_text(id));
+    assert_eq!(c.desktop.note_text(id).as_deref(), Some("Hi from another app"));
+    log_line("[PASS] Ctrl+V in a note pastes text copied by another program");
+
+    tap(&mut c, 1); // Esc
+    assert!(c.desktop.editing_note().is_none() && !c.desktop.note_wants_keys());
+    frames(&mut c, 5);
+    let saved = std::fs::read_to_string(glass_ui::settings::config_dir().join("notes.json")).expect("saved notes");
+    assert!(saved.contains("Hi from another app"), "{saved}");
+    save(&c, "sticky-note-session.png");
+    log_line("[PASS] Esc finishes the note and it is saved");
+}
+
+fn program(name: &str, args: &[&str]) -> Command {
+    let mut c = Command::new(name);
+    c.args(args);
+    c
+}

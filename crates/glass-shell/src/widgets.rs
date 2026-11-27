@@ -390,7 +390,7 @@ impl Desktop {
         if !self.settings.widgets_show || self.widgets.edit || self.widgets.items.is_empty() {
             return false;
         }
-        let blocked = self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.tray_popup_open() || self.bt_ui.popup || self.drag.is_some() || self.bar_contains(self.ui.mx, self.ui.my) || self.topmost_at(self.ui.mx, self.ui.my).is_some();
+        let blocked = self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.tray_popup_open() || self.bt_ui.popup || self.drag.is_some() || self.bar_contains(self.ui.mx, self.ui.my) || self.topmost_at(self.ui.mx, self.ui.my).is_some() || self.note_at(self.ui.mx, self.ui.my).is_some();
         let (mx, my) = (self.ui.mx, self.ui.my);
         // the widget under the pointer shows its resize corner; dragging it (or the edges) resizes
         let hovered = if blocked { None } else { (0..self.widgets.items.len()).find(|&i| self.widget_fits(i) && self.widget_rect(i).inset(-6.0).contains(mx, my)) };

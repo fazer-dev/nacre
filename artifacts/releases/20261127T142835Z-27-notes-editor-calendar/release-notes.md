@@ -1,0 +1,12 @@
+# Round 27: sticky notes, Markdown reader, editor, calendar (in progress)
+
+Environment: Arch Linux 7.3.5-arch1-1, NVIDIA RTX 3060 host; captures are 1280x800 renders of the shell's own
+framebuffer (headless test harness and headless compositor), not photographs of a physical screen.
+Git revision: the commit that adds each section.
+
+## Sticky notes
+- Markdown sticky notes with text colours on the desktop (docs/STICKY_NOTES.md).
+- Checks (sticky-notes/tests.log, sticky-notes/session-e2e.log): shell scenario for create/type/format/tick/move/resize/
+  colour/delete/persist/lock; GPU-layer check; real-session end-to-end with xkb key codes and wl-copy/wl-paste.
+- Screenshots: sticky-notes/70-sticky-editing.png, 71-sticky-notes.png, sticky-note-session.png.
+- Not tested: on a physical display session; input methods; the full regression run (done at the end of the round).

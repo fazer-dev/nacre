@@ -1,0 +1,4 @@
+[PASS] keys reach the sticky note through the keymap (Super+S, shift, backspace)
+[PASS] text copied in a note is on the session clipboard (read by wl-paste)
+[PASS] Ctrl+V in a note pastes text copied by another program
+[PASS] Esc finishes the note and it is saved

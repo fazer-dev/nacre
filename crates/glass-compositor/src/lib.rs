@@ -59,10 +59,10 @@ use smithay::{
             PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
         },
         selection::{
-            data_device::{set_data_device_focus, ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler},
+            data_device::{request_data_device_client_selection, set_data_device_focus, set_data_device_selection, SelectionRequestError, ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler},
             primary_selection::{set_primary_focus, PrimarySelectionHandler, PrimarySelectionState},
             wlr_data_control::{DataControlHandler, DataControlState},
-            SelectionHandler,
+            SelectionHandler, SelectionTarget,
         },
         shm::{ShmHandler, ShmState},
         tablet_manager::{TabletManagerState, TabletSeatHandler},
@@ -707,8 +707,19 @@ impl XdgDecorationHandler for State {
     }
 }
 // Clipboard, primary selection and drag-and-drop follow keyboard focus (see SeatHandler::focus_changed).
+/// The forms of plain text offered and accepted, best first.
+const TEXT_MIMES: [&str; 5] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"];
 impl SelectionHandler for State {
-    type SelectionUserData = ();
+    /// What a sticky note put on the clipboard.
+    type SelectionUserData = Arc<str>;
+    /// A client pastes the shell's text.
+    fn send_selection(&mut self, _target: SelectionTarget, _mime: String, fd: std::os::fd::OwnedFd, _seat: Seat<Self>, text: &Self::SelectionUserData) {
+        let text = text.clone();
+        // a client that reads slowly (or never) must not stall the desktop
+        std::thread::spawn(move || {
+            let _ = std::io::Write::write_all(&mut std::fs::File::from(fd), text.as_bytes());
+        });
+    }
 }
 impl DataDeviceHandler for State {
     fn data_device_state(&self) -> &DataDeviceState {
@@ -814,6 +825,8 @@ pub struct Compositor {
     xtray_waiting: Vec<(xtray::Press, std::time::Instant)>,
     /// The tray click being made: (what, since when, whether the button was sent).
     xtray_click: Option<(xtray::Press, std::time::Instant, bool)>,
+    /// Clipboard text on its way to the shell.
+    pasting: Option<std::sync::mpsc::Receiver<String>>,
 }
 
 impl Compositor {
@@ -908,6 +921,9 @@ impl Compositor {
         if std::env::var("GLASS_NO_WIDGETS").is_err() {
             desktop.load_widgets();
         }
+        if std::env::var("GLASS_NO_WIDGETS").is_err() {
+            desktop.load_stickies();
+        }
         desktop.external_launch = true;
         desktop.refresh_installed();
         // GLASS_SERVICES=fake gives tests/screenshots a deterministic machine (never touches the real one)
@@ -917,7 +933,7 @@ impl Compositor {
             Box::new(glass_shell::services::SystemBackend::new())
         };
         desktop.attach_services(glass_shell::services::Services::start(backend));
-        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, outputs: vec![], managed_outputs: vec![], frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None })
+        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, outputs: vec![], managed_outputs: vec![], frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None })
     }
 
     /// Compose on the GPU from now on (call before any client connects): clients get the GPU's buffer formats,
@@ -1078,6 +1094,11 @@ impl Compositor {
         self.start_x11_tray();
         self.x11_tray_presses();
         self.apply_keyboard_settings();
+        if let Some(text) = self.pasting.as_ref().and_then(|r| r.try_recv().ok()) {
+            self.pasting = None;
+            self.desktop.paste_text(Some(text));
+            self.dirty = true;
+        }
         let events: Vec<ClientEvent> = self.state.events.drain(..).collect();
         self.dirty |= !events.is_empty();
         for ev in events {
@@ -1175,6 +1196,11 @@ impl Compositor {
                     }
                 }
                 ShellEvent::Quit => self.quit = true,
+                ShellEvent::SetClipboard(text) => {
+                    let mimes = TEXT_MIMES.iter().map(|m| m.to_string()).collect();
+                    set_data_device_selection::<State>(&self.state.dh, &self.state.seat, mimes, text.into());
+                }
+                ShellEvent::Paste => self.request_paste(),
                 ShellEvent::SetMode { w, h, hz } => self.mode_request = Some((w, h, hz)),
                 ShellEvent::Close { id } => {
                     if let Some(xw) = self.state.x_by_id(id) {
@@ -1191,6 +1217,33 @@ impl Compositor {
         let _ = self.display.flush_clients();
     }
 
+    /// Ask the clipboard's owner for text for the shell (a sticky note); it arrives in a later `pump`.
+    fn request_paste(&mut self) {
+        let Ok((reader, writer)) = std::io::pipe() else { return };
+        let writer = std::os::fd::OwnedFd::from(writer);
+        for mime in TEXT_MIMES {
+            let Ok(fd) = writer.try_clone() else { return };
+            match request_data_device_client_selection::<State>(&self.state.seat, mime.to_string(), fd) {
+                Ok(()) => {
+                    // our copy of the write end must close, or the read never ends
+                    drop(writer);
+                    let (send, receive) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let mut bytes = vec![];
+                        if std::io::Read::read_to_end(&mut std::io::Read::take(reader, 1 << 20), &mut bytes).is_ok() && !bytes.is_empty() {
+                            let _ = send.send(String::from_utf8_lossy(&bytes).into_owned());
+                        }
+                    });
+                    self.pasting = Some(receive);
+                    return;
+                }
+                Err(SelectionRequestError::InvalidMimetype) => continue,
+                // our own text, or nothing at all: the shell uses what it copied itself
+                Err(_) => break,
+            }
+        }
+        self.desktop.paste_text(None);
+    }
     /// Draw one frame, keep keyboard focus on the top external window, and release frame callbacks.
     pub fn render_frame(&mut self, dt_ms: f32) -> bool {
         self.render_inner(dt_ms, false).unwrap_or(false)
@@ -1502,7 +1555,7 @@ impl Compositor {
     }
     /// True when the keyboard should go to a client rather than the shell.
     pub fn keyboard_goes_to_client(&self) -> bool {
-        !self.desktop.input_captured() && !self.desktop.launcher_open && !self.desktop.tray_popup_open() && self.desktop.top_external().is_some()
+        !self.desktop.input_captured() && !self.desktop.note_wants_keys() && !self.desktop.launcher_open && !self.desktop.tray_popup_open() && self.desktop.top_external().is_some()
     }
     pub fn display_handle(&self) -> &DisplayHandle {
         &self.state.dh
