@@ -1613,3 +1613,45 @@ fn reader_in_the_session() {
     assert!(run_until(&mut c, 15, |c| c.desktop.externals.is_empty()), "Ctrl+W closes it");
     log_line("[PASS] Ctrl+W closes the Reader");
 }
+
+/// Keys applications need reach the focused application; the desktop keeps working through its other shortcuts.
+#[test]
+fn application_keys_go_to_the_focused_application() {
+    let mut c = setup("appkeys");
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let mut cl = Client::spawn(Command::new(bin), &c.socket_name);
+    assert!(run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some())), "no buffer; {:?}", cl.lines);
+    frames(&mut c, 10);
+    assert!(c.keyboard_goes_to_client());
+    let send = |c: &mut Compositor, mods: &[u32], key: u32| {
+        for m in mods {
+            c.key_event(*m, true);
+        }
+        c.key_event(key, true);
+        c.key_event(key, false);
+        for m in mods.iter().rev() {
+            c.key_event(*m, false);
+        }
+        frames(c, 3);
+    };
+    let before = ext_rect(&c);
+    // Ctrl+W, F1, F2, F3, F4, Alt+Left, Alt+Up
+    for (mods, key) in [(vec![29u32], 17u32), (vec![], 59), (vec![], 60), (vec![], 61), (vec![], 62), (vec![56], 105), (vec![56], 103)] {
+        send(&mut c, &mods, key);
+    }
+    assert!(run_until(&mut c, 5, |_| [17, 59, 60, 61, 62, 105, 103].iter().all(|k| cl.has(&format!("KEY {k} ")))), "{:?}", cl.lines);
+    assert!(!c.desktop.launcher_open && !c.desktop.qs_open && c.desktop.dock_focus.is_none() && c.desktop.windows.iter().all(|w| !w.closing));
+    assert_eq!(ext_rect(&c), before, "Alt+arrows no longer move a focused application's window");
+    log_line("[PASS] Ctrl+W, F1-F4 and Alt+arrows reach the focused application");
+    send(&mut c, &[125, 56], 106); // Super+Alt+Right
+    assert!(ext_rect(&c).x > before.x, "Super+Alt+Right moves the window");
+    send(&mut c, &[125], 20); // Super+T
+    assert!(c.desktop.dock_focus.is_some(), "Super+T focuses the taskbar");
+    send(&mut c, &[], 1); // Esc
+    send(&mut c, &[56], 62); // Alt+F4
+    assert!(run_until(&mut c, 10, |c| c.desktop.windows.iter().all(|w| w.closing) || c.desktop.windows.is_empty()), "Alt+F4 still closes");
+    // with no application focused the old keys work again
+    send(&mut c, &[], 62);
+    assert!(c.desktop.qs_open, "F4 opens Quick Settings on the desktop");
+    log_line("[PASS] Super+Alt+arrows, Super+T and Alt+F4 work; F4 still works on the bare desktop");
+}

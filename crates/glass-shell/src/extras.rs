@@ -468,6 +468,7 @@ impl Desktop {
             "n" => self.toggle_calendar(),
             "w" => self.toggle_widget_edit(),
             "s" => self.new_note_somewhere(),
+            "t" => self.key_dock_focus(),
             "tab" => self.toggle_overview(),
             "desk-" => self.step_desktop(-1),
             "desk+" => self.step_desktop(1),

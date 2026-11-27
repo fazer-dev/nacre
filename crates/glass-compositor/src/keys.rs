@@ -72,6 +72,8 @@ fn decide(c: &Ctx, mods: &ModifiersState, sym: Keysym) -> FilterResult<Dec> {
     }
     if c.logo {
         let d = match raw {
+            // Super+Alt+arrows move the window, with Shift resize it (works whatever has the keyboard)
+            ks::KEY_Left | ks::KEY_Right | ks::KEY_Up | ks::KEY_Down if mods.alt => Some(window_arrow(raw, mods.shift)),
             ks::KEY_Left if mods.ctrl => Some(Dec::Super(if mods.shift { "movedesk-" } else { "desk-" }.into())),
             ks::KEY_Right if mods.ctrl => Some(Dec::Super(if mods.shift { "movedesk+" } else { "desk+" }.into())),
             ks::KEY_Tab => Some(Dec::Super("tab".into())),
@@ -82,7 +84,7 @@ fn decide(c: &Ctx, mods: &ModifiersState, sym: Keysym) -> FilterResult<Dec> {
             ks::KEY_space => Some(Dec::Launcher),
             _ => match ch {
                 Some('f') => Some(Dec::Fullscreen),
-                Some(l) if "deianlsw12345678".contains(l) => Some(Dec::Super(l.to_string())),
+                Some(l) if "deianlstw12345678".contains(l) => Some(Dec::Super(l.to_string())),
                 _ => None,
             },
         };
@@ -98,6 +100,16 @@ fn decide(c: &Ctx, mods: &ModifiersState, sym: Keysym) -> FilterResult<Dec> {
             || matches!(raw, ks::KEY_Print | ks::KEY_XF86AudioRaiseVolume | ks::KEY_XF86AudioLowerVolume | ks::KEY_XF86AudioMute | ks::KEY_XF86MonBrightnessUp | ks::KEY_XF86MonBrightnessDown);
         if !shell_key {
             return shell(Dec::Edit { sym: raw, ch: sym.key_char(), ctrl: mods.ctrl, shift: mods.shift, alt: mods.alt });
+        }
+    }
+    // Keys that applications use themselves (rename, find next, the command palette, closing a tab, history) are the
+    // focused application's; the shell takes them only when no application has the keyboard.
+    if c.goes_to_client {
+        let function = matches!(raw, ks::KEY_F1 | ks::KEY_F2 | ks::KEY_F3 | ks::KEY_F4) && !(mods.alt && raw == ks::KEY_F4);
+        let arrow = mods.alt && matches!(raw, ks::KEY_Left | ks::KEY_Right | ks::KEY_Up | ks::KEY_Down);
+        let close_tab = mods.ctrl && ch == Some('w');
+        if function || arrow || close_tab {
+            return FilterResult::Forward;
         }
     }
     match raw {
@@ -117,15 +129,7 @@ fn decide(c: &Ctx, mods: &ModifiersState, sym: Keysym) -> FilterResult<Dec> {
         ks::KEY_F10 if mods.alt => return shell(Dec::Maximize),
         ks::KEY_Tab if mods.alt => return shell(Dec::Switcher(true)),
         ks::KEY_ISO_Left_Tab if mods.alt => return shell(Dec::Switcher(false)),
-        ks::KEY_Left | ks::KEY_Right | ks::KEY_Up | ks::KEY_Down if mods.alt => {
-            let (dx, dy) = match raw {
-                ks::KEY_Left => (-24.0, 0.0),
-                ks::KEY_Right => (24.0, 0.0),
-                ks::KEY_Up => (0.0, -24.0),
-                _ => (0.0, 24.0),
-            };
-            return shell(if mods.shift { Dec::Resize(dx, dy) } else { Dec::Move(dx, dy) });
-        }
+        ks::KEY_Left | ks::KEY_Right | ks::KEY_Up | ks::KEY_Down if mods.alt => return shell(window_arrow(raw, mods.shift)),
         _ => {}
     }
     if mods.ctrl && mods.shift && raw == ks::KEY_Escape {
@@ -142,6 +146,16 @@ fn decide(c: &Ctx, mods: &ModifiersState, sym: Keysym) -> FilterResult<Dec> {
     } else {
         shell(Dec::Text { sym: raw, ch: sym.key_char(), ctrl: mods.ctrl })
     }
+}
+
+fn window_arrow(raw: u32, resize: bool) -> Dec {
+    let (dx, dy) = match raw {
+        ks::KEY_Left => (-24.0, 0.0),
+        ks::KEY_Right => (24.0, 0.0),
+        ks::KEY_Up => (0.0, -24.0),
+        _ => (0.0, 24.0),
+    };
+    if resize { Dec::Resize(dx, dy) } else { Dec::Move(dx, dy) }
 }
 
 /// A key symbol as the text editor knows it.
