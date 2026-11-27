@@ -1424,6 +1424,12 @@ pub fn expand(p: &str) -> PathBuf {
 }
 
 impl Program for App {
+    /// Files dropped on the editor are opened.
+    fn dropped(&mut self, paths: Vec<std::path::PathBuf>) {
+        for p in paths.iter().filter(|p| p.is_file()).take(20) {
+            self.open(p);
+        }
+    }
     fn app_id(&self) -> &'static str {
         if self.md.is_some() { "glass-markdown" } else { "glass-editor" }
     }

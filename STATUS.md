@@ -1,5 +1,12 @@
 # Status
 
+## Round 28 (2026-11-27 afternoon) — in progress
+The owner was running the old ~/.local copy (apps "missing"); the current build is now installed (tools/install.sh).
+Reported, to do: (1) Files: double-click and dragging files do not work; (2) mouse back/forward buttons;
+(3) sticky notes should live on the desktop and be managed by the widget system; (4) Calendar: local only, remove Google
+sync. After each: targeted tests, reinstall at the end.
+DONE (1): in-window drag and double-click already worked on the current build; added drag between windows/applications.
+
 ## Current (2026-11-27)
 All requests from the last two sessions are implemented: widget menus and free resize; sticky notes; Markdown reader and
 Markdown Editor; code editor; calendar with Google sync; drop-down/animation-pack fix; Files "Sort by", Trash

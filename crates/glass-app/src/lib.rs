@@ -1,5 +1,7 @@
 //! The window around a Glass application. An application implements [`Program`] with plain data (so it can be tested
 //! without a display); [`run`] gives it a window, draws it, turns input into its calls and does what it asks for.
+pub mod dnd;
+
 use glass_ui::edit::{Key, Mods};
 use glass_ui::{Canvas, Settings};
 use std::sync::Arc;
@@ -57,6 +59,8 @@ pub trait Program {
     fn tick(&mut self) -> (bool, Duration) {
         (false, Duration::from_millis(800))
     }
+    /// Files dragged from another window were let go on this one.
+    fn dropped(&mut self, _paths: Vec<std::path::PathBuf>) {}
     fn focus(&mut self, _focused: bool) {}
     /// The window was asked to close: true to close now.
     fn close(&mut self) -> bool {
@@ -127,6 +131,7 @@ pub fn translate(logical: &WKey, text: Option<&str>, mods: Mods) -> Option<Key> 
 }
 
 struct Host<P: Program> {
+    dnd: Option<dnd::Dnd>,
     program: P,
     canvas: Canvas,
     window: Option<Arc<Window>>,
@@ -223,6 +228,7 @@ impl<P: Program> ApplicationHandler for Host<P> {
         let ctx = softbuffer::Context::new(win.clone()).expect("softbuffer context");
         self.surface = Some(softbuffer::Surface::new(&ctx, win.clone()).expect("softbuffer surface"));
         win.request_redraw();
+        self.dnd = dnd::Dnd::new(&win);
         self.window = Some(win);
     }
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
@@ -286,7 +292,16 @@ impl<P: Program> ApplicationHandler for Host<P> {
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.follow_settings(false);
-        let (changed, next) = self.program.tick();
+        for e in self.dnd.as_mut().map(|d| d.poll()).unwrap_or_default() {
+            if let dnd::Event::Dropped { paths, .. } = e {
+                self.program.dropped(paths);
+                self.redraw();
+            }
+        }
+        let (changed, mut next) = self.program.tick();
+        if self.dnd.as_ref().is_some_and(|d| d.busy()) {
+            next = next.min(Duration::from_millis(30));
+        }
         if changed {
             self.redraw();
         }
@@ -301,7 +316,7 @@ pub fn run(mut program: impl Program) -> Result<(), String> {
     program.theme(&settings);
     let el = EventLoop::new().map_err(|e| format!("cannot open a window (needs a Wayland or X11 display): {e}"))?;
     let (w, h) = program.initial_size();
-    let mut host = Host { program, canvas: Canvas::new(w as u32, h as u32), window: None, surface: None, mods: Mods::default(), pointer: (-1.0, -1.0), title: String::new(), themed: Instant::now(), settings };
+    let mut host = Host { dnd: None, program, canvas: Canvas::new(w as u32, h as u32), window: None, surface: None, mods: Mods::default(), pointer: (-1.0, -1.0), title: String::new(), themed: Instant::now(), settings };
     host.follow_settings(true);
     // the display going away (the session ending) is a normal way to finish, not a crash
     el.run_app(&mut host).map_err(|e| e.to_string())

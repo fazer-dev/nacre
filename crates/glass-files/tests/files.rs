@@ -1172,3 +1172,22 @@ fn sort_by_button_and_trash_question_in_narrow_windows() {
 fn base_of(root: &Path) -> std::path::PathBuf {
     root.parent().unwrap().to_path_buf()
 }
+
+/// `cargo test --release -p glass-files --test files -- --ignored draw_time --nocapture`
+#[test]
+#[ignore = "timing"]
+fn draw_time_at_large_sizes() {
+    let fx = fixture("timing");
+    let (mut f, _) = app(&fx.root);
+    for (w, h) in [(1008u32, 682u32), (3440, 1390)] {
+        f.resize(w as f32, h as f32);
+        let mut c = Canvas::new(w, h);
+        f.render(&mut c);
+        let t = std::time::Instant::now();
+        for _ in 0..20 {
+            c.resize(w, h);
+            f.render(&mut c);
+        }
+        println!("{w}x{h}: {:.1} ms per draw", t.elapsed().as_secs_f64() * 1000.0 / 20.0);
+    }
+}

@@ -8,7 +8,7 @@ Glass's file manager (`glass-files`). It acts on real files, as you.
 | Browsing | tabs, back/forward/up, breadcrumbs or a typed path (Ctrl+L, Tab completes), pinned folders, details or icon view with thumbnails, sorting, hidden files, preview pane |
 | Selecting | click, Ctrl/Shift-click, selection rectangle (drag from beside the names, or from empty space), keyboard |
 | Opening | default application, Open with, "Always open … with", run programs and `.desktop` launchers after asking, terminal here |
-| Changing | new folder / text file / script, rename (several at once, numbered), cut, copy, paste, paste into folder, duplicate, make link, drag and drop (Ctrl copies), permissions, Undo |
+| Changing | new folder / text file / script, rename (several at once, numbered), cut, copy, paste, paste into folder, duplicate, make link, drag and drop (within a window, between Files windows, and to or from applications that accept files; Ctrl copies), permissions, Undo |
 | Safety | nothing is overwritten without asking (Replace, Merge, Skip, Keep both, Cancel; "do this for all"); copies are written beside the target and renamed into place; a stopped copy leaves no half files; your home folder, `/` and system folders cannot be moved or trashed |
 | Sorting | **Sort by** at the right of the command bar: name, size, type or date, ascending or descending (also by clicking a column heading) |
 | Properties | right-click → Properties (Alt+Enter): **General** (rename, size and size on disk, contents, type, location, created/modified/opened/changed, disk and free space, opens with, copy path), **Permissions** (read/write/run for owner, group and others, set-ID and sticky bits, change group, allow as program, apply to everything inside a folder), **Open With** (choose the default application), **Checksums** (MD5, SHA-1, SHA-256, SHA-512; paste one to compare). Not there: changing the owner (needs administrator rights), ACLs, extended attributes, custom icons and tags |
@@ -54,8 +54,7 @@ headless Glass session; not yet by clicking in a real login session.
 files), `udisksctl` (udisks2) for drives, `zstd`/`xz`/`gzip` for single files.
 
 ## Not there
-Network locations (SMB, SFTP, MTP phones), tags, per-folder view settings, dragging files between Files and other
-applications (use copy and paste), editing archives in place, split view. Passwords for 7-Zip extraction are passed on the
+Network locations (SMB, SFTP, MTP phones), tags, per-folder view settings, editing archives in place, split view. Passwords for 7-Zip extraction are passed on the
 command line of `7z`/`bsdtar`, so other programs running as you could read them while unpacking.
 
 ## Tests

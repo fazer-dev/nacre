@@ -631,6 +631,12 @@ impl Reader {
 }
 
 impl Program for Reader {
+    /// A document dropped on the reader is shown.
+    fn dropped(&mut self, paths: Vec<std::path::PathBuf>) {
+        if let Some(p) = paths.iter().find(|p| p.is_file()) {
+            self.open(p);
+        }
+    }
     fn app_id(&self) -> &'static str {
         "glass-reader"
     }

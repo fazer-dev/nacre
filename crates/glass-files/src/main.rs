@@ -34,6 +34,7 @@ struct App {
     started: Instant,
     title: String,
     last_theme: Instant,
+    dnd: Option<glass_app::dnd::Dnd>,
 }
 
 impl App {
@@ -71,6 +72,7 @@ impl ApplicationHandler for App {
         self.surface = Some(softbuffer::Surface::new(&ctx, win.clone()).expect("softbuffer surface"));
         self.ctx = Some(ctx);
         win.request_redraw();
+        self.dnd = glass_app::dnd::Dnd::new(&win);
         self.window = Some(win);
     }
 
@@ -118,7 +120,15 @@ impl ApplicationHandler for App {
                 let s = m.state();
                 self.mods = Mods { ctrl: s.control_key(), alt: s.alt_key(), shift: s.shift_key() };
             }
-            WindowEvent::CursorMoved { position, .. } => self.files.mouse_move(position.x as f32, position.y as f32),
+            WindowEvent::CursorMoved { position, .. } => {
+                self.files.mouse_move(position.x as f32, position.y as f32);
+                // dragged out of the window: other windows and applications can take the files
+                if let (Some(paths), Some(dnd)) = (self.files.dragged_out(), self.dnd.as_mut()) {
+                    if dnd.start(paths) {
+                        self.files.drag_handed_over();
+                    }
+                }
+            }
             WindowEvent::MouseInput { state, button, .. } => {
                 let (x, y) = (self.files.mx, self.files.my);
                 match (button, state) {
@@ -184,11 +194,22 @@ impl ApplicationHandler for App {
     /// Background work: operations, searches, drives and changes on disk.
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.files.now_ms = self.started.elapsed().as_secs_f64() * 1000.0;
+        let scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor()) as f32;
+        for e in self.dnd.as_mut().map(|d| d.poll()).unwrap_or_default() {
+            use glass_app::dnd::Event;
+            match e {
+                Event::Over { x, y } => self.files.incoming = Some((x * scale, y * scale)),
+                Event::Left | Event::Ended => self.files.incoming = None,
+                Event::Dropped { paths, x, y, copy } => self.files.dropped(paths, x * scale, y * scale, copy || self.mods.ctrl),
+            }
+            self.redraw();
+        }
         let (changed, next) = self.files.tick();
         if changed {
             self.redraw();
         }
         self.requests(el);
+        let next = if self.dnd.as_ref().is_some_and(|d| d.busy()) { next.min(30) } else { next };
         el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(next)));
     }
 }
@@ -248,7 +269,7 @@ fn main() {
         files.open_location(home, Kind::Trash);
     }
     let el = EventLoop::new().expect("event loop (needs a Wayland or X11 display)");
-    let mut app = App { files, canvas: Canvas::new(1000, 640), window: None, ctx: None, surface: None, mods: Mods::default(), started: Instant::now(), title: String::new(), last_theme: Instant::now() };
+    let mut app = App { files, canvas: Canvas::new(1000, 640), window: None, ctx: None, surface: None, mods: Mods::default(), started: Instant::now(), title: String::new(), last_theme: Instant::now(), dnd: None };
     // the display going away (the session ending) is a normal way to finish, not a crash
     if let Err(e) = el.run_app(&mut app) {
         eprintln!("glass-files: {e}");

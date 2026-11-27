@@ -1,0 +1,15 @@
+[PASS] dragging a file onto a folder in the same window moves it
+[PASS] dragging a file into another Files window moves it there
+[PASS] double-clicking a folder opens it
+[PASS] dragging a file onto the editor opens it there
+[PASS] nested: dragging a file onto a folder moves it
+[FAIL] nested: double-clicking a folder opens it, and dragging onto the sidebar works
+[PASS] the installed Files package appears pinned in the dock (from its desktop entry)
+[PASS] clicking the pinned icon started Files as its own process; window title 'Files — glass-e2e-home-431303', app id 'glass-files'
+[PASS] the pinned icon toggles: minimize, then restore (never a second copy), keyboard focus returns
+[PASS] typing 'doc' + Enter inside Files (real key events through the compositor) opened Documents; the window title followed
+[PASS] minimize parks it; the pinned icon restores it and keyboard focus returns
+[PASS] Ctrl+W closed Files cleanly
+# nested test re-run after correcting one test coordinate
+[PASS] nested: dragging a file onto a folder moves it
+[PASS] nested: double-clicking a folder opens it, and dragging onto the sidebar works

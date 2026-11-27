@@ -683,6 +683,20 @@ impl Files {
         }
     }
     fn draw_drag(&mut self, c: &mut Canvas) {
+        if let (Some((x, y)), None) = (self.incoming, &self.drag) {
+            let verb = match self.drop_target(x, y) {
+                Some(DropTarget::Trash) => "Move to Trash",
+                Some(DropTarget::Folder(_)) => "Drop here",
+                None => return,
+            };
+            let w = c.text_width(verb, 12.5, true) + 24.0;
+            let r = Rect::new((x + 14.0).min(self.w - w - 4.0), (y + 14.0).min(self.h - 32.0), w, 28.0);
+            let accent = self.tokens.accent;
+            c.soft_shadow(r, 8.0, 12.0, 0.6);
+            c.fill_rrect(r, 8.0, [accent[0], accent[1], accent[2], 235]);
+            c.text(r.x + 12.0, r.y + 18.0, verb, 12.5, true, [255, 255, 255, 255]);
+            return;
+        }
         let Some(Drag::Items { paths, x, y }) = self.drag.clone() else { return };
         let t = self.tokens.clone();
         let label = match paths.as_slice() {

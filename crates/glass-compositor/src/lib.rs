@@ -76,6 +76,8 @@ const BTN_LEFT: u32 = 0x110;
 
 /// Things clients did, queued by protocol handlers and applied to the Desktop in `pump`.
 enum ClientEvent {
+    /// A drag between windows began or ended.
+    Dragging(bool),
     NewWindow { id: u32, title: String },
     Title { id: u32, title: String },
     AppId { id: u32, app_id: String },
@@ -744,7 +746,14 @@ impl DataControlHandler for State {
         &self.data_control_state
     }
 }
-impl ClientDndGrabHandler for State {}
+impl ClientDndGrabHandler for State {
+    fn started(&mut self, _source: Option<smithay::reexports::wayland_server::protocol::wl_data_source::WlDataSource>, _icon: Option<WlSurface>, _seat: Seat<Self>) {
+        self.events.push(ClientEvent::Dragging(true));
+    }
+    fn dropped(&mut self, _target: Option<WlSurface>, _validated: bool, _seat: Seat<Self>) {
+        self.events.push(ClientEvent::Dragging(false));
+    }
+}
 impl ServerDndGrabHandler for State {}
 impl TabletSeatHandler for State {}
 impl PointerConstraintsHandler for State {
@@ -1112,6 +1121,7 @@ impl Compositor {
         self.dirty |= !events.is_empty();
         for ev in events {
             match ev {
+                ClientEvent::Dragging(on) => self.desktop.dragging_files = on,
                 ClientEvent::NewWindow { id, title } => {
                     // No size in the first configure: the client picks its own size, and the window follows its first buffer.
                     self.desktop.add_external(id, &title);
@@ -1348,7 +1358,7 @@ impl Compositor {
         let (x, y) = self.desktop.confine_pointer(x, y);
         if (x, y) != self.last_ptr {
             // with the pointer on its own plane, moving inside an app's window changes nothing the shell draws
-            if !(self.hw_cursor && self.desktop.pointer_only_moves_in_client(self.last_ptr, (x, y))) {
+            if self.desktop.dragging_files || !(self.hw_cursor && self.desktop.pointer_only_moves_in_client(self.last_ptr, (x, y))) {
                 self.dirty = true;
             }
             self.last_ptr = (x, y);

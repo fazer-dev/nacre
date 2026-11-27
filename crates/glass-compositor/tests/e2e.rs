@@ -1814,3 +1814,182 @@ fn markdown_editor_in_the_session() {
     save(&c, "markdown-session.png");
     log_line("[PASS] glass-markdown opened a file, Ctrl+B bolded the typing and Ctrl+S saved it");
 }
+
+/// Files as a real program in the session, driven with the pointer: double-click opens a folder; files are dragged onto
+/// folders, into another Files window and into the editor.
+#[test]
+fn files_double_click_and_drag_in_the_session() {
+    let root = std::env::temp_dir().join(format!("glass-e2e-clicks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (home, other) = (root.join("here"), root.join("there"));
+    for d in ["Alpha", "Beta"] {
+        std::fs::create_dir_all(home.join(d)).unwrap();
+    }
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(home.join("move-me.txt"), "moved inside one window").unwrap();
+    std::fs::write(home.join("send-me.txt"), "text for the editor").unwrap();
+    unsafe { std::env::set_var("GLASS_FILES_HOME", &root) };
+    let mut c = setup("clicks");
+    c.resize(2300, 900);
+    let start = |c: &mut Compositor, dir: &std::path::Path, n: usize| {
+        let mut cmd = Command::new(glass_binary("glass-files"));
+        cmd.arg(dir);
+        let app = Client::spawn(cmd, &c.socket_name);
+        assert!(run_until(c, 30, |c| c.desktop.externals.values().filter(|e| e.pm.is_some()).count() == n), "Files never mapped; log={:?}", c.state.log);
+        frames(c, 30);
+        app
+    };
+    let _first = start(&mut c, &home, 1);
+    let place = |c: &mut Compositor, x: f32| {
+        let w = c.desktop.windows.iter_mut().rev().find(|w| matches!(w.app, AppKind::External(_))).unwrap();
+        (w.rect.x, w.rect.y) = (x, 40.0);
+        frames(c, 20);
+        let r = ext_rect(c);
+        (r.x + ext_pad(), r.y + title_h())
+    };
+    let left = place(&mut c, 20.0);
+    let _second = start(&mut c, &other, 2);
+    let right = place(&mut c, 1180.0);
+    // content coordinates of the first four rows, and of the empty part of a list
+    let row = |win: (f32, f32), k: usize| (win.0 + 266.0, win.1 + 134.0 + k as f32 * 30.0);
+    let (alpha, beta, move_me, send_me) = (0, 1, 2, 3);
+    let titles = |c: &Compositor| c.desktop.externals.values().map(|e| e.title.clone()).collect::<Vec<_>>();
+    let drag = |c: &mut Compositor, from: (f32, f32), to: (f32, f32), shot: &str| {
+        c.pointer_move(from.0, from.1);
+        frames(c, 4);
+        c.pointer_button(true);
+        frames(c, 4);
+        for k in 1..=16 {
+            let t = k as f32 / 16.0;
+            c.pointer_move(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+            frames(c, 3);
+        }
+        frames(c, 25);
+        save(c, shot);
+        c.pointer_button(false);
+        frames(c, 10);
+    };
+    save(&c, "files-clicks-start.png");
+    drag(&mut c, row(left, move_me), row(left, beta), "files-drag-inside.png");
+    assert!(run_until(&mut c, 8, |_| home.join("Beta/move-me.txt").exists()), "drag onto a folder");
+    log_line("[PASS] dragging a file onto a folder in the same window moves it");
+    frames(&mut c, 40);
+    // the list changed: send-me.txt moved up a row
+    let empty_right = (right.0 + 600.0, right.1 + 400.0);
+    drag(&mut c, row(left, send_me - 1), empty_right, "files-drag-between.png");
+    assert!(run_until(&mut c, 10, |_| other.join("send-me.txt").exists() && !home.join("send-me.txt").exists()), "drag into the other window: {:?}", c.state.log);
+    log_line("[PASS] dragging a file into another Files window moves it there");
+    assert!(!c.desktop.dragging_files, "the drag is over");
+    frames(&mut c, 40);
+    // quick clicks, as a person double-clicks (each test frame is drawn on the CPU and takes tens of milliseconds)
+    let target = row(left, alpha);
+    c.pointer_move(target.0, target.1);
+    frames(&mut c, 2);
+    for _ in 0..2 {
+        c.pointer_button(true);
+        frames(&mut c, 1);
+        c.pointer_button(false);
+        frames(&mut c, 1);
+    }
+    assert!(run_until(&mut c, 8, |c| titles(c).iter().any(|t| t == "Files — Alpha")), "double-click: {:?}", titles(&c));
+    log_line("[PASS] double-clicking a folder opens it");
+    // and from Files into another application
+    let mut editor = Command::new(glass_binary("glass-editor"));
+    editor.arg(&root.join("there"));
+    let _editor = Client::spawn(editor, &c.socket_name);
+    assert!(run_until(&mut c, 30, |c| c.desktop.externals.values().any(|e| e.pm.is_some() && e.app_id == "glass-editor")), "no editor");
+    frames(&mut c, 30);
+    let editor_at = place(&mut c, 1180.0);
+    let file = row(left, 0);
+    // back to Home in the left window, where Beta holds the moved file
+    c.pointer_move(left.0 + 25.0, left.1 + 24.0);
+    frames(&mut c, 3);
+    c.pointer_button(true);
+    frames(&mut c, 2);
+    c.pointer_button(false);
+    assert!(run_until(&mut c, 8, |c| titles(c).iter().any(|t| t == "Files — here")), "{:?}", titles(&c));
+    frames(&mut c, 30);
+    for _ in 0..2 {
+        let b = row(left, beta);
+        c.pointer_move(b.0, b.1);
+        c.pointer_button(true);
+        frames(&mut c, 1);
+        c.pointer_button(false);
+        frames(&mut c, 1);
+    }
+    assert!(run_until(&mut c, 8, |c| titles(c).iter().any(|t| t == "Files — Beta")), "{:?}", titles(&c));
+    frames(&mut c, 30);
+    drag(&mut c, file, (editor_at.0 + 600.0, editor_at.1 + 300.0), "files-drag-to-editor.png");
+    assert!(run_until(&mut c, 10, |c| titles(c).iter().any(|t| t.contains("move-me.txt"))), "the editor opens what was dropped: {:?}", titles(&c));
+    frames(&mut c, 30);
+    save(&c, "files-drag-editor-opened.png");
+    assert!(home.join("Beta/move-me.txt").exists(), "opening a file in another application leaves it where it is");
+    log_line("[PASS] dragging a file onto the editor opens it there");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Glass run as a window on another desktop (here: this headless compositor), with Files inside it. Every click travels
+/// host -> nested window -> Files.
+#[test]
+fn files_in_a_nested_session() {
+    let home = std::env::temp_dir().join(format!("glass-e2e-nested-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    for d in ["Alpha", "Beta"] {
+        std::fs::create_dir_all(home.join(d)).unwrap();
+    }
+    std::fs::write(home.join("move-me.txt"), "x").unwrap();
+    std::fs::write(home.join("Alpha/inside.txt"), "x").unwrap();
+    let mut c = setup("nested");
+    c.resize(1920, 1200);
+    glass_binary("glass-files");
+    let mut cmd = Command::new(glass_binary("glass-session"));
+    cmd.args(["--cpu", "--socket", &format!("glass-e2e-inner-{}", std::process::id()), "--spawn"]).arg(glass_binary("glass-files")).arg(&home);
+    cmd.env("GLASS_FILES_HOME", &home);
+    let _session = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 30, |c| c.desktop.externals.values().any(|e| e.pm.is_some())), "the nested window never appeared; log={:?}", c.state.log);
+    let start = Instant::now();
+    run_until(&mut c, 8, |_| start.elapsed() > Duration::from_secs(5));
+    let r = ext_rect(&c);
+    let (ox, oy) = (r.x + ext_pad(), r.y + title_h());
+    // points inside the nested desktop: the same places as in a single session
+    let at = |x: f32, y: f32| (ox + x, oy + y);
+    let wait = |c: &mut Compositor, ms: u64| {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_millis(ms) {
+            frames(c, 1);
+        }
+    };
+    let drag = |c: &mut Compositor, from: (f32, f32), to: (f32, f32)| {
+        c.pointer_move(from.0, from.1);
+        wait(c, 200);
+        c.pointer_button(true);
+        wait(c, 150);
+        for k in 1..=10 {
+            let t = k as f32 / 10.0;
+            c.pointer_move(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+            wait(c, 40);
+        }
+        wait(c, 300);
+        c.pointer_button(false);
+    };
+    drag(&mut c, at(430.0, 272.0), at(416.0, 242.0));
+    let moved = run_until(&mut c, 8, |_| home.join("Beta/move-me.txt").exists());
+    wait(&mut c, 800);
+    c.pointer_move(at(420.0, 212.0).0, at(420.0, 212.0).1);
+    wait(&mut c, 200);
+    for _ in 0..2 {
+        c.pointer_button(true);
+        wait(&mut c, 70);
+        c.pointer_button(false);
+        wait(&mut c, 90);
+    }
+    wait(&mut c, 1500);
+    // inside Alpha now (if the double-click arrived): its only file is dragged onto Home in the sidebar
+    drag(&mut c, at(430.0, 212.0), at(217.0, 193.0));
+    let opened = run_until(&mut c, 8, |_| home.join("inside.txt").exists());
+    save(&c, "nested-end.png");
+    log_line(&format!("[{}] nested: dragging a file onto a folder moves it", if moved { "PASS" } else { "FAIL" }));
+    log_line(&format!("[{}] nested: double-clicking a folder opens it, and dragging onto the sidebar works", if opened { "PASS" } else { "FAIL" }));
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(moved && opened);
+}

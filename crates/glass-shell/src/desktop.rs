@@ -266,6 +266,8 @@ pub struct Desktop {
     pub widgets: WidgetLayer,
     /// Sticky notes on the desktop.
     pub notes: notes::NotesLayer,
+    /// An application is dragging something between windows (a badge follows the pointer).
+    pub dragging_files: bool,
     /// Settings → Graphics: what was found (looked up when the page is first shown).
     pub graphics: Option<crate::graphics::Report>,
     /// More than one graphics card (asked once, when a menu first needs to know).
@@ -540,6 +542,7 @@ impl Desktop {
             widgets: WidgetLayer::new(),
             notes: Default::default(),
             graphics: None,
+            dragging_files: false,
             two_cards: None,
             notifyd: None,
             tray: None,
@@ -2298,6 +2301,7 @@ impl Desktop {
             self.in_full_layer(c, Desktop::draw_share_question);
         }
         self.draw_lock_warning(c);
+        self.draw_drag_badge(c);
         self.check_battery();
         // game mode: no pop-ups over a fullscreen window (they wait in the notification centre)
         if fs.is_none() && !self.kiosk {
@@ -2618,6 +2622,23 @@ impl Desktop {
         }
     }
 
+    /// A small stack of sheets beside the pointer while files are dragged between windows.
+    fn draw_drag_badge(&mut self, c: &mut Canvas) {
+        if !self.dragging_files || self.locked {
+            return;
+        }
+        // above the pointer: applications put their own "drop here" hint below it
+        let r = Rect::new(self.ui.mx + 12.0, self.ui.my - 40.0, 26.0, 30.0);
+        let accent = self.tokens.accent;
+        c.begin_layer(Rect::new(r.x - 8.0, r.y - 8.0, r.w + 22.0, r.h + 22.0), 1.0);
+        c.fill_rrect(Rect::new(r.x + 5.0, r.y + 5.0, r.w, r.h), 5.0, [accent[0], accent[1], accent[2], 150]);
+        c.fill_rrect(r, 5.0, [accent[0], accent[1], accent[2], 245]);
+        for k in 0..3 {
+            c.fill_rrect(Rect::new(r.x + 6.0, r.y + 9.0 + k as f32 * 6.0, 14.0, 2.0), 1.0, [255, 255, 255, 235]);
+        }
+        c.end_layer();
+        self.settings_busy = true;
+    }
     /// Draw something that may cover the whole screen in its own layer.
     fn in_full_layer(&mut self, c: &mut Canvas, draw: fn(&mut Desktop, &mut Canvas)) {
         c.begin_layer(Rect::new(0.0, 0.0, self.w, self.h), 1.0);

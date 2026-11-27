@@ -1187,6 +1187,8 @@ version = "0.1.0"
 dependencies = [
  "glass-ui",
  "softbuffer",
+ "wayland-backend",
+ "wayland-client",
  "winit",
  "wl-clipboard-rs",
 ]
@@ -1249,6 +1251,7 @@ name = "glass-files"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "glass-app",
  "glass-ui",
  "libc",
  "serde_json",

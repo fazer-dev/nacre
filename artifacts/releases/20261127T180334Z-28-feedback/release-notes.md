@@ -1,0 +1,16 @@
+# Round 28: the owner's feedback
+
+Environment: Arch Linux, headless compositor sessions on the build machine; pictures are the compositor's own
+framebuffer, not photographs of a screen.
+
+## Why the new applications were "missing"
+The copy being run (~/.local) predated them. The current build was installed with tools/install.sh.
+
+## Files: double-click and dragging
+- Dragging inside a window and double-click already worked with the current build (alone and with Glass run as a window
+  on another desktop). Added: dragging to another Files window or application, and dropping files onto Files, the
+  editors and the reader; a badge follows the pointer. Double-click time 400 → 500 ms.
+- Checks: drag/e2e.log (real processes, real pointer events); Files, editor, reader and drag-name unit tests pass.
+- Screenshots: drag/files-drag-inside.png, files-drag-between.png (taken before the badge was moved above the pointer),
+  files-drag-editor-opened.png, nested-session.png.
+- Not tested: dragging to or from non-Glass applications; between Glass and the host desktop is not bridged.

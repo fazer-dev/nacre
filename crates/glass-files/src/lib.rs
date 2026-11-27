@@ -139,6 +139,9 @@ pub enum Focus {
     Search,
 }
 
+/// Two clicks on the same item within this time open it.
+const DOUBLE_CLICK_MS: f64 = 500.0;
+
 #[derive(Clone, Debug)]
 pub enum Drag {
     /// Pressed on an item; it becomes a drag once the pointer moves (`band`: a selection rectangle, when pressed on a
@@ -173,6 +176,8 @@ pub struct Files {
     pub search_text: dialogs::TextField,
     last_click: Option<(usize, f64)>,
     pub drag: Option<Drag>,
+    /// Files from another window are held over this one, here.
+    pub incoming: Option<(f32, f32)>,
     /// Pressed on an already selected item: a plain release selects only it.
     pending_single: Option<usize>,
     /// Controls drawn last frame, by label.
@@ -217,7 +222,7 @@ impl Files {
     pub fn new(dir: PathBuf, tokens: Tokens, size: (f32, f32), opener: Opener) -> Files {
         let home = home_dir();
         let mut f = Files {
-            tabs: vec![Tab::new(dir)], tab: 0, places: places(&home), pins: vec![], drives: vec![], drive_rx: None, drive_task: None, home, w: size.0, h: size.1, tokens, mx: -1.0, my: -1.0, view: View::Details, preview: false, status: None, focus: Focus::List, address: Default::default(), search_text: Default::default(), last_click: None, drag: None, pending_single: None, hits: vec![], opener, apps: vec![], browser: String::new(),
+            tabs: vec![Tab::new(dir)], tab: 0, places: places(&home), pins: vec![], drives: vec![], drive_rx: None, drive_task: None, home, w: size.0, h: size.1, tokens, mx: -1.0, my: -1.0, view: View::Details, preview: false, status: None, focus: Focus::List, address: Default::default(), search_text: Default::default(), last_click: None, drag: None, incoming: None, pending_single: None, hits: vec![], opener, apps: vec![], browser: String::new(),
             runner: Box::new(|argv| glass_ui::mime::spawn(argv)), clipboard: Box::new(clip::Local::default()), clip: None, menu: None, menu_dir: None, menu_was_space: false, picker: None, picker_input: Default::default(), dialog: None, jobs: vec![], undo: vec![], thumbs: HashMap::new(), thumb_tx: None, thumb_rx: None, thumbs_pending: 0, preview_text: None, new_windows: vec![], quit: false, redraw: false, last_watch: Instant::now(), synchronous: false, now_ms: 0.0, bluetooth: false,
         };
         f.pins = load_pins();
@@ -885,7 +890,7 @@ impl Files {
         }
         match self.index_at(x, y) {
             Some(i) => {
-                let double = matches!(self.last_click, Some((j, t)) if j == i && now_ms - t < 400.0);
+                let double = matches!(self.last_click, Some((j, t)) if j == i && now_ms - t < DOUBLE_CLICK_MS);
                 self.last_click = Some((i, now_ms));
                 if m.ctrl {
                     self.b_mut().toggle(i);
@@ -934,6 +939,31 @@ impl Files {
     pub fn click(&mut self, x: f32, y: f32, now_ms: f64) {
         self.press(x, y, now_ms, Mods::default());
         self.release(x, y, Mods::default());
+    }
+    /// The files being dragged have been taken outside the window: hand them to the desktop to carry on.
+    pub fn dragged_out(&self) -> Option<Vec<PathBuf>> {
+        match &self.drag {
+            Some(Drag::Items { paths, x, y }) if *x < 0.0 || *y < 0.0 || *x >= self.w || *y >= self.h => Some(paths.clone()),
+            _ => None,
+        }
+    }
+    /// The drag now belongs to the desktop (it ends with a drop, here or in another window).
+    pub fn drag_handed_over(&mut self) {
+        self.drag = None;
+        self.pending_single = None;
+        self.last_click = None;
+    }
+    /// Files dragged from a window (this one or another) were let go at (x, y). `copy`: keep the originals.
+    pub fn dropped(&mut self, paths: Vec<PathBuf>, x: f32, y: f32, copy: bool) {
+        self.incoming = None;
+        if self.dialog.is_some() || self.picker.is_some() {
+            return;
+        }
+        self.menu = None;
+        let paths = paths.into_iter().filter(|p| p.symlink_metadata().is_ok()).collect::<Vec<_>>();
+        if !paths.is_empty() {
+            self.drop_on(paths, x, y, Mods { ctrl: copy, ..Mods::default() });
+        }
     }
     /// Where dropped files would go: a folder under the pointer, a sidebar place, a breadcrumb or a tab.
     pub fn drop_target(&self, x: f32, y: f32) -> Option<DropTarget> {
