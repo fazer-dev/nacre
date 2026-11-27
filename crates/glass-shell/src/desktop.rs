@@ -16,6 +16,8 @@ pub use taskman_ui::{Sort, TaskState, TABS as TASK_TABS};
 mod peek;
 #[path = "tray_ui.rs"]
 pub mod tray_ui;
+#[path = "bt_ui.rs"]
+pub mod bt_ui;
 #[path = "settings_pages.rs"]
 mod settings_pages;
 #[path = "settings_ui.rs"]
@@ -259,6 +261,9 @@ pub struct Desktop {
     /// Other programs' tray icons (real sessions).
     pub tray: Option<crate::tray::Tray>,
     pub tray_ui: tray_ui::TrayUi,
+    /// BlueZ (real sessions) and what its parts of the interface show.
+    pub bt: Option<crate::bluez::Bluetooth>,
+    pub bt_ui: bt_ui::BtUi,
     /// The wallpaper library, the decoded picture behind the current one, thumbnails, the animated player and the two dialogs.
     pub library: Vec<glass_ui::library::Entry>,
     library_ready: bool,
@@ -522,6 +527,8 @@ impl Desktop {
             notifyd: None,
             tray: None,
             tray_ui: Default::default(),
+            bt: None,
+            bt_ui: Default::default(),
             library: vec![],
             library_ready: false,
             wp_src: None,
@@ -698,6 +705,9 @@ impl Desktop {
         if self.polkit_dialog.is_some() {
             return self.polkit_key_text(s);
         }
+        if !self.bt_ui.prompts.is_empty() {
+            return self.bt_key_text(s);
+        }
         if self.add_ui.is_some() {
             return self.add_key_text(s);
         }
@@ -720,6 +730,9 @@ impl Desktop {
         if self.polkit_dialog.is_some() {
             return self.polkit_key_backspace();
         }
+        if !self.bt_ui.prompts.is_empty() {
+            return self.bt_key_backspace();
+        }
         if self.add_ui.is_some() {
             return self.add_key_backspace();
         }
@@ -740,6 +753,9 @@ impl Desktop {
         }
         if self.polkit_dialog.is_some() {
             return self.polkit_submit();
+        }
+        if !self.bt_ui.prompts.is_empty() {
+            return self.bt_key_enter();
         }
         if self.add_ui.is_some() {
             return self.add_submit_path();
@@ -768,6 +784,9 @@ impl Desktop {
         if self.polkit_dialog.is_some() {
             return self.polkit_cancel();
         }
+        if !self.bt_ui.prompts.is_empty() {
+            return self.bt_answer(crate::bluez::Answer::No);
+        }
         if self.add_ui.is_some() {
             self.add_ui = None;
             return;
@@ -795,6 +814,7 @@ impl Desktop {
         } else if self.switcher.is_some() {
             self.switcher = None;
         } else if self.close_tray_popups() {
+        } else if std::mem::take(&mut self.bt_ui.popup) {
         } else if self.ctx.is_some() {
             self.ctx = None;
         } else if self.calendar_open {
@@ -1418,7 +1438,7 @@ impl Desktop {
     pub fn external_under(&self, x: f32, y: f32) -> Option<(u32, f32, f32)> {
         // the taskbar only takes the pointer where it is actually drawn (not over a fullscreen app, not in a kiosk)
         let dock_hit = !self.kiosk && self.fullscreen_top().is_none() && self.bar_contains(x, y);
-        if self.input_captured() || self.modal_overlay() || self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.tray_popup_open() || self.switcher.is_some() || dock_hit {
+        if self.input_captured() || self.modal_overlay() || self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.tray_popup_open() || self.bt_ui.popup || self.switcher.is_some() || dock_hit {
             return None;
         }
         if let Some(p) = self.or_under(x, y).or_else(|| self.popup_under(x, y)) {
@@ -1720,6 +1740,13 @@ impl Desktop {
         if self.tray_pointer(crate::tray::Click::Primary) {
             self.ui.clicked = false;
             return;
+        }
+        if self.bt_click() {
+            self.ui.clicked = false;
+            return;
+        }
+        if self.bt_ui.popup {
+            return; // clicks inside belong to the pop-up's own widgets
         }
         if let Some(k) = (0..self.toasts.len()).find(|&k| self.toast_rect(k).contains(mx, my)) {
             let gone = self.toasts.remove(k);
@@ -2196,6 +2223,7 @@ impl Desktop {
         }
         animating |= self.draw_ctx_menu(c, dt_ms, instant);
         animating |= self.draw_tray_popups(c, dt_ms);
+        self.draw_bt_popup(c);
         // notification centre (calendar)
         if self.calendar_open {
             self.ui.ids.clear();
@@ -2218,6 +2246,9 @@ impl Desktop {
         animating |= std::mem::take(&mut self.settings_busy);
         animating |= self.draw_desk_osd(c, dt_ms);
         self.restore_dialog_input(under_dialog);
+        if self.polkit_dialog.is_none() {
+            self.draw_bt_prompt(c);
+        }
         self.draw_polkit(c, dt_ms);
         self.finish_dropdown(c, held);
         self.draw_cropper(c);

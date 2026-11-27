@@ -227,6 +227,7 @@ fn main() {
     files.clipboard = Box::new(clip::System);
     files.refresh_clipboard();
     files.watch_drives();
+    files.bluetooth = std::fs::read_dir("/sys/class/bluetooth").is_ok_and(|mut d| d.next().is_some());
     for d in dirs.iter().skip(1) {
         files.new_tab(d.clone());
     }

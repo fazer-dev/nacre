@@ -18,7 +18,7 @@ pub struct Item {
     pub checked: bool,
     pub shortcut: &'static str,
 }
-fn item(label: impl Into<String>, cmd: Cmd, shortcut: &'static str) -> Item {
+pub(crate) fn item(label: impl Into<String>, cmd: Cmd, shortcut: &'static str) -> Item {
     Item { label: label.into(), cmd: Some(cmd), checked: false, shortcut }
 }
 fn checked(label: impl Into<String>, cmd: Cmd, on: bool, shortcut: &'static str) -> Item {
@@ -149,6 +149,9 @@ impl Files {
             items.push(item(if many { "Extract all here" } else { "Extract here" }, Cmd::ExtractHere, ""));
         }
         items.push(item("Compress…", Cmd::Compress, ""));
+        if sel.iter().all(|e| !e.is_dir) && self.bluetooth {
+            items.push(item("Send with Bluetooth…", Cmd::BluetoothMenu, ""));
+        }
         items.push(sep());
         items.extend([item("Cut", Cmd::Cut, "Ctrl+X"), item("Copy", Cmd::Copy, "Ctrl+C")]);
         if !many && first.is_dir {

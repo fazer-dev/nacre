@@ -46,6 +46,8 @@ pipewire-pulse
 wireplumber
 bluez
 bluez-utils
+# sending and receiving files over Bluetooth
+bluez-obex
 brightnessctl
 # --- handy
 nano

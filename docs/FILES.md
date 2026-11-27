@@ -13,6 +13,7 @@ Glass's file manager (`glass-files`). It acts on real files, as you.
 | Trash | the freedesktop.org Trash (shared with other desktops), also on other drives; restore (asks if something is in the way), delete for good, empty |
 | Archives | unpack zip, 7z, rar, tar (gz, bz2, xz, zst, lz4), iso, cab, deb, rpm and single compressed files, with passwords; always into a new folder; pack to zip, tar.gz, tar.xz, tar.zst or 7z |
 | Search | typing filters the folder; Enter searches the folders below; "Show in folder" |
+| Bluetooth | send files to paired phones and computers (docs/BLUETOOTH.md) |
 | Drives | data disks and sticks in the sidebar: open (mounts), unmount, eject (removable only) |
 | Clipboard | files copied here paste in other file managers and the other way round (`text/uri-list`, GNOME and KDE cut markers) |
 

@@ -36,6 +36,7 @@ impl Desktop {
                 changed = true;
             }
         }
+        changed |= self.poll_bluetooth();
         let (t, d) = crate::desktop::clock_strings(self.settings.clock_24h, self.settings.clock_show_date);
         let clock = format!("{t} {d}");
         if clock != self.clock_text {
@@ -145,7 +146,7 @@ impl Desktop {
             c.text(x, tg.y + 32.0, &if !s.bt_on { "Off".to_string() } else if n > 0 { format!("{n} connected") } else { "On".to_string() }, 12.0, false, t.text_dim);
             let v = self.ui.toggle(c, &t, 9002, tg, s.bt_on);
             if v != s.bt_on {
-                self.svc(Cmd::BtPower(v));
+                self.bt_request(Cmd::BtPower(v));
             }
         }
         if let (Some((v, muted)), Some(mute), Some(sl)) = (s.volume, l.vol_mute, l.vol_slider) {

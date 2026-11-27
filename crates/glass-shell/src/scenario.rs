@@ -3213,6 +3213,427 @@ mod focused {
         let _ = programs.wait();
     }
 
+    /// A stand-in for BlueZ and obexd on a private bus. Never the real Bluetooth.
+    mod fake_bluez {
+        use std::collections::HashMap;
+        use std::sync::{Arc, Mutex};
+        use zbus::object_server::SignalEmitter;
+        use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
+
+        pub type Log = Arc<Mutex<Vec<String>>>;
+        pub fn note(l: &Log, s: impl Into<String>) {
+            l.lock().unwrap().push(s.into());
+        }
+        /// (bus name, path) of the registered pairing agent.
+        pub type Agent = Arc<Mutex<Option<(String, String)>>>;
+
+        pub struct Manager {
+            pub log: Log,
+            pub agent: Agent,
+        }
+        #[zbus::interface(name = "org.bluez.AgentManager1")]
+        impl Manager {
+            fn register_agent(&self, agent: ObjectPath<'_>, capability: String, #[zbus(header)] h: zbus::message::Header<'_>) {
+                *self.agent.lock().unwrap() = Some((h.sender().unwrap().to_string(), agent.to_string()));
+                note(&self.log, format!("agent {capability}"));
+            }
+            fn request_default_agent(&self, _agent: ObjectPath<'_>) {
+                note(&self.log, "default agent");
+            }
+        }
+
+        pub struct Adapter {
+            pub log: Log,
+            pub agent: Agent,
+            pub powered: bool,
+            pub discoverable: bool,
+            pub discovering: bool,
+        }
+        #[zbus::interface(name = "org.bluez.Adapter1")]
+        impl Adapter {
+            #[zbus(property)]
+            fn alias(&self) -> String {
+                "test-computer".into()
+            }
+            #[zbus(property)]
+            fn address(&self) -> String {
+                "00:00:00:00:00:01".into()
+            }
+            #[zbus(property)]
+            fn powered(&self) -> bool {
+                self.powered
+            }
+            #[zbus(property)]
+            fn set_powered(&mut self, v: bool) {
+                self.powered = v;
+                note(&self.log, format!("powered {v}"));
+            }
+            #[zbus(property)]
+            fn discoverable(&self) -> bool {
+                self.discoverable
+            }
+            #[zbus(property)]
+            fn set_discoverable(&mut self, v: bool) {
+                self.discoverable = v;
+                note(&self.log, format!("discoverable {v}"));
+            }
+            #[zbus(property)]
+            fn discovering(&self) -> bool {
+                self.discovering
+            }
+            async fn start_discovery(&mut self, #[zbus(object_server)] os: &zbus::ObjectServer, #[zbus(signal_emitter)] e: SignalEmitter<'_>) -> zbus::fdo::Result<()> {
+                note(&self.log, "start discovery");
+                self.discovering = true;
+                self.discovering_changed(&e).await?;
+                for d in [Device::new(&self.log, &self.agent, "dev_AA", "New Mouse", "input-mouse", How::Confirm), Device::new(&self.log, &self.agent, "dev_BB", "Keyboard Pro", "input-keyboard", How::Pin), Device::new(&self.log, &self.agent, "dev_CC", "Stranger", "phone", How::Confirm), Device::new(&self.log, &self.agent, "dev_DD", "", "", How::Confirm)] {
+                    let path = d.path.clone();
+                    os.at(path.as_str(), d).await?;
+                }
+                Ok(())
+            }
+            async fn stop_discovery(&mut self, #[zbus(signal_emitter)] e: SignalEmitter<'_>) -> zbus::fdo::Result<()> {
+                note(&self.log, "stop discovery");
+                self.discovering = false;
+                self.discovering_changed(&e).await?;
+                Ok(())
+            }
+            async fn remove_device(&self, device: ObjectPath<'_>, #[zbus(object_server)] os: &zbus::ObjectServer) -> zbus::fdo::Result<()> {
+                note(&self.log, format!("remove {}", device.as_str().rsplit('/').next().unwrap()));
+                os.remove::<Device, _>(device.as_str()).await?;
+                Ok(())
+            }
+        }
+
+        #[derive(Clone, Copy, PartialEq)]
+        pub enum How {
+            Confirm,
+            Pin,
+        }
+        pub struct Device {
+            pub path: String,
+            pub log: Log,
+            pub agent: Agent,
+            pub name: String,
+            pub icon: String,
+            pub how: How,
+            pub paired: Mutex<bool>,
+            pub connected: Mutex<bool>,
+            pub trusted: Mutex<bool>,
+        }
+        impl Device {
+            pub fn new(log: &Log, agent: &Agent, id: &str, name: &str, icon: &str, how: How) -> Device {
+                Device { path: format!("/org/bluez/hci0/{id}"), log: log.clone(), agent: agent.clone(), name: name.into(), icon: icon.into(), how, paired: Mutex::new(false), connected: Mutex::new(false), trusted: Mutex::new(false) }
+            }
+            fn short(&self) -> &str {
+                self.path.rsplit('/').next().unwrap()
+            }
+        }
+        #[derive(Debug, zbus::DBusError)]
+        #[zbus(prefix = "org.bluez.Error")]
+        pub enum Failed {
+            #[zbus(error)]
+            ZBus(zbus::Error),
+            AuthenticationRejected(String),
+        }
+        #[zbus::interface(name = "org.bluez.Device1")]
+        impl Device {
+            #[zbus(property)]
+            fn name(&self) -> zbus::fdo::Result<String> {
+                if self.name.is_empty() { Err(zbus::fdo::Error::UnknownProperty("Name".into())) } else { Ok(self.name.clone()) }
+            }
+            #[zbus(property)]
+            fn alias(&self) -> String {
+                if self.name.is_empty() { "AA-BB".into() } else { self.name.clone() }
+            }
+            #[zbus(property)]
+            fn address(&self) -> String {
+                format!("11:22:33:44:55:{}", &self.path[self.path.len() - 2..])
+            }
+            #[zbus(property)]
+            fn icon(&self) -> String {
+                self.icon.clone()
+            }
+            #[zbus(property)]
+            fn paired(&self) -> bool {
+                *self.paired.lock().unwrap()
+            }
+            #[zbus(property)]
+            fn connected(&self) -> bool {
+                *self.connected.lock().unwrap()
+            }
+            #[zbus(property)]
+            fn trusted(&self) -> bool {
+                *self.trusted.lock().unwrap()
+            }
+            #[zbus(property)]
+            async fn set_trusted(&self, v: bool) -> zbus::Result<()> {
+                *self.trusted.lock().unwrap() = v;
+                note(&self.log, format!("{} trusted {v}", self.short()));
+                Ok(())
+            }
+            #[zbus(property, name = "UUIDs")]
+            fn uuids(&self) -> Vec<String> {
+                if self.icon == "phone" || self.icon.is_empty() { vec![] } else { vec!["00001105-0000-1000-8000-00805f9b34fb".into()] }
+            }
+            #[zbus(property, name = "RSSI")]
+            fn rssi(&self) -> i16 {
+                -55
+            }
+            async fn pair(&self, #[zbus(connection)] c: &zbus::Connection, #[zbus(signal_emitter)] e: SignalEmitter<'_>) -> Result<(), Failed> {
+                note(&self.log, format!("{} pair", self.short()));
+                let (owner, agent) = self.agent.lock().unwrap().clone().expect("an agent");
+                let me = ObjectPath::try_from(self.path.as_str()).unwrap();
+                let refused = || Failed::AuthenticationRejected("Authentication Rejected".into());
+                match self.how {
+                    How::Confirm => {
+                        c.call_method(Some(owner.as_str()), agent.as_str(), Some("org.bluez.Agent1"), "RequestConfirmation", &(&me, 42042u32)).await.map_err(|_| refused())?;
+                    }
+                    How::Pin => {
+                        let m = c.call_method(Some(owner.as_str()), agent.as_str(), Some("org.bluez.Agent1"), "RequestPinCode", &(&me,)).await.map_err(|_| refused())?;
+                        let pin: String = m.body().deserialize().unwrap();
+                        note(&self.log, format!("{} pin {pin}", self.short()));
+                    }
+                }
+                *self.paired.lock().unwrap() = true;
+                self.paired_changed(&e).await?;
+                Ok(())
+            }
+            fn cancel_pairing(&self) {
+                note(&self.log, format!("{} cancel", self.short()));
+            }
+            async fn connect(&self, #[zbus(signal_emitter)] e: SignalEmitter<'_>) -> zbus::fdo::Result<()> {
+                note(&self.log, format!("{} connect", self.short()));
+                *self.connected.lock().unwrap() = true;
+                self.connected_changed(&e).await?;
+                Ok(())
+            }
+            async fn disconnect(&self, #[zbus(signal_emitter)] e: SignalEmitter<'_>) -> zbus::fdo::Result<()> {
+                note(&self.log, format!("{} disconnect", self.short()));
+                *self.connected.lock().unwrap() = false;
+                self.connected_changed(&e).await?;
+                Ok(())
+            }
+        }
+        pub struct Battery;
+        #[zbus::interface(name = "org.bluez.Battery1")]
+        impl Battery {
+            #[zbus(property)]
+            fn percentage(&self) -> u8 {
+                73
+            }
+        }
+
+        pub struct ObexManager {
+            pub log: Log,
+            pub agent: Agent,
+        }
+        #[zbus::interface(name = "org.bluez.obex.AgentManager1")]
+        impl ObexManager {
+            fn register_agent(&self, agent: ObjectPath<'_>, #[zbus(header)] h: zbus::message::Header<'_>) {
+                *self.agent.lock().unwrap() = Some((h.sender().unwrap().to_string(), agent.to_string()));
+                note(&self.log, "obex agent");
+            }
+        }
+        pub struct Transfer {
+            pub file: Mutex<String>,
+            pub status: Arc<Mutex<String>>,
+        }
+        #[zbus::interface(name = "org.bluez.obex.Transfer1")]
+        impl Transfer {
+            #[zbus(property)]
+            fn name(&self) -> String {
+                "../../holiday photo.jpg".into()
+            }
+            #[zbus(property)]
+            fn size(&self) -> u64 {
+                11
+            }
+            #[zbus(property)]
+            fn status(&self) -> String {
+                self.status.lock().unwrap().clone()
+            }
+            #[zbus(property)]
+            fn filename(&self) -> String {
+                self.file.lock().unwrap().clone()
+            }
+        }
+        pub struct Session;
+        #[zbus::interface(name = "org.bluez.obex.Session1")]
+        impl Session {
+            #[zbus(property)]
+            fn destination(&self) -> String {
+                "11:22:33:44:55:AA".into()
+            }
+        }
+        #[allow(dead_code)]
+        type Unused = (HashMap<u8, OwnedValue>, Value<'static>, OwnedObjectPath);
+    }
+
+    #[test]
+    fn bluetooth_taskbar_popup_pairing_settings_and_received_files() {
+        use fake_bluez::*;
+        use std::sync::{Arc, Mutex};
+        let _turn = serial();
+        let bus = PrivateBus::start();
+        let mut h = fresh("bluetooth");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        let s = &mut h;
+        s.d.windows.clear();
+        s.d.toasts.clear();
+        let base = std::env::temp_dir().join(format!("glass-bt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (cache, downloads) = (base.join("cache"), base.join("Downloads"));
+        std::fs::create_dir_all(cache.join("obexd")).unwrap();
+        unsafe { std::env::set_var("XDG_CACHE_HOME", &cache) };
+        let log: Log = Default::default();
+        let (agent, obex_agent): (Agent, Agent) = Default::default();
+        let mut headset = Device::new(&log, &agent, "dev_99", "Old Headset", "audio-headset", How::Confirm);
+        headset.paired = Mutex::new(true);
+        let bluez = zbus::blocking::connection::Builder::address(bus.addr.as_str()).unwrap()
+            .serve_at("/", zbus::fdo::ObjectManager).unwrap()
+            .serve_at("/org/bluez", Manager { log: log.clone(), agent: agent.clone() }).unwrap()
+            .serve_at("/org/bluez/hci0", Adapter { log: log.clone(), agent: agent.clone(), powered: true, discoverable: false, discovering: false }).unwrap()
+            .serve_at("/org/bluez/hci0/dev_99", headset).unwrap()
+            .serve_at("/org/bluez/hci0/dev_99", Battery).unwrap()
+            .name("org.bluez").unwrap().build().unwrap();
+        let obex = zbus::blocking::connection::Builder::address(bus.addr.as_str()).unwrap().serve_at("/org/bluez/obex", ObexManager { log: log.clone(), agent: obex_agent.clone() }).unwrap().name("org.bluez.obex").unwrap().build().unwrap();
+        let options = crate::bluez::Options { system: Some(bus.addr.clone()), agent: true, receive: Some((Some(bus.addr.clone()), downloads.clone())) };
+        s.d.attach_bluetooth(crate::bluez::start(options).expect("bluetooth starts"));
+        let pump = |s: &mut Harness| {
+            for _ in 0..60 {
+                s.d.poll_services();
+                s.frame();
+                std::thread::sleep(std::time::Duration::from_millis(7));
+            }
+        };
+        let said = {
+            let log = log.clone();
+            move |what: &str| log.lock().unwrap().iter().any(|l| l == what)
+        };
+        pump(s);
+        s.check("the desktop registers as the pairing agent", said("agent KeyboardDisplay") && said("default agent") && said("obex agent"), format!("{:?}", log.lock().unwrap()));
+        let d = s.d.sys.bt_devs.clone();
+        s.check("paired devices with battery come from BlueZ", s.d.sys.bt_present && s.d.sys.bt_on && d.len() == 1 && d[0].name == "Old Headset" && d[0].battery == Some(73), format!("{d:?}"));
+        let icon = s.d.bt_icon_rect();
+        s.check("the taskbar has a Bluetooth icon beside the other status icons", s.d.dock_rect().contains(icon.x + 13.0, icon.y + 13.0) && icon.right() <= s.d.qs_button_rect().x + 0.5, format!("{icon:?}"));
+        s.click(icon.x + 13.0, icon.y + 13.0);
+        s.settle();
+        s.check("it opens the Bluetooth pop-up", s.d.bt_ui.popup && s.d.bt_rect("popup:Old Headset").is_some(), "open".into());
+        s.shot(shots, "bt-popup.png");
+        let at = |s: &Harness, l: &str| center(s.d.bt_rect(l).unwrap_or_else(|| panic!("no {l}")));
+        let (x, y) = at(s, "popup:Old Headset");
+        s.click(x, y);
+        pump(s);
+        s.check("connecting from the pop-up", said("dev_99 connect") && s.d.sys.bt_devs[0].connected && s.d.bt_ui.popup, format!("{:?}", s.d.sys.bt_devs));
+        s.shot(shots, "bt-popup-connected.png");
+        let (x, y) = at(s, "popup power");
+        s.click(x, y);
+        pump(s);
+        s.check("switching Bluetooth off", said("powered false") && !s.d.sys.bt_on, "off".into());
+        let (x, y) = at(s, "popup power");
+        s.click(x, y);
+        pump(s);
+        s.check("and on again", s.d.sys.bt_on, "on".into());
+        let (x, y) = at(s, "popup add");
+        s.click(x, y);
+        pump(s);
+        s.settle();
+        s.check("Add a device opens Settings and searches", s.d.bt_ui.adding && said("start discovery"), "searching".into());
+        s.check("named new devices are offered, nameless ones are not", ["New Mouse", "Keyboard Pro", "Stranger"].iter().all(|n| s.d.srect(n).is_some()) && s.d.srect("AA-BB").is_none(), format!("{:?}", s.d.bt_ui.devices.iter().map(|d| &d.name).collect::<Vec<_>>()));
+        s.shot(shots, "bt-settings-search.png");
+        let pair = |s: &mut Harness, name: &str| {
+            s.settle();
+            let r = s.d.srect(name).unwrap_or_else(|| panic!("no pair button for {name}"));
+            s.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
+            pump(s);
+        };
+        pair(s, "New Mouse");
+        let q = s.d.bt_prompt().cloned();
+        s.check("pairing asks to compare the number, and takes the input", matches!(q.as_ref().map(|p| &p.question), Some(crate::bluez::Question::Confirm { passkey: 42042 })) && q.as_ref().is_some_and(|p| p.device == "New Mouse") && s.d.input_captured(), format!("{q:?}"));
+        s.shot(shots, "bt-confirm.png");
+        s.d.key_enter();
+        pump(s);
+        s.check("confirming pairs, trusts and connects", s.d.bt_prompt().is_none() && said("dev_AA trusted true") && said("dev_AA connect") && s.d.sys.bt_devs.iter().any(|d| d.name == "New Mouse" && d.connected), format!("{:?}", log.lock().unwrap()));
+        pair(s, "Keyboard Pro");
+        s.check("a keyboard may ask for a PIN", matches!(s.d.bt_prompt().map(|p| &p.question), Some(crate::bluez::Question::Pin)), format!("{:?}", s.d.bt_prompt()));
+        s.d.key_text("12x");
+        s.d.key_backspace();
+        s.d.key_text("34!");
+        s.frame();
+        s.check("typed into the dialog", s.d.bt_ui.input == "1234", s.d.bt_ui.input.clone());
+        s.shot(shots, "bt-pin.png");
+        s.d.key_enter();
+        pump(s);
+        s.check("the device gets the PIN", said("dev_BB pin 1234") && s.d.sys.bt_devs.iter().any(|d| d.name == "Keyboard Pro"), format!("{:?}", log.lock().unwrap()));
+        pair(s, "Stranger");
+        let (x, y) = at(s, "prompt no");
+        s.click(x, y);
+        pump(s);
+        s.check("refusing leaves it unpaired and says so", !s.d.sys.bt_devs.iter().any(|d| d.name == "Stranger") && s.d.bt_ui.error.as_deref() == Some("The device rejected the pairing"), format!("{:?}", s.d.bt_ui.error));
+        // visibility
+        let r = s.d.srect("Visible to other devices").expect("toggle");
+        s.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        pump(s);
+        s.check("the computer can be made visible", said("discoverable true"), "visible".into());
+        // forgetting
+        s.settle();
+        let r = s.d.srect("bt row:Keyboard Pro").expect("row");
+        s.click(r.x + 20.0, r.y + r.h / 2.0);
+        s.settle();
+        s.check("a device that takes files offers to send them", s.d.srect("Send files").is_some(), "button".into());
+        for _ in 0..2 {
+            let mut tries = 0;
+            let view = |s: &Harness| s.d.settings_view(s.d.windows.last().unwrap().rect);
+            while s.d.srect("Forget this device").is_none_or(|r| r.bottom() > view(s).bottom()) && tries < 40 {
+                let v = view(s);
+                s.d.pointer_move(v.x + v.w - 100.0, v.y + v.h / 2.0);
+                s.d.wheel(2.0);
+                s.settle();
+                tries += 1;
+            }
+            let r = s.d.srect("Forget this device").expect("forget");
+            println!("forget button {r:?} in {:?}", view(s));
+            s.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
+            s.settle();
+        }
+        pump(s);
+        s.check("forgetting (after confirming) removes it", said("remove dev_BB") && !s.d.sys.bt_devs.iter().any(|d| d.name == "Keyboard Pro"), format!("{:?}", log.lock().unwrap()));
+        s.d.windows.clear();
+        pump(s);
+        s.check("leaving the page ends the search", said("stop discovery") && !s.d.bt_ui.adding, "stopped".into());
+        // a file is sent to this computer
+        let incoming = cache.join("obexd").join("holiday photo.jpg");
+        let status = Arc::new(Mutex::new("queued".to_string()));
+        obex.object_server().at("/org/bluez/obex/server/session0", Session).unwrap();
+        obex.object_server().at("/org/bluez/obex/server/session0/transfer0", Transfer { file: Mutex::new(String::new()), status: status.clone() }).unwrap();
+        let (owner, path) = obex_agent.lock().unwrap().clone().expect("obex agent");
+        let caller = obex.clone();
+        let offer = std::thread::spawn(move || caller.call_method(Some(owner.as_str()), path.as_str(), Some("org.bluez.obex.Agent1"), "AuthorizePush", &(zbus::zvariant::ObjectPath::try_from("/org/bluez/obex/server/session0/transfer0").unwrap(),)).map(|m| m.body().deserialize::<String>().unwrap()));
+        pump(s);
+        let q = s.d.bt_prompt().cloned();
+        s.check("an offered file is asked about, with the sender and a safe name", q.as_ref().is_some_and(|p| p.device == "New Mouse" && matches!(&p.question, crate::bluez::Question::Receive { file, size: 11 } if file == "holiday photo.jpg")), format!("{q:?}"));
+        s.shot(shots, "bt-receive.png");
+        s.d.key_enter();
+        s.frame();
+        s.check("a file is never accepted by pressing Enter", s.d.bt_prompt().is_some(), "still asking".into());
+        let (x, y) = at(s, "prompt yes");
+        s.click(x, y);
+        let name = offer.join().unwrap().expect("accepted");
+        std::fs::write(&incoming, b"hello image").unwrap();
+        *status.lock().unwrap() = "complete".into();
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        pump(s);
+        s.check("accepted files land in Downloads with a notification", name == "holiday photo.jpg" && std::fs::read(downloads.join("holiday photo.jpg")).is_ok_and(|b| b == b"hello image") && s.d.history.iter().any(|h| h.title == "File received over Bluetooth"), format!("{name} {:?}", s.d.bt_ui.error));
+        // BlueZ goes away
+        drop(bluez);
+        pump(s);
+        s.check("without BlueZ the icon goes away", !s.d.sys.bt_present && s.d.bt_icon_rect().w == 0.0, format!("{:?}", s.d.bt_ui.adapters));
+        unsafe { std::env::remove_var("XDG_CACHE_HOME") };
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
     #[test]
     fn keyboard_and_mouse_pages() {
         let _turn = serial();
@@ -4175,6 +4596,24 @@ mod focused {
         s.check("the menu is filled in when it arrives", s.d.tray_menu_rows().len() == 2, format!("{:?}", s.d.tray_ui.menu));
         check(s, "tray menu");
         s.d.close_tray_popups();
+        // Bluetooth: icon, pop-up and a pairing question
+        let (bt, _asked) = crate::bluez::Bluetooth::detached();
+        {
+            let mut st = bt.state.lock().unwrap();
+            st.adapters = vec![crate::bluez::Adapter { path: "/a".into(), powered: true, ..Default::default() }];
+            st.version += 1;
+        }
+        s.d.attach_bluetooth(bt);
+        s.d.poll_services();
+        s.settle();
+        let r = s.d.bt_icon_rect();
+        s.click(r.x + 13.0, r.y + 13.0);
+        s.check("the Bluetooth pop-up opens", s.d.bt_ui.popup, format!("{r:?}"));
+        check(s, "bluetooth pop-up");
+        s.d.bt_ui.popup = false;
+        s.d.bt_ui.prompts = vec![crate::bluez::Prompt { id: 1, device: "Phone".into(), question: crate::bluez::Question::Pin }];
+        check(s, "pairing question");
+        s.d.bt_ui.prompts.clear();
         s.d.pointer_move(500.0, 400.0);
         s.d.pointer_button_right(true);
         s.d.pointer_button_right(false);

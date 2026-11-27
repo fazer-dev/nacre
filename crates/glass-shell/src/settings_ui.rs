@@ -537,17 +537,19 @@ impl Desktop {
         self.card(c, row_h());
         let v = self.row_toggle(c, "Bluetooth", if s.bt_on { "On" } else { "Off" }, s.bt_on);
         if v != s.bt_on {
-            self.svc(Cmd::BtPower(v));
+            self.bt_request(Cmd::BtPower(v));
         }
         if !s.bt_on {
             return;
         }
-        self.caption(c, "Devices");
+        self.bluetooth_discovery_section(c);
+        self.caption(c, if self.bt.is_some() { "My devices" } else { "Devices" });
         let n = s.bt_devs.len();
-        let open_rows = s.bt_devs.iter().filter(|d| self.bt_open.as_deref() == Some(&d.addr)).count() * 4;
+        let open_rows: usize = s.bt_devs.iter().filter(|d| self.bt_open.as_deref() == Some(&d.addr)).map(|d| self.bluetooth_detail_rows(d)).sum();
         self.card(c, (n + open_rows).max(1) as f32 * row_h());
         if n == 0 {
-            c.text(self.sp.x + 18.0, self.sp.ry + 32.0, "No known devices. Pair new devices with bluetoothctl for now.", 13.0, false, t.text_dim);
+            let empty = if self.bt.is_some() { "No paired devices yet. Choose Search to add one." } else { "No known devices. Pairing needs the Glass session." };
+            c.text(self.sp.x + 18.0, self.sp.ry + 32.0, empty, 13.0, false, t.text_dim);
         }
         for d in s.bt_devs.iter() {
             let is_open = self.bt_open.as_deref() == Some(&d.addr);
@@ -574,20 +576,22 @@ impl Desktop {
             let id = self.nid();
             let b = Rect::new(r.right() - 16.0 - 110.0, r.y + 12.0, 110.0, 30.0);
             self.reg(&format!("bt:{}", d.name), b);
-            if self.ui.button(c, &t, id, b, if d.connected { "Disconnect" } else { "Connect" }, false) {
-                self.svc(Cmd::BtConnect { addr: d.addr.clone(), connect: !d.connected });
+            let label = self.bt_button_label(d);
+            if self.ui.button(c, &t, id, b, label, false) && label.ends_with("nect") {
+                self.bt_request(Cmd::BtConnect { addr: d.addr.clone(), connect: !d.connected });
             }
             if is_open {
                 self.row_info(c, "Type", d.kind());
                 self.row_info(c, "Battery", &d.battery.map(|b| format!("{b}%")).unwrap_or_else(|| "Not reported".into()));
                 let v = self.row_toggle(c, "Connect automatically", "Reconnects by itself when the device is switched on", d.trusted);
                 if v != d.trusted {
-                    self.svc(Cmd::BtTrust { addr: d.addr.clone(), trust: v });
+                    self.bt_request(Cmd::BtTrust { addr: d.addr.clone(), trust: v });
                 }
+                self.bluetooth_device_extras(c, d);
                 let armed = self.bt_forget_armed.as_deref() == Some(&d.addr);
                 if self.row_button(c, "Forget this device", &d.addr, if armed { "Sure?" } else { "Forget" }, armed) {
                     if armed {
-                        self.svc(Cmd::BtForget { addr: d.addr.clone() });
+                        self.bt_request(Cmd::BtForget { addr: d.addr.clone() });
                         self.bt_forget_armed = None;
                         self.bt_open = None;
                     } else {
@@ -595,6 +599,10 @@ impl Desktop {
                     }
                 }
             }
+        }
+        if let Some(e) = self.bt_error() {
+            c.text(self.sp.x + 4.0, self.sp.y + 10.0, &e, 12.0, false, t.danger);
+            self.sp.y += 26.0;
         }
         self.error_line(c);
     }
@@ -2409,7 +2417,7 @@ impl Desktop {
     /// A dialog is in front (cropper, add a picture, fonts, screen share, password prompt): what lies underneath must not
     /// hover or take clicks and keys. Returns what to hand back to the dialog.
     pub(super) fn hold_input_for_dialog(&mut self) -> Option<(f32, f32, bool, bool)> {
-        if self.crop_ui.is_none() && self.add_ui.is_none() && self.font_ui.is_none() && self.share_ask.is_none() && self.polkit_dialog.is_none() {
+        if self.crop_ui.is_none() && self.add_ui.is_none() && self.font_ui.is_none() && self.share_ask.is_none() && self.polkit_dialog.is_none() && self.bt_ui.prompts.is_empty() {
             return None;
         }
         let u = &mut self.ui;

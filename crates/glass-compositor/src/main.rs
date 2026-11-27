@@ -229,6 +229,18 @@ fn main() {
                 Err(e) => eprintln!("tray: {e}"),
             }
         }
+        if !o.kiosk && std::env::var("GLASS_NO_BLUETOOTH").is_err() {
+            // devices, pairing questions and received files: this session is BlueZ's pairing agent
+            let downloads = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Downloads");
+            let options = glass_shell::bluez::Options { system: None, agent: true, receive: Some((None, downloads)) };
+            match glass_shell::bluez::start(options) {
+                Ok(b) => {
+                    println!("bluetooth: following BlueZ");
+                    comp.desktop.attach_bluetooth(b);
+                }
+                Err(e) => eprintln!("bluetooth: {e}"),
+            }
+        }
         if !o.kiosk && std::env::var("GLASS_NO_NOTIFYD").is_err() {
             // other apps' notifications (notify-send, browsers, chat apps): this session owns the notification service
             match glass_shell::notifyd::start(None) {

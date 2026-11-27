@@ -57,6 +57,9 @@ pub enum Cmd {
     OpenDrive(String),
     Unmount(String),
     Eject(String),
+    /// Choose a Bluetooth device for the selected files, then send them.
+    BluetoothMenu,
+    SendTo(bluetooth::Target),
 }
 
 impl Files {
@@ -375,6 +378,21 @@ impl Files {
             Cmd::Unpin(p) => self.unpin(&p),
             Cmd::OpenDrive(d) => self.open_drive(&d, false),
             Cmd::Unmount(dev) | Cmd::Eject(dev) => self.remove_drive(&dev),
+            Cmd::BluetoothMenu => match bluetooth::targets() {
+                Ok(t) if t.is_empty() => self.status = Some("Pair a phone or computer first (Settings › Bluetooth)".into()),
+                Ok(t) => {
+                    let items = t.into_iter().map(|t| menu::item(format!("Send to {}", t.name), Cmd::SendTo(t), "")).collect();
+                    let (x, y) = (self.mx.max(0.0), self.my.max(0.0));
+                    self.show_menu(items, x, y);
+                }
+                Err(e) => self.status = Some(e),
+            },
+            Cmd::SendTo(target) => {
+                let files: Vec<PathBuf> = sel.iter().filter(|e| !e.is_dir).map(|e| e.path.clone()).collect();
+                if !files.is_empty() {
+                    self.start_job(format!("Sending {} to {}", ops::count(files.len()), target.name), None, false, move |o| bluetooth::send(&files, &target, o));
+                }
+            }
         }
         self.clamp_scroll();
     }
@@ -524,7 +542,7 @@ impl Files {
                 "Stopped".into()
             } else {
                 let what = j.job.title.trim_end_matches('\u{200b}');
-                let past = [("Moving", "Moved"), ("Copying", "Copied"), ("Duplicating", "Duplicated"), ("Restoring", "Restored"), ("Deleting", "Deleted"), ("Unpacking", "Unpacked"), ("Compressing", "Compressed")].iter().find_map(|(a, b)| what.strip_prefix(a).map(|rest| format!("{b}{rest}"))).unwrap_or_else(|| format!("{n} done"));
+                let past = [("Moving", "Moved"), ("Copying", "Copied"), ("Duplicating", "Duplicated"), ("Restoring", "Restored"), ("Deleting", "Deleted"), ("Unpacking", "Unpacked"), ("Compressing", "Compressed"), ("Sending", "Sent")].iter().find_map(|(a, b)| what.strip_prefix(a).map(|rest| format!("{b}{rest}"))).unwrap_or_else(|| format!("{n} done"));
                 if report.skipped > 0 { format!("{past} ({} skipped)", report.skipped) } else if j.undoable && n > 0 { format!("{past} · Ctrl+Z undoes") } else { past }
             });
         }

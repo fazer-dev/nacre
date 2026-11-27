@@ -405,7 +405,7 @@ impl Desktop {
         let pm = e.pm.as_ref()?;
         let covers = matches!(pm.src, ImageSrc::Gpu(_)) && (pm.width() as f32 / e.bscale - screen.w).abs() < 1.0 && (pm.height() as f32 / e.bscale - screen.h).abs() < 1.0;
         let on_primary = screen == self.primary();
-        let shell_over = (on_primary && (self.launcher_open || self.qs_open || self.calendar_open)) || self.ctx.is_some() || self.tray_popup_open() || self.switcher.is_some() || self.osd.is_some() || self.snap_win.is_some() || self.polkit_dialog.is_some() || self.overview || self.widgets.edit;
+        let shell_over = (on_primary && (self.launcher_open || self.qs_open || self.calendar_open)) || self.ctx.is_some() || self.tray_popup_open() || self.bt_ui.popup || !self.bt_ui.prompts.is_empty() || self.switcher.is_some() || self.osd.is_some() || self.snap_win.is_some() || self.polkit_dialog.is_some() || self.overview || self.widgets.edit;
         (covers && e.popups.is_empty() && !shell_over).then_some(id)
     }
     /// Conditions for the fast path, evaluated each frame.

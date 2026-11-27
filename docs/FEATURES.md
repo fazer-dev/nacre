@@ -144,7 +144,7 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 10.1 | Polkit authentication agent ("Authentication required") | ✅ | dialog + polkit's own helper checks the password; tested on a private bus with a fake polkitd (not against the real one) |
 | 10.2 | Input methods (IBus / Fcitx) | 🟡 | text-input-v3, input-method-v2 and virtual-keyboard are offered to clients; the engine's candidate popup is not drawn yet; untested with a real engine |
 | 10.3 | Screen sharing / recording | ⬜ | needs a capture protocol (wlr-screencopy or ext-image-copy-capture, not in smithay) and an xdg-desktop-portal ScreenCast backend over PipeWire |
-| 10.4 | Bluetooth device details, game controllers | ✅ | type / battery / auto-connect / forget; controller list, battery and live tester; no pairing UI, rumble or remapping |
+| 10.4 | Bluetooth: pairing, devices, files; game controllers | ✅ | taskbar icon + pop-up, pairing agent, search, connect/trust/forget, battery, send/receive files (docs/BLUETOOTH.md; not tried with real devices); controller list and live tester, no rumble or remapping |
 | 10.5 | Login screen: SDDM theme, greetd greeter, installer integration | 🟡 | theme rendered by the real SDDM greeter; installer plan unit-tested; full ISO build + VM boot not re-run |
 | 10.6 | Settings search | ✅ | live index of every setting |
 | 10.7 | Wallpaper pack, colour tint, solid-mode palettes | ✅ | |

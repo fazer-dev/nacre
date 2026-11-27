@@ -2,6 +2,7 @@
 //! on the shared UI library. State and input live here, drawing in `view`, actions in `commands`, so everything can be
 //! tested without a window.
 pub mod archive;
+pub mod bluetooth;
 pub mod clip;
 pub mod commands;
 pub mod dbus;
@@ -201,6 +202,8 @@ pub struct Files {
     /// A request for the window: open another window on this folder.
     pub new_windows: Vec<PathBuf>,
     pub quit: bool,
+    /// This computer has Bluetooth (offer to send files).
+    pub bluetooth: bool,
     /// Something changed during drawing: draw once more.
     pub redraw: bool,
     last_watch: Instant,
@@ -214,7 +217,7 @@ impl Files {
         let home = home_dir();
         let mut f = Files {
             tabs: vec![Tab::new(dir)], tab: 0, places: places(&home), pins: vec![], drives: vec![], drive_rx: None, drive_task: None, home, w: size.0, h: size.1, tokens, mx: -1.0, my: -1.0, view: View::Details, preview: false, status: None, focus: Focus::List, address: Default::default(), search_text: Default::default(), last_click: None, drag: None, pending_single: None, hits: vec![], opener, apps: vec![], browser: String::new(),
-            runner: Box::new(|argv| glass_ui::mime::spawn(argv)), clipboard: Box::new(clip::Local::default()), clip: None, menu: None, menu_dir: None, menu_was_space: false, picker: None, picker_input: Default::default(), dialog: None, jobs: vec![], undo: vec![], thumbs: HashMap::new(), thumb_tx: None, thumb_rx: None, thumbs_pending: 0, preview_text: None, new_windows: vec![], quit: false, redraw: false, last_watch: Instant::now(), synchronous: false, now_ms: 0.0,
+            runner: Box::new(|argv| glass_ui::mime::spawn(argv)), clipboard: Box::new(clip::Local::default()), clip: None, menu: None, menu_dir: None, menu_was_space: false, picker: None, picker_input: Default::default(), dialog: None, jobs: vec![], undo: vec![], thumbs: HashMap::new(), thumb_tx: None, thumb_rx: None, thumbs_pending: 0, preview_text: None, new_windows: vec![], quit: false, redraw: false, last_watch: Instant::now(), synchronous: false, now_ms: 0.0, bluetooth: false,
         };
         f.pins = load_pins();
         f

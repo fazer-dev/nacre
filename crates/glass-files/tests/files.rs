@@ -873,6 +873,99 @@ fn drawing_every_size_empty_states_and_contrast() {
     assert!(contrast(dim, [22, 26, 38]) >= 4.5, "dim text on the panel");
 }
 
+mod fake_bluetooth {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+    use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue};
+    pub struct Device(pub &'static str, pub bool);
+    #[zbus::interface(name = "org.bluez.Device1")]
+    impl Device {
+        #[zbus(property)]
+        fn alias(&self) -> String {
+            self.0.into()
+        }
+        #[zbus(property)]
+        fn address(&self) -> String {
+            format!("AA:BB:CC:DD:EE:{:02}", self.0.len())
+        }
+        #[zbus(property)]
+        fn paired(&self) -> bool {
+            true
+        }
+        #[zbus(property, name = "UUIDs")]
+        fn uuids(&self) -> Vec<String> {
+            if self.1 { vec!["00001105-0000-1000-8000-00805f9b34fb".into()] } else { vec![] }
+        }
+    }
+    pub struct Client(pub Arc<Mutex<Vec<String>>>);
+    #[zbus::interface(name = "org.bluez.obex.Client1")]
+    impl Client {
+        fn create_session(&self, to: String, args: HashMap<String, OwnedValue>) -> OwnedObjectPath {
+            self.0.lock().unwrap().push(format!("session {to} {}", args.contains_key("Target")));
+            ObjectPath::try_from("/org/bluez/obex/client/session0").unwrap().into()
+        }
+        fn remove_session(&self, _s: ObjectPath<'_>) {
+            self.0.lock().unwrap().push("closed".into());
+        }
+    }
+    pub struct Push(pub Arc<Mutex<Vec<String>>>);
+    #[zbus::interface(name = "org.bluez.obex.ObjectPush1")]
+    impl Push {
+        fn send_file(&self, file: String) -> (OwnedObjectPath, HashMap<String, OwnedValue>) {
+            self.0.lock().unwrap().push(format!("send {}", file.rsplit('/').next().unwrap()));
+            (ObjectPath::try_from("/org/bluez/obex/client/session0/transfer0").unwrap().into(), HashMap::new())
+        }
+    }
+    pub struct Transfer;
+    #[zbus::interface(name = "org.bluez.obex.Transfer1")]
+    impl Transfer {
+        #[zbus(property)]
+        fn status(&self) -> String {
+            "complete".into()
+        }
+        #[zbus(property)]
+        fn transferred(&self) -> u64 {
+            5
+        }
+    }
+}
+
+#[test]
+fn send_with_bluetooth_from_the_file_menu() {
+    use fake_bluetooth::*;
+    let root = fixture("bluetooth");
+    let mut daemon = std::process::Command::new("dbus-daemon").args(["--session", "--nofork", "--print-address"]).stdout(std::process::Stdio::piped()).spawn().expect("dbus-daemon");
+    let mut addr = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(daemon.stdout.take().unwrap()), &mut addr).unwrap();
+    let addr = addr.trim().to_string();
+    let log: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let connect = || zbus::blocking::connection::Builder::address(addr.as_str()).unwrap();
+    let _bluez = connect().serve_at("/", zbus::fdo::ObjectManager).unwrap().serve_at("/org/bluez/hci0/dev_1", Device("My Phone", true)).unwrap().serve_at("/org/bluez/hci0/dev_2", Device("Speaker", false)).unwrap().name("org.bluez").unwrap().build().unwrap();
+    let _obex = connect().serve_at("/org/bluez/obex", Client(log.clone())).unwrap().serve_at("/org/bluez/obex/client/session0", Push(log.clone())).unwrap().serve_at("/org/bluez/obex/client/session0/transfer0", Transfer).unwrap().name("org.bluez.obex").unwrap().build().unwrap();
+    unsafe {
+        std::env::set_var("GLASS_BLUEZ_BUS", &addr);
+        std::env::set_var("GLASS_OBEX_BUS", &addr);
+    }
+    let (mut f, _) = app(&root);
+    f.bluetooth = true;
+    pick(&mut f, "readme.txt");
+    let (x, y) = row_point(&f, "readme.txt");
+    f.right_click(x, y);
+    draw(&mut f);
+    choose(&mut f, "Send with Bluetooth…");
+    assert_eq!(menu_labels(&f), ["Send to My Phone"], "only devices that accept files");
+    choose(&mut f, "Send to My Phone");
+    settle(&mut f);
+    assert_eq!(*log.lock().unwrap(), ["session AA:BB:CC:DD:EE:08 true", "send readme.txt", "closed"]);
+    assert!(f.status.as_deref().is_some_and(|s| s.starts_with("Sent 1 item to My Phone")), "{:?}", f.status);
+    unsafe {
+        std::env::remove_var("GLASS_BLUEZ_BUS");
+        std::env::remove_var("GLASS_OBEX_BUS");
+    }
+    let _ = daemon.kill();
+    let _ = daemon.wait();
+}
+
 /// Needs a Wayland session with data control: run inside `glass-session --headless --spawn <this test> --ignored`.
 #[test]
 #[ignore = "needs a Wayland session (see docs/FILES.md)"]
