@@ -1,0 +1,1 @@
+cargo test -p glass-files: 15 passed, 0 failed, 1 ignored (system clipboard)

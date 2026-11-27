@@ -11,6 +11,7 @@ pub mod drives;
 pub mod menu;
 pub mod model;
 pub mod ops;
+pub mod props;
 pub mod trash;
 mod view;
 
@@ -506,6 +507,12 @@ impl Files {
             }
         }
         changed |= self.poll_jobs();
+        let mut working = false;
+        if let Some(dialogs::Dialog::Props(p)) = &mut self.dialog {
+            changed |= p.poll();
+            working = p.busy();
+            changed |= working;
+        }
         // thumbnails
         if let Some(rx) = &self.thumb_rx {
             while let Ok((p, pm)) = rx.try_recv() {
@@ -526,7 +533,7 @@ impl Files {
             }
             self.clamp_scroll();
         }
-        let busy = !self.jobs.is_empty() || self.drive_task.is_some() || self.tabs.iter().any(|t| t.searching) || self.thumbs_pending > 0;
+        let busy = working || !self.jobs.is_empty() || self.drive_task.is_some() || self.tabs.iter().any(|t| t.searching) || self.thumbs_pending > 0;
         (changed, if busy { 50 } else { 1000 })
     }
     /// Look at the clipboard again: another program may have copied something while this window was not in front.

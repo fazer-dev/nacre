@@ -264,7 +264,7 @@ impl Files {
                 } else if in_trash {
                     self.run(Cmd::DeleteForever);
                 } else {
-                    self.trash_paths(paths);
+                    self.dialog = Some(Dialog::confirm_trash(&sel));
                 }
             }
             Cmd::DeleteForever => {

@@ -179,6 +179,48 @@ pub fn set_mode(path: &Path, mode: u32) -> Result<(), String> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & 0o7777)).map_err(|e| format!("Could not change permissions: {}", describe(&e)))
 }
 
+/// Give folders and everything inside them the permissions of `mode`: folders can be entered wherever they can be
+/// read; files keep being (or not being) programs. Links are left alone. Inside first, so nothing locks itself out.
+pub fn set_mode_tree(roots: &[PathBuf], mode: u32, obs: &mut dyn Observer) -> Report {
+    use std::os::unix::fs::PermissionsExt;
+    let mut report = Report::default();
+    let mut progress = Progress::default();
+    let enter = (mode & 0o444) >> 2;
+    let mut stack: Vec<(PathBuf, bool)> = roots.iter().map(|p| (p.clone(), false)).collect();
+    while let Some((path, ready)) = stack.pop() {
+        if obs.cancelled() {
+            report.cancelled = true;
+            break;
+        }
+        let Ok(m) = path.symlink_metadata() else { continue };
+        if m.file_type().is_symlink() {
+            continue;
+        }
+        let old = m.permissions().mode() & 0o7777;
+        if m.is_dir() && !ready {
+            // make sure it can be looked into while it is walked
+            if old & 0o500 != 0o500 {
+                let _ = set_mode(&path, old | 0o500);
+            }
+            match std::fs::read_dir(&path) {
+                Ok(entries) => {
+                    stack.push((path.clone(), true));
+                    stack.extend(entries.filter_map(Result::ok).map(|e| (e.path(), false)));
+                    continue;
+                }
+                Err(e) => report.errors.push(format!("{}: {}", name_of(&path), describe(&e))),
+            }
+        }
+        let new = if m.is_dir() { (mode & 0o777) | enter | (old & 0o7000) } else { (mode & 0o666) | if old & 0o111 != 0 { enter } else { 0 } | (old & 0o7000) };
+        if let Err(e) = set_mode(&path, new) {
+            report.errors.push(format!("{}: {e}", name_of(&path)));
+        }
+        progress.current = name_of(&path);
+        obs.progress(&progress);
+    }
+    report
+}
+
 struct Run<'a> {
     obs: &'a mut dyn Observer,
     progress: Progress,

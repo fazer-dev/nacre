@@ -15,6 +15,8 @@ pub trait Clipboard {
     /// Plain text (a copied path).
     fn set_text(&mut self, text: &str) -> Result<(), String>;
     fn get(&mut self) -> Option<Files>;
+    /// Plain text on the clipboard.
+    fn text(&mut self) -> Option<String>;
     /// Is there something to paste? (cheap enough to ask often)
     fn has_files(&mut self) -> bool;
 }
@@ -73,6 +75,17 @@ impl Clipboard for System {
         use wl_clipboard_rs::copy::{MimeType, Options, Source};
         Options::new().copy(Source::Bytes(text.as_bytes().into()), MimeType::Text).map_err(|e| format!("Clipboard: {e}"))
     }
+    fn text(&mut self) -> Option<String> {
+        use wl_clipboard_rs::paste::{get_contents, ClipboardType, MimeType, Seat};
+        let (pipe, _) = get_contents(ClipboardType::Regular, Seat::Unspecified, MimeType::Text).ok()?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut s = String::new();
+            let ok = pipe.take(64 << 10).read_to_string(&mut s).is_ok();
+            let _ = tx.send(ok.then_some(s));
+        });
+        rx.recv_timeout(std::time::Duration::from_millis(700)).ok().flatten()
+    }
     fn get(&mut self) -> Option<Files> {
         use wl_clipboard_rs::paste::{get_contents, get_mime_types, ClipboardType, MimeType, Seat};
         let types = get_mime_types(ClipboardType::Regular, Seat::Unspecified).ok()?;
@@ -117,6 +130,9 @@ impl Clipboard for Local {
         self.1 = text.to_string();
         self.0 = None;
         Ok(())
+    }
+    fn text(&mut self) -> Option<String> {
+        (!self.1.is_empty()).then(|| self.1.clone())
     }
     fn get(&mut self) -> Option<Files> {
         self.0.clone()

@@ -42,3 +42,8 @@ Git revision: the commit that adds each section.
   crashed desktop (at most three times in ten minutes, software renderer after an early crash).
 - Checks: fixes/full-suite-before-fixes.log (whole workspace, 285 passed, 0 failed, before these fixes),
   GPU-layer test after them, fixes/glass-start.log, fixes/soak.log (240 clients).
+
+## Files (requested)
+- "Sort by" button that stays in narrow windows; confirmation before moving to the Trash; Properties window with
+  General, Permissions, Open With and Checksums tabs (docs/FILES.md).
+- Checks: files/tests.log. Screenshots: files/*.png (permission views are left out: they show account names).

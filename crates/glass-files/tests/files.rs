@@ -531,7 +531,15 @@ fn trash_restore_purge_empty_and_protection() {
     let root = fixture("trash");
     let (mut f, _) = app(&root);
     pick(&mut f, "readme.txt");
+    // moving to the Trash asks first, and Escape keeps the file
     k(&mut f, Key::Delete);
+    assert!(matches!(f.dialog, Some(Dialog::Confirm { .. })));
+    shot(&mut f, "files-confirm-trash.png");
+    k(&mut f, Key::Escape);
+    settle(&mut f);
+    assert!(root.join("readme.txt").exists() && f.dialog.is_none());
+    k(&mut f, Key::Delete);
+    press(&mut f, "dialog:Yes");
     settle(&mut f);
     assert!(!root.join("readme.txt").exists());
     // the freedesktop layout other desktops read
@@ -544,11 +552,13 @@ fn trash_restore_purge_empty_and_protection() {
     // the same name twice
     pick(&mut f, "readme.txt");
     k(&mut f, Key::Delete);
+    press(&mut f, "dialog:Yes");
     settle(&mut f);
     put(root.join("readme.txt"), b"second");
     f.run(Cmd::Refresh);
     pick(&mut f, "readme.txt");
     k(&mut f, Key::Delete);
+    press(&mut f, "dialog:Yes");
     settle(&mut f);
     assert_eq!(glass_files::trash::list().len(), 2);
     // names with odd characters come back exactly
@@ -556,6 +566,7 @@ fn trash_restore_purge_empty_and_protection() {
     f.run(Cmd::Refresh);
     pick(&mut f, "we ird %20 é.txt");
     k(&mut f, Key::Delete);
+    press(&mut f, "dialog:Yes");
     settle(&mut f);
     press(&mut f, "trash");
     assert_eq!((f.b().kind.clone(), names(&f).len()), (Kind::Trash, 3));
@@ -593,6 +604,7 @@ fn trash_restore_purge_empty_and_protection() {
     f.navigate(root.to_path_buf());
     pick(&mut f, "Alpha");
     k(&mut f, Key::Delete);
+    press(&mut f, "dialog:Yes");
     settle(&mut f);
     press(&mut f, "trash");
     press(&mut f, "cmd:Empty Trash");
@@ -807,6 +819,7 @@ fn menus_open_with_properties_and_programs() {
     pick(&mut f, "readme.txt");
     f.run(Cmd::Properties);
     draw(&mut f);
+    press(&mut f, "dialog:tab:1");
     press(&mut f, "dialog:bit4");
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(std::fs::metadata(root.join("readme.txt")).unwrap().permissions().mode() & 0o004, 0, "others can no longer read");
@@ -987,4 +1000,175 @@ fn system_clipboard_round_trip() {
     std::thread::sleep(Duration::from_millis(200));
     assert!(!c.has_files() && c.get().is_none());
     println!("system clipboard ok");
+}
+
+#[test]
+fn properties_window_renames_sets_permissions_default_app_and_checks_sums() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = fixture("props");
+    let (mut f, _) = app(&root);
+    let editor = |id: &str, name: &str| glass_ui::apps::DesktopApp { id: id.into(), name: name.into(), mime: vec!["text/plain".into()], argv: vec![id.into()], ..Default::default() };
+    f.apps = vec![editor("one.desktop", "Editor One"), editor("two.desktop", "Editor Two")];
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+    pick(&mut f, "readme.txt");
+    let (x, y) = row_point(&f, "readme.txt");
+    f.right_click(x, y);
+    draw(&mut f);
+    choose(&mut f, "Properties");
+    draw(&mut f);
+    let props = |f: &Files| match &f.dialog {
+        Some(Dialog::Props(p)) => (p.info.clone(), p.default_app.clone(), p.notice.clone()),
+        _ => panic!("no properties"),
+    };
+    let labels: Vec<&str> = props(&f).0.iter().map(|i| i.0).collect();
+    for want in ["Type", "Location", "Created", "Modified", "Opened", "Changed", "Disk", "Free space"] {
+        assert!(labels.contains(&want), "{want} in {labels:?}");
+    }
+    shot(&mut f, "files-props-general.png");
+    // rename from the window
+    press(&mut f, "dialog:name");
+    ch(&mut f, "hello");
+    assert!(matches!(&f.dialog, Some(Dialog::Props(p)) if p.renamed()));
+    k(&mut f, Key::Enter);
+    assert!(root.join("hello.txt").exists() && !root.join("readme.txt").exists(), "the ending is kept");
+    // a name that is taken is refused, and said
+    press(&mut f, "dialog:name");
+    k(&mut f, Key::End);
+    for _ in 0..20 {
+        k(&mut f, Key::Backspace);
+    }
+    ch(&mut f, "Beta.bin");
+    press(&mut f, "dialog:Rename");
+    assert!(root.join("hello.txt").exists() && props(&f).2.is_some_and(|n| n.1));
+    k(&mut f, Key::Escape);
+    // permissions, including the special bits
+    press(&mut f, "dialog:tab:1");
+    let before = mode(&root.join("hello.txt"));
+    press(&mut f, "dialog:bit2");
+    assert_eq!(mode(&root.join("hello.txt")), before ^ 0o002);
+    press(&mut f, "dialog:bit2000");
+    assert!(mode(&root.join("hello.txt")) & 0o2000 != 0);
+    press(&mut f, "dialog:bit2000");
+    shot(&mut f, "files-props-permissions.png");
+    // the group list offers your groups
+    if matches!(&f.dialog, Some(Dialog::Props(p)) if p.groups.len() > 1) {
+        let (gid, other) = match &f.dialog {
+            Some(Dialog::Props(p)) => (p.group, p.groups.iter().find(|g| g.0 != p.group).unwrap().0),
+            _ => unreachable!(),
+        };
+        press(&mut f, "dialog:group");
+        shot(&mut f, "files-props-group.png");
+        press(&mut f, &format!("dialog:gid:{other}"));
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(std::fs::metadata(root.join("hello.txt")).unwrap().gid(), other);
+        press(&mut f, "dialog:group");
+        press(&mut f, &format!("dialog:gid:{gid}"));
+        assert_eq!(std::fs::metadata(root.join("hello.txt")).unwrap().gid(), gid);
+    }
+    // the default application
+    press(&mut f, "dialog:tab:2");
+    let was = props(&f).1.expect("a default");
+    let other = if was == "one.desktop" { 1 } else { 0 };
+    press(&mut f, &format!("dialog:app:{other}"));
+    assert_ne!(props(&f).1, Some(was));
+    assert!(read(base_of(&root).join("config/glass-mimeapps.list")).contains("text/plain="));
+    shot(&mut f, "files-props-open-with.png");
+    // checksums: calculated on request, and a pasted one is checked
+    press(&mut f, "dialog:tab:3");
+    press(&mut f, "dialog:sum:2");
+    f.tick();
+    draw(&mut f);
+    let sum = match &f.dialog {
+        Some(Dialog::Props(p)) => match &p.sums[2] {
+            glass_files::props::Sum::Done(v) => v.clone(),
+            _ => panic!("no SHA-256"),
+        },
+        _ => unreachable!(),
+    };
+    assert_eq!(sum.len(), 64);
+    press(&mut f, "dialog:copysum:2");
+    press(&mut f, "dialog:compare");
+    ctrl(&mut f, "v");
+    let verdict = |f: &Files| match &f.dialog {
+        Some(Dialog::Props(p)) => p.verdict(),
+        _ => None,
+    };
+    assert!(verdict(&f).is_some_and(|v| v.1 && v.0.contains("Matches the SHA-256")), "{:?}", verdict(&f));
+    shot(&mut f, "files-props-checksums.png");
+    k(&mut f, Key::Backspace);
+    ch(&mut f, if sum.ends_with('0') { "1" } else { "0" });
+    assert!(verdict(&f).is_some_and(|v| !v.1 && v.0.contains("NOT")));
+    press(&mut f, "dialog:Close");
+    assert!(f.dialog.is_none());
+    // a folder: apply to everything inside, after a second click; programs stay programs
+    put(root.join("Alpha/in/run.sh"), b"#!/bin/sh\n");
+    put(root.join("Alpha/in/data"), b"x");
+    std::fs::set_permissions(root.join("Alpha/in/run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    f.run(Cmd::Refresh);
+    pick(&mut f, "Alpha");
+    f.run(Cmd::Properties);
+    draw(&mut f);
+    press(&mut f, "dialog:tab:1");
+    press(&mut f, "dialog:bit40");
+    press(&mut f, "dialog:bit4");
+    let want = mode(&root.join("Alpha"));
+    assert_eq!(want & 0o044, 0, "{want:o}");
+    press(&mut f, "dialog:recursive");
+    assert_ne!(mode(&root.join("Alpha/in/data")) & 0o044, 0, "nothing happens on the first click");
+    shot(&mut f, "files-props-folder.png");
+    press(&mut f, "dialog:recursive");
+    settle(&mut f);
+    assert_eq!(mode(&root.join("Alpha/in/data")) & 0o177, 0o000 | (want & 0o066), "{:o}", mode(&root.join("Alpha/in/data")));
+    assert!(mode(&root.join("Alpha/in/run.sh")) & 0o100 != 0);
+    assert!(mode(&root.join("Alpha/in")) & 0o500 == 0o500);
+    k(&mut f, Key::Escape);
+    // several items at once
+    ctrl(&mut f, "a");
+    f.run(Cmd::Properties);
+    draw(&mut f);
+    assert!(matches!(&f.dialog, Some(Dialog::Props(p)) if p.entries.len() > 3 && p.tabs() == [0, 1]));
+    shot(&mut f, "files-props-many.png");
+    k(&mut f, Key::Escape);
+    assert!(f.dialog.is_none());
+}
+
+#[test]
+fn sort_by_button_and_trash_question_in_narrow_windows() {
+    let root = fixture("sortby");
+    let (mut f, _) = app(&root);
+    press(&mut f, "cmd:Sort");
+    assert!(menu_labels(&f).iter().any(|l| l == "Sort by size"));
+    shot(&mut f, "files-sort-by.png");
+    choose(&mut f, "Sort by size");
+    press(&mut f, "cmd:Sort");
+    choose(&mut f, "Ascending");
+    assert!(f.b().sort.key == SortKey::Size && !f.b().sort.descending);
+    // still there when the window is narrow
+    for w in [560.0, 420.0, 340.0] {
+        f.resize(w, 500.0);
+        draw(&mut f);
+        press(&mut f, "cmd:Sort");
+        assert!(f.menu.is_some(), "width {w}");
+        k(&mut f, Key::Escape);
+        shot(&mut f, &format!("files-sort-{}.png", w as u32));
+    }
+    f.resize(1000.0, 640.0);
+    // the command bar's Delete asks, and Cancel keeps everything
+    pick(&mut f, "Music");
+    press(&mut f, "cmd:Delete");
+    press(&mut f, "dialog:Cancel");
+    assert!(root.join("Music").exists() && f.dialog.is_none());
+    // tiny windows still draw the Properties window
+    f.run(Cmd::Properties);
+    for (w, h) in [(300.0, 240.0), (90.0, 60.0), (1.0, 1.0)] {
+        f.resize(w, h);
+        for tab in 0..2 {
+            draw(&mut f);
+            let _ = tab;
+            k(&mut f, Key::Tab);
+        }
+    }
+}
+fn base_of(root: &Path) -> std::path::PathBuf {
+    root.parent().unwrap().to_path_buf()
 }

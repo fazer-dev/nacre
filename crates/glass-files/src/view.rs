@@ -230,9 +230,9 @@ impl Files {
         let folder = self.here().is_some();
         // (label, enabled, drop-down, group start)
         let mut list: Vec<(&str, bool, bool, bool)> = if in_trash {
-            vec![("Restore", some, false, false), ("Delete", some, false, false), ("Restore all", self.b().total() > 0, false, true), ("Empty Trash", self.b().total() > 0, false, false), ("Sort", true, true, true), ("View", true, true, false)]
+            vec![("Restore", some, false, false), ("Delete", some, false, false), ("Restore all", self.b().total() > 0, false, true), ("Empty Trash", self.b().total() > 0, false, false)]
         } else {
-            vec![("New", folder, true, false), ("Cut", some, false, true), ("Copy", some, false, false), ("Paste", clip && folder, false, false), ("Rename", some, false, false), ("Delete", some, false, false), ("Sort", true, true, true), ("View", true, true, false)]
+            vec![("New", folder, true, false), ("Cut", some, false, true), ("Copy", some, false, false), ("Paste", clip && folder, false, false), ("Rename", some, false, false), ("Delete", some, false, false)]
         };
         if archives {
             list.push(("Extract all", true, false, true));
@@ -242,6 +242,27 @@ impl Files {
         if !self.undo.is_empty() {
             list.push(("Undo", true, false, true));
         }
+        // "Sort by" and "View" sit at the right end, where a narrow window can never push them off
+        let sort = self.b().sort;
+        let key = match sort.key {
+            crate::model::SortKey::Name => "Name",
+            crate::model::SortKey::Size => "Size",
+            crate::model::SortKey::Type => "Type",
+            crate::model::SortKey::Modified => "Date",
+        };
+        let long = format!("Sort by: {key} {}", if sort.descending { "↓" } else { "↑" });
+        let mut right = self.w - 8.0;
+        for (hit, text) in [("View", "View"), ("Sort", long.as_str())] {
+            // a short label when there is little room
+            let text = if hit == "Sort" && self.w < 520.0 { "Sort by" } else { text };
+            let bw = c.text_width(text, 13.0, false) + 34.0;
+            right -= bw;
+            let r = Rect::new(right, top + 5.0, bw, 30.0);
+            self.button(c, r, &format!("cmd:{hit}"), true);
+            c.text(r.x + 10.0, r.y + 20.0, text, 13.0, false, t.text);
+            chevron(c, r.right() - 13.0, r.y + 16.0, t.text_dim);
+            right -= 2.0;
+        }
         let mut x = 10.0;
         for (label, enabled, drop, group) in list {
             let bw = c.text_width(label, 13.0, false) + if drop { 34.0 } else { 20.0 };
@@ -249,7 +270,7 @@ impl Files {
                 c.fill_rrect(Rect::new(x + 1.0, top + 9.0, 1.0, 22.0), 0.0, t.wash(30));
                 x += 8.0;
             }
-            if x + bw > self.w - 8.0 {
+            if x + bw > right - 6.0 {
                 break;
             }
             let r = Rect::new(x, top + 5.0, bw, 30.0);

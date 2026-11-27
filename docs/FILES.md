@@ -10,6 +10,8 @@ Glass's file manager (`glass-files`). It acts on real files, as you.
 | Opening | default application, Open with, "Always open … with", run programs and `.desktop` launchers after asking, terminal here |
 | Changing | new folder / text file / script, rename (several at once, numbered), cut, copy, paste, paste into folder, duplicate, make link, drag and drop (Ctrl copies), permissions, Undo |
 | Safety | nothing is overwritten without asking (Replace, Merge, Skip, Keep both, Cancel; "do this for all"); copies are written beside the target and renamed into place; a stopped copy leaves no half files; your home folder, `/` and system folders cannot be moved or trashed |
+| Sorting | **Sort by** at the right of the command bar: name, size, type or date, ascending or descending (also by clicking a column heading) |
+| Properties | right-click → Properties (Alt+Enter): **General** (rename, size and size on disk, contents, type, location, created/modified/opened/changed, disk and free space, opens with, copy path), **Permissions** (read/write/run for owner, group and others, set-ID and sticky bits, change group, allow as program, apply to everything inside a folder), **Open With** (choose the default application), **Checksums** (MD5, SHA-1, SHA-256, SHA-512; paste one to compare). Not there: changing the owner (needs administrator rights), ACLs, extended attributes, custom icons and tags |
 | Trash | the freedesktop.org Trash (shared with other desktops), also on other drives; restore (asks if something is in the way), delete for good, empty |
 | Archives | unpack zip, 7z, rar, tar (gz, bz2, xz, zst, lz4), iso, cab, deb, rpm and single compressed files, with passwords; always into a new folder; pack to zip, tar.gz, tar.xz, tar.zst or 7z |
 | Search | typing filters the folder; Enter searches the folders below; "Show in folder" |
@@ -22,7 +24,7 @@ Long operations run in the background with a progress card and a Stop button.
 ## Keys
 Arrows, PageUp/Down, Home/End (Shift extends), Space toggles · Enter open, Ctrl+Enter in a new tab, Alt+Enter properties ·
 Backspace or Alt+Up up, Alt+Left/Right back/forward · type to filter, Ctrl+F search · Ctrl+C/X/V, Ctrl+Shift+C copy path,
-Ctrl+Z undo · Del to Trash, Shift+Del for good · F2 rename · Ctrl+Shift+N new folder · Ctrl+T/W tab, Ctrl+Tab switch,
+Ctrl+Z undo · Del to Trash (asks first), Shift+Del for good (asks first) · F2 rename · Ctrl+Shift+N new folder · Ctrl+T/W tab, Ctrl+Tab switch,
 Ctrl+N window · Ctrl+1/2 view · Ctrl+H hidden · Alt+P preview · F4 terminal · F5 refresh · Menu or Shift+F10 menu.
 Middle click opens a folder in a new tab.
 
