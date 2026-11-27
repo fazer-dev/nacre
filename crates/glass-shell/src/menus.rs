@@ -95,6 +95,10 @@ impl Desktop {
             return;
         }
         let (mx, my) = (self.ui.mx, self.ui.my);
+        if self.tray_pointer(crate::tray::Click::Context) {
+            self.ctx = None;
+            return;
+        }
         let screen = self.screen_at(mx, my);
         self.ctx = None;
         if self.launcher_open {

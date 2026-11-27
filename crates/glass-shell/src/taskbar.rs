@@ -197,7 +197,7 @@ impl Desktop {
             3 => mx >= p.right() - edge - 1.0,
             _ => my >= p.bottom() - edge - 1.0,
         };
-        let busy = self.qs_open || self.launcher_open || self.ctx.is_some() || self.calendar_open;
+        let busy = self.qs_open || self.launcher_open || self.ctx.is_some() || self.calendar_open || self.tray_popup_open();
         let over = self.dock_reveal.x > 0.05 && self.dock_rect().inset(-8.0).contains(mx, my);
         if at_edge || over || busy {
             self.dock_hide_ms = 0.0;
@@ -280,6 +280,7 @@ impl Desktop {
     }
     /// Length of the tray along the bar.
     fn tray_len(&self) -> f32 {
+        let icons = self.tray_icons_len();
         if self.tray_vertical() {
             let mut n = 70.0 + 8.0; // clock
             for on in [self.sys.wifi_present, self.sys.volume.is_some(), self.sys.battery.is_some()] {
@@ -287,9 +288,9 @@ impl Desktop {
                     n += 26.0;
                 }
             }
-            n + 16.0
+            icons + n + 16.0
         } else {
-            self.status_len() + 6.0 + if self.settings.clock_show_date { 96.0 } else { 70.0 } + 14.0
+            icons + self.status_len() + 6.0 + if self.settings.clock_show_date { 96.0 } else { 70.0 } + 14.0
         }
     }
     /// The status area (Wi-Fi, sound, battery, clock). Clicking it opens Quick Settings.
@@ -297,7 +298,7 @@ impl Desktop {
         if self.has_panel() {
             let p = self.panel_rect();
             // macOS keeps the clock beside the status icons on the right; GNOME / Ubuntu put it in the middle
-            let w = if self.settings.bar_style == 2 { self.status_len() + self.panel_clock_len() } else { self.status_len() };
+            let w = self.tray_icons_len() + if self.settings.bar_style == 2 { self.status_len() + self.panel_clock_len() } else { self.status_len() };
             return Rect::new(p.right() - 8.0 - w, p.y, w, p.h);
         }
         let d = self.dock_rect();
@@ -339,11 +340,13 @@ impl Desktop {
     }
     /// The Wi-Fi / sound / battery cluster: clicking it opens Quick Settings (the clock beside it opens the calendar).
     pub fn qs_button_rect(&self) -> Rect {
-        let (tr, ck) = (self.tray_rect(), self.clock_rect());
+        // other programs' icons come first in the status area
+        let (tr, ck, icons) = (self.tray_rect(), self.clock_rect(), self.tray_icons_len());
         if self.has_panel() {
-            return if self.settings.bar_style == 2 { Rect::new(tr.x, tr.y, (ck.x - tr.x).max(0.0), tr.h) } else { tr };
+            let end = if self.settings.bar_style == 2 { ck.x } else { tr.right() };
+            return Rect::new(tr.x + icons, tr.y, (end - tr.x - icons).max(0.0), tr.h);
         }
-        if self.tray_vertical() { Rect::new(tr.x, tr.y, tr.w, (ck.y - tr.y).max(0.0)) } else { Rect::new(tr.x, tr.y, (ck.x - tr.x).max(0.0), tr.h) }
+        if self.tray_vertical() { Rect::new(tr.x, tr.y + icons, tr.w, (ck.y - tr.y - icons).max(0.0)) } else { Rect::new(tr.x + icons, tr.y, (ck.x - tr.x - icons).max(0.0), tr.h) }
     }
     /// The interactive part at the left of the panel: the Glass menu (macOS) or "Activities" (GNOME / Ubuntu).
     pub fn panel_left_rect(&self) -> Rect {
@@ -571,6 +574,7 @@ impl Desktop {
         let line = if self.settings.clock_show_date { format!("{}  {}", now.format("%a %b %-d"), time) } else { time };
         let lw = c.text_width(&line, 14.0, true);
         c.text(ck.x + (ck.w - lw) / 2.0, cy + 5.0, &line, 14.0, true, col);
+        self.draw_tray_icons(c);
         c.end_layer();
     }
 
@@ -585,6 +589,7 @@ impl Desktop {
         if self.calendar_open || ck.contains(self.ui.mx, self.ui.my) {
             c.fill_rrect(ck, 14.0, t.wash(if self.calendar_open { 46 } else { 26 }));
         }
+        self.draw_tray_icons(c);
         let (time, date) = clock_strings(self.settings.clock_24h, self.settings.clock_show_date);
         let col = t.text;
         if self.tray_vertical() {

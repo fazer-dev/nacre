@@ -29,6 +29,10 @@ impl State {
     }
     /// Publish the pixels of an X11 window after its wl_surface committed.
     pub(super) fn publish_x(&mut self, root: &WlSurface, win_id: X11Window) {
+        // tray icons are read through X; their windows are never drawn
+        if self.tray_holders.iter().any(|w| w.window_id() == win_id) {
+            return;
+        }
         self.ingest(root);
         let Some(x) = self.x_by_win(win_id) else { return };
         let (id, or, loc) = (x.id, x.or, x.win.geometry().loc);
@@ -86,6 +90,12 @@ impl XwmHandler for State {
         }
     }
     fn mapped_override_redirect_window(&mut self, _xwm: XwmId, window: X11Surface) {
+        // the hidden holders of X11 tray icons are never shown; they are remembered for clicking
+        if window.class() == crate::xtray::CLASS {
+            self.tray_holders.retain(|w| w.window_id() != window.window_id());
+            self.tray_holders.push(window);
+            return;
+        }
         let id = self.next_id;
         self.next_id += 1;
         self.log.push(format!("x11 override-redirect id={id}"));
@@ -95,6 +105,7 @@ impl XwmHandler for State {
         self.x_gone(&window);
     }
     fn destroyed_window(&mut self, _xwm: XwmId, window: X11Surface) {
+        self.tray_holders.retain(|w| w.window_id() != window.window_id());
         self.x_gone(&window);
     }
     fn configure_request(&mut self, _xwm: XwmId, window: X11Surface, x: Option<i32>, y: Option<i32>, w: Option<u32>, h: Option<u32>, _reorder: Option<Reorder>) {
@@ -197,6 +208,77 @@ impl Compositor {
             })
             .map_err(|e| format!("event loop: {e}"))?;
         Ok(n)
+    }
+    /// Once both Xwayland and the desktop's tray exist: old X11 tray icons join the tray.
+    pub(crate) fn start_x11_tray(&mut self) {
+        if self.xtray_started || self.state.xwm.is_none() {
+            return;
+        }
+        let (Some(display), Some(tray)) = (self.state.xdisplay, self.desktop.tray.as_ref()) else { return };
+        self.xtray_started = true;
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.xtray_presses = Some(rx);
+        crate::xtray::start(display, tray.external(), tx);
+    }
+    /// Clicks on old X11 tray icons, made on their hidden windows through the ordinary pointer. Xwayland handles input a
+    /// moment after receiving it, so it goes in steps: the pointer enters the window, a little later the button is
+    /// pressed, and later still the pointer is given back to whatever it is really over.
+    pub(crate) fn x11_tray_presses(&mut self) {
+        use std::time::{Duration, Instant};
+        if let Some(r) = self.xtray_presses.as_ref() {
+            self.xtray_waiting.extend(r.try_iter().map(|p| (p, Instant::now())));
+        }
+        let Some(ptr) = self.state.seat.get_pointer() else { return };
+        let t = self.state.time_ms();
+        match self.xtray_click {
+            Some((p, entered, false)) if entered.elapsed() >= Duration::from_millis(60) => {
+                match p.button {
+                    1..=3 => {
+                        let code = [0x110, 0x112, 0x111][p.button as usize - 1];
+                        for state in [ButtonState::Pressed, ButtonState::Released] {
+                            ptr.button(&mut self.state, &ButtonEvent { button: code, state, serial: SERIAL_COUNTER.next_serial(), time: t });
+                            ptr.frame(&mut self.state);
+                        }
+                    }
+                    b => {
+                        let axis = if b <= 5 { Axis::Vertical } else { Axis::Horizontal };
+                        let step = if b % 2 == 0 { -1 } else { 1 };
+                        let frame = AxisFrame::new(t).source(AxisSource::Wheel).value(axis, step as f64 * 15.0).v120(axis, step * 120);
+                        ptr.axis(&mut self.state, frame);
+                        ptr.frame(&mut self.state);
+                    }
+                }
+                self.xtray_click = Some((p, Instant::now(), true));
+                let _ = self.display.flush_clients();
+            }
+            Some((_, clicked, true)) if clicked.elapsed() >= Duration::from_millis(250) => {
+                self.xtray_click = None;
+                self.pointer_move(self.last_ptr.0, self.last_ptr.1);
+                let _ = self.display.flush_clients();
+            }
+            Some(_) => {}
+            None => {
+                let Some(&(p, since)) = self.xtray_waiting.first() else { return };
+                // the shell acted on the button going down: the click is made once the real button is up again
+                if ptr.is_grabbed() && since.elapsed() < Duration::from_secs(2) {
+                    return;
+                }
+                self.xtray_waiting.remove(0);
+                let Some(surface) = self.state.tray_holders.iter().find(|w| w.window_id() == p.window).and_then(|w| w.wl_surface()) else {
+                    self.state.log.push("x11 tray: the icon's window has no surface yet".into());
+                    return;
+                };
+                if ptr.is_grabbed() || self.desktop.input_captured() {
+                    return;
+                }
+                let at = (p.x as f64, p.y as f64);
+                let corner = ((p.x - p.half) as f64, (p.y - p.half) as f64);
+                ptr.motion(&mut self.state, Some((surface, corner.into())), &MotionEvent { location: at.into(), serial: SERIAL_COUNTER.next_serial(), time: t });
+                ptr.frame(&mut self.state);
+                self.xtray_click = Some((p, Instant::now(), false));
+                let _ = self.display.flush_clients();
+            }
+        }
     }
     /// The X display apps should use, once Xwayland is enabled.
     pub fn x_display(&self) -> Option<u32> {

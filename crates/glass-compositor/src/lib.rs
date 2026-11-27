@@ -13,6 +13,7 @@ pub mod kms_gl;
 mod protocols;
 mod surfaces;
 mod xwayland;
+mod xtray;
 use smithay::{reexports::calloop::EventLoop, wayland::xwayland_shell::XWaylandShellState, xwayland::X11Wm};
 use smithay::delegate_xwayland_shell;
 use glass_shell::desktop::{Desktop, PopupImg, ShellEvent};
@@ -188,6 +189,8 @@ pub struct State {
     /// wl_surface of an X11 window -> its X11 window id (set when Xwayland associates them)
     x_surface_win: HashMap<ObjectId, u32>,
     xdisplay: Option<u32>,
+    /// The hidden windows holding old X11 tray icons.
+    tray_holders: Vec<smithay::xwayland::X11Surface>,
     inhibitors: Vec<WlSurface>,
     next_id: u32,
     events: Vec<ClientEvent>,
@@ -805,6 +808,12 @@ pub struct Compositor {
     out_scale: i32,
     /// The keyboard settings last applied (layout, variant, options, repeat delay, rate).
     kb_applied: Option<(glass_ui::input::XkbSpec, u32, u32)>,
+    /// The X11 tray runs on this compositor's Xwayland.
+    xtray_started: bool,
+    xtray_presses: Option<std::sync::mpsc::Receiver<xtray::Press>>,
+    xtray_waiting: Vec<(xtray::Press, std::time::Instant)>,
+    /// The tray click being made: (what, since when, whether the button was sent).
+    xtray_click: Option<(xtray::Press, std::time::Instant, bool)>,
 }
 
 impl Compositor {
@@ -875,6 +884,7 @@ impl Compositor {
             x_wins: vec![],
             x_surface_win: HashMap::new(),
             xdisplay: None,
+            tray_holders: vec![],
             inhibitors: vec![],
             dh,
             toplevels: vec![],
@@ -897,7 +907,6 @@ impl Compositor {
         let mut desktop = Desktop::new(w, h, settings);
         if std::env::var("GLASS_NO_WIDGETS").is_err() {
             desktop.load_widgets();
-            desktop.run_autostart();
         }
         desktop.external_launch = true;
         desktop.refresh_installed();
@@ -908,7 +917,7 @@ impl Compositor {
             Box::new(glass_shell::services::SystemBackend::new())
         };
         desktop.attach_services(glass_shell::services::Services::start(backend));
-        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, outputs: vec![], managed_outputs: vec![], frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None })
+        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, outputs: vec![], managed_outputs: vec![], frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None })
     }
 
     /// Compose on the GPU from now on (call before any client connects): clients get the GPU's buffer formats,
@@ -1066,6 +1075,8 @@ impl Compositor {
         let _ = self.display.dispatch_clients(&mut self.state);
         let _ = self.event_loop.dispatch(Some(std::time::Duration::ZERO), &mut self.state);
         self.dirty |= self.desktop.poll_services();
+        self.start_x11_tray();
+        self.x11_tray_presses();
         self.apply_keyboard_settings();
         let events: Vec<ClientEvent> = self.state.events.drain(..).collect();
         self.dirty |= !events.is_empty();
@@ -1319,12 +1330,16 @@ impl Compositor {
             }
         }
     }
-    /// A mouse button other than left/right (middle = 0x112, side = 0x113, extra = 0x114): goes to the client under the pointer.
+    /// A mouse button other than left/right (middle = 0x112, side = 0x113, extra = 0x114): goes to the client under the
+    /// pointer; the middle button over the shell's own parts (tray icons) goes to the shell.
     pub fn pointer_button_code(&mut self, code: u32, down: bool) {
         self.dirty = true;
         self.desktop.note_activity();
         if self.desktop.input_captured() {
             return; // clients get no input while the screen is locked
+        }
+        if code == 0x112 && self.desktop.external_under(self.last_ptr.0, self.last_ptr.1).is_none() {
+            self.desktop.pointer_button_middle(down);
         }
         let t = self.state.time_ms();
         if let Some(ptr) = self.state.seat.get_pointer() {
@@ -1487,7 +1502,7 @@ impl Compositor {
     }
     /// True when the keyboard should go to a client rather than the shell.
     pub fn keyboard_goes_to_client(&self) -> bool {
-        !self.desktop.input_captured() && !self.desktop.launcher_open && self.desktop.top_external().is_some()
+        !self.desktop.input_captured() && !self.desktop.launcher_open && !self.desktop.tray_popup_open() && self.desktop.top_external().is_some()
     }
     pub fn display_handle(&self) -> &DisplayHandle {
         &self.state.dh

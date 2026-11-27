@@ -105,6 +105,9 @@ impl Desktop {
             self.launcher_wheel(lines);
             return true;
         }
+        if self.tray_wheel(lines) {
+            return true;
+        }
         if self.dropdown.is_some() {
             self.dropdown_wheel += lines;
             return true;

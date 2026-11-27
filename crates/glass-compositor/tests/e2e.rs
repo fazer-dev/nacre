@@ -753,6 +753,71 @@ fn x11_apps_run_through_xwayland() {
 }
 
 #[test]
+fn old_x11_tray_icons_join_the_tray() {
+    if which("Xwayland").is_err() || !Command::new("python3").args(["-c", "import gi; gi.require_version('Gtk','3.0'); from gi.repository import Gtk; Gtk.StatusIcon"]).status().is_ok_and(|s| s.success()) {
+        eprintln!("skipping: Xwayland or PyGObject with GTK 3 missing");
+        return;
+    }
+    let mut c = setup("xtray");
+    let (tray, _bus_requests) = glass_shell::tray::Tray::detached();
+    c.desktop.attach_tray(tray);
+    let display = c.enable_xwayland().expect("Xwayland starts");
+    assert!(run_until(&mut c, 20, |c| c.state.log.iter().any(|l| l.contains("window manager started"))), "{:?}", c.state.log);
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/x11_tray.py");
+    let mut cmd = Command::new("python3");
+    cmd.arg(script).env("DISPLAY", format!(":{display}")).env("GDK_BACKEND", "x11").env_remove("WAYLAND_DISPLAY").stdout(Stdio::piped()).stderr(Stdio::inherit());
+    let mut child = cmd.spawn().expect("python3");
+    let out = child.stdout.take().unwrap();
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        for l in BufReader::new(out).lines().map_while(Result::ok) {
+            let _ = tx.send(l);
+        }
+    });
+    let mut lines: Vec<String> = vec![];
+    let red = |c: &Compositor| c.desktop.tray_ui.items.iter().any(|i| i.key.starts_with("x11:") && i.icon.as_ref().is_some_and(|p| p.pm.pixel(16, 16).is_some_and(|p| p.red() > 200 && p.green() < 80)));
+    let got = run_until(&mut c, 25, |c| red(c));
+    lines.extend(rx.try_iter());
+    assert!(got, "no icon docked; items={:?} lines={lines:?}", c.desktop.tray_ui.items);
+    assert_eq!(c.desktop.tray_ui.items.len(), 1);
+    assert_eq!(c.desktop.tray_ui.items[0].title, "Legacy tray");
+    assert!(c.desktop.or_windows.is_empty() && c.desktop.externals.is_empty(), "the holder window is never shown");
+    log_line("[PASS] an X11 (XEmbed) tray icon docks into the Glass tray with its name and picture");
+    frames(&mut c, 6);
+    let r = c.desktop.tray_slot_rect(0);
+    let (x, y) = ((r.x + r.w / 2.0) as i32, (r.y + r.h / 2.0) as i32);
+    assert!(px(&c, x, y)[0] > 200 && px(&c, x, y)[1] < 80, "drawn on the taskbar: {:?}", px(&c, x, y));
+    save(&c, "xembed-tray.png");
+    c.pointer_move(x as f32, y as f32);
+    frames(&mut c, 3);
+    c.pointer_button(true);
+    frames(&mut c, 3);
+    c.pointer_button(false);
+    let heard = run_until(&mut c, 10, |_| {
+        lines.extend(rx.try_iter());
+        lines.iter().any(|l| l == "ACTIVATE")
+    });
+    assert!(heard, "the click never arrived: {lines:?}");
+    assert!(lines.iter().any(|l| l == &format!("PRESS 1 {x} {y}")), "with the screen position of the icon: {lines:?}");
+    log_line("[PASS] a click reaches the program with the icon's place on screen");
+    let green = run_until(&mut c, 10, |c| c.desktop.tray_ui.items.first().and_then(|i| i.icon.as_ref()).is_some_and(|p| p.pm.pixel(16, 16).is_some_and(|p| p.green() > 200 && p.red() < 80)));
+    assert!(green, "the picture never changed");
+    log_line("[PASS] a changed picture is shown");
+    c.pointer_button_right(true);
+    c.pointer_button_right(false);
+    let menu = run_until(&mut c, 10, |_| {
+        lines.extend(rx.try_iter());
+        lines.iter().any(|l| l == "MENU 3")
+    });
+    assert!(menu, "no menu request: {lines:?}");
+    log_line("[PASS] a right click asks the program for its menu");
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(run_until(&mut c, 10, |c| c.desktop.tray_ui.items.is_empty()), "the icon stays after the program ended");
+    log_line("[PASS] the icon goes away with its program");
+}
+
+#[test]
 fn raw_evdev_keys_drive_the_shell_like_the_nested_window_does() {
     let mut c = setup("keys");
     let tap = |c: &mut Compositor, code: u32| {

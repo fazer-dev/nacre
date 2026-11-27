@@ -140,6 +140,11 @@ fn start_session(comp: &mut Compositor) {
     start_xwayland(comp);
     if !comp.desktop.kiosk {
         session_services(comp);
+        // the login apps start only in a real session: a nested window or a test must not start second copies of the
+        // host desktop's background programs
+        if std::env::var_os("GLASS_NO_AUTOSTART").is_none() {
+            comp.desktop.run_autostart();
+        }
     }
 }
 
@@ -214,6 +219,16 @@ fn main() {
                 Err(e) => eprintln!("screen sharing: {e}"),
             }
         }
+        if !o.kiosk && std::env::var("GLASS_NO_TRAY").is_err() {
+            // other apps' tray icons: owned early, because programs look for the tray as they start
+            match glass_shell::tray::start(None) {
+                Ok(t) => {
+                    println!("tray: serving org.kde.StatusNotifierWatcher");
+                    comp.desktop.attach_tray(t);
+                }
+                Err(e) => eprintln!("tray: {e}"),
+            }
+        }
         if !o.kiosk && std::env::var("GLASS_NO_NOTIFYD").is_err() {
             // other apps' notifications (notify-send, browsers, chat apps): this session owns the notification service
             match glass_shell::notifyd::start(None) {
@@ -253,6 +268,13 @@ fn main() {
     }
     if o.headless {
         comp.desktop.kiosk = o.kiosk;
+        // the tray in a test session (only ever on a private session bus)
+        if std::env::var_os("GLASS_SESSION_SERVICES").is_some() {
+            match glass_shell::tray::start(None) {
+                Ok(t) => comp.desktop.attach_tray(t),
+                Err(e) => eprintln!("tray: {e}"),
+            }
+        }
         // testing the session services without a real display (only ever on a private session bus)
         if std::env::var_os("GLASS_SESSION_SERVICES").is_some() {
             session_services(&comp);

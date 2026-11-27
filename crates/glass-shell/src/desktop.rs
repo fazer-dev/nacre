@@ -14,6 +14,8 @@ pub(crate) mod taskman_ui;
 pub use taskman_ui::{Sort, TaskState, TABS as TASK_TABS};
 #[path = "peek.rs"]
 mod peek;
+#[path = "tray_ui.rs"]
+pub mod tray_ui;
 #[path = "settings_pages.rs"]
 mod settings_pages;
 #[path = "settings_ui.rs"]
@@ -254,6 +256,9 @@ pub struct Desktop {
     pub widgets: WidgetLayer,
     /// The notification service (set by real sessions): other apps' notifications arrive through it.
     pub notifyd: Option<crate::notifyd::Daemon>,
+    /// Other programs' tray icons (real sessions).
+    pub tray: Option<crate::tray::Tray>,
+    pub tray_ui: tray_ui::TrayUi,
     /// The wallpaper library, the decoded picture behind the current one, thumbnails, the animated player and the two dialogs.
     pub library: Vec<glass_ui::library::Entry>,
     library_ready: bool,
@@ -515,6 +520,8 @@ impl Desktop {
             history: vec![],
             widgets: WidgetLayer::new(),
             notifyd: None,
+            tray: None,
+            tray_ui: Default::default(),
             library: vec![],
             library_ready: false,
             wp_src: None,
@@ -787,6 +794,7 @@ impl Desktop {
             self.toggle_widget_edit();
         } else if self.switcher.is_some() {
             self.switcher = None;
+        } else if self.close_tray_popups() {
         } else if self.ctx.is_some() {
             self.ctx = None;
         } else if self.calendar_open {
@@ -1410,7 +1418,7 @@ impl Desktop {
     pub fn external_under(&self, x: f32, y: f32) -> Option<(u32, f32, f32)> {
         // the taskbar only takes the pointer where it is actually drawn (not over a fullscreen app, not in a kiosk)
         let dock_hit = !self.kiosk && self.fullscreen_top().is_none() && self.bar_contains(x, y);
-        if self.input_captured() || self.modal_overlay() || self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.switcher.is_some() || dock_hit {
+        if self.input_captured() || self.modal_overlay() || self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.tray_popup_open() || self.switcher.is_some() || dock_hit {
             return None;
         }
         if let Some(p) = self.or_under(x, y).or_else(|| self.popup_under(x, y)) {
@@ -1707,6 +1715,10 @@ impl Desktop {
             return;
         }
         if self.switcher_click() || self.ctx_click() || self.snap_click() {
+            return;
+        }
+        if self.tray_pointer(crate::tray::Click::Primary) {
+            self.ui.clicked = false;
             return;
         }
         if let Some(k) = (0..self.toasts.len()).find(|&k| self.toast_rect(k).contains(mx, my)) {
@@ -2183,6 +2195,7 @@ impl Desktop {
             self.draw_snap_flyout(c);
         }
         animating |= self.draw_ctx_menu(c, dt_ms, instant);
+        animating |= self.draw_tray_popups(c, dt_ms);
         // notification centre (calendar)
         if self.calendar_open {
             self.ui.ids.clear();

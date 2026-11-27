@@ -1,0 +1,5 @@
+item label="Indicator test" id="glass-tray-test" title="Indicator test" status=Active icon=Some((44, 44)) menu=true
+item label="Vesktop" id="chrome_status_icon_1" title="" status=Active icon=Some((64, 64)) menu=true
+menu of "glass-tray-test": ["Say hello", "More", "Checked"]
+menu of "chrome_status_icon_1": ["Open", "About", "Repair Vencord", "Reset Vesktop", "", "Restart", "Quit"]
+after "Quit" its icon is gone

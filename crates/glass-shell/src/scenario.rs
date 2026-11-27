@@ -2890,6 +2890,329 @@ mod focused {
         assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
     }
 
+    /// A program with a tray icon, as Electron (properties and pictures) or libappindicator (a theme name, a menu, no
+    /// `Activate`) would be.
+    struct FakeItem {
+        log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        status: std::sync::Arc<std::sync::Mutex<String>>,
+        icon_name: String,
+        icon_dir: String,
+        pixels: Vec<(i32, i32, Vec<u8>)>,
+        activatable: bool,
+    }
+    #[zbus::interface(name = "org.kde.StatusNotifierItem")]
+    impl FakeItem {
+        fn activate(&self, x: i32, y: i32) -> zbus::fdo::Result<()> {
+            if !self.activatable {
+                return Err(zbus::fdo::Error::UnknownMethod("no Activate".into()));
+            }
+            self.log.lock().unwrap().push(format!("activate {}", x > 0 && y > 0));
+            Ok(())
+        }
+        fn secondary_activate(&self, _x: i32, _y: i32) {
+            self.log.lock().unwrap().push("secondary".into());
+        }
+        fn context_menu(&self, _x: i32, _y: i32) {
+            self.log.lock().unwrap().push("context".into());
+        }
+        fn scroll(&self, delta: i32, orientation: &str) {
+            self.log.lock().unwrap().push(format!("scroll {delta} {orientation}"));
+        }
+        #[zbus(property)]
+        fn id(&self) -> String {
+            "fake".into()
+        }
+        #[zbus(property)]
+        fn title(&self) -> String {
+            "Fake chat".into()
+        }
+        #[zbus(property)]
+        fn status(&self) -> String {
+            self.status.lock().unwrap().clone()
+        }
+        #[zbus(property)]
+        fn icon_name(&self) -> String {
+            self.icon_name.clone()
+        }
+        #[zbus(property)]
+        fn icon_theme_path(&self) -> String {
+            self.icon_dir.clone()
+        }
+        #[zbus(property)]
+        fn icon_pixmap(&self) -> Vec<(i32, i32, Vec<u8>)> {
+            self.pixels.clone()
+        }
+        #[zbus(property)]
+        fn tool_tip(&self) -> (String, Vec<(i32, i32, Vec<u8>)>, String, String) {
+            (String::new(), vec![], "3 unread messages".into(), String::new())
+        }
+        #[zbus(property)]
+        fn menu(&self) -> zbus::zvariant::OwnedObjectPath {
+            zbus::zvariant::ObjectPath::try_from("/MenuBar").unwrap().into()
+        }
+    }
+    struct FakeMenu {
+        log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+    type Node = (i32, std::collections::HashMap<String, zbus::zvariant::OwnedValue>, Vec<zbus::zvariant::OwnedValue>);
+    fn node(id: i32, props: &[(&str, zbus::zvariant::Value<'static>)], children: Vec<Node>) -> Node {
+        use zbus::zvariant::{OwnedValue, Value};
+        let props = props.iter().map(|(k, v)| (k.to_string(), OwnedValue::try_from(v.try_clone().unwrap()).unwrap())).collect();
+        let children = children.into_iter().map(|c| OwnedValue::try_from(Value::from(zbus::zvariant::Structure::from(c))).unwrap()).collect();
+        (id, props, children)
+    }
+    #[zbus::interface(name = "com.canonical.dbusmenu")]
+    impl FakeMenu {
+        fn get_layout(&self, _parent: i32, _depth: i32, _names: Vec<String>) -> (u32, Node) {
+            use zbus::zvariant::Value;
+            let s = |t: &str| Value::from(t.to_string());
+            (1, node(0, &[], vec![
+                node(1, &[("label", s("_Open"))], vec![]),
+                node(2, &[("type", s("separator"))], vec![]),
+                node(3, &[("label", s("Mute")), ("toggle-type", s("checkmark")), ("toggle-state", Value::I32(1))], vec![]),
+                node(4, &[("label", s("Greyed")), ("enabled", Value::Bool(false))], vec![]),
+                node(5, &[("label", s("Hidden")), ("visible", Value::Bool(false))], vec![]),
+                node(6, &[("label", s("Status")), ("children-display", s("submenu"))], vec![node(7, &[("label", s("Away"))], vec![])]),
+                node(8, &[("label", s("_Quit"))], vec![]),
+            ]))
+        }
+        fn about_to_show(&self, id: i32) -> bool {
+            self.log.lock().unwrap().push(format!("about {id}"));
+            false
+        }
+        fn event(&self, id: i32, kind: &str, _data: zbus::zvariant::Value<'_>, _time: u32) {
+            if kind == "clicked" {
+                self.log.lock().unwrap().push(format!("clicked {id}"));
+            }
+        }
+    }
+
+    #[test]
+    fn tray_icons_from_other_apps_with_menus() {
+        let _turn = serial();
+        let bus = PrivateBus::start();
+        let mut h = fresh("tray");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        let s = &mut h;
+        s.d.windows.clear();
+        s.d.toasts.clear();
+        s.d.attach_tray(crate::tray::start(Some(&bus.addr)).expect("the tray starts on the private bus"));
+        // a second tray on the same bus is refused rather than fighting over the name
+        s.check("only one tray owns the name", crate::tray::start(Some(&bus.addr)).is_err(), "second start".into());
+        let pump = |s: &mut Harness| {
+            for _ in 0..40 {
+                s.d.poll_services();
+                s.frame();
+                std::thread::sleep(std::time::Duration::from_millis(6));
+            }
+        };
+        let icons = std::env::temp_dir().join(format!("glass-tray-icons-{}", std::process::id()));
+        std::fs::create_dir_all(&icons).unwrap();
+        let mut green = tiny_skia::Pixmap::new(24, 24).unwrap();
+        green.fill(tiny_skia::Color::from_rgba8(20, 230, 60, 255));
+        green.save_png(icons.join("fake-indicator.png")).unwrap();
+        let program = |name: &str, activatable: bool, icon_name: &str, path: &str, pixels: Vec<(i32, i32, Vec<u8>)>| {
+            let log: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+            let status = std::sync::Arc::new(std::sync::Mutex::new("Active".to_string()));
+            let item = FakeItem { log: log.clone(), status: status.clone(), icon_name: icon_name.into(), icon_dir: icons.display().to_string(), pixels, activatable };
+            let c = zbus::blocking::connection::Builder::address(bus.addr.as_str()).unwrap().serve_at(path, item).unwrap().serve_at("/MenuBar", FakeMenu { log: log.clone() }).unwrap().build().unwrap();
+            let arg = if path == "/StatusNotifierItem" { c.unique_name().unwrap().to_string() } else { path.to_string() };
+            c.call_method(Some(crate::tray::WATCHER), crate::tray::WATCHER_PATH, Some(crate::tray::WATCHER), "RegisterStatusNotifierItem", &(arg.as_str(),)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            (c, log, status)
+        };
+        let red: Vec<u8> = std::iter::repeat([255u8, 240, 30, 30]).take(32 * 32).flatten().collect();
+        let (a, alog, astatus) = program("electron", true, "", "/StatusNotifierItem", vec![(32, 32, red)]);
+        pump(s);
+        let (_b, blog, _) = program("appindicator", false, "fake-indicator", "/org/ayatana/NotificationItem/fake", vec![]);
+        pump(s);
+        let items = s.d.tray_ui.items.clone();
+        s.check("both kinds of tray icon appear, with picture, name and tooltip", items.len() == 2 && items.iter().all(|i| i.icon.is_some() && i.has_menu && i.label() == "3 unread messages"), format!("{:?}", items.iter().map(|i| (&i.id, i.icon.is_some(), i.label())).collect::<Vec<_>>()));
+        let listed: Vec<String> = zbus::blocking::Proxy::new(&a, crate::tray::WATCHER, crate::tray::WATCHER_PATH, crate::tray::WATCHER).unwrap().get_property("RegisteredStatusNotifierItems").unwrap();
+        s.check("the watcher lists them for other hosts", listed.len() == 2 && listed[1].ends_with("/org/ayatana/NotificationItem/fake"), format!("{listed:?}"));
+        s.settle();
+        let slots = s.d.tray_slots();
+        let (ra, rb) = (s.d.tray_slot_rect(0), s.d.tray_slot_rect(1));
+        let pixel = |s: &Harness, r: Rect| {
+            let k = s.d.scale;
+            let p = s.c.pm.pixel(((r.x + r.w / 2.0) * k) as u32, ((r.y + r.h / 2.0) * k) as u32).unwrap();
+            (p.red(), p.green(), p.blue())
+        };
+        s.check("on the bar, before Wi-Fi, sound and the clock", slots.len() == 2 && s.d.tray_rect().contains(ra.x, ra.y + 1.0) && rb.right() <= s.d.qs_button_rect().x + 0.5 && s.d.dock_rect().contains(rb.x, rb.y), format!("{ra:?} {rb:?} {:?}", s.d.qs_button_rect()));
+        let (pa, pb) = (pixel(s, ra), pixel(s, rb));
+        s.check("drawn with their own pictures", pa.0 > 200 && pa.1 < 80 && pb.1 > 200 && pb.0 < 80, format!("{pa:?} {pb:?}"));
+        s.mv(ra.x + 13.0, ra.y + 13.0);
+        for _ in 0..60 {
+            s.frame();
+        }
+        s.shot(shots, "tray-tooltip.png");
+        // a copy of a program's log, so no lock is held while a check is formatted
+        let said = |l: &std::sync::Arc<std::sync::Mutex<Vec<String>>>| -> Vec<String> { l.lock().unwrap().clone() };
+        // left click: activate
+        s.click(ra.x + 13.0, ra.y + 13.0);
+        pump(s);
+        s.check("a click activates the program", said(&alog).contains(&"activate true".to_string()), format!("{:?}", said(&alog)));
+        s.d.pointer_button_middle(true);
+        s.frame();
+        let used = s.d.wheel(-1.0);
+        pump(s);
+        s.check("middle click and the wheel reach it", used && said(&alog).contains(&"secondary".to_string()) && said(&alog).contains(&"scroll 120 vertical".to_string()), format!("{:?}", said(&alog)));
+        // right click: its menu
+        let right = |s: &mut Harness, x: f32, y: f32| {
+            s.d.pointer_move(x, y);
+            s.frame();
+            s.d.pointer_button_right(true);
+            s.frame();
+        };
+        right(s, ra.x + 13.0, ra.y + 13.0);
+        pump(s);
+        let labels = |s: &Harness| s.d.tray_menu_rows().iter().map(|r| r.2.label.clone()).collect::<Vec<_>>();
+        s.check("a right click shows its menu, without marks or hidden entries", labels(s) == ["Open", "", "Mute", "Greyed", "Status", "Quit"], format!("{:?}", labels(s)));
+        let rows = s.d.tray_menu_rows();
+        s.check("with check marks and greyed entries", rows[2].2.checked == Some(true) && !rows[3].2.enabled && rows[4].2.submenu, "states".into());
+        let m = s.d.tray_menu_rect().unwrap();
+        s.check("the menu is on the screen, beside the bar, and takes the pointer from windows", m.y >= 0.0 && m.bottom() <= s.d.dock_rect().y && s.d.external_under(m.x + 5.0, m.y + 5.0).is_none(), format!("{m:?}"));
+        let at = |s: &Harness, label: &str| center(s.d.tray_menu_rows().into_iter().find(|r| r.2.label == label).unwrap_or_else(|| panic!("no {label}")).0);
+        let (x, y) = at(s, "Greyed");
+        s.click(x, y);
+        s.check("a greyed entry does nothing and the menu stays", s.d.tray_ui.menu.is_some(), "open".into());
+        let (x, y) = at(s, "Status");
+        s.click(x, y);
+        pump(s);
+        s.check("a submenu unfolds (and the program is told)", labels(s).contains(&"Away".to_string()) && said(&alog).contains(&"about 6".to_string()), format!("{:?}", labels(s)));
+        s.shot(shots, "tray-menu.png");
+        let (x, y) = at(s, "Away");
+        s.click(x, y);
+        pump(s);
+        s.check("choosing an entry tells the program and closes the menu", s.d.tray_ui.menu.is_none() && said(&alog).contains(&"clicked 7".to_string()), format!("{:?}", said(&alog)));
+        // libappindicator: a left click opens the menu, as there is nothing to activate
+        s.click(rb.x + 13.0, rb.y + 13.0);
+        pump(s);
+        s.check("an icon without Activate opens its menu on a click", s.d.tray_ui.menu.is_some() && labels(s).contains(&"Quit".to_string()), format!("{:?}", s.d.tray_ui.menu));
+        let (x, y) = at(s, "Quit");
+        s.click(x, y);
+        pump(s);
+        s.check("and its entries work", said(&blog).contains(&"clicked 8".to_string()), format!("{:?}", said(&blog)));
+        right(s, ra.x + 13.0, ra.y + 13.0);
+        pump(s);
+        s.click(300.0, 200.0);
+        s.check("a click elsewhere closes the menu", s.d.tray_ui.menu.is_none(), "closed".into());
+        right(s, ra.x + 13.0, ra.y + 13.0);
+        s.d.key_escape();
+        s.frame();
+        s.check("so does Escape", s.d.tray_ui.menu.is_none(), "closed".into());
+        // idle icons wait behind the chevron; ones wanting attention come back with a dot
+        *astatus.lock().unwrap() = "Passive".into();
+        a.emit_signal(None::<&str>, "/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewStatus", &("Passive",)).unwrap();
+        pump(s);
+        s.check("an idle icon moves behind the chevron", s.d.tray_slots().first() == Some(&crate::desktop::tray_ui::Slot::Chevron) && s.d.tray_hidden().len() == 1, format!("{:?}", s.d.tray_slots()));
+        let chev = s.d.tray_slot_rect(0);
+        s.click(chev.x + 13.0, chev.y + 13.0);
+        s.shot(shots, "tray-overflow.png");
+        let cell = s.d.tray_overflow_cell(0);
+        s.click(cell.x + 20.0, cell.y + 20.0);
+        pump(s);
+        s.check("and works from there", said(&alog).iter().filter(|l| *l == "activate true").count() == 2 && !s.d.tray_popup_open(), format!("{:?}", said(&alog)));
+        *astatus.lock().unwrap() = "NeedsAttention".into();
+        a.emit_signal(None::<&str>, "/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewStatus", &("NeedsAttention",)).unwrap();
+        pump(s);
+        s.check("an icon needing attention is back on the bar", s.d.tray_slots().len() == 2 && s.d.tray_ui.items.iter().any(|i| i.status == crate::tray::Status::NeedsAttention), format!("{:?}", s.d.tray_slots()));
+        // a program that ends takes its icon with it
+        right(s, s.d.tray_slot_rect(0).x + 13.0, s.d.tray_slot_rect(0).y + 13.0);
+        pump(s);
+        drop(a);
+        pump(s);
+        s.check("a program that quits takes its icon and menu away", s.d.tray_ui.items.len() == 1 && s.d.tray_ui.menu.is_none(), format!("{} items", s.d.tray_ui.items.len()));
+        // every bar position and style keeps the icons on the bar
+        for (pos, style) in [(1, 0), (2, 0), (3, 0), (0, 2), (0, 3)] {
+            s.d.settings.dock_pos = pos;
+            s.d.settings.bar_style = style;
+            s.settle();
+            let r = s.d.tray_slot_rect(0);
+            let q = s.d.qs_button_rect();
+            let apart = r.right() <= q.x + 0.5 || r.bottom() <= q.y + 0.5;
+            s.check("icons sit on the bar, clear of Quick Settings", s.d.bar_contains(r.x + 13.0, r.y + 13.0) && apart, format!("pos {pos} style {style}: {r:?} {q:?}"));
+            right(s, r.x + 13.0, r.y + 13.0);
+            pump(s);
+            let m = s.d.tray_menu_rect().expect("menu");
+            s.check("with the menu on screen", m.x >= 0.0 && m.y >= 0.0 && m.right() <= 1280.0 && m.bottom() <= 800.0, format!("pos {pos} style {style}: {m:?}"));
+            s.shot(shots, &format!("tray-bar-{pos}-{style}.png"));
+            s.d.close_tray_popups();
+        }
+        let _ = std::fs::remove_dir_all(&icons);
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    /// Real programs on the tray, run by hand: `GLASS_TRAY_LIVE=<dir>` holds `run.sh` (starts the programs; it gets the
+    /// bus address in DBUS_SESSION_BUS_ADDRESS) and receives screenshots and `report.txt`.
+    #[test]
+    #[ignore = "starts real programs; see docs/TRAY.md"]
+    fn tray_with_real_programs() {
+        let _turn = serial();
+        let dir = std::path::PathBuf::from(std::env::var("GLASS_TRAY_LIVE").expect("GLASS_TRAY_LIVE"));
+        let socket = dir.join("bus");
+        let _ = std::fs::remove_file(&socket);
+        // a socket file (not an abstract socket), so programs without network access can still reach it
+        let mut daemon = std::process::Command::new("dbus-daemon").args(["--session", "--nofork", "--print-address"]).arg(format!("--address=unix:path={}", socket.display())).stdout(std::process::Stdio::piped()).spawn().expect("dbus-daemon");
+        let mut addr = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(daemon.stdout.take().unwrap()), &mut addr).unwrap();
+        let bus = PrivateBus { child: daemon, addr: addr.trim().to_string() };
+        let mut h = fresh("traylive");
+        let s = &mut h;
+        s.d.windows.clear();
+        s.d.toasts.clear();
+        s.d.attach_tray(crate::tray::start(Some(&bus.addr)).expect("tray"));
+        let mut programs = std::process::Command::new(dir.join("run.sh")).env("DBUS_SESSION_BUS_ADDRESS", &bus.addr).spawn().expect("run.sh");
+        let wait = |s: &mut Harness, secs: f32, until: &dyn Fn(&Harness) -> bool| {
+            let t = std::time::Instant::now();
+            while t.elapsed().as_secs_f32() < secs && !until(s) {
+                s.d.poll_services();
+                s.frame();
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+            s.settle();
+        };
+        wait(s, 45.0, &|s| s.d.tray_ui.items.len() >= 2);
+        wait(s, 3.0, &|_| false);
+        let mut report = String::new();
+        for i in &s.d.tray_ui.items {
+            report += &format!("item label={:?} id={:?} title={:?} status={:?} icon={:?} menu={}\n", i.label(), i.id, i.title, i.status, i.icon.as_ref().map(|i| (i.pm.width(), i.pm.height())), i.has_menu);
+        }
+        s.shot(Some(&dir), "bar.png");
+        let keys: Vec<(String, String)> = s.d.tray_ui.items.iter().map(|i| (i.key.clone(), i.id.clone())).collect();
+        for (k, (key, id)) in keys.iter().enumerate() {
+            let Some(slot) = s.d.tray_slots().iter().position(|x| *x == crate::desktop::tray_ui::Slot::Item(key.clone())) else { continue };
+            let r = s.d.tray_slot_rect(slot);
+            s.d.pointer_move(r.x + 13.0, r.y + 13.0);
+            s.frame();
+            s.d.pointer_button_right(true);
+            s.frame();
+            wait(s, 5.0, &|s| s.d.tray_ui.menu.as_ref().is_some_and(|m| m.entries.is_some()));
+            let labels: Vec<String> = s.d.tray_menu_rows().iter().map(|r| r.2.label.clone()).collect();
+            report += &format!("menu of {id:?}: {labels:?}\n");
+            s.shot(Some(&dir), &format!("menu-{k}.png"));
+            let at = |s: &Harness, want: &str| s.d.tray_menu_rows().into_iter().find(|r| r.2.label == want).map(|r| center(r.0));
+            if let Some((x, y)) = at(s, "More") {
+                s.click(x, y);
+                wait(s, 2.0, &|s| s.d.tray_menu_rows().iter().any(|r| r.2.label == "Nested"));
+                s.shot(Some(&dir), "menu-nested.png");
+                if let Some((x, y)) = at(s, "Nested") {
+                    s.click(x, y);
+                    wait(s, 1.5, &|_| false);
+                }
+            } else if let Some((x, y)) = at(s, "Quit") {
+                s.click(x, y);
+                wait(s, 12.0, &|s| !s.d.tray_ui.items.iter().any(|i| &i.key == key));
+                report += &format!("after \"Quit\" its icon is {}\n", if s.d.tray_ui.items.iter().any(|i| &i.key == key) { "still there" } else { "gone" });
+            }
+            s.d.close_tray_popups();
+        }
+        std::fs::write(dir.join("report.txt"), &report).unwrap();
+        println!("{report}");
+        let _ = programs.kill();
+        let _ = programs.wait();
+    }
+
     #[test]
     fn keyboard_and_mouse_pages() {
         let _turn = serial();
@@ -3824,6 +4147,34 @@ mod focused {
         s.d.toggle_calendar();
         check(s, "calendar");
         s.d.toggle_calendar();
+        // tray icons, their overflow and a menu
+        let (tray, _requests) = crate::tray::Tray::detached();
+        let source = tray.external();
+        for (k, status) in [("a", crate::tray::Status::Active), ("b", crate::tray::Status::Passive)] {
+            source.put(crate::tray::Item { key: k.into(), id: k.into(), status, has_menu: true, ..Default::default() });
+        }
+        s.d.attach_tray(tray);
+        s.d.poll_services();
+        s.settle();
+        let r = s.d.tray_slot_rect(0);
+        s.click(r.x + 13.0, r.y + 13.0);
+        check(s, "tray overflow");
+        s.d.close_tray_popups();
+        let r = s.d.tray_slot_rect(1);
+        s.d.pointer_move(r.x + 13.0, r.y + 13.0);
+        s.d.pointer_button_right(true);
+        s.frame();
+        {
+            let t = s.d.tray.as_ref().unwrap();
+            let mut st = t.state.lock().unwrap();
+            let entry = |id, label: &str| crate::tray::Entry { id, label: label.into(), enabled: true, ..Default::default() };
+            st.menu = Some(crate::tray::Menu { key: "a".into(), serial: 1, entries: vec![entry(1, "Open"), entry(2, "Quit")] });
+            st.version += 1;
+        }
+        s.d.poll_services();
+        s.check("the menu is filled in when it arrives", s.d.tray_menu_rows().len() == 2, format!("{:?}", s.d.tray_ui.menu));
+        check(s, "tray menu");
+        s.d.close_tray_popups();
         s.d.pointer_move(500.0, 400.0);
         s.d.pointer_button_right(true);
         s.d.pointer_button_right(false);

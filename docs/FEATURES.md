@@ -47,7 +47,7 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 3.3 | Pin / unpin, context menu, tooltips | K M W | ✅ | |
 | 3.4 | Show desktop | W K | ✅ | |
 | 3.5 | System tray (Wi-Fi, sound, battery, clock) | K M W | ✅ | |
-| 3.6 | StatusNotifier tray icons from apps | K | ⬜ | ▶ |
+| 3.6 | StatusNotifier tray icons from apps (menus, tooltips, scroll) and old X11/XEmbed icons | K M W | ✅ | docs/TRAY.md |
 | 3.7 | Badges / progress on icons | M W | ⬜ | |
 | 3.8 | Jump lists / app actions (desktop-entry Actions) | W K | 🟡 | desktop-entry Actions in right-click menus of pinned apps and launcher tiles; no per-window jump list |
 | 3.9 | Widgets / Plasmoids | K W | ✅ | desktop widget system: grid, edit mode + gallery, resize, Settings page, saved layout; clock, calendar, system, notifications; public `Widget` trait + registry for apps (docs/WIDGETS.md). No per-widget settings or third-party loading yet |

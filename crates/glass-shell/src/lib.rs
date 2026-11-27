@@ -6,6 +6,7 @@ pub mod scenario;
 pub mod services;
 pub mod links;
 pub mod notifyd;
+pub mod tray;
 pub mod polkit;
 pub mod screencast;
 pub mod startup;

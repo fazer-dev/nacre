@@ -24,3 +24,4 @@ wayland-client = "0.31.15"
 wayland-protocols = { version = "0.32.13", features = ["client", "unstable"] }
 wgpu = "30.0.2"
 winit = "0.30.13"
+x11rb = "0.13"
