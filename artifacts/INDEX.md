@@ -30,4 +30,4 @@
 - artifacts/releases/20261123T153459Z-18-session-xwayland-fullscreen/apps-round25/: default apps, Open With, Photos, Image Viewer, graphics reading screenshots (unit-test renders and headless session captures).
 
 ## Round 27
-- [20261127T142835Z-27-notes-editor-calendar](artifacts/releases/20261127T142835Z-27-notes-editor-calendar/release-notes.md) — sticky notes (Markdown, colours, session keyboard and clipboard); Markdown reader
+- [20261127T142835Z-27-notes-editor-calendar](artifacts/releases/20261127T142835Z-27-notes-editor-calendar/release-notes.md) — sticky notes (Markdown, colours, session keyboard and clipboard); Markdown reader; code editor

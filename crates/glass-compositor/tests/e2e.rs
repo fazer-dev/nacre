@@ -1655,3 +1655,71 @@ fn application_keys_go_to_the_focused_application() {
     assert!(c.desktop.qs_open, "F4 opens Quick Settings on the desktop");
     log_line("[PASS] Super+Alt+arrows, Super+T and Alt+F4 work; F4 still works on the bare desktop");
 }
+
+/// The editor as a real program: keys through the session's keymap, saving, VS Code shortcuts that the desktop used to
+/// take, and the clipboard both ways.
+#[test]
+fn editor_in_the_session() {
+    let dir = std::env::temp_dir().join(format!("glass-e2e-editor-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("project/src")).unwrap();
+    let file = dir.join("project/src/main.py");
+    std::fs::write(&file, "def greet(name):\n    return name\n\nprint(greet(\"glass\"))\n").unwrap();
+    let mut c = setup("editor");
+    let mut cmd = Command::new(glass_binary("glass-editor"));
+    cmd.arg(dir.join("project")).arg(&file);
+    let mut app = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 30, |c| c.desktop.externals.values().any(|e| e.pm.is_some() && e.app_id == "glass-editor")), "Editor never mapped; log={:?}", c.state.log);
+    assert!(run_until(&mut c, 10, |c| c.desktop.externals.values().any(|e| e.title == "main.py — Editor")));
+    frames(&mut c, 20);
+    log_line("[PASS] glass-editor opened a folder and a file in the session");
+    let wait_file = |c: &mut Compositor, want: &str| run_until(c, 10, |_| std::fs::read_to_string(&file).unwrap_or_default().contains(want));
+    // type "# hi" on a new first line, then save
+    press_keys(&mut c, Some(29), 28); // Ctrl+Enter: a line below the first
+    for key in [35u32, 23] {
+        press_keys(&mut c, None, key); // h i
+    }
+    press_keys(&mut c, Some(29), 53); // Ctrl+/ comments it out
+    press_keys(&mut c, Some(29), 31); // Ctrl+S
+    assert!(wait_file(&mut c, "    # hi\n"), "{:?}", std::fs::read_to_string(&file));
+    log_line("[PASS] typing, Ctrl+/ and Ctrl+S reach the editor and change the file");
+    // Alt+Down moves the line: the desktop no longer takes it
+    let before = ext_rect(&c);
+    press_keys(&mut c, Some(56), 108);
+    press_keys(&mut c, Some(29), 31);
+    assert!(wait_file(&mut c, "    return name\n    # hi\n"), "{:?}", std::fs::read_to_string(&file));
+    assert_eq!(ext_rect(&c), before);
+    log_line("[PASS] Alt+Down moves the line (the window stays put)");
+    save(&c, "editor-session.png");
+    // copy the line for another program, and paste another program's text
+    press_keys(&mut c, Some(29), 46); // Ctrl+C with nothing selected: the line
+    let mut paste = Client::spawn(program("wl-paste", &["--no-newline"]), &c.socket_name);
+    assert!(run_until(&mut c, 10, |_| paste.has("# hi")), "wl-paste got {:?}", paste.lines);
+    let _copy = Client::spawn(program("wl-copy", &["--foreground", "pasted_from_outside"]), &c.socket_name);
+    let mut pasted = false;
+    for _ in 0..30 {
+        frames(&mut c, 20);
+        press_keys(&mut c, Some(29), 47); // Ctrl+V
+        press_keys(&mut c, Some(29), 31);
+        frames(&mut c, 10);
+        pasted = std::fs::read_to_string(&file).unwrap().contains("pasted_from_outside");
+        if pasted {
+            break;
+        }
+        press_keys(&mut c, Some(29), 44); // Ctrl+Z
+    }
+    assert!(pasted, "{:?}", std::fs::read_to_string(&file));
+    log_line("[PASS] the clipboard works both ways between the editor and other programs");
+    // the command palette over the file, for the record
+    press_keys(&mut c, None, 59); // F1
+    frames(&mut c, 30);
+    save(&c, "editor-session-palette.png");
+    press_keys(&mut c, None, 1); // Esc
+    // Ctrl+W closes the tab, not the window; again (no tabs) closes the window
+    press_keys(&mut c, Some(29), 17);
+    assert!(run_until(&mut c, 10, |c| c.desktop.externals.values().any(|e| e.title == "project — Editor")), "{:?}", c.desktop.externals.values().map(|e| e.title.clone()).collect::<Vec<_>>());
+    press_keys(&mut c, Some(29), 17);
+    assert!(run_until(&mut c, 15, |c| c.desktop.externals.is_empty()), "the second Ctrl+W closes the window");
+    log_line("[PASS] Ctrl+W closes the tab first, then the window");
+    app.drain();
+}

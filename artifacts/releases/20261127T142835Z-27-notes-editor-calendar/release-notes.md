@@ -16,3 +16,13 @@ Git revision: the commit that adds each section.
 - Checks (reader/tests.log, reader/session-e2e.log): 3 app tests, glass-ui tests, install script, real process in the
   headless compositor (open, wheel, Ctrl+F, Ctrl+W).
 - Screenshots: reader/8*.png (rendered by the app's tests), reader/reader-session*.png (in the compositor).
+
+## Editor (glass-editor)
+- Tabs, tree, quick open, command palette, find/replace, search in files, multi-cursor, highlighting, VS Code keys,
+  safe saving and unsaved-text recovery; default for text and code (docs/EDITOR.md).
+- Desktop change: Ctrl+W, F1-F4 and Alt+arrows now go to the focused application.
+- Found and fixed while testing: a crash with a tab wider than the tab strip; a crash from stale wrapped rows after an
+  edit (found by random input); typing over a selection needing two undos; Python not indenting after ':'.
+- Checks (editor/tests.log, editor/session-e2e.log). Screenshots: editor/9*.png, 10*.png (app tests),
+  editor/editor-session*.png (headless compositor).
+- Known defects: CJK characters draw as boxes (no CJK font loaded).

@@ -283,6 +283,11 @@ pub struct Editor {
     pub crlf: bool,
     /// Markdown: Enter carries a list, check box or quote on to the next line.
     pub markdown: bool,
+    saved_crlf: bool,
+    /// A line ending in `:` indents the next (Python, YAML).
+    pub colon_indent: bool,
+    /// The earliest offset changed since `take_changed_from`.
+    changed_from: Option<usize>,
 }
 impl Default for Editor {
     fn default() -> Self {
@@ -325,7 +330,7 @@ impl Editor {
         let crlf = source.contains("\r\n");
         let text = if crlf { source.replace("\r\n", "\n") } else { source.to_string() };
         let lines = line_starts(&text);
-        let mut e = Editor { text, lines, sels: vec![Sel::caret(0)], primary: 0, undo: vec![], redo: vec![], sealed: false, next_id: 1, saved: 0, revision: 0, tab_width: 4, hard_tabs: false, comment: None, auto_pairs: true, crlf, markdown: false };
+        let mut e = Editor { text, lines, sels: vec![Sel::caret(0)], primary: 0, undo: vec![], redo: vec![], sealed: false, next_id: 1, saved: 0, revision: 0, tab_width: 4, hard_tabs: false, comment: None, auto_pairs: true, crlf, markdown: false, saved_crlf: crlf, changed_from: None, colon_indent: false };
         e.detect_indent();
         e
     }
@@ -471,6 +476,56 @@ impl Editor {
             b = self.next(b);
         }
         a..b
+    }
+
+    fn note_change(&mut self, at: usize) {
+        self.changed_from = Some(self.changed_from.map_or(at, |c| c.min(at)));
+    }
+    /// Where the text first changed since this was last asked (for incremental colouring).
+    pub fn take_changed_from(&mut self) -> Option<usize> {
+        self.changed_from.take()
+    }
+    /// The bracket beside `at` and its partner, as their offsets.
+    pub fn matching_bracket(&self, at: usize) -> Option<(usize, usize)> {
+        const PAIRS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
+        let at = self.floor(at);
+        let pair_of = |c: char| PAIRS.iter().find(|p| p.0 == c || p.1 == c).copied();
+        let (pos, c) = self.after(at).filter(|&c| pair_of(c).is_some()).map(|c| (at, c)).or_else(|| self.before(at).filter(|&c| pair_of(c).is_some()).map(|c| (self.prev(at), c)))?;
+        let (open, close) = pair_of(c)?;
+        let mut depth = 0usize;
+        // far-off partners are not worth a scan on every frame
+        const REACH: usize = 200_000;
+        let found = if c == open {
+            self.text[pos..].char_indices().take(REACH).find_map(|(i, x)| {
+                if x == open {
+                    depth += 1;
+                } else if x == close {
+                    depth -= 1;
+                }
+                (depth == 0).then_some(pos + i)
+            })
+        } else {
+            self.text[..pos + 1].char_indices().rev().take(REACH).find_map(|(i, x)| {
+                if x == close {
+                    depth += 1;
+                } else if x == open {
+                    depth -= 1;
+                }
+                (depth == 0).then_some(i)
+            })
+        };
+        found.map(|f| (pos, f))
+    }
+    /// Remove spaces and tabs at the ends of lines.
+    pub fn trim_line_ends(&mut self) {
+        let edits = (0..self.lines.len())
+            .filter_map(|l| {
+                let line = self.line(l);
+                let keep = line.trim_end_matches([' ', '\t']).len();
+                (keep < line.len()).then(|| (self.lines[l] + keep..self.line_end(l), String::new()))
+            })
+            .collect();
+        self.edit_keeping(edits);
     }
 
     // ---- selections ----
@@ -691,6 +746,7 @@ impl Editor {
             }
             let old = self.text[r.clone()].to_string();
             self.text.replace_range(r.clone(), &new);
+            self.note_change(r.start);
             changes.push(Change { at: r.start, old, new });
         }
         if !changes.is_empty() {
@@ -786,7 +842,11 @@ impl Editor {
                 });
             }
         }
-        let kind = if one.is_some() && self.sels.iter().all(Sel::is_empty) { Kind::Typing } else { Kind::Other };
+        let kind = if one.is_some() { Kind::Typing } else { Kind::Other };
+        // typing over a selection starts a new undo step, which the following characters then join
+        if self.sels.iter().any(|s| !s.is_empty()) {
+            self.sealed = true;
+        }
         let typed = typed.replace("\r\n", "\n");
         self.edit_each(kind, |_, _, s| (s.range(), typed.clone(), typed.len()..typed.len()));
     }
@@ -801,7 +861,8 @@ impl Editor {
             let lead = &lead[..lead.len().min(s.start() - e.lines[line])];
             let opened = e.before(s.start()).filter(|c| matches!(c, '{' | '(' | '['));
             let mut new = format!("\n{lead}");
-            if opened.is_some() {
+            let block = e.colon_indent && e.text[e.lines[line]..s.start()].trim_end().ends_with(':');
+            if opened.is_some() || block {
                 new.push_str(&e.indent_unit());
             }
             let caret = new.len();
@@ -1213,6 +1274,7 @@ impl Editor {
         let Some(step) = self.undo.pop() else { return false };
         for c in step.changes.iter().rev() {
             self.text.replace_range(c.at..c.at + c.new.len(), &c.old);
+            self.note_change(c.at);
         }
         self.restore(step.before.clone());
         self.redo.push(step);
@@ -1222,6 +1284,7 @@ impl Editor {
         let Some(step) = self.redo.pop() else { return false };
         for c in &step.changes {
             self.text.replace_range(c.at..c.at + c.old.len(), &c.new);
+            self.note_change(c.at);
         }
         self.restore(step.after.clone());
         self.undo.push(step);
@@ -1232,10 +1295,16 @@ impl Editor {
     }
     /// Differs from what was last saved (undoing back to it counts as unchanged).
     pub fn is_dirty(&self) -> bool {
-        self.state() != self.saved
+        self.state() != self.saved || self.crlf != self.saved_crlf
+    }
+    /// Switch between `\n` and `\r\n` line ends in the saved file.
+    pub fn toggle_line_ends(&mut self) {
+        self.crlf = !self.crlf;
+        self.revision += 1;
     }
     pub fn mark_saved(&mut self) {
         self.saved = self.state();
+        self.saved_crlf = self.crlf;
         self.sealed = true;
     }
 }
@@ -1313,6 +1382,20 @@ mod tests {
     }
 
     #[test]
+    fn typing_over_a_selection_undoes_in_one_step() {
+        let mut e = ed("a [word|] b");
+        for c in ["n", "e", "w"] {
+            e.insert(c);
+        }
+        assert_eq!(show(&e), "a new| b");
+        e.undo();
+        assert_eq!(show(&e), "a [word|] b");
+        assert!(!e.is_dirty());
+        e.redo();
+        assert_eq!(show(&e), "a new| b");
+    }
+
+    #[test]
     fn enter_indents_and_braces_outdent() {
         let mut e = ed("fn f() {|}");
         e.newline();
@@ -1322,6 +1405,10 @@ mod tests {
         assert_eq!(show(&e), "    one\n    |");
         e.insert("}");
         assert_eq!(show(&e), "    one\n}|");
+        let mut e = ed("if x:|");
+        e.colon_indent = true;
+        e.newline();
+        assert_eq!(show(&e), "if x:\n    |");
         let mut e = ed("        |x");
         e.backspace(false);
         assert_eq!(show(&e), "    |x", "back one indent level");
@@ -1555,6 +1642,22 @@ mod tests {
         e.markdown = true;
         e.newline();
         assert_eq!(show(&e), "  9. nine\n  10. |");
+    }
+
+    #[test]
+    fn brackets_changes_and_trimming() {
+        let mut e = ed("f(a[1], {|})  \nx\t");
+        assert_eq!(e.matching_bracket(1), Some((1, 10)));
+        assert_eq!(e.matching_bracket(11), Some((10, 1)), "from just after the closer");
+        assert_eq!(e.matching_bracket(3), Some((3, 5)));
+        assert_eq!(e.matching_bracket(0), None);
+        assert_eq!(e.take_changed_from(), None);
+        e.insert("1");
+        assert_eq!(e.take_changed_from(), Some(9));
+        e.undo();
+        assert_eq!(e.take_changed_from(), Some(9));
+        e.trim_line_ends();
+        assert_eq!(e.text(), "f(a[1], {})\nx");
     }
 
     /// Random commands must never panic, leave a selection off a character boundary, or break undo.

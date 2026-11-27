@@ -5,8 +5,8 @@ User's latest requests, in order:
 1. Widget menus + free resize — DONE (commit 0395bdc).
 2. Desktop sticky notes with Markdown and text colours — DONE (docs/STICKY_NOTES.md; evidence in the *-27-* release dir).
 3. Markdown viewer app, default for .md/README — pending.
-4. Slim VS Code-like editor (VS Code shortcuts), default for text — IN PROGRESS (crate glass-editor, on glass-ui::edit + glass-app).
-5. Calendar app syncing Google Calendar; end the report with the user's Google setup steps — pending.
+4. Slim VS Code-like editor (VS Code shortcuts), default for text — DONE (crate glass-editor, docs/EDITOR.md).
+5. Calendar app syncing Google Calendar; end the report with the user's Google setup steps — IN PROGRESS (crate glass-calendar).
 Then still open from the earlier batch: Graphics/NVIDIA settings + gaming readiness; installer graphics step + ISO boot entries;
 long-uptime stability (leaks, compositor `State.log` grows unbounded, crash restart); final docs/tests/evidence/ISO (ISO build needs sudo: ask the user).
 Resume: `cd ~/Projects/glass-desktop && git status && cargo build --release`

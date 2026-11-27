@@ -1,0 +1,5 @@
+[PASS] glass-editor opened a folder and a file in the session
+[PASS] typing, Ctrl+/ and Ctrl+S reach the editor and change the file
+[PASS] Alt+Down moves the line (the window stays put)
+[PASS] the clipboard works both ways between the editor and other programs
+[PASS] Ctrl+W closes the tab first, then the window

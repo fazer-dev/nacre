@@ -22,6 +22,9 @@ Right-click a file or folder, or press the Menu key / Shift+F10:
 
 The file manager itself is described in docs/FILES.md.
 
+## Editor
+Text and code open in Glass Editor (docs/EDITOR.md).
+
 ## Reader (`glass-reader FILE…`)
 Shows Markdown formatted, the way a README is meant to be read: headings, emphasis, lists and check boxes, tables,
 code, quotes, local pictures, the little HTML READMEs use, and text colours (docs/STICKY_NOTES.md). Files named

@@ -1,0 +1,59 @@
+test files::tests::loading_refuses_binary_and_marks_other_encodings ... ok
+test syntax::tests::config_markup_markdown_and_shell ... ok
+test tab::tests::columns_rows_and_wrapped_movement ... ok
+test files::tests::saving_keeps_permissions_and_links_and_respects_read_only ... ok
+test syntax::tests::languages_by_name_and_shebang ... ok
+test tab::tests::rows_are_safe_to_ask_for_after_an_edit ... ok
+test files::tests::walking_searching_and_fuzzy_order ... ok
+test tab::tests::colouring_follows_edits ... ok
+test syntax::tests::rust_and_multi_line_constructs ... ok
+test syntax::tests::spans_always_cover_the_line ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test unsaved_text_survives_a_crash ... ok
+test tree_tabs_editing_and_saving ... ok
+test naming_files_and_changes_from_outside ... ok
+test quick_open_palette_find_replace_and_search ... ok
+test clipboard_wrap_zoom_light_and_small_windows ... ok
+test random_input_does_not_break_anything ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.32s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 80 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 10.51s
+[PASS] install into a temp prefix succeeds
+[PASS] binaries installed and executable
+[PASS] desktop entry points at the installed binary
+[PASS] docs installed
+[PASS] manifest lists 72 files
+[PASS] session starter installed and executable
+[PASS] session entry template points at the installed starter
+[PASS] Files has its own desktop entry pointing at its binary
+[PASS] Files declares its window class for dock matching
+[PASS] Photos and the Image Viewer have desktop entries pointing at the binary
+[PASS] the Image Viewer takes GIFs
+[PASS] the Reader has a desktop entry for Markdown
+[PASS] installed glass-reader --help works
+[PASS] the Editor has a desktop entry for text
+[PASS] installed glass-editor --help works
+[PASS] Photos entry
+[PASS] installed glass-photos --help works
+[PASS] installed glass-files --help works
+[PASS] desktop entry validates
+[PASS] installed glass-session starts and listens: WAYLAND_DISPLAY=glass-inst-310631
+[PASS] installed glass-shell --help prints usage and exits
+[PASS] re-install (upgrade) succeeds
+[PASS] upgrade keeps the manifest at 72 files
+[PASS] uninstall succeeds
+[PASS] our binaries and entries are gone
+[PASS] unrelated files untouched
+[PASS] directories we created are removed
+[PASS] directories that pre-existed are kept
+[PASS] second uninstall is a harmless no-op
+[PASS] refuses to overwrite a file it does not own
+[PASS] foreign file intact and nothing else created
+[PASS] refuses /usr without --allow-system
+[PASS] refuses /
+[PASS] refuses a relative prefix
+[PASS] tells you to build first when binaries are missing
+settings now: {"accent":2}
+[PASS] settings file untouched
+[PASS] notes untouched

@@ -37,7 +37,7 @@ if [ "$ALLOW_SYSTEM" -eq 0 ]; then
 fi
 
 MANIFEST="$PREFIX/share/glass-desktop/install-manifest.txt"
-BINS="glass-shell glass-session glass-files glass-photos glass-reader"
+BINS="glass-shell glass-session glass-files glass-photos glass-reader glass-editor"
 
 owned_by_manifest() { [ -f "$MANIFEST" ] && grep -qxF "F $1" "$MANIFEST"; }
 
@@ -59,7 +59,7 @@ fi
 # ---- install
 for b in $BINS; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - build first: cargo build --release"; done
 DOCS_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-declare -a FILES=("bin/glass-shell" "bin/glass-session" "bin/glass-files" "bin/glass-photos" "bin/glass-reader" "share/applications/glass-reader.desktop" "share/applications/glass-desktop.desktop" "share/applications/glass-files.desktop" "share/applications/glass-photos.desktop" "share/applications/glass-viewer.desktop" "share/doc/glass-desktop/README.md" "share/doc/glass-desktop/UX.md" "bin/glass-start" "bin/glass-useradd" "bin/glass-install-session" "share/wayland-sessions/glass.desktop" "share/xdg-desktop-portal/portals/glass.portal" "share/xdg-desktop-portal/glass-portals.conf")
+declare -a FILES=("bin/glass-shell" "bin/glass-session" "bin/glass-files" "bin/glass-photos" "bin/glass-reader" "share/applications/glass-reader.desktop" "bin/glass-editor" "share/applications/glass-editor.desktop" "share/applications/glass-desktop.desktop" "share/applications/glass-files.desktop" "share/applications/glass-photos.desktop" "share/applications/glass-viewer.desktop" "share/doc/glass-desktop/README.md" "share/doc/glass-desktop/UX.md" "bin/glass-start" "bin/glass-useradd" "bin/glass-install-session" "share/wayland-sessions/glass.desktop" "share/xdg-desktop-portal/portals/glass.portal" "share/xdg-desktop-portal/glass-portals.conf")
 # the 4K wallpapers that ship with Glass (the user adds their own under ~/.local/share/glass-desktop/wallpapers)
 WALLS=()
 if [ -d "$DOCS_SRC/assets/wallpapers" ]; then
@@ -87,13 +87,14 @@ install -m 0755 "$SRC/glass-session" "$PREFIX/bin/glass-session"
 install -m 0755 "$SRC/glass-files" "$PREFIX/bin/glass-files"
 install -m 0755 "$SRC/glass-photos" "$PREFIX/bin/glass-photos"
 install -m 0755 "$SRC/glass-reader" "$PREFIX/bin/glass-reader"
+install -m 0755 "$SRC/glass-editor" "$PREFIX/bin/glass-editor"
 install -m 0755 "$DOCS_SRC/tools/glass-start" "$PREFIX/bin/glass-start"
 install -m 0755 "$DOCS_SRC/tools/glass-useradd" "$PREFIX/bin/glass-useradd"
 install -m 0755 "$DOCS_SRC/tools/install-session.sh" "$PREFIX/bin/glass-install-session"
 sed "s|@BINDIR@|$PREFIX/bin|g" "$DOCS_SRC/packaging/wayland-sessions/glass.desktop" > "$PREFIX/share/wayland-sessions/glass.desktop"
 chmod 0644 "$PREFIX/share/wayland-sessions/glass.desktop"
 # Glass's applications: their desktop entries come from packaging/ with the real binary path filled in
-for a in glass-files glass-photos glass-viewer glass-reader; do
+for a in glass-files glass-photos glass-viewer glass-reader glass-editor; do
   sed "s|@BINDIR@|$PREFIX/bin|" "$DOCS_SRC/packaging/applications/$a.desktop" > "$PREFIX/share/applications/$a.desktop"
   chmod 0644 "$PREFIX/share/applications/$a.desktop"
 done

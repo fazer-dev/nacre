@@ -1157,6 +1157,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "glass-editor"
+version = "0.1.0"
+dependencies = [
+ "glass-app",
+ "glass-files",
+ "glass-ui",
+ "libc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "glass-files"
 version = "0.1.0"
 dependencies = [
