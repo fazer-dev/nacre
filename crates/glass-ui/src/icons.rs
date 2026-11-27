@@ -14,6 +14,7 @@ pub enum Icon {
     Viewer,
     Reader,
     Editor,
+    Calendar,
 }
 
 /// The icon of one of Glass's own applications, by desktop id or window app id.
@@ -24,6 +25,7 @@ pub fn for_app(id: &str) -> Option<Icon> {
         "glass-viewer" => Some(Icon::Viewer),
         "glass-reader" => Some(Icon::Reader),
         "glass-editor" => Some(Icon::Editor),
+        "glass-calendar" => Some(Icon::Calendar),
         _ => None,
     }
 }
@@ -129,6 +131,7 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
         Icon::Viewer => ([150, 130, 255, 255], [70, 70, 200, 255]),
         Icon::Reader => ([110, 214, 208, 255], [24, 120, 150, 255]),
         Icon::Editor => ([92, 104, 140, 255], [30, 36, 60, 255]),
+        Icon::Calendar => ([255, 122, 108, 255], [196, 52, 84, 255]),
     };
     let (white, detail) = icon_tile(c, r, r.w * 0.26, top, bot);
     let (cx, cy, u) = (r.x + r.w / 2.0, r.y + r.h / 2.0, r.w);
@@ -193,6 +196,19 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
             c.line(cx + u * 0.15, cy - u * 0.17, cx + u * 0.3, cy, w, white);
             c.line(cx + u * 0.3, cy, cx + u * 0.15, cy + u * 0.17, w, white);
             c.line(cx + u * 0.07, cy - u * 0.22, cx - u * 0.07, cy + u * 0.22, w, white);
+        }
+        Icon::Calendar => {
+            // a page with a heading strip, two rings and rows of days
+            c.fill_rrect(Rect::new(cx - u * 0.28, cy - u * 0.22, u * 0.56, u * 0.48), u * 0.08, white);
+            c.line(cx - u * 0.22, cy - u * 0.06, cx + u * 0.22, cy - u * 0.06, u * 0.045, detail);
+            for x in [-0.13f32, 0.13] {
+                c.line(cx + u * x, cy - u * 0.29, cx + u * x, cy - u * 0.17, u * 0.07, white);
+            }
+            for row in 0..2 {
+                for col in 0..3 {
+                    c.fill_circle(cx + (col as f32 - 1.0) * u * 0.14, cy + u * 0.05 + row as f32 * u * 0.11, u * 0.034, detail);
+                }
+            }
         }
         Icon::Files => {
             c.fill_rrect(Rect::new(cx - u * 0.27, cy - u * 0.2, u * 0.2, u * 0.12), u * 0.04, white);

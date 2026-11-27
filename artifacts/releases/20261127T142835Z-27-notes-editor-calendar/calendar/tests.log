@@ -1,0 +1,62 @@
+test google::tests::encodings_and_pkce ... ok
+test google::tests::only_a_desktop_client_file_is_accepted ... ok
+test view::tests::overlapping_events_share_the_width ... ok
+test model::tests::timed_events_and_midnight ... ok
+test model::tests::repetition_rules ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test live_google_refuses_an_unsigned_request ... ignored, contacts Google
+test conflicts_never_lose_what_was_typed ... ok
+test repeating_events_and_the_file ... ok
+test bad_networks_expired_markers_and_withdrawn_permission ... ok
+test two_way_sync ... ok
+test signing_in_through_the_browser ... ok
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.36s
+test views_dragging_and_screens ... ok
+test connecting_google_and_offline ... ok
+test making_editing_and_deleting_events ... ok
+test random_input_does_not_break_anything ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 37.99s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test live_google_refuses_an_unsigned_request ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 1.41s
+[PASS] install into a temp prefix succeeds
+[PASS] binaries installed and executable
+[PASS] desktop entry points at the installed binary
+[PASS] docs installed
+[PASS] manifest lists 74 files
+[PASS] session starter installed and executable
+[PASS] session entry template points at the installed starter
+[PASS] Files has its own desktop entry pointing at its binary
+[PASS] Files declares its window class for dock matching
+[PASS] Photos and the Image Viewer have desktop entries pointing at the binary
+[PASS] the Image Viewer takes GIFs
+[PASS] the Reader has a desktop entry for Markdown
+[PASS] installed glass-reader --help works
+[PASS] the Editor has a desktop entry for text
+[PASS] installed glass-editor --help works
+[PASS] the Calendar has a desktop entry
+[PASS] installed glass-calendar --help works
+[PASS] Photos entry
+[PASS] installed glass-photos --help works
+[PASS] installed glass-files --help works
+[PASS] desktop entry validates
+[PASS] installed glass-session starts and listens: WAYLAND_DISPLAY=glass-inst-324288
+[PASS] installed glass-shell --help prints usage and exits
+[PASS] re-install (upgrade) succeeds
+[PASS] upgrade keeps the manifest at 74 files
+[PASS] uninstall succeeds
+[PASS] our binaries and entries are gone
+[PASS] unrelated files untouched
+[PASS] directories we created are removed
+[PASS] directories that pre-existed are kept
+[PASS] second uninstall is a harmless no-op
+[PASS] refuses to overwrite a file it does not own
+[PASS] foreign file intact and nothing else created
+[PASS] refuses /usr without --allow-system
+[PASS] refuses /
+[PASS] refuses a relative prefix
+[PASS] tells you to build first when binaries are missing
+settings now: {"accent":2}
+[PASS] settings file untouched
+[PASS] notes untouched

@@ -1723,3 +1723,33 @@ fn editor_in_the_session() {
     log_line("[PASS] Ctrl+W closes the tab first, then the window");
     app.drain();
 }
+
+/// The calendar as a real program: a new event typed in the session is saved to disk.
+#[test]
+fn calendar_in_the_session() {
+    let mut c = setup("calendar");
+    let config = glass_ui::settings::config_dir();
+    let cmd = Command::new(glass_binary("glass-calendar"));
+    let _app = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 30, |c| c.desktop.externals.values().any(|e| e.pm.is_some() && e.app_id == "glass-calendar")), "Calendar never mapped; log={:?}", c.state.log);
+    frames(&mut c, 30);
+    log_line("[PASS] glass-calendar opened in the session");
+    press_keys(&mut c, None, 49); // N: new event
+    for key in [20u32, 18, 31, 20] {
+        press_keys(&mut c, None, key); // t e s t
+    }
+    frames(&mut c, 20);
+    save(&c, "calendar-session-new-event.png");
+    press_keys(&mut c, None, 28); // Enter
+    let file = config.join("calendar/events.json");
+    assert!(run_until(&mut c, 10, |_| std::fs::read_to_string(&file).is_ok_and(|t| t.contains("\"test\""))), "{:?}", std::fs::read_to_string(&file));
+    frames(&mut c, 30);
+    save(&c, "calendar-session.png");
+    log_line("[PASS] an event typed in the session is saved");
+    // a second copy refuses to run beside the first
+    let second = Command::new(glass_binary("glass-calendar")).env("WAYLAND_DISPLAY", &c.socket_name).output().expect("run");
+    assert!(second.status.success() && String::from_utf8_lossy(&second.stderr).contains("already open"), "{second:?}");
+    press_keys(&mut c, Some(29), 17); // Ctrl+W
+    assert!(run_until(&mut c, 15, |c| c.desktop.externals.is_empty()));
+    log_line("[PASS] only one calendar runs at a time, and Ctrl+W closes it");
+}

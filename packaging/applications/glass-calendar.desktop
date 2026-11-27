@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Calendar
+Comment=Events on this computer, in two-way sync with Google Calendar
+Exec=@BINDIR@/glass-calendar
+Icon=x-office-calendar
+Terminal=false
+Categories=Office;Calendar;
+StartupWMClass=glass-calendar

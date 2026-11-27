@@ -22,7 +22,7 @@ check "binaries installed and executable" test -x "$P/bin/glass-shell" -a -x "$P
 check "desktop entry points at the installed binary" grep -qx "Exec=$P/bin/glass-session" "$P/share/applications/glass-desktop.desktop"
 check "docs installed" test -f "$P/share/doc/glass-desktop/UX.md"
 # the programs and files, plus every shipped wallpaper
-N=$((20 + $(find "$(dirname "$0")/../assets/wallpapers" -name '*.jpg' | wc -l)))
+N=$((22 + $(find "$(dirname "$0")/../assets/wallpapers" -name '*.jpg' | wc -l)))
 check "manifest lists $N files" test "$(grep -c '^F ' "$P/share/glass-desktop/install-manifest.txt")" -eq "$N"
 check "session starter installed and executable" test -x "$P/bin/glass-start"
 check "session entry template points at the installed starter" grep -qx "Exec=$P/bin/glass-start" "$P/share/wayland-sessions/glass.desktop"
@@ -34,6 +34,8 @@ check "the Reader has a desktop entry for Markdown" grep -qx "Exec=$P/bin/glass-
 "$P/bin/glass-reader" --help >"$T/rhelp" 2>&1 && grep -q "glass-reader" "$T/rhelp" && ok "installed glass-reader --help works" || bad "glass-reader --help failed"
 check "the Editor has a desktop entry for text" grep -qx "Exec=$P/bin/glass-editor %F" "$P/share/applications/glass-editor.desktop"
 "$P/bin/glass-editor" --help >"$T/ehelp" 2>&1 && grep -q "glass-editor" "$T/ehelp" && ok "installed glass-editor --help works" || bad "glass-editor --help failed"
+check "the Calendar has a desktop entry" grep -qx "Exec=$P/bin/glass-calendar" "$P/share/applications/glass-calendar.desktop"
+"$P/bin/glass-calendar" --help >"$T/chelp" 2>&1 && grep -q "glass-calendar" "$T/chelp" && ok "installed glass-calendar --help works" || bad "glass-calendar --help failed"
 check "Photos entry" grep -qx "Exec=$P/bin/glass-photos %f" "$P/share/applications/glass-photos.desktop"
 "$P/bin/glass-photos" --help >"$T/phelp" 2>&1 && grep -q "glass-photos" "$T/phelp" && ok "installed glass-photos --help works" || bad "glass-photos --help failed"
 "$P/bin/glass-files" --help >"$T/fhelp" 2>&1 && grep -q "glass-files" "$T/fhelp" && ok "installed glass-files --help works" || bad "glass-files --help failed"
@@ -50,7 +52,7 @@ check "upgrade keeps the manifest at $N files" test "$(grep -c '^F ' "$P/share/g
 
 # uninstall removes exactly ours
 "$INSTALL" --prefix "$P" --uninstall >"$T/out3" 2>&1 && ok "uninstall succeeds" || bad "uninstall failed: $(cat "$T/out3")"
-check "our binaries and entries are gone" test ! -e "$P/bin/glass-shell" -a ! -e "$P/bin/glass-session" -a ! -e "$P/bin/glass-files" -a ! -e "$P/bin/glass-photos" -a ! -e "$P/bin/glass-reader" -a ! -e "$P/share/applications/glass-reader.desktop" -a ! -e "$P/bin/glass-editor" -a ! -e "$P/share/applications/glass-editor.desktop" -a ! -e "$P/share/applications/glass-viewer.desktop" -a ! -e "$P/share/applications/glass-desktop.desktop" -a ! -e "$P/share/applications/glass-files.desktop" -a ! -e "$P/bin/glass-start" -a ! -e "$P/share/wayland-sessions"
+check "our binaries and entries are gone" test ! -e "$P/bin/glass-shell" -a ! -e "$P/bin/glass-session" -a ! -e "$P/bin/glass-files" -a ! -e "$P/bin/glass-photos" -a ! -e "$P/bin/glass-reader" -a ! -e "$P/share/applications/glass-reader.desktop" -a ! -e "$P/bin/glass-editor" -a ! -e "$P/share/applications/glass-editor.desktop" -a ! -e "$P/bin/glass-calendar" -a ! -e "$P/share/applications/glass-calendar.desktop" -a ! -e "$P/share/applications/glass-viewer.desktop" -a ! -e "$P/share/applications/glass-desktop.desktop" -a ! -e "$P/share/applications/glass-files.desktop" -a ! -e "$P/bin/glass-start" -a ! -e "$P/share/wayland-sessions"
 check "unrelated files untouched" test "$(cat "$P/bin/unrelated")" = "keep me" -a -f "$P/share/applications/other.desktop"
 check "directories we created are removed" test ! -e "$P/share/doc" -a ! -e "$P/share/glass-desktop"
 check "directories that pre-existed are kept" test -d "$P/bin" -a -d "$P/share/applications"

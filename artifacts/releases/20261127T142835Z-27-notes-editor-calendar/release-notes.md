@@ -26,3 +26,10 @@ Git revision: the commit that adds each section.
 - Checks (editor/tests.log, editor/session-e2e.log). Screenshots: editor/9*.png, 10*.png (app tests),
   editor/editor-session*.png (headless compositor).
 - Known defects: CJK characters draw as boxes (no CJK font loaded).
+
+## Calendar (glass-calendar)
+- Month/week/day, local and repeating events, two-way Google Calendar sync with OAuth (PKCE, loopback) (docs/CALENDAR.md).
+- Checks (calendar/tests.log): sync engine against a stand-in Google; interface tests including random input;
+  one credential-free request to the real Google API (TLS and refusals); real process in the headless compositor.
+- Screenshots: calendar/11*.png, 120*.png (app tests), calendar/calendar-session*.png.
+- NOT tested: a real Google account (needs the owner's project and sign-in).

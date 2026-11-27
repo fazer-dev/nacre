@@ -22,6 +22,9 @@ Right-click a file or folder, or press the Menu key / Shift+F10:
 
 The file manager itself is described in docs/FILES.md.
 
+## Calendar
+`glass-calendar`: events on this computer and two-way Google Calendar sync (docs/CALENDAR.md).
+
 ## Editor
 Text and code open in Glass Editor (docs/EDITOR.md).
 

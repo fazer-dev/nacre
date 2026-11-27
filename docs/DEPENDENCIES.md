@@ -16,6 +16,8 @@ Generated from `cargo metadata` (2026-11-23). Direct dependencies of the workspa
 | smithay | 0.7.0 | MIT | glass-compositor |
 | softbuffer | 0.4.8 | MIT OR Apache-2.0 | glass-compositor, glass-shell, glass-app |
 | tiny-skia | 0.12.0 | BSD-3-Clause | glass-compositor, glass-gpu, glass-shell, glass-ui |
+| sha2 | 0.11.2 | MIT OR Apache-2.0 | glass-calendar |
+| ureq | 3.5.2 | MIT OR Apache-2.0 | glass-calendar |
 | wayland-client | 0.31.15 | MIT | glass-compositor |
 | wayland-protocols | 0.32.13 | MIT | glass-compositor |
 | wgpu | 30.0.2 | MIT OR Apache-2.0 | glass-gpu |
@@ -46,6 +48,14 @@ Generated from `cargo metadata` (2026-11-23). Direct dependencies of the workspa
 - ISC: 1
 - Apache-2.0/MIT: 1
 - (MIT OR Apache-2.0) AND Unicode-3.0: 1
+
+## Added for the calendar
+HTTPS comes from rustls through ureq (nothing from the system):
+- rustls 0.23.46: Apache-2.0 OR ISC OR MIT
+- ring 0.17.14: Apache-2.0 AND ISC
+- rustls-webpki 0.103.17: ISC
+- webpki-roots 1.0.12: CDLA-Permissive-2.0
+`webpki-roots` carries Mozilla's root certificate list; keep its notice if the program is distributed.
 
 ## Obligations (summary, not legal advice)
 - Everything in this repository is original code; no third-party artwork or fonts are bundled.

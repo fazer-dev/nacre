@@ -21,7 +21,7 @@ pub struct Pix {
 
 /// Glass's own apps draw see-through surfaces but their toolkit only offers opaque (X) buffers, so they put premultiplied
 /// alpha in the unused X byte, and it is honoured for them only.
-pub const ALPHA_IN_X_APPS: [&str; 6] = ["glass-installer", "glass-files", "glass-photos", "glass-viewer", "glass-reader", "glass-editor"];
+pub const ALPHA_IN_X_APPS: [&str; 7] = ["glass-installer", "glass-files", "glass-photos", "glass-viewer", "glass-reader", "glass-editor", "glass-calendar"];
 
 /// Copy a wl_shm buffer into premultiplied RGBA (Argb8888 / Xrgb8888 and the 8-bit-per-channel variants).
 /// `x_is_alpha`: treat the X byte of an X format as alpha (see [`ALPHA_IN_X_APPS`]).

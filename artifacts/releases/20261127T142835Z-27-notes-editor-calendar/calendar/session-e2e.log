@@ -1,0 +1,3 @@
+[PASS] glass-calendar opened in the session
+[PASS] an event typed in the session is saved
+[PASS] only one calendar runs at a time, and Ctrl+W closes it
