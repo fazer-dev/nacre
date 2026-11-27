@@ -48,6 +48,8 @@ pub(crate) mod widgets;
 mod desktops;
 #[path = "notes.rs"]
 pub mod notes;
+#[path = "graphics_ui.rs"]
+mod graphics_ui;
 #[path = "lock.rs"]
 pub(crate) mod lock;
 #[path = "polkit_ui.rs"]
@@ -264,6 +266,10 @@ pub struct Desktop {
     pub widgets: WidgetLayer,
     /// Sticky notes on the desktop.
     pub notes: notes::NotesLayer,
+    /// Settings → Graphics: what was found (looked up when the page is first shown).
+    pub graphics: Option<crate::graphics::Report>,
+    /// More than one graphics card (asked once, when a menu first needs to know).
+    two_cards: Option<bool>,
     /// The notification service (set by real sessions): other apps' notifications arrive through it.
     pub notifyd: Option<crate::notifyd::Daemon>,
     /// Other programs' tray icons (real sessions).
@@ -533,6 +539,8 @@ impl Desktop {
             history: vec![],
             widgets: WidgetLayer::new(),
             notes: Default::default(),
+            graphics: None,
+            two_cards: None,
             notifyd: None,
             tray: None,
             tray_ui: Default::default(),

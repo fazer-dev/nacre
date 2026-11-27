@@ -37,7 +37,7 @@ pub fn sidebar_pos(page: usize) -> usize {
 pub struct Pane {
     view: Rect,
     x: f32,
-    w: f32,
+    pub(super) w: f32,
     /// y of the next element
     y: f32,
     /// y of the next row inside the current card
@@ -294,7 +294,7 @@ impl Desktop {
         r
     }
     /// Start a row of `h` height; returns its rect and draws the separator and the label/sub text.
-    fn row_begin(&mut self, c: &mut Canvas, label: &str, sub: &str, h: f32) -> Rect {
+    pub(super) fn row_begin(&mut self, c: &mut Canvas, label: &str, sub: &str, h: f32) -> Rect {
         let t = self.tokens.clone();
         let r = Rect::new(self.sp.x, self.sp.ry, self.sp.w, h);
         if !self.sp.first {

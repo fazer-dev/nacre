@@ -11,7 +11,8 @@ Then still open from the earlier batch: Graphics/NVIDIA settings + gaming readin
 long-uptime stability (leaks, compositor `State.log` grows unbounded, crash restart); final docs/tests/evidence/ISO (ISO build needs sudo: ask the user).
 Fixed since: drop-downs and dialogs invisible under GPU rendering (animation packs bug); bounded log, thumbnail cap,
 crash restart (tools/test_glass_start.sh); soak test (ignored e2e `soak`).
-DONE: Files "Sort by", Trash confirmation, tabbed Properties window; separate Markdown Editor app (glass-markdown). Then graphics/NVIDIA settings, installer graphics step, final verify/ISO.
+DONE: Files "Sort by", Trash confirmation, tabbed Properties window; separate Markdown Editor app (glass-markdown);
+Settings → Graphics page (docs/GRAPHICS.md). NEXT: installer graphics step + ISO boot entries, then final verify. Then graphics/NVIDIA settings, installer graphics step, final verify/ISO.
 The installed copy in ~/.local is from 2026-11-26 21:24 and lacks everything since: `bash tools/install.sh` updates it.
 Testing: targeted tests only; one full run at the end (see memory: fewer-test-runs).
 Resume: `cd ~/Projects/glass-desktop && git status && cargo build --release`

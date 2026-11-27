@@ -9,7 +9,7 @@ macOS-style: a grouped sidebar; pages with sub-pages list links to them and sub-
 - **Appearance** → Glass, Fonts, Icons, Animations
 - Wallpaper
 - **Desktop & Taskbar** → Widgets, Windows
-- Displays · Accessibility · Power & Battery
+- **Displays** → Graphics · Accessibility · Power & Battery
 - Lock Screen · Privacy & Security · Users & Accounts
 - Keyboard · Mouse & Touchpad · Game Controllers
 

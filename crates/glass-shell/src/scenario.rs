@@ -2386,6 +2386,44 @@ mod focused {
     }
 
     #[test]
+    fn the_graphics_page_reports_cards_drivers_and_games() {
+        let _turn = serial();
+        let mut h = fresh("graphicspage");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let s = &mut h;
+        use crate::graphics::{Card, Check, Report};
+        // a made-up computer, so the picture does not depend on the machine running the test
+        s.d.graphics = Some(Report {
+            cards: vec![Card { name: "NVIDIA GeForce RTX 3060".into(), vendor: 0x10de, driver: "nvidia".into(), address: "0000:01:00.0".into() }],
+            driver: vec![Check { label: "NVIDIA driver", ok: Some(true), detail: "Version 620.73.04".into() }, Check { label: "32-bit graphics libraries", ok: Some(false), detail: "Missing: install lib32-nvidia-utils, which a very long explanation must not push past the edge of the card in any window".into() }],
+            games: vec![Check { label: "THE FINALS", ok: None, detail: "Not installed. Reported to run through Proton Experimental".into() }],
+            nvidia_settings: true,
+        });
+        s.d.windows.last_mut().unwrap().page = P_DISPLAYS;
+        s.settle();
+        let link = s.d.srect("nav:Graphics");
+        s.check("Displays links to Graphics", link.is_some(), format!("{link:?}"));
+        s.d.windows.last_mut().unwrap().page = P_GRAPHICS;
+        s.settle();
+        s.check("the checks are listed", s.d.srect("NVIDIA driver").is_some() && s.d.srect("32-bit graphics libraries").is_some(), "rows".into());
+        s.shot(shots_dir.as_deref(), "75-graphics.png");
+        s.d.events.clear();
+        for _ in 0..30 {
+            if s.d.srect("NVIDIA Settings").is_some_and(|r| r.bottom() < s.d.windows.last().unwrap().rect.bottom() - 10.0) {
+                break;
+            }
+            let w = s.d.windows.last().unwrap().rect;
+            s.d.pointer_move(w.x + w.w * 0.7, w.y + w.h * 0.6);
+            s.d.wheel(1.0);
+            s.settle();
+        }
+        let r = s.d.srect("NVIDIA Settings").unwrap();
+        s.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        s.check("the button opens NVIDIA Settings", s.d.events.iter().any(|e| matches!(e, ShellEvent::Launch { argv } if argv[0] == "nvidia-settings")), format!("{:?}", s.d.events));
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
     fn sticky_notes_on_the_desktop() {
         use glass_ui::edit::{Key, Mods};
         let _turn = serial();

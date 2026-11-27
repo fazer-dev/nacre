@@ -52,3 +52,8 @@ Git revision: the commit that adds each section.
 - glass-markdown: toolbar, live preview, Write/Split/Preview; offered for .md under "Open with" in Files.
 - Checks: app test (formatting, preview, saving, narrow windows), markdown-editor/e2e.log (real process in the headless
   compositor), markdown-editor/install.log. Screenshots: markdown-editor/*.png.
+
+## Graphics settings
+- New Settings page: cards, driver and gaming checks, NVIDIA Settings (docs/GRAPHICS.md).
+- Checks: unit tests with a stand-in computer, a page test, graphics/this-computer.log (read-only report of this host).
+- Screenshot graphics/75-graphics.png shows made-up data from the test. THE FINALS not tested.

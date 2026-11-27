@@ -12,5 +12,6 @@ pub mod polkit;
 pub mod screencast;
 pub mod startup;
 pub mod gpustat;
+pub mod graphics;
 pub mod sysmon;
 pub mod controllers;

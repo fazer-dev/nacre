@@ -63,6 +63,9 @@ impl Desktop {
             self.rclicked = true;
         }
     }
+    fn has_two_graphics_cards(&mut self) -> bool {
+        *self.two_cards.get_or_insert_with(|| crate::graphics::cards(&crate::graphics::Roots::default()).len() > 1)
+    }
     /// The installed-app index behind a launcher/taskbar thing, if it has a desktop entry.
     fn installed_for_window(&self, wid: u32) -> Option<usize> {
         let w = self.windows.iter().find(|w| w.id == wid)?;
@@ -132,6 +135,9 @@ impl Desktop {
                     if let Some(idx) = self.installed.iter().position(|a| &crate::apps::launch_argv(a) == argv) {
                         let anchor = Rect::new(mx - 4.0, my - 4.0, 8.0, 8.0);
                         let mut items: Vec<(String, CtxAct)> = self.installed[idx].actions.iter().map(|a| (a.name.clone(), CtxAct::Launch(a.argv.clone()))).collect();
+                        if self.has_two_graphics_cards() {
+                            items.push(("Run on the other graphics card".into(), CtxAct::Launch(crate::graphics::on_other_card(&crate::apps::launch_argv(&self.installed[idx])))));
+                        }
                         items.push(self.pin_item(idx));
                         self.open_ctx(items, Rect::new(anchor.x, anchor.y - 12.0, anchor.w, anchor.h));
                         if let Some(m) = self.ctx.as_mut() {

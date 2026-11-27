@@ -31,7 +31,8 @@ pub const P_WINDOWS: usize = 24;
 pub const P_CONTROLLERS: usize = 25;
 pub const P_ICONS: usize = 26;
 pub const P_ANIMATIONS: usize = 27;
-pub const N_PAGES: usize = 28;
+pub const P_GRAPHICS: usize = 28;
+pub const N_PAGES: usize = 29;
 
 pub struct PageDef {
     pub id: usize,
@@ -80,6 +81,7 @@ pub static PAGES: &[PageDef] = pages![
     P_CONTROLLERS, "Game Controllers", "Connected controllers and a button test", Widgets, None, |d, c, _| d.controllers_section(c);
     P_ICONS, "Icons", "Tinted, clear or dark app icons", Widgets, Some(P_APPEARANCE), |d, c, _| d.page_icons(c);
     P_ANIMATIONS, "Animations", "Packs, window effects, speed and hover", Power, Some(P_APPEARANCE), |d, c, _| d.page_animations(c);
+    P_GRAPHICS, "Graphics", "Graphics cards, drivers and readiness for games", Displays, Some(P_DISPLAYS), |d, c, _| d.page_graphics(c);
 ];
 
 /// The sidebar, grouped like macOS System Settings: connectivity, attention, the system and its look, people, input.
