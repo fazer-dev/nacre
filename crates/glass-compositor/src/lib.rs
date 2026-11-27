@@ -9,6 +9,7 @@
 pub mod gl;
 mod keys;
 pub mod kms;
+pub mod kms_gl;
 mod protocols;
 mod surfaces;
 mod xwayland;
@@ -87,6 +88,8 @@ enum ClientEvent {
     MoveRequest { id: u32 },
     ResizeRequest { id: u32 },
     Fullscreen { id: u32, on: bool },
+    /// Fullscreen on the screen with this name.
+    FullscreenOn { id: u32, screen: String },
     Maximize { id: u32, on: bool },
     Minimize { id: u32 },
     Activate { id: u32 },
@@ -111,6 +114,18 @@ pub struct ClientState {
 impl ClientData for ClientState {
     fn initialized(&self, _: ClientId) {}
     fn disconnected(&self, _: ClientId, _: DisconnectReason) {}
+}
+
+/// One screen as the display backend drives it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OutputDesc {
+    pub name: String,
+    pub size: (u32, u32),
+    pub refresh_mhz: u32,
+    pub mm: (u32, u32),
+    /// Logical position in the desktop.
+    pub position: (i32, i32),
+    pub scale: f32,
 }
 
 /// What the pointer should look like (clients choose via wl_pointer.set_cursor or the cursor-shape protocol).
@@ -564,7 +579,8 @@ impl XdgShellHandler for State {
             self.events.push(ClientEvent::Gone { id });
         }
     }
-    fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>) {
+    fn fullscreen_request(&mut self, surface: ToplevelSurface, output: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>) {
+        let wanted = output.as_ref().and_then(Output::from_resource).map(|o| o.name());
         if let Some(id) = self.id_of(surface.wl_surface()) {
             let (w, h) = self.out_size;
             surface.with_pending_state(|s| {
@@ -572,7 +588,10 @@ impl XdgShellHandler for State {
                 s.size = Some((w, h).into());
             });
             surface.send_pending_configure();
-            self.events.push(ClientEvent::Fullscreen { id, on: true });
+            match wanted {
+                Some(screen) => self.events.push(ClientEvent::FullscreenOn { id, screen }),
+                None => self.events.push(ClientEvent::Fullscreen { id, on: true }),
+            }
         }
     }
     fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
@@ -770,6 +789,11 @@ pub struct Compositor {
     /// Something changed since the last drawn frame (input, client commit, shell event, resize).
     dirty: bool,
     was_animating: bool,
+    /// The display backend sends frame callbacks itself, when frames reach the screen.
+    pub external_pacing: bool,
+    /// One wl_output per screen, when the backend drives several (empty: the single `_output`).
+    outputs: Vec<(String, Output, smithay::reexports::wayland_server::backend::GlobalId)>,
+    managed_outputs: Vec<OutputDesc>,
     /// Frames actually drawn (idle frames are skipped).
     pub frames_drawn: u64,
     last_ptr: (f32, f32),
@@ -884,7 +908,7 @@ impl Compositor {
             Box::new(glass_shell::services::SystemBackend::new())
         };
         desktop.attach_services(glass_shell::services::Services::start(backend));
-        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None })
+        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, outputs: vec![], managed_outputs: vec![], frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None })
     }
 
     /// Compose on the GPU from now on (call before any client connects): clients get the GPU's buffer formats,
@@ -917,16 +941,92 @@ impl Compositor {
     }
     /// GPU path: draw the shell and compose the scene texture. None when nothing changed, else Some(still animating).
     pub fn render_gpu(&mut self, dt_ms: f32) -> Option<bool> {
+        self.render_gpu_with(dt_ms, true)
+    }
+    /// Like `render_gpu`; without `compose` the shell runs (input, animations) but no picture is made, for when every
+    /// screen shows a fullscreen client directly.
+    pub fn render_gpu_with(&mut self, dt_ms: f32, compose: bool) -> Option<bool> {
         let animating = self.render_scene(dt_ms)?;
         let layers = self.take_layers();
         let size = (self.canvas.width() as u32, self.canvas.height() as u32);
-        if let Some(gpu) = self.state.gpu.as_mut() {
-            if let Err(e) = gpu.compose(size, self.desktop.wallpaper_image(), &layers, &self.state.surface_refs) {
-                eprintln!("gpu: composing failed: {e}");
+        if compose {
+            if let Some(gpu) = self.state.gpu.as_mut() {
+                if let Err(e) = gpu.compose(size, self.desktop.wallpaper_image(), &layers, &self.state.surface_refs) {
+                    eprintln!("gpu: composing failed: {e}");
+                }
             }
         }
         self.canvas.recycle(layers);
         Some(animating)
+    }
+    /// The surface of a client window and where its content starts in it (for showing it directly on a screen).
+    pub fn client_surface(&self, id: u32) -> Option<(WlSurface, (i32, i32))> {
+        let s = self.state.surface_of(id)?;
+        let key = self.state.surface_keys.get(&s.id())?;
+        let origin = self.state.surface_refs.get(key)?.origin;
+        Some((s, origin))
+    }
+    /// The screens the display backend drives: (name, physical size, refresh in mHz, physical mm, logical position and
+    /// scale). Each becomes a wl_output, so apps know where they are and what to render for.
+    pub fn set_outputs(&mut self, screens: &[OutputDesc]) {
+        let dh = self.state.dh.clone();
+        // the first one reuses the output made at start-up
+        let wanted: Vec<&OutputDesc> = screens.iter().skip(1).collect();
+        self.outputs.retain(|(name, _, global)| {
+            let keep = wanted.iter().any(|s| &s.name == name);
+            if !keep {
+                dh.remove_global::<State>(global.clone());
+            }
+            keep
+        });
+        for (k, s) in screens.iter().enumerate() {
+            let mode = Mode { size: (s.size.0 as i32, s.size.1 as i32).into(), refresh: s.refresh_mhz as i32 };
+            let scale = Scale::Integer(s.scale.ceil().max(1.0) as i32);
+            let at = (s.position.0, s.position.1).into();
+            let output = if k == 0 {
+                self.state._output.clone()
+            } else {
+                match self.outputs.iter().find(|(n, _, _)| n == &s.name) {
+                    Some((_, o, _)) => o.clone(),
+                    None => {
+                        let o = Output::new(s.name.clone(), PhysicalProperties { size: (s.mm.0 as i32, s.mm.1 as i32).into(), subpixel: Subpixel::Unknown, make: "Glass".into(), model: s.name.clone() });
+                        let global = o.create_global::<State>(&dh);
+                        self.outputs.push((s.name.clone(), o.clone(), global));
+                        o
+                    }
+                }
+            };
+            output.change_current_state(Some(mode), Some(Transform::Normal), Some(scale), Some(at));
+            output.set_preferred(mode);
+        }
+        self.managed_outputs = screens.to_vec();
+        self.dirty = true;
+    }
+    /// Tell every window which screens it is on (apps choose their scale and refresh rate from this).
+    pub fn update_surface_outputs(&mut self) {
+        if self.managed_outputs.len() < 2 {
+            return;
+        }
+        let screens = self.desktop.screens();
+        let windows: Vec<(u32, glass_ui::Rect)> = self.desktop.windows.iter().filter_map(|w| match w.app {
+            glass_shell::desktop::AppKind::External(id) => Some((id, w.rect)),
+            _ => None,
+        }).collect();
+        for (id, rect) in windows {
+            let Some(surface) = self.state.surface_of(id) else { continue };
+            for (k, d) in self.managed_outputs.iter().enumerate() {
+                let output = if k == 0 { Some(self.state._output.clone()) } else { self.outputs.iter().find(|(n, _, _)| n == &d.name).map(|(_, o, _)| o.clone()) };
+                let Some(output) = output else { continue };
+                let on = screens.iter().find(|s| s.name == d.name).is_some_and(|s| s.rect.x < rect.right() && rect.x < s.rect.right() && s.rect.y < rect.bottom() && rect.y < s.rect.bottom());
+                for (child, _) in tree_bottom_up(&surface) {
+                    if on {
+                        output.enter(&child);
+                    } else {
+                        output.leave(&child);
+                    }
+                }
+            }
+        }
     }
     /// The last GPU frame as RGBA (screenshots, tests).
     pub fn read_gpu_frame(&mut self) -> Result<Vec<u8>, String> {
@@ -944,8 +1044,11 @@ impl Compositor {
         }
         // `w`x`h` are physical pixels; the desktop derives its logical size (and the UI scale) from them on the next frame
         self.canvas.resize(w, h);
-        let mode = Mode { size: (w as i32, h as i32).into(), refresh: 60_000 };
-        self.state._output.change_current_state(Some(mode), None, None, None);
+        // with real screens, each wl_output describes its own screen (see `set_outputs`)
+        if self.managed_outputs.is_empty() {
+            let mode = Mode { size: (w as i32, h as i32).into(), refresh: 60_000 };
+            self.state._output.change_current_state(Some(mode), None, None, None);
+        }
         self.dirty = true;
     }
     /// Request a redraw on the next `render_frame` (call after changing `desktop` directly).
@@ -982,6 +1085,7 @@ impl Compositor {
                 ClientEvent::MoveRequest { id } => self.desktop.begin_client_move(id),
                 ClientEvent::ResizeRequest { id } => self.desktop.begin_client_resize(id),
                 ClientEvent::Fullscreen { id, on } => self.desktop.set_external_fullscreen(id, on),
+                ClientEvent::FullscreenOn { id, screen } => self.desktop.set_external_fullscreen_on(id, &screen),
                 ClientEvent::Maximize { id, on } => self.desktop.set_external_maximized(id, on),
                 ClientEvent::Minimize { id } => self.desktop.minimize_external(id),
                 ClientEvent::Activate { id } => self.desktop.activate_external(id),
@@ -1091,11 +1195,9 @@ impl Compositor {
     fn render_inner(&mut self, dt_ms: f32, record: bool) -> Option<bool> {
         if !self.dirty && !self.was_animating {
             // idle: nothing to draw, but clients waiting for a frame callback must not stall
-            let t = self.state.time_ms();
-            for cb in self.state.frame_callbacks.drain(..) {
-                cb.done(t);
+            if !self.external_pacing {
+                self.send_frame_callbacks();
             }
-            let _ = self.display.flush_clients();
             return None;
         }
         self.dirty = false;
@@ -1123,7 +1225,7 @@ impl Compositor {
         if (self.desktop.scale as f64 - self.state.ui_scale).abs() > 1e-3 {
             self.state.ui_scale = self.desktop.scale as f64;
         }
-        if int_scale != self.out_scale {
+        if int_scale != self.out_scale && self.managed_outputs.is_empty() {
             self.out_scale = int_scale;
             self.state._output.change_current_state(None, None, Some(Scale::Integer(int_scale)), None);
         }
@@ -1146,18 +1248,31 @@ impl Compositor {
             }
             self.state.kbd_focus = want;
         }
+        let waiting = !self.state.frame_callbacks.is_empty();
+        if !self.external_pacing {
+            self.send_frame_callbacks();
+        }
+        let _ = self.display.flush_clients();
+        Some(animating || waiting && !self.external_pacing)
+    }
+    /// Let clients draw their next frame.
+    pub fn send_frame_callbacks(&mut self) {
         let t = self.state.time_ms();
         for cb in self.state.frame_callbacks.drain(..) {
             cb.done(t);
         }
         let _ = self.display.flush_clients();
-        Some(animating || !self.state.frame_callbacks.is_empty())
+    }
+    /// Clients are waiting to be told they may draw again.
+    pub fn frame_callbacks_waiting(&self) -> bool {
+        !self.state.frame_callbacks.is_empty()
     }
 
     // ---- input from the frontend ----
     /// Pointer position in physical pixels (what the frontend sees); the desktop works in logical units.
     pub fn pointer_move(&mut self, x: f32, y: f32) {
         let (x, y) = self.desktop.to_logical(x, y);
+        let (x, y) = self.desktop.confine_pointer(x, y);
         if (x, y) != self.last_ptr {
             // with the pointer on its own plane, moving inside an app's window changes nothing the shell draws
             if !(self.hw_cursor && self.desktop.pointer_only_moves_in_client(self.last_ptr, (x, y))) {

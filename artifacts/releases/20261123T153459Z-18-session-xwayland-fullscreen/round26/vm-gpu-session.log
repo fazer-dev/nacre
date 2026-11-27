@@ -1,0 +1,12 @@
+kms: seat seat0, GPU /dev/dri/card1
+renderer: GPU virgl (NVIDIA GeForce RTX 3060/PCIe/SSE2) · OpenGL ES 3.2 Mesa 26.3.1-arch1.3 (display)
+kms: Virtual-1 1280x800@75Hz
+kms: Virtual-2 1024x768@60Hz
+kms: 56 desktop frames in 5 s (9.5 ms each to compose), 64 screen updates in total, 1 screen(s) direct
+kms: 15 desktop frames in 5 s (10.3 ms each to compose), 94 screen updates in total, 1 screen(s) direct
+kms: 18 desktop frames in 5 s (9.5 ms each to compose), 61 screen updates in total, 0 screen(s) direct
+kms: Virtual-2 1024x768@60Hz
+kms: 8 desktop frames in 5 s (33.6 ms each to compose), 73 screen updates in total, 0 screen(s) direct
+kms: 5 desktop frames in 5 s (4.5 ms each to compose), 83 screen updates in total, 0 screen(s) direct
+kms: screenshot /tmp/shot2.png
+kms: 85 frames shown

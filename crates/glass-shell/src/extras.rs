@@ -110,9 +110,10 @@ impl Desktop {
     pub fn switcher_card(&self, k: usize, n: usize) -> Rect {
         let (cw, ch, gap) = (132.0, 124.0, 12.0);
         let total = n as f32 * cw + (n as f32 - 1.0) * gap + 40.0;
-        let w = total.min(self.w - 40.0);
-        let x0 = (self.w - w) / 2.0 + 20.0;
-        let y = self.h / 2.0 - ch / 2.0;
+        let s = self.screen_at(self.ui.mx, self.ui.my);
+        let w = total.min(s.w - 40.0);
+        let x0 = s.x + (s.w - w) / 2.0 + 20.0;
+        let y = s.y + s.h / 2.0 - ch / 2.0;
         Rect::new(x0 + k as f32 * (cw + gap), y, cw, ch)
     }
     /// The installed application a hosted window belongs to (by app id / class), if any.
@@ -397,8 +398,9 @@ impl Desktop {
             2 => (item.x + (item.w - tw) / 2.0, item.bottom() + g),
             _ => (item.x + (item.w - tw) / 2.0, item.y - g - th),
         };
-        x = x.clamp(6.0, (self.w - tw - 6.0).max(6.0));
-        y = y.clamp(6.0, (self.h - th - 6.0).max(6.0));
+        let screen = self.screen_of(item);
+        x = x.clamp(screen.x + 6.0, (screen.right() - tw - 6.0).max(screen.x + 6.0));
+        y = y.clamp(screen.y + 6.0, (screen.bottom() - th - 6.0).max(screen.y + 6.0));
         let r = Rect::new(x, y, tw, th);
         c.begin_layer(Rect::new(r.x - 20.0, r.y - 20.0, r.w + 40.0, r.h + 40.0), ((ms - 450.0) / 120.0).min(1.0));
         c.soft_shadow(r, 10.0, 10.0, 0.5);
@@ -484,7 +486,7 @@ impl Desktop {
             return;
         }
         let (w, h) = (232.0, items.len() as f32 * 36.0 + 12.0);
-        let (x, y) = (x.min(self.w - w - 8.0).max(8.0), y.min(self.h - h - 8.0).max(8.0));
+        let (x, y) = self.keep_on_screen(x, y, w, h, 8.0);
         self.ctx = Some(CtxMenu { rect: Rect::new(x, y, w, h), items });
         self.ctx_anim = Spring::new(0.0, SPRING_POP);
         self.ctx_anim.target = 1.0;

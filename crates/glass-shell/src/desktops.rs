@@ -183,12 +183,13 @@ impl Desktop {
         c.fill_rrect(Rect::new(0.0, 0.0, self.w, self.h), 0.0, [0, 0, 0, 120]);
         let n = self.desktop_count();
         let per_row = ((wb.w - 40.0) / (OVERVIEW_CARD_W + 24.0)).floor().clamp(1.0, n as f32) as usize;
-        let card_h = OVERVIEW_CARD_W * self.h / self.w.max(1.0);
+        let main = self.primary();
+        let card_h = OVERVIEW_CARD_W * main.h / main.w.max(1.0);
         let rows = n.div_ceil(per_row);
         let total_w = per_row.min(n) as f32 * (OVERVIEW_CARD_W + 24.0) - 24.0;
         let total_h = rows as f32 * (card_h + 54.0) - 30.0;
         let (x0, y0) = (wb.x + (wb.w - total_w) / 2.0, wb.y + (wb.h - total_h) / 2.0);
-        let k = OVERVIEW_CARD_W / self.w.max(1.0);
+        let k = OVERVIEW_CARD_W / main.w.max(1.0);
         let (mx, my) = (self.ui.mx, self.ui.my);
         let mut go: Option<(usize, Option<u32>)> = None;
         for d in 0..n {
@@ -212,7 +213,7 @@ impl Desktop {
                 if min {
                     continue;
                 }
-                let mr = Rect::new(card.x + r.x * k, card.y + r.y * k, (r.w * k).max(8.0), (r.h * k).max(8.0));
+                let mr = Rect::new(card.x + (r.x - main.x) * k, card.y + (r.y - main.y) * k, (r.w * k).max(8.0), (r.h * k).max(8.0));
                 let wh = mr.contains(mx, my);
                 c.fill_rrect(mr, 4.0, if wh { t.wash(60) } else { t.wash(34) });
                 c.stroke_rrect(mr.inset(0.5), 4.0, 1.0, if wh { t.accent } else { t.wash(60) });

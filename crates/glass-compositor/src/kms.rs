@@ -53,7 +53,7 @@ pub struct KmsOpts {
     pub mode: Option<(u32, u32, Option<u32>)>,
 }
 
-/// Optional GPU frame source: renders the compositor's scene and returns the finished RGBA frame (or None when idle).
+/// Optional frame source: renders the compositor's scene and returns the finished RGBA frame (or None when idle).
 pub type GpuFrame = Box<dyn FnMut(&mut Compositor, f32) -> Option<Vec<u8>>>;
 
 struct Buf {
@@ -62,6 +62,96 @@ struct Buf {
     pitch: usize,
     /// The dumb buffer `map` points into; freed by `free_buf`.
     db: *mut drm::control::dumbbuffer::DumbBuffer,
+}
+
+/// Keyboard and pointer events from libinput, shared by both display backends.
+#[derive(Default)]
+pub(crate) struct Input {
+    /// Pointer devices seen so far, so changed settings can be applied to all of them.
+    pointers: Vec<Device>,
+    applied: String,
+    ctrl: bool,
+    alt: bool,
+}
+
+impl Input {
+    /// Changed mouse / touchpad settings reach every pointer device straight away.
+    pub(crate) fn apply_settings(&mut self, comp: &Compositor) {
+        let st = &comp.desktop.settings;
+        let key = format!("{:?}{:?}", glass_ui::input::mouse_cfg(st), glass_ui::input::touchpad_cfg(st));
+        if key != self.applied {
+            for d in self.pointers.iter_mut() {
+                apply_pointer_settings(d, st);
+            }
+            self.applied = key;
+        }
+    }
+    /// Pass one event on. `size`: the whole picture in pixels (absolute devices cover it). True: log out.
+    pub(crate) fn handle(&mut self, comp: &mut Compositor, session: &mut LibSeatSession, ev: InputEvent<LibinputInputBackend>, size: (u32, u32)) -> bool {
+        let (w, h) = (size.0 as f64, size.1 as f64);
+        match ev {
+            InputEvent::DeviceAdded { mut device } => {
+                if device.has_capability(DeviceCapability::Pointer) {
+                    apply_pointer_settings(&mut device, &comp.desktop.settings);
+                    self.pointers.push(device);
+                }
+            }
+            InputEvent::DeviceRemoved { device } => {
+                self.pointers.retain(|d| d.sysname() != device.sysname());
+            }
+            InputEvent::Keyboard { event } => {
+                let code = event.key_code().raw() - 8; // xkb keycode -> evdev
+                let down = event.state() == KeyState::Pressed;
+                match code {
+                    29 | 97 => self.ctrl = down,
+                    56 | 100 => self.alt = down,
+                    _ => {}
+                }
+                // Ctrl+Alt+F1..F12 switch virtual terminals, Ctrl+Alt+Backspace logs out
+                if down && self.ctrl && self.alt {
+                    let vt = match code {
+                        59..=68 => Some(code as i32 - 58),
+                        87 => Some(11),
+                        88 => Some(12),
+                        _ => None,
+                    };
+                    if let Some(vt) = vt {
+                        let _ = session.change_vt(vt);
+                        return false;
+                    }
+                    if code == 14 {
+                        return true;
+                    }
+                }
+                comp.key_event(code, down);
+            }
+            InputEvent::PointerMotion { event } => comp.pointer_motion_relative(event.delta_x(), event.delta_y()),
+            InputEvent::PointerMotionAbsolute { event } => comp.pointer_move(event.x_transformed(w as i32) as f32, event.y_transformed(h as i32) as f32),
+            InputEvent::PointerButton { event } => {
+                let down = event.state() == ButtonState::Pressed;
+                if std::env::var("GLASS_DEBUG_INPUT").is_ok() {
+                    let p = comp.pointer_position();
+                    println!("kms: button {:#x} {} at {:.0},{:.0}", event.button_code(), if down { "down" } else { "up" }, p.0, p.1);
+                }
+                match event.button_code() {
+                    0x110 => comp.pointer_button(down),
+                    0x111 => comp.pointer_button_right(down),
+                    c => comp.pointer_button_code(c, down),
+                }
+            }
+            InputEvent::PointerAxis { event } => {
+                let lines = match event.amount_v120(Axis::Vertical) {
+                    Some(v) => v / 120.0,
+                    None => event.amount(Axis::Vertical).unwrap_or(0.0) / 15.0,
+                };
+                if lines != 0.0 {
+                    comp.wheel(lines as f32);
+                }
+            }
+            _ => {}
+        }
+        false
+    }
 }
 
 struct Runner {
@@ -77,11 +167,7 @@ struct Runner {
     modeset_done: bool,
     session: LibSeatSession,
     libinput: Libinput,
-    /// Pointer devices seen so far, so changed settings can be applied to all of them.
-    pointers: Vec<Device>,
-    applied_input: String,
-    ctrl: bool,
-    alt: bool,
+    keys: Input,
     quit: bool,
     last_frame: Vec<u8>,
     size: (u32, u32),
@@ -168,18 +254,6 @@ fn apply_pointer_settings(d: &mut Device, st: &glass_ui::Settings) {
 }
 
 impl Runner {
-    /// Changed mouse / touchpad settings reach every pointer device straight away.
-    fn apply_input_settings(&mut self) {
-        let st = &self.comp.desktop.settings;
-        let key = format!("{:?}{:?}", glass_ui::input::mouse_cfg(st), glass_ui::input::touchpad_cfg(st));
-        if key != self.applied_input {
-            let st = self.comp.desktop.settings.clone();
-            for d in self.pointers.iter_mut() {
-                apply_pointer_settings(d, &st);
-            }
-            self.applied_input = key;
-        }
-    }
     /// Switch to another mode of the connected display (asked for in Settings > Displays).
     fn switch_mode(&mut self, w: u32, h: u32, hz: u32) {
         let modes = match self.card.get_connector(self.conn, false) {
@@ -376,74 +450,15 @@ impl Runner {
         }
     }
     fn input(&mut self, ev: InputEvent<LibinputInputBackend>) {
-        let (w, h) = (self.size.0 as f64, self.size.1 as f64);
-        match ev {
-            InputEvent::DeviceAdded { mut device } => {
-                if device.has_capability(DeviceCapability::Pointer) {
-                    apply_pointer_settings(&mut device, &self.comp.desktop.settings);
-                    self.pointers.push(device);
-                }
-            }
-            InputEvent::DeviceRemoved { device } => {
-                self.pointers.retain(|d| d.sysname() != device.sysname());
-            }
-            InputEvent::Keyboard { event } => {
-                let code = event.key_code().raw() - 8; // xkb keycode -> evdev
-                let down = event.state() == KeyState::Pressed;
-                match code {
-                    29 | 97 => self.ctrl = down,
-                    56 | 100 => self.alt = down,
-                    _ => {}
-                }
-                // Ctrl+Alt+F1..F12 switch virtual terminals, Ctrl+Alt+Backspace logs out
-                if down && self.ctrl && self.alt {
-                    let vt = match code {
-                        59..=68 => Some(code as i32 - 58),
-                        87 => Some(11),
-                        88 => Some(12),
-                        _ => None,
-                    };
-                    if let Some(vt) = vt {
-                        let _ = self.session.change_vt(vt);
-                        return;
-                    }
-                    if code == 14 {
-                        self.quit = true;
-                        return;
-                    }
-                }
-                self.comp.key_event(code, down);
-            }
-            InputEvent::PointerMotion { event } => self.comp.pointer_motion_relative(event.delta_x(), event.delta_y()),
-            InputEvent::PointerMotionAbsolute { event } => self.comp.pointer_move(event.x_transformed(w as i32) as f32, event.y_transformed(h as i32) as f32),
-            InputEvent::PointerButton { event } => {
-                let down = event.state() == ButtonState::Pressed;
-                if std::env::var("GLASS_DEBUG_INPUT").is_ok() {
-                    let p = self.comp.pointer_position();
-                    println!("kms: button {:#x} {} at {:.0},{:.0}", event.button_code(), if down { "down" } else { "up" }, p.0, p.1);
-                }
-                match event.button_code() {
-                    0x110 => self.comp.pointer_button(down),
-                    0x111 => self.comp.pointer_button_right(down),
-                    c => self.comp.pointer_button_code(c, down),
-                }
-            }
-            InputEvent::PointerAxis { event } => {
-                let lines = match event.amount_v120(Axis::Vertical) {
-                    Some(v) => v / 120.0,
-                    None => event.amount(Axis::Vertical).unwrap_or(0.0) / 15.0,
-                };
-                if lines != 0.0 {
-                    self.comp.wheel(lines as f32);
-                }
-            }
-            _ => {}
+        let size = self.size;
+        if self.keys.handle(&mut self.comp, &mut self.session, ev, size) {
+            self.quit = true;
         }
     }
 }
 
 /// Changes when the pointer picture does.
-fn cursor_key(view: &crate::CursorView, ui_scale: f32) -> u64 {
+pub(crate) fn cursor_key(view: &crate::CursorView, ui_scale: f32) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     ui_scale.to_bits().hash(&mut h);
@@ -455,7 +470,7 @@ fn cursor_key(view: &crate::CursorView, ui_scale: f32) -> u64 {
     h.finish()
 }
 /// The pointer picture's size and hotspot in screen pixels.
-fn cursor_extent(view: &crate::CursorView, ui_scale: f32) -> ((u32, u32), (i32, i32)) {
+pub(crate) fn cursor_extent(view: &crate::CursorView, ui_scale: f32) -> ((u32, u32), (i32, i32)) {
     match view {
         crate::CursorView::Image { w, h, hot, scale, .. } => ((*w, *h), ((hot.0 as f32 * scale) as i32, (hot.1 as f32 * scale) as i32)),
         _ => {
@@ -465,7 +480,7 @@ fn cursor_extent(view: &crate::CursorView, ui_scale: f32) -> ((u32, u32), (i32, 
     }
 }
 
-fn draw_cursor(dst: &mut [u8], pitch: usize, w: usize, h: usize, pos: (f32, f32), view: &crate::CursorView, ui_scale: f32) {
+pub(crate) fn draw_cursor(dst: &mut [u8], pitch: usize, w: usize, h: usize, pos: (f32, f32), view: &crate::CursorView, ui_scale: f32) {
     let (px, py) = (pos.0 as i32, pos.1 as i32);
     let mut put = |x: i32, y: i32, r: u8, g: u8, b: u8, a: u8| {
         if x < 0 || y < 0 || x as usize >= w || y as usize >= h || a == 0 {
@@ -564,7 +579,7 @@ fn free_buf(card: &Card, b: Buf) {
     let _ = card.destroy_dumb_buffer(*db);
 }
 /// The mode a display asks for (its first one when none is marked).
-fn preferred_mode(modes: &[Mode]) -> Option<Mode> {
+pub(crate) fn preferred_mode(modes: &[Mode]) -> Option<Mode> {
     modes.iter().find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED)).or(modes.first()).copied()
 }
 
@@ -623,7 +638,7 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
     libinput.udev_assign_seat(&seat).map_err(|_| "libinput: cannot assign the seat")?;
     let backend = LibinputInputBackend::new(libinput.clone());
     let drm_fd = card.0.try_clone().map_err(|e| format!("dup drm fd: {e}"))?;
-    let mut runner = Runner { comp, card, crtc, conn, mode, bufs, front: 0, flip_pending: false, active: session.is_active(), modeset_done: false, session, libinput, pointers: vec![], applied_input: String::new(), ctrl: false, alt: false, quit: false, last_frame: vec![], size: (mw, mh), preferred, hotplug: None, cursor: None, stats: Stats::default(), queued: None };
+    let mut runner = Runner { comp, card, crtc, conn, mode, bufs, front: 0, flip_pending: false, active: session.is_active(), modeset_done: false, session, libinput, keys: Input::default(), quit: false, last_frame: vec![], size: (mw, mh), preferred, hotplug: None, cursor: None, stats: Stats::default(), queued: None };
     if std::env::var("GLASS_NO_HW_CURSOR").is_err() {
         match runner.card.create_dumb_buffer((CURSOR_SIZE, CURSOR_SIZE), DrmFourcc::Argb8888, 32) {
             Ok(buf) => runner.cursor = Some(HwCursor { buf, key: None, hot: (0, 0), at: (i32::MIN, 0), active: false }),
@@ -698,7 +713,7 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
             runner.hotplug = None;
             runner.follow_display();
         }
-        runner.apply_input_settings();
+        runner.keys.apply_settings(&runner.comp);
         since_draw += dt;
         runner.present(&mut since_draw, &mut gpu);
         if runner.active && runner.modeset_done {
@@ -743,7 +758,7 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
     Ok(())
 }
 
-fn chrono_stamp() -> String {
+pub(crate) fn chrono_stamp() -> String {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     format!("{t}")
 }

@@ -82,8 +82,9 @@ impl Desktop {
             2 => (anchor.x + anchor.w / 2.0 - w / 2.0, anchor.bottom() + 10.0),
             _ => (anchor.x + anchor.w / 2.0 - w / 2.0, anchor.y - h - 10.0),
         };
-        x = x.clamp(8.0, (self.w - w - 8.0).max(8.0));
-        y = y.clamp(8.0, (self.h - h - 8.0).max(8.0));
+        let screen = self.screen_of(anchor);
+        x = x.clamp(screen.x + 8.0, (screen.right() - w - 8.0).max(screen.x + 8.0));
+        y = y.clamp(screen.y + 8.0, (screen.bottom() - h - 8.0).max(screen.y + 8.0));
         self.ctx = Some(CtxMenu { rect: Rect::new(x, y, w, h), items });
         self.ctx_anim = Spring::new(0.0, SPRING_POP);
         self.ctx_anim.target = 1.0;
@@ -94,6 +95,7 @@ impl Desktop {
             return;
         }
         let (mx, my) = (self.ui.mx, self.ui.my);
+        let screen = self.screen_at(mx, my);
         self.ctx = None;
         if self.launcher_open {
             let entries = self.launcher_entries();
@@ -106,8 +108,8 @@ impl Desktop {
                         items.push(self.pin_item(idx));
                         self.open_ctx(items, Rect::new(anchor.x, anchor.y - 12.0, anchor.w, anchor.h));
                         if let Some(m) = self.ctx.as_mut() {
-                            m.rect.y = (my + 6.0).min(self.h - m.rect.h - 8.0);
-                            m.rect.x = (mx + 6.0).min(self.w - m.rect.w - 8.0);
+                            m.rect.y = (my + 6.0).min(screen.bottom() - m.rect.h - 8.0);
+                            m.rect.x = (mx + 6.0).min(screen.right() - m.rect.w - 8.0);
                         }
                     }
                 }
@@ -266,8 +268,9 @@ impl Desktop {
         let (cols, rows) = (3.0, 2.0);
         let w = SNAP_PAD * 2.0 + cols * THUMB_W + (cols - 1.0) * SNAP_GAP;
         let h = SNAP_PAD * 2.0 + rows * THUMB_H + (rows - 1.0) * SNAP_GAP;
-        let x = (b.x + b.w / 2.0 - w / 2.0).clamp(8.0, (self.w - w - 8.0).max(8.0));
-        Rect::new(x, (b.bottom() + 8.0).min(self.h - h - 8.0), w, h)
+        let s = self.screen_of(win);
+        let x = (b.x + b.w / 2.0 - w / 2.0).clamp(s.x + 8.0, (s.right() - w - 8.0).max(s.x + 8.0));
+        Rect::new(x, (b.bottom() + 8.0).min(s.bottom() - h - 8.0), w, h)
     }
     /// Rect of thumbnail `layout` inside the flyout.
     pub fn snap_thumb_rect(&self, fly: Rect, layout: usize) -> Rect {
@@ -280,15 +283,25 @@ impl Desktop {
         Rect::new(thumb.x + fx * thumb.w + 2.0, thumb.y + fy * thumb.h + 2.0, fw * thumb.w - 4.0, fh * thumb.h - 4.0)
     }
     /// The real window rect a zone maps to (work area with a small margin and gutter).
+    /// The zone's rectangle on the screen where windows are being snapped (under the pointer while dragging, else the
+    /// top window's).
     pub fn snap_target(&self, layout: usize, zone: usize) -> Rect {
-        let wa = self.work_area();
+        let screen = if matches!(&self.drag, Some(d) if matches!(d.kind, DragKind::Move { .. })) { self.screen_at(self.ui.mx, self.ui.my) } else { self.top_index().map(|i| self.screen_of(self.windows[i].rect)).unwrap_or_else(|| self.primary()) };
+        self.snap_target_in(layout, zone, screen)
+    }
+    pub fn snap_target_in(&self, layout: usize, zone: usize, screen: Rect) -> Rect {
+        let wa = self.work_area_in(screen);
         let (fx, fy, fw, fh) = SNAP_LAYOUTS[layout][zone];
         let g = 4.0;
         Rect::new(wa.x + fx * wa.w + g, wa.y + fy * wa.h + g, fw * wa.w - 2.0 * g, fh * wa.h - 2.0 * g)
     }
     /// Move a window into a zone of a layout (it counts as "maximized-like": the restore button returns it).
     pub fn snap_window(&mut self, i: usize, layout: usize, zone: usize) {
-        let target = self.snap_target(layout, zone);
+        let screen = self.screen_of(self.windows[i].rect);
+        self.snap_window_on(i, layout, zone, screen);
+    }
+    pub fn snap_window_on(&mut self, i: usize, layout: usize, zone: usize, screen: Rect) {
+        let target = self.snap_target_in(layout, zone, screen);
         if self.windows[i].restore.is_none() {
             self.windows[i].restore = Some(self.windows[i].rect);
         }
@@ -386,13 +399,16 @@ impl Desktop {
     /// Which snap zone the pointer selects while dragging a window: screen edges and corners, as on Windows/macOS.
     /// Returns (layout, zone) or None; the top edge means "maximize".
     pub(super) fn edge_snap_zone(&self, mx: f32, my: f32) -> Option<(usize, usize, bool)> {
-        let (w, h) = (self.w, self.h);
+        let s = self.screen_at(mx, my);
         let (e, corner) = (5.0, 70.0);
-        let (l, r, t, b) = (mx <= e, mx >= w - e - 1.0, my <= e, my >= h - e - 1.0);
-        let near_top = my <= corner;
-        let near_bot = my >= h - corner;
-        let near_l = mx <= corner;
-        let near_r = mx >= w - corner;
+        // an edge shared with another screen lets the window pass through; only outer edges snap
+        let open = |x: f32, y: f32| self.screens().iter().any(|k| k.rect != s && k.rect.contains(x, y));
+        let (l, r) = (mx <= s.x + e && !open(s.x - 1.0, my), mx >= s.right() - e - 1.0 && !open(s.right() + 1.0, my));
+        let (t, b) = (my <= s.y + e && !open(mx, s.y - 1.0), my >= s.bottom() - e - 1.0 && !open(mx, s.bottom() + 1.0));
+        let near_top = my <= s.y + corner;
+        let near_bot = my >= s.bottom() - corner;
+        let near_l = mx <= s.x + corner;
+        let near_r = mx >= s.right() - corner;
         match (l, r, t, b) {
             (_, _, true, _) if near_l => Some((5, 0, false)),
             (_, _, true, _) if near_r => Some((5, 1, false)),
@@ -429,7 +445,7 @@ impl Desktop {
     /// The rectangle the previewed snap would fill.
     pub fn snap_preview_rect(&self) -> Option<Rect> {
         let (l, z) = self.snap_preview?;
-        Some(if self.snap_preview_max { self.work_area() } else { self.snap_target(l, z) })
+        Some(if self.snap_preview_max { self.work_area_in(self.screen_at(self.ui.mx, self.ui.my)) } else { self.snap_target(l, z) })
     }
     pub(super) fn draw_snap_preview(&mut self, c: &mut Canvas) {
         let Some(r) = self.snap_preview_rect() else { return };

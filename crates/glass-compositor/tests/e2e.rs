@@ -1394,3 +1394,19 @@ fn gpu_clients_vulkan_and_x11_opengl_render_zero_copy() {
     drop(wl);
     assert!(gpu_run_until(&mut c, 10, |c| c.desktop.externals.is_empty()));
 }
+
+#[test]
+fn gpu_fullscreen_client_is_offered_for_direct_scanout() {
+    let Some(mut c) = gpu_setup("gpufs") else { return };
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let _cl = Client::spawn(Command::new(bin), &c.socket_name);
+    assert!(gpu_run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some())));
+    let id = *c.desktop.externals.keys().next().unwrap();
+    c.desktop.set_external_fullscreen(id, true);
+    c.desktop.events.push(glass_shell::desktop::ShellEvent::Fullscreen { id, on: true, w: 1280, h: 800 });
+    let ok = gpu_run_until(&mut c, 10, |c| c.desktop.direct_on(c.desktop.primary()) == Some(id));
+    let e = &c.desktop.externals[&id];
+    assert!(ok, "not direct: buffer {:?} scale {} popups {} windows {:?} direct_client {:?}", e.pm.as_ref().map(|p| (p.width(), p.height())), e.bscale, e.popups.len(), c.desktop.windows.iter().map(|w| (w.rect, w.fs_restore.is_some())).collect::<Vec<_>>(), c.desktop.fullscreen_direct_client());
+    assert!(c.client_surface(id).is_some());
+    log_line("[PASS] a fullscreen client is offered to the display for direct scanout");
+}

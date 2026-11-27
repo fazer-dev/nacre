@@ -77,7 +77,8 @@ impl Desktop {
         if self.is_sharing() && !self.locked {
             let label = if self.share_apps.len() == 1 { format!("Sharing your screen with {}", pretty_app(&self.share_apps[0])) } else { format!("Sharing your screen with {} apps", self.share_apps.len()) };
             let lw = c.text_width(&label, 12.5, true);
-            let pill = Rect::new((self.w - (lw + 100.0)) / 2.0, 8.0, lw + 100.0, 30.0);
+            let screen = self.primary();
+            let pill = Rect::new(screen.x + (screen.w - (lw + 100.0)) / 2.0, screen.y + 8.0, lw + 100.0, 30.0);
             c.soft_shadow(pill, 15.0, 10.0, 0.5);
             c.fill_rrect(pill, 15.0, [200, 40, 48, 235]);
             c.fill_circle(pill.x + 15.0, pill.y + 15.0, 4.0, [255, 255, 255, 255]);
@@ -96,7 +97,8 @@ impl Desktop {
         // ---- the question
         let Some((_, app)) = self.share_ask.clone() else { return };
         c.fill_rrect(Rect::new(0.0, 0.0, self.w, self.h), 0.0, [0, 0, 0, 150]);
-        let card = Rect::new((self.w - 440.0) / 2.0, (self.h - 250.0) / 2.0, 440.0, 250.0);
+        let screen = self.primary();
+        let card = Rect::new(screen.x + (screen.w - 440.0) / 2.0, screen.y + (screen.h - 250.0) / 2.0, 440.0, 250.0);
         c.soft_shadow(card, 22.0, 28.0, 0.8);
         c.glass(card, t.rad(22.0), &t);
         c.fill_circle(card.x + 44.0, card.y + 52.0, 20.0, [200, 40, 48, 255]);

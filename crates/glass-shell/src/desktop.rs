@@ -20,6 +20,11 @@ mod settings_pages;
 mod settings_ui;
 pub use settings_ui::{preset_matches, row_h as settings_row_h, sidebar_pos, SearchEntry, PRESETS, SET_SIDEBAR_W};
 pub use settings_pages::*;
+#[path = "screens.rs"]
+mod screens;
+#[path = "monitors_ui.rs"]
+mod monitors_ui;
+pub use monitors_ui::snap_screen;
 #[path = "iconload.rs"]
 pub mod iconload;
 #[path = "fullscreen.rs"]
@@ -350,6 +355,12 @@ pub struct Desktop {
     pub dock_hover: Vec<Spring>,
     last_title_click: (u32, f32),
     pub externals: std::collections::HashMap<u32, ExtSurface>,
+    /// The connected screens as the backend reports them, and where they are (empty with a single screen).
+    monitors: Vec<glass_ui::display::DisplayInfo>,
+    screens: Vec<glass_ui::display::Screen>,
+    /// Settings > Displays: the screen being edited, and one being dragged (name, grab offset).
+    monitor_selected: String,
+    monitor_drag: Option<(String, f32, f32)>,
     pub events: Vec<ShellEvent>,
     pub clock_ms: f32,
     last_top: Option<u32>,
@@ -593,6 +604,10 @@ impl Desktop {
             last_title_click: (0, -1e9),
             clock_ms: 0.0,
             externals: Default::default(),
+            monitors: vec![],
+            screens: vec![],
+            monitor_selected: String::new(),
+            monitor_drag: None,
             events: vec![],
             last_top: None,
             next_id: 1,
@@ -627,8 +642,8 @@ impl Desktop {
     }
     /// Shrink and move a window rect so it lies fully on screen (below the top bar).
     pub fn fit_rect(&self, mut r: Rect) -> Rect {
-        // keep windows clear of the taskbar
-        let b = self.work_bounds();
+        // keep windows clear of the taskbar, on the screen they are (mostly) on
+        let b = self.work_bounds_in(self.screen_of(r));
         r.w = r.w.min((b.w - 16.0).max(1.0));
         r.h = r.h.min((b.h - 16.0).max(1.0));
         r.x = r.x.clamp(b.x + 8.0, (b.right() - r.w - 8.0).max(b.x + 8.0));
@@ -638,11 +653,12 @@ impl Desktop {
     /// Keep every window on screen after the display size changed; external clients are re-configured.
     fn refit_windows(&mut self) {
         for i in 0..self.windows.len() {
-            let fitted = if self.windows[i].restore.is_some() { self.work_area() } else { self.fit_rect(self.windows[i].rect) };
+            let fitted = if self.windows[i].fs_restore.is_some() { self.screen_of(self.windows[i].rect) } else if self.windows[i].restore.is_some() { self.work_area_in(self.screen_of(self.windows[i].rect)) } else { self.fit_rect(self.windows[i].rect) };
             if fitted != self.windows[i].rect {
                 self.windows[i].rect = fitted;
                 if let AppKind::External(id) = self.windows[i].app {
-                    let size = ext_size_c(fitted, self.externals.get(&id).is_some_and(|e| e.csd));
+                    // a fullscreen window has no frame: it gets the screen's size
+                    let size = if self.windows[i].fs_restore.is_some() { (fitted.w as u32, fitted.h as u32) } else { ext_size_c(fitted, self.externals.get(&id).is_some_and(|e| e.csd)) };
                     if let Some(ext) = self.externals.get_mut(&id) {
                         if ext.configured != size {
                             ext.configured = size;
@@ -883,7 +899,11 @@ impl Desktop {
     }
     /// Area a maximized window occupies: clear of the taskbar.
     pub fn work_area(&self) -> Rect {
-        let b = self.work_bounds();
+        self.work_area_in(self.primary())
+    }
+    /// Where a maximized window goes on `screen`.
+    pub fn work_area_in(&self, screen: Rect) -> Rect {
+        let b = self.work_bounds_in(screen);
         Rect::new(b.x + 6.0, b.y + 6.0, (b.w - 12.0).max(MIN_W), (b.h - 12.0).max(MIN_H))
     }
     pub fn toast_rect(&self, k: usize) -> Rect {
@@ -1066,7 +1086,7 @@ impl Desktop {
             self.windows[i].rect = prev;
         } else {
             self.windows[i].restore = Some(self.windows[i].rect);
-            self.windows[i].rect = self.work_area();
+            self.windows[i].rect = self.work_area_in(self.screen_of(self.windows[i].rect));
         }
         self.notify_resized(i);
     }
@@ -1248,7 +1268,8 @@ impl Desktop {
     /// Create a window for a new client toplevel.
     pub fn add_external(&mut self, id: u32, title: &str) {
         let n = self.windows.len() as f32;
-        let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, self.work_bounds().y + 40.0 + n * 40.0, 480.0 + 2.0 * ext_pad(), 320.0 + title_h() + ext_pad()));
+        let s = self.screen_at(self.ui.mx, self.ui.my);
+        let rect = self.fit_rect(Rect::new(s.x + 150.0 + n * 56.0, self.work_bounds_in(s).y + 40.0 + n * 40.0, 480.0 + 2.0 * ext_pad(), 320.0 + title_h() + ext_pad()));
         self.externals.insert(id, ExtSurface { title: title.into(), app_id: String::new(), pm: None, keyed: None, popups: vec![], bscale: 1.0, auto_fs: false, x11: false, placed: (i32::MIN, 0, 0, 0), csd: false, pid: None, configured: ext_size(rect) });
         self.windows.push(Window { id: self.next_id, app: AppKind::External(id), rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, minimized: false, restore: None, fs_restore: None });
         self.next_id += 1;
@@ -1279,7 +1300,8 @@ impl Desktop {
         ext.pm = image;
         ext.keyed = if ext.app_id.starts_with("glass-") { ext.pm.as_ref().and_then(|p| p.pixmap()).map(key_out) } else { None };
         let is_fs = self.windows.iter().any(|x| x.app == AppKind::External(id) && x.fs_restore.is_some());
-        let screen_sized = w as f32 >= self.w && h as f32 >= self.h;
+        let on = self.windows.iter().find(|x| x.app == AppKind::External(id)).map(|x| self.screen_of(x.rect)).unwrap_or_else(|| self.primary());
+        let screen_sized = w as f32 >= on.w && h as f32 >= on.h;
         if first && !is_fs && !screen_sized {
             // the window takes the size of the client's first frame (kept on screen)
             if let Some(i) = self.windows.iter().position(|x| x.app == AppKind::External(id)) {
@@ -1394,7 +1416,7 @@ impl Desktop {
         if let Some(p) = self.or_under(x, y).or_else(|| self.popup_under(x, y)) {
             return Some(p);
         }
-        if let Some(i) = self.fullscreen_top() {
+        if let Some(i) = self.fullscreen_on(self.screen_at(x, y)) {
             let w = &self.windows[i];
             if let AppKind::External(id) = w.app {
                 let (ox, oy) = self.ext_origin(w);
@@ -1596,7 +1618,9 @@ impl Desktop {
         }
         let d = def(kind);
         let n = self.windows.len() as f32;
-        let rect = self.fit_rect(Rect::new(150.0 + n * 56.0, self.work_bounds().y + 40.0 + n * 40.0, d.size.0, d.size.1));
+        // on the screen the pointer is on
+        let s = self.screen_at(self.ui.mx, self.ui.my);
+        let rect = self.fit_rect(Rect::new(s.x + 150.0 + n * 56.0, self.work_bounds_in(s).y + 40.0 + n * 40.0, d.size.0, d.size.1));
         self.windows.push(Window { id: self.next_id, app: kind, rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: self.default_settings_page, path: None, dirty: false, caret: 0, minimized: false, restore: None, fs_restore: None });
         self.next_id += 1;
     }
@@ -1623,18 +1647,22 @@ impl Desktop {
             return; // the widget editor / overview own the pointer
         }
         // continue drags
-        let min_y = self.top_inset();
+        let under = self.screen_at(mx, my);
+        let min_y = self.work_bounds_in(under).y;
         if let Some(d) = &self.drag {
             if !self.ui.down {
                 let released = self.drag.take();
                 if let (Some(dr), Some((l, z))) = (released, self.snap_preview.take()) {
                     if let Some(i) = self.windows.iter().position(|w| w.id == dr.id) {
+                        // on the screen where the window was let go
                         if self.snap_preview_max {
                             if self.windows[i].restore.is_none() {
-                                self.toggle_maximize_at(i);
+                                self.windows[i].restore = Some(self.windows[i].rect);
+                                self.windows[i].rect = self.work_area_in(under);
+                                self.notify_resized(i);
                             }
                         } else {
-                            self.snap_window(i, l, z);
+                            self.snap_window_on(i, l, z, under);
                         }
                     }
                 }
@@ -1813,20 +1841,31 @@ impl Desktop {
         c.set_font_family(&self.settings.font_family);
         // physical canvas -> UI scale -> logical size the layout works in
         self.phys = (c.pm.width(), c.pm.height());
-        self.display.width = self.phys.0;
-        self.display.height = self.phys.1;
+        let layout = self.screen_layout();
+        if layout.is_none() {
+            self.display.width = self.phys.0;
+            self.display.height = self.phys.1;
+        }
         // a scale change takes effect when the pointer is released, so dragging the slider that changes it stays stable
         if !self.ui.down || !self.scale_ready {
-            self.scale = self.display.effective_scale(&self.settings);
+            self.scale = layout.as_ref().map(|l| l.scale).unwrap_or_else(|| self.display.effective_scale(&self.settings));
             self.scale_ready = true;
         }
         c.set_scale(self.scale);
         let held = self.hold_input_for_dropdown();
         let under_peek = self.hold_pointer_over_peek();
         let under_dialog = self.hold_input_for_dialog();
-        let (lw, lh) = self.display.logical(self.scale);
+        let (lw, lh) = layout.as_ref().map(|l| l.size).unwrap_or_else(|| self.display.logical(self.scale));
+        let screens = layout.as_ref().map(|l| l.screens.clone()).unwrap_or_default();
+        let moved = (!self.ui.down) && screens != self.screens;
+        if moved {
+            self.screens = screens;
+            self.wallpaper = None;
+        }
         if (lw as f32, lh as f32) != (self.w, self.h) {
             self.resize(lw, lh);
+        } else if moved {
+            self.refit_windows();
         }
         glass_ui::tokens::set_density(self.settings.density);
         glass_ui::tokens::set_title_base(self.settings.title_height);
@@ -2025,7 +2064,16 @@ impl Desktop {
             if self.windows[i].minimized && tw.x <= 0.004 {
                 continue; // fully minimized: nothing to draw
             }
-            if let Some(f) = fs {
+            if self.screens.len() > 1 {
+                // each screen has its own fullscreen window; what lies beneath it is not drawn
+                if self.hidden_by_fullscreen(i) {
+                    continue;
+                }
+                if self.fullscreen_on(self.screen_of(self.windows[i].rect)) == Some(i) {
+                    self.draw_fullscreen(c, i);
+                    continue;
+                }
+            } else if let Some(f) = fs {
                 // a fullscreen window owns the screen: nothing else is drawn (and nothing at all on the direct path)
                 if i == f && !self.direct_ok {
                     self.draw_fullscreen(c, i);
@@ -2195,21 +2243,18 @@ impl Desktop {
         if self.wallpaper.is_none() || key != self.wallpaper_key {
             self.wallpaper_key = key;
             let (w, h) = (key.0, key.1);
-            self.wallpaper = Some(match key.4 {
-                1 => {
-                    let mut pm = make_wallpaper(w, h);
-                    if !dark {
-                        // lighten the classic blobs for light mode
-                        let mut p = Paint::default();
-                        p.set_color_rgba8(255, 255, 255, 150);
-                        pm.fill_rect(tiny_skia::Rect::from_xywh(0.0, 0.0, w as f32, h as f32).unwrap(), &p, Transform::identity(), None);
-                    }
-                    pm
+            // each screen gets the wallpaper fitted to itself
+            let screens: Vec<(i32, i32, u32, u32)> = if self.screens.len() > 1 { self.screens.iter().map(|s| ((s.rect.x * self.scale).round() as i32, (s.rect.y * self.scale).round() as i32, (s.rect.w * self.scale).ceil() as u32, (s.rect.h * self.scale).ceil() as u32)).collect() } else { vec![(0, 0, w, h)] };
+            let mut whole = Pixmap::new(w.max(1), h.max(1)).unwrap();
+            for &(x, y, sw, sh) in &screens {
+                let one = self.make_screen_wallpaper(sw.max(1), sh.max(1), dark, style);
+                if screens.len() == 1 {
+                    whole = one;
+                } else {
+                    whole.draw_pixmap(x, y, one.as_ref(), &PixmapPaint { blend_mode: tiny_skia::BlendMode::Source, ..Default::default() }, Transform::identity(), None);
                 }
-                2 => glass_ui::wallpaper::solid(w, h, dark, style),
-                3 => self.wallpaper_picture(w, h),
-                _ => glass_ui::wallpaper::silk(w, h, dark, style),
-            });
+            }
+            self.wallpaper = Some(whole);
             if key.6 .0 {
                 if let Some(base) = self.wallpaper.take() {
                     let mut pm = if key.6 .1 >= 10 { glass_ui::canvas::blur_pixmap(&base, key.6 .1 as f32 / 10.0 * self.scale) } else { base.clone() };
@@ -2221,6 +2266,24 @@ impl Desktop {
                     self.wallpaper = Some(pm);
                 }
             }
+        }
+    }
+    /// The chosen wallpaper at `w` x `h` pixels.
+    fn make_screen_wallpaper(&mut self, w: u32, h: u32, dark: bool, style: usize) -> Pixmap {
+        match self.settings.wallpaper {
+            1 => {
+                let mut pm = make_wallpaper(w, h);
+                if !dark {
+                    // lighten the classic blobs for light mode
+                    let mut p = Paint::default();
+                    p.set_color_rgba8(255, 255, 255, 150);
+                    pm.fill_rect(tiny_skia::Rect::from_xywh(0.0, 0.0, w as f32, h as f32).unwrap(), &p, Transform::identity(), None);
+                }
+                pm
+            }
+            2 => glass_ui::wallpaper::solid(w, h, dark, style),
+            3 => self.wallpaper_picture(w, h),
+            _ => glass_ui::wallpaper::silk(w, h, dark, style),
         }
     }
     fn draw_wallpaper(&mut self, c: &mut Canvas) {

@@ -127,7 +127,8 @@ impl Desktop {
         let t = self.tokens.clone();
         let name = self.tooltip_text(slot).unwrap_or_default();
         let vertical = matches!(self.bar_pos(), 1 | 3);
-        let room = if vertical { ((self.h - 80.0) / (CARD_H + 8.0)).floor() } else { ((self.w - 40.0) / (CARD_W + 8.0)).floor() }.max(1.0) as usize;
+        let screen = self.primary();
+        let room = if vertical { ((screen.h - 80.0) / (CARD_H + 8.0)).floor() } else { ((screen.w - 40.0) / (CARD_W + 8.0)).floor() }.max(1.0) as usize;
         let shown: Vec<usize> = wins.iter().rev().take(room.min(6)).copied().collect();
         let n = shown.len() as f32;
         let head = 30.0;
@@ -140,8 +141,8 @@ impl Desktop {
             2 => (item.x + (item.w - pw) / 2.0, item.bottom() + g),
             _ => (item.x + (item.w - pw) / 2.0, item.y - g - ph),
         };
-        x = x.clamp(6.0, (self.w - pw - 6.0).max(6.0));
-        y = y.clamp(6.0, (self.h - ph - 6.0).max(6.0));
+        x = x.clamp(screen.x + 6.0, (screen.right() - pw - 6.0).max(screen.x + 6.0));
+        y = y.clamp(screen.y + 6.0, (screen.bottom() - ph - 6.0).max(screen.y + 6.0));
         let r = Rect::new(x, y, pw, ph);
         self.peek.rect = Some(r);
         c.begin_layer(Rect::new(r.x - 30.0, r.y - 30.0, r.w + 60.0, r.h + 60.0), 1.0);

@@ -262,16 +262,16 @@ impl Desktop {
         self.sp.next_id += 1;
         self.sp.next_id
     }
-    fn reg(&mut self, label: &str, r: Rect) {
+    pub(super) fn reg(&mut self, label: &str, r: Rect) {
         self.srects.push((label.to_string(), r));
     }
-    fn caption(&mut self, c: &mut Canvas, text: &str) {
+    pub(super) fn caption(&mut self, c: &mut Canvas, text: &str) {
         let t = self.tokens.clone();
         c.text(self.sp.x + 4.0, self.sp.y + 14.0, &text.to_uppercase(), 11.0, true, t.text_dim);
         self.sp.y += 24.0;
     }
     /// A rounded card of the given height; rows are placed inside with `row_*`.
-    fn card(&mut self, c: &mut Canvas, h: f32) -> Rect {
+    pub(super) fn card(&mut self, c: &mut Canvas, h: f32) -> Rect {
         let t = self.tokens.clone();
         let r = Rect::new(self.sp.x, self.sp.y, self.sp.w, h);
         if t.opaque {
@@ -307,7 +307,7 @@ impl Desktop {
     fn visible(&self, r: Rect) -> bool {
         r.bottom() > self.sp.view.y - 4.0 && r.y < self.sp.view.bottom() + 4.0
     }
-    fn row_toggle(&mut self, c: &mut Canvas, label: &str, sub: &str, value: bool) -> bool {
+    pub(super) fn row_toggle(&mut self, c: &mut Canvas, label: &str, sub: &str, value: bool) -> bool {
         let t = self.tokens.clone();
         let r = self.row_begin(c, label, sub, row_h());
         let id = self.nid();
@@ -339,7 +339,7 @@ impl Desktop {
         }
         out
     }
-    fn row_button(&mut self, c: &mut Canvas, label: &str, sub: &str, btn: &str, primary: bool) -> bool {
+    pub(super) fn row_button(&mut self, c: &mut Canvas, label: &str, sub: &str, btn: &str, primary: bool) -> bool {
         let t = self.tokens.clone();
         let r = self.row_begin(c, label, sub, row_h());
         let id = self.nid();
@@ -347,7 +347,7 @@ impl Desktop {
         self.reg(label, b);
         self.ui.button(c, &t, id, b, btn, primary)
     }
-    fn row_info(&mut self, c: &mut Canvas, label: &str, value: &str) {
+    pub(super) fn row_info(&mut self, c: &mut Canvas, label: &str, value: &str) {
         let t = self.tokens.clone();
         let r = self.row_begin(c, label, "", row_h() - 6.0);
         self.reg(label, r);
@@ -1219,6 +1219,9 @@ impl Desktop {
     }
 
     pub(super) fn page_displays(&mut self, c: &mut Canvas) {
+        if self.monitors().len() > 1 {
+            return self.page_monitors(c);
+        }
         let d = self.display.clone();
         let scale = self.scale;
         self.caption(c, "Display");
@@ -1277,6 +1280,14 @@ impl Desktop {
         }
         let (lw, lh) = (self.w as u32, self.h as u32);
         self.row_info(c, "In effect", &format!("{:.0}% · {} × {} layout units", scale * 100.0, lw, lh));
+        self.vrr_row(c);
+    }
+    /// Variable refresh rate (the display session turns it on while one app owns a screen that supports it).
+    pub(super) fn vrr_row(&mut self, c: &mut Canvas) {
+        self.caption(c, "Games");
+        self.card(c, row_h());
+        let v = self.row_toggle(c, "Adaptive sync", "FreeSync / G-Sync for fullscreen apps, on screens that support it", self.settings.vrr);
+        self.settings.vrr = v;
     }
 
     pub(super) fn page_taskbar(&mut self, c: &mut Canvas) {

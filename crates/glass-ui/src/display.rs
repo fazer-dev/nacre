@@ -173,3 +173,128 @@ mod tests {
         assert!((d(3440, 1440, Some((797, 334))).diagonal_inches().unwrap() - 34.0).abs() < 0.5);
     }
 }
+
+/// A connected screen placed in the desktop.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Screen {
+    pub name: String,
+    /// Where it is, in logical units.
+    pub rect: crate::Rect,
+    /// Its own scale (pixels per logical unit).
+    pub scale: f32,
+    /// Resolution in physical pixels.
+    pub phys: (u32, u32),
+    pub primary: bool,
+}
+
+/// All screens together.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Layout {
+    pub screens: Vec<Screen>,
+    /// The bounding box (it starts at 0, 0), logical.
+    pub size: (u32, u32),
+    /// The scale the whole desktop is drawn at (the largest of the screens' scales: sharp everywhere, other screens are
+    /// scaled down from it).
+    pub scale: f32,
+}
+impl Layout {
+    /// The size of the picture to draw, in pixels.
+    pub fn canvas(&self) -> (u32, u32) {
+        (((self.size.0 as f32 * self.scale).ceil() as u32).max(1), ((self.size.1 as f32 * self.scale).ceil() as u32).max(1))
+    }
+    pub fn primary(&self) -> usize {
+        self.screens.iter().position(|s| s.primary).unwrap_or(0)
+    }
+}
+
+/// Place the connected screens: the saved arrangement where there is one, otherwise left to right; at least one is on.
+/// Mirrored screens show the primary screen's picture.
+pub fn arrange(displays: &[DisplayInfo], s: &Settings) -> Layout {
+    if displays.is_empty() {
+        return Layout { scale: 1.0, ..Default::default() };
+    }
+    let saved = |d: &DisplayInfo| s.monitors.iter().find(|m| m.name == d.name);
+    let mut on: Vec<usize> = (0..displays.len()).filter(|&i| saved(&displays[i]).is_none_or(|m| m.enabled)).collect();
+    if on.is_empty() {
+        on.push(0);
+    }
+    let primary = on.iter().copied().find(|&i| saved(&displays[i]).is_some_and(|m| m.primary)).unwrap_or(on[0]);
+    // the primary first, then the others in connection order
+    on.sort_by_key(|&i| (i != primary, i));
+    let scale_of = |d: &DisplayInfo| match saved(d).and_then(|m| m.scale) {
+        Some(v) => ((v.clamp(MIN_SCALE, MAX_SCALE) * 20.0).round()) / 20.0,
+        None => d.effective_scale(s),
+    };
+    let logical = |d: &DisplayInfo| {
+        let k = scale_of(d);
+        ((d.width as f32 / k).floor().max(1.0), (d.height as f32 / k).floor().max(1.0))
+    };
+    let mut placed: Vec<(usize, f32, f32)> = vec![];
+    let mut next_x = 0.0f32;
+    // saved positions only count when every screen that stands on its own has one (a new screen joins on the right)
+    let standalone: Vec<usize> = on.iter().copied().filter(|&i| i == primary || !saved(&displays[i]).is_some_and(|m| m.mirror)).collect();
+    let use_saved = standalone.iter().all(|&i| saved(&displays[i]).is_some_and(|m| m.placed));
+    for &i in &standalone {
+        let (w, _) = logical(&displays[i]);
+        let at = match saved(&displays[i]).filter(|_| use_saved) {
+            Some(m) => (m.x as f32, m.y as f32),
+            None => (next_x, 0.0),
+        };
+        placed.push((i, at.0, at.1));
+        next_x = next_x.max(at.0 + w);
+    }
+    let (mx, my) = placed.iter().fold((f32::MAX, f32::MAX), |a, p| (a.0.min(p.1), a.1.min(p.2)));
+    let mut screens: Vec<Screen> = placed.iter().map(|&(i, x, y)| {
+        let d = &displays[i];
+        let (w, h) = logical(d);
+        Screen { name: d.name.clone(), rect: crate::Rect::new(x - mx, y - my, w, h), scale: scale_of(d), phys: (d.width, d.height), primary: i == primary }
+    }).collect();
+    let main = screens.iter().find(|s| s.primary).map(|s| s.rect).unwrap_or(screens[0].rect);
+    for &i in on.iter().filter(|i| !standalone.contains(i)) {
+        let d = &displays[i];
+        screens.push(Screen { name: d.name.clone(), rect: main, scale: d.width as f32 / main.w.max(1.0), phys: (d.width, d.height), primary: false });
+    }
+    let size = screens.iter().fold((0.0f32, 0.0f32), |a, s| (a.0.max(s.rect.right()), a.1.max(s.rect.bottom())));
+    let scale = standalone.iter().map(|&i| scale_of(&displays[i])).fold(MIN_SCALE, f32::max);
+    Layout { screens, size: (size.0.ceil() as u32, size.1.ceil() as u32), scale }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    use crate::settings::MonitorSetting;
+    fn d(name: &str, w: u32, h: u32) -> DisplayInfo {
+        DisplayInfo { name: name.into(), width: w, height: h, ..Default::default() }
+    }
+    #[test]
+    fn screens_line_up_scale_and_follow_the_saved_arrangement() {
+        let mut s = Settings::default();
+        let two = [d("DP-1", 1920, 1080), d("HDMI-A-1", 3840, 2160)];
+        let l = arrange(&two, &s);
+        assert_eq!((l.screens.len(), l.primary()), (2, 0));
+        assert_eq!(l.screens[0].rect, crate::Rect::new(0.0, 0.0, 1920.0, 1080.0));
+        assert_eq!(l.screens[1].rect, crate::Rect::new(1920.0, 0.0, 1920.0, 1080.0), "the 4K screen is at 200%");
+        assert_eq!((l.size, l.scale, l.canvas()), ((3840, 1080), 2.0, (7680, 2160)));
+        // chosen: the 4K one primary, the other to its left and lower
+        s.monitors = vec![MonitorSetting { name: "HDMI-A-1".into(), primary: true, placed: true, x: 0, y: 0, ..Default::default() }, MonitorSetting { name: "DP-1".into(), placed: true, x: -1920, y: 300, ..Default::default() }];
+        let l = arrange(&two, &s);
+        assert!(l.screens[0].primary && l.screens[0].name == "HDMI-A-1");
+        assert_eq!(l.screens[0].rect.x, 1920.0, "positions are shifted so nothing is negative");
+        assert_eq!((l.screens[1].rect.x, l.screens[1].rect.y), (0.0, 300.0));
+        assert_eq!(l.size, (3840, 1380));
+        // mirrored: shows the primary's area
+        s.monitors[1].mirror = true;
+        let l = arrange(&two, &s);
+        assert_eq!(l.screens[1].rect, l.screens[0].rect);
+        assert_eq!(l.size, (1920, 1080));
+        // off: gone; all off: one stays on
+        s.monitors[1].enabled = false;
+        assert_eq!(arrange(&two, &s).screens.len(), 1);
+        s.monitors[0].enabled = false;
+        assert_eq!(arrange(&two, &s).screens.len(), 1);
+        // a screen without a saved place joins on the right
+        s.monitors = vec![MonitorSetting { name: "DP-1".into(), placed: true, x: 500, y: 0, ..Default::default() }];
+        let l = arrange(&two, &s);
+        assert_eq!((l.screens[0].rect.x, l.screens[1].rect.x), (0.0, 1920.0));
+    }
+}

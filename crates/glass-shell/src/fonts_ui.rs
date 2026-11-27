@@ -119,8 +119,9 @@ impl Desktop {
             }
         }
         c.fill_rrect(Rect::new(0.0, 0.0, self.w, self.h), 0.0, [0, 0, 0, 140]);
-        let (cw, chh) = ((self.w - 60.0).min(620.0), (self.h - 40.0).min(640.0));
-        let card = Rect::new((self.w - cw) / 2.0, (self.h - chh) / 2.0, cw, chh);
+        let p = self.primary();
+        let (cw, chh) = ((p.w - 60.0).min(620.0), (p.h - 40.0).min(640.0));
+        let card = Rect::new(p.x + (p.w - cw) / 2.0, p.y + (p.h - chh) / 2.0, cw, chh);
         c.soft_shadow(card, 22.0, 28.0, 0.8);
         c.glass(card, t.rad(22.0), &t);
         c.text(card.x + 26.0, card.y + 38.0, "Choose a font", 19.0, true, t.text);

@@ -233,8 +233,10 @@ impl Desktop {
         }
         let st = self.settings.clone();
         let now = Local::now();
-        let (w, h) = (self.w, self.h);
-        let cx = w / 2.0;
+        // the clock and the password box are on the main screen
+        let screen = self.primary();
+        let (w, h, top_y) = (screen.w, screen.h, screen.y);
+        let cx = screen.x + w / 2.0;
         let white = |a: u8| [255, 255, 255, a];
         let time = super::widgets::time_text(now, st.clock_24h);
         let date = now.format("%A, %B %-d").to_string();
@@ -251,16 +253,16 @@ impl Desktop {
                 let size = 124.0 * k;
                 if st.lock_show_date {
                     let dw = c.text_width(&date, 22.0, false);
-                    c.text(cx - dw / 2.0, h * 0.12 + 8.0, &date, 22.0, true, white(235));
+                    c.text(cx - dw / 2.0, top_y + h * 0.12 + 8.0, &date, 22.0, true, white(235));
                 }
                 let tw = c.text_width(&time, size, st.lock_clock_bold);
-                c.text(cx - tw / 2.0, h * 0.12 + 8.0 + size * 0.86 + 8.0, &time, size, st.lock_clock_bold, white(245));
-                (0.0, h * 0.66, h * 0.66 + 76.0)
+                c.text(cx - tw / 2.0, top_y + h * 0.12 + 8.0 + size * 0.86 + 8.0, &time, size, st.lock_clock_bold, white(245));
+                (0.0, top_y + h * 0.66, top_y + h * 0.66 + 76.0)
             }
             // centred: everything stacked in the middle
             1 => {
                 let size = 76.0 * k;
-                let top = (h * 0.30).max(120.0);
+                let top = top_y + (h * 0.30).max(120.0);
                 let tw = c.text_width(&time, size, st.lock_clock_bold);
                 c.text(cx - tw / 2.0, top, &time, size, st.lock_clock_bold, white(245));
                 if st.lock_show_date {
@@ -272,14 +274,14 @@ impl Desktop {
             // minimal: just the time, in the middle of the screen
             _ => {
                 let size = 150.0 * k;
-                let top = h * 0.42;
+                let top = top_y + h * 0.42;
                 let tw = c.text_width(&time, size, st.lock_clock_bold);
                 c.text(cx - tw / 2.0, top, &time, size, st.lock_clock_bold, white(245));
                 if st.lock_show_date {
                     let dw = c.text_width(&date, 22.0, false);
                     c.text(cx - dw / 2.0, top + 44.0, &date, 22.0, false, white(210));
                 }
-                (top, 0.0, h * 0.78)
+                (top, 0.0, top_y + h * 0.78)
             }
         };
         let _ = clock_y;
@@ -340,11 +342,11 @@ impl Desktop {
         } else {
             let hint = "Press any key";
             let hw = c.text_width(hint, 14.0, false);
-            c.text(cx - hw / 2.0, if st.lock_show_power { h - 150.0 } else { h - 70.0 }, hint, 14.0, false, white(150));
+            c.text(cx - hw / 2.0, if st.lock_show_power { top_y + h - 150.0 } else { top_y + h - 70.0 }, hint, 14.0, false, white(150));
         }
         // ---- Sleep / Restart / Shut Down
         if st.lock_show_power {
-            self.lock_power_buttons(c, cx, (y_after + 36.0).min(h - 64.0).max(h - 110.0), dt_ms);
+            self.lock_power_buttons(c, cx, (y_after + 36.0).min(top_y + h - 64.0).max(top_y + h - 110.0), dt_ms);
         }
         // ---- battery and Wi-Fi, top right
         if st.lock_show_status {
@@ -445,7 +447,8 @@ impl Desktop {
         let msg = format!("Locking in {} s: move the mouse or press a key to cancel", (left / 1000.0).ceil() as u32);
         let t = self.tokens.clone();
         let w = c.text_width(&msg, 15.0, true) + 48.0;
-        let r = Rect::new((self.w - w) / 2.0, self.h * 0.42, w, 46.0);
+        let screen = self.primary();
+        let r = Rect::new(screen.x + (screen.w - w) / 2.0, screen.y + screen.h * 0.42, w, 46.0);
         c.glass(r, 23.0, &t);
         c.text(r.x + 24.0, r.y + 29.0, &msg, 15.0, true, t.text);
         self.settings_busy = true;

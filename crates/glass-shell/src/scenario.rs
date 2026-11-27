@@ -3922,6 +3922,130 @@ mod focused {
         assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
     }
 
+    #[test]
+    fn two_screens_have_their_own_maximize_fullscreen_and_arrangement() {
+        use glass_ui::display::DisplayInfo;
+        let _turn = serial();
+        let mut h = fresh("twoscreens");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        let s = &mut h;
+        s.d.windows.clear();
+        let screen = |name: &str, w, h| DisplayInfo { name: name.into(), width: w, height: h, ..Default::default() };
+        s.d.set_monitors(vec![screen("DP-1", 1280, 800), screen("HDMI-A-1", 1024, 768)]);
+        let l = s.d.screen_layout().unwrap();
+        s.c = Canvas::new(l.canvas().0, l.canvas().1);
+        s.settle();
+        let (a, b) = (Rect::new(0.0, 0.0, 1280.0, 800.0), Rect::new(1280.0, 0.0, 1024.0, 768.0));
+        s.check("two screens side by side", s.d.screens().len() == 2 && s.d.primary() == a && (s.d.w, s.d.h) == (2304.0, 800.0), format!("{:?} {}x{}", s.d.screens(), s.d.w, s.d.h));
+        let within = |r: Rect, o: Rect| r.x >= o.x - 0.5 && r.right() <= o.right() + 0.5 && r.y >= o.y - 0.5 && r.bottom() <= o.bottom() + 0.5;
+        s.check("the taskbar and its menus are on the main screen", within(s.d.dock_rect(), a) && within(s.d.tray_rect(), a) && within(s.d.qs_rect(), a) && within(s.d.launcher_rect(), a), format!("{:?}", s.d.dock_rect()));
+        // dead zones: below the shorter screen the pointer is held on it
+        s.check("the pointer cannot leave the screens", s.d.confine_pointer(1500.0, 790.0) == (1500.0, 767.0) && s.d.confine_pointer(100.0, 790.0) == (100.0, 790.0), format!("{:?}", s.d.confine_pointer(1500.0, 790.0)));
+        // windows open where the pointer is, maximize to that screen
+        s.d.pointer_move(1800.0, 300.0);
+        s.d.open_app(AppKind::Notes);
+        s.settle();
+        let w = s.d.windows.last().unwrap().rect;
+        s.check("a new window opens on the screen under the pointer", within(w, b), format!("{w:?}"));
+        s.d.key_toggle_maximize();
+        s.settle();
+        let m = s.d.windows.last().unwrap().rect;
+        s.check("maximize fills that screen (no taskbar there)", within(m, b) && m.w > 1000.0 && m.h > 750.0, format!("{m:?}"));
+        s.d.key_toggle_maximize();
+        s.settle();
+        // drag it to the main screen and to its top edge: maximized on the main screen, above the taskbar
+        let r = s.d.windows.last().unwrap().rect;
+        s.drag((r.x + r.w / 2.0, r.y + 14.0), (600.0, 1.0));
+        s.settle();
+        let m = s.d.windows.last().unwrap().rect;
+        s.check("dragged to the other screen's top edge: maximized there", within(m, a) && m.w > 1200.0 && m.bottom() <= s.d.dock_rect().y + 0.5, format!("{m:?} dock {:?}", s.d.dock_rect()));
+        // the shared edge does not snap: a window passes through it
+        s.d.windows.clear();
+        s.d.pointer_move(600.0, 300.0);
+        s.d.open_app(AppKind::Notes);
+        s.settle();
+        let r = s.d.windows.last().unwrap().rect;
+        s.drag((r.x + r.w / 2.0, r.y + 14.0), (1279.5, 300.0));
+        s.settle();
+        s.check("the edge between screens does not snap", s.d.windows.last().unwrap().restore.is_none(), format!("{:?}", s.d.windows.last().unwrap().rect));
+        // a fullscreen app on the second screen covers only it; the taskbar stays
+        s.d.windows.clear();
+        s.d.pointer_move(1800.0, 300.0);
+        s.d.open_external_for_test("game", "A game");
+        s.settle();
+        let id = s.d.externals.keys().copied().next().unwrap();
+        s.d.events.clear();
+        s.d.set_external_fullscreen(id, true);
+        s.settle();
+        let f = s.d.windows.last().unwrap().rect;
+        s.check("the app is told its screen's size, not the whole desktop's", s.d.events.iter().any(|e| matches!(e, ShellEvent::Fullscreen { on: true, w: 1024, h: 768, .. })), format!("{:?}", s.d.events));
+        s.check("fullscreen covers its screen only", f == b && within(s.d.dock_rect(), a), format!("{f:?} dock {:?}", s.d.dock_rect()));
+        s.check("the pointer goes to the game there and to the shell elsewhere", s.d.external_under(1800.0, 700.0).map(|p| p.0) == Some(id) && s.d.external_under(300.0, 300.0).is_none(), format!("{:?}", s.d.external_under(1800.0, 700.0)));
+        s.d.set_external_fullscreen(id, false);
+        s.settle();
+        // a game that picks the main screen is moved there
+        s.d.events.clear();
+        s.d.set_external_fullscreen_on(id, "DP-1");
+        s.settle();
+        s.check("an app can ask for a particular screen", s.d.windows.last().unwrap().rect == a, format!("{:?}", s.d.windows.last().unwrap().rect));
+        s.d.set_external_fullscreen(id, false);
+        s.settle();
+        // unplugging a screen under a fullscreen app gives it the remaining screen's full size
+        s.d.set_external_fullscreen_on(id, "HDMI-A-1");
+        s.settle();
+        s.d.events.clear();
+        s.d.set_monitors(vec![screen("DP-1", 1280, 800)]);
+        s.c = Canvas::new(1280, 800);
+        s.settle();
+        let sizes: Vec<(u32, u32)> = s.d.events.iter().filter_map(|e| match e { ShellEvent::Configure { w, h, .. } => Some((*w, *h)), _ => None }).collect();
+        s.check("a fullscreen app moved off an unplugged screen fills the other one", s.d.windows.last().unwrap().rect == a && sizes.last() == Some(&(1280, 800)), format!("{:?} {sizes:?}", s.d.windows.last().unwrap().rect));
+        s.d.set_external_fullscreen(id, false);
+        s.d.set_monitors(vec![screen("DP-1", 1280, 800), screen("HDMI-A-1", 1024, 768)]);
+        let l = s.d.screen_layout().unwrap();
+        s.c = Canvas::new(l.canvas().0, l.canvas().1);
+        s.settle();
+        // settings: arrange the screens
+        s.d.windows.clear();
+        s.d.pointer_move(400.0, 300.0);
+        s.d.open_app(AppKind::Settings);
+        s.settle();
+        goto_page(s, P_DISPLAYS);
+        s.shot(shots, "63-displays-two.png");
+        let (one, two) = (sreveal(s, "screen:DP-1"), sreveal(s, "screen:HDMI-A-1"));
+        s.check("both screens are shown side by side", two.x >= one.right() - 1.0, format!("{one:?} {two:?}"));
+        // drag the second one to the left of the first
+        s.drag((two.x + two.w / 2.0, two.y + two.h / 2.0), (one.x - two.w / 2.0 - 4.0, one.y + two.h / 2.0));
+        s.settle();
+        let l = s.d.screen_layout().unwrap();
+        let find = |l: &glass_ui::display::Layout, n: &str| l.screens.iter().find(|s| s.name == n).unwrap().rect;
+        s.check("dragging it to the left rearranges the desktop", find(&l, "HDMI-A-1").x == 0.0 && find(&l, "DP-1").x == 1024.0, format!("{:?}", l.screens));
+        s.c = Canvas::new(l.canvas().0, l.canvas().1);
+        s.settle();
+        s.check("the taskbar followed the main screen", s.d.primary().x == 1024.0 && within(s.d.dock_rect(), s.d.primary()), format!("{:?}", s.d.dock_rect()));
+        // make the other one the main screen
+        s.d.windows.retain(|w| w.app == AppKind::Settings);
+        if let Some(w) = s.d.windows.iter_mut().next() {
+            w.rect = Rect::new(1100.0, 40.0, 900.0, 640.0);
+        }
+        s.settle();
+        sclick(s, "screen:HDMI-A-1");
+        sclick(s, "Main screen");
+        s.settle();
+        let l = s.d.screen_layout().unwrap();
+        s.check("another main screen can be chosen", l.screens[l.primary()].name == "HDMI-A-1" && s.d.settings.monitors.iter().filter(|m| m.primary).count() == 1, format!("{:?}", s.d.settings.monitors));
+        s.settle();
+        s.check("and the taskbar moves there", within(s.d.dock_rect(), s.d.primary()) && s.d.primary().x == 0.0, format!("{:?} {:?}", s.d.dock_rect(), s.d.primary()));
+        s.shot(shots, "63-displays-swapped.png");
+        // back to one screen: everything is on it again
+        s.d.set_monitors(vec![]);
+        s.c = Canvas::new(1280, 800);
+        s.settle();
+        let all = Rect::new(0.0, 0.0, 1280.0, 800.0);
+        s.check("unplugging the second screen brings the windows back", s.d.screens().len() == 1 && s.d.windows.iter().all(|w| within(w.rect, all)), format!("{:?}", s.d.windows.iter().map(|w| w.rect).collect::<Vec<_>>()));
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
     fn spick_default(s: &mut Harness) {
         let d = Settings::default();
         (s.d.settings.anim_window, s.d.settings.anim_speed, s.d.settings.anim_bounce, s.d.settings.anim_hover, s.d.settings.anim_press) = (d.anim_window, d.anim_speed, d.anim_bounce, d.anim_hover, d.anim_press);

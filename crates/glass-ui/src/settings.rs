@@ -4,6 +4,31 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+/// One screen's setup (Settings > Displays).
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct MonitorSetting {
+    /// The connector, e.g. "DP-1".
+    pub name: String,
+    pub enabled: bool,
+    pub primary: bool,
+    /// Show the primary screen's picture.
+    pub mirror: bool,
+    /// Position in logical units, used when `placed`.
+    pub placed: bool,
+    pub x: i32,
+    pub y: i32,
+    /// Resolution and refresh rate; None = what the screen prefers.
+    pub mode: Option<(u32, u32, u32)>,
+    /// Scale; None = automatic.
+    pub scale: Option<f32>,
+}
+impl Default for MonitorSetting {
+    fn default() -> Self {
+        MonitorSetting { name: String::new(), enabled: true, primary: false, mirror: false, placed: false, x: 0, y: 0, mode: None, scale: None }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -28,6 +53,10 @@ pub struct Settings {
     pub clock_24h: bool,
     /// Show the date under the time in the taskbar.
     pub clock_show_date: bool,
+    /// Variable refresh rate (FreeSync / G-Sync) while a fullscreen app owns a screen that supports it.
+    pub vrr: bool,
+    /// How each screen is set up (position, resolution, scale...), by connector name.
+    pub monitors: Vec<MonitorSetting>,
     /// Automatically strengthen the glass tint where the backdrop would make text hard to read (WCAG AA).
     pub legibility: bool,
     /// Applications pinned to the dock, as desktop-file ids. Pins that are not installed are simply not shown.
@@ -200,6 +229,8 @@ impl Default for Settings {
             dock_pos: 0,
             clock_24h: false,
             clock_show_date: true,
+            monitors: vec![],
+            vrr: true,
             legibility: true,
             dock_pins: vec!["glass-files.desktop".into()],
             specular: 0.18,

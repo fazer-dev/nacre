@@ -171,7 +171,8 @@ impl Desktop {
         let w = 460.0;
         let ids = req.identities.len().min(4);
         let h = 250.0 + if ids > 1 { 44.0 } else { 0.0 } + req.details.len().min(2) as f32 * 18.0;
-        let r = Rect::new((self.w - w) / 2.0 + if shake > 0.0 { (shake / 420.0 * 6.0 * std::f32::consts::TAU).sin() * 9.0 * (shake / 420.0) } else { 0.0 }, (self.h - h) / 2.0 - 30.0, w, h);
+        let screen = self.primary();
+        let r = Rect::new(screen.x + (screen.w - w) / 2.0 + if shake > 0.0 { (shake / 420.0 * 6.0 * std::f32::consts::TAU).sin() * 9.0 * (shake / 420.0) } else { 0.0 }, screen.y + (screen.h - h) / 2.0 - 30.0, w, h);
         c.soft_shadow(r, 22.0, 26.0, 0.8);
         c.glass(r, t.rad(22.0), &t);
         // a shield

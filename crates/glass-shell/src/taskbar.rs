@@ -89,9 +89,10 @@ impl Desktop {
     /// The top panel (zero-height rect when the style has none; slid away over a fullscreen window).
     pub fn panel_rect(&self) -> Rect {
         let h = self.panel_h();
-        let mut r = Rect::new(0.0, 0.0, self.w, h);
-        if self.fullscreen_top().is_some() {
-            r.y = -h - 40.0;
+        let p = self.primary();
+        let mut r = Rect::new(p.x, p.y, p.w, h);
+        if self.fullscreen_on(p).is_some() {
+            r.y = p.y - h - 40.0;
         }
         r
     }
@@ -130,8 +131,7 @@ impl Desktop {
     }
     /// Screen area not covered by the bar.
     pub fn work_bounds(&self) -> Rect {
-        let (l, t, r, b) = self.insets();
-        Rect::new(l, t, (self.w - l - r).max(1.0), (self.h - t - b).max(1.0))
+        self.work_bounds_in(self.primary())
     }
     /// Length of everything inside the bar along its edge, when it is shrunk to fit.
     fn fit_len(&self) -> f32 {
@@ -146,7 +146,8 @@ impl Desktop {
         let ph = self.panel_h();
         let vertical = self.bar_vertical();
         // along the edge: the span available, then the bar's share of it
-        let (start, avail) = if vertical { (ph + m, (self.h - ph - 2.0 * m).max(1.0)) } else { (m, (self.w - 2.0 * m).max(1.0)) };
+        let p = self.primary();
+        let (start, avail) = if vertical { (p.y + ph + m, (p.h - ph - 2.0 * m).max(1.0)) } else { (p.x + m, (p.w - 2.0 * m).max(1.0)) };
         let len = if self.settings.bar_fit { self.fit_len().min(avail) } else { (avail * self.settings.bar_length.clamp(0.3, 1.0)).min(avail) };
         let off = match self.settings.bar_align {
             0 => 0.0,
@@ -155,19 +156,14 @@ impl Desktop {
         };
         let a = start + off;
         let mut r = match self.bar_pos() {
-            1 => Rect::new(m, a, t, len),
-            2 => Rect::new(a, ph + m, len, t),
-            3 => Rect::new(self.w - m - t, a, t, len),
-            _ => Rect::new(a, self.h - m - t, len, t),
+            1 => Rect::new(p.x + m, a, t, len),
+            2 => Rect::new(a, p.y + ph + m, len, t),
+            3 => Rect::new(p.right() - m - t, a, t, len),
+            _ => Rect::new(a, p.bottom() - m - t, len, t),
         };
-        if self.fullscreen_top().is_some() {
-            // a fullscreen window owns the whole screen: the bar is out of reach
-            match self.bar_pos() {
-                1 => r.x = -r.w - 40.0,
-                2 => r.y = -r.h - 40.0,
-                3 => r.x = self.w + 40.0,
-                _ => r.y = self.h + 40.0,
-            }
+        if self.fullscreen_on(p).is_some() {
+            // a fullscreen window owns the whole screen: the bar is out of reach (off every screen)
+            r.y = self.h + 40.0 + r.h;
             return r;
         }
         if self.settings.dock_autohide {
@@ -194,11 +190,12 @@ impl Desktop {
         }
         let (mx, my) = (self.ui.mx, self.ui.my);
         let edge = 3.0;
-        let at_edge = match self.bar_pos() {
-            1 => mx <= edge,
-            2 => my <= edge + self.panel_h(),
-            3 => mx >= self.w - edge - 1.0,
-            _ => my >= self.h - edge - 1.0,
+        let p = self.primary();
+        let at_edge = p.contains(mx, my) && match self.bar_pos() {
+            1 => mx <= p.x + edge,
+            2 => my <= p.y + edge + self.panel_h(),
+            3 => mx >= p.right() - edge - 1.0,
+            _ => my >= p.bottom() - edge - 1.0,
         };
         let busy = self.qs_open || self.launcher_open || self.ctx.is_some() || self.calendar_open;
         let over = self.dock_reveal.x > 0.05 && self.dock_rect().inset(-8.0).contains(mx, my);
@@ -358,14 +355,17 @@ impl Desktop {
         let g = 10.0;
         if self.has_panel() {
             let p = self.panel_rect();
-            return Rect::new((self.w - bar_margin() - w).max(bar_margin()), p.bottom() + g, w, h);
+            let s = self.primary();
+            return Rect::new((s.right() - bar_margin() - w).max(s.x + bar_margin()), p.bottom() + g, w, h);
         }
         let d = self.dock_rect();
+        let s = self.primary();
+        let (x, y) = ((s.right() - bar_margin() - w).max(s.x + bar_margin()), (s.bottom() - bar_margin() - h).max(s.y + bar_margin()));
         match self.bar_pos() {
-            1 => Rect::new(d.right() + g, (self.h - bar_margin() - h).max(bar_margin()), w, h),
-            2 => Rect::new((self.w - bar_margin() - w).max(bar_margin()), d.bottom() + g, w, h),
-            3 => Rect::new(d.x - g - w, (self.h - bar_margin() - h).max(bar_margin()), w, h),
-            _ => Rect::new((self.w - bar_margin() - w).max(bar_margin()), d.y - g - h, w, h),
+            1 => Rect::new(d.right() + g, y, w, h),
+            2 => Rect::new(x, d.bottom() + g, w, h),
+            3 => Rect::new(d.x - g - w, y, w, h),
+            _ => Rect::new(x, d.y - g - h, w, h),
         }
     }
 

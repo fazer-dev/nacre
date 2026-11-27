@@ -92,6 +92,16 @@ fn spawn_client(comp: &Compositor, argv: &[String]) -> Option<Child> {
     cmd.args(args).env("WAYLAND_DISPLAY", &comp.socket_name).env_remove("DISPLAY").envs(comp.x_display().map(|n| ("DISPLAY", format!(":{n}")))).spawn().map_err(|e| eprintln!("spawn {prog}: {e}")).ok()
 }
 
+/// X11 applications run through Xwayland (when installed).
+fn start_xwayland(comp: &mut Compositor) {
+    if std::env::var("GLASS_XWAYLAND").map(|v| v != "0").unwrap_or(true) && !std::env::args().any(|a| a == "--no-xwayland") {
+        match comp.enable_xwayland() {
+            Ok(n) => println!("Xwayland: X11 apps use DISPLAY=:{n}"),
+            Err(e) => eprintln!("Xwayland unavailable ({e}); X11 apps will not run"),
+        }
+    }
+}
+
 fn main() {
     let o = parse();
     if std::env::args().any(|a| a == "--reset-settings") {
@@ -134,12 +144,9 @@ fn main() {
             Err(e) => println!("renderer: CPU ({e})"),
         }
     }
-    // X11 applications run through Xwayland (when installed)
-    if std::env::var("GLASS_XWAYLAND").map(|v| v != "0").unwrap_or(true) && !std::env::args().any(|a| a == "--no-xwayland") {
-        match comp.enable_xwayland() {
-            Ok(n) => println!("Xwayland: X11 apps use DISPLAY=:{n}"),
-            Err(e) => eprintln!("Xwayland unavailable ({e}); X11 apps will not run"),
-        }
+    // the display session starts Xwayland once its GPU is ready (Xwayland connects at once and needs the GPU formats)
+    if !o.drm {
+        start_xwayland(&mut comp);
     }
     if o.drm {
         comp.desktop.kiosk = o.kiosk;
@@ -177,49 +184,23 @@ fn main() {
             }
         }
         let opts = glass_compositor::kms::KmsOpts { seconds: o.seconds, screenshot: o.screenshot.clone(), spawn: o.spawn.clone(), mode: o.mode, exit_with_child: o.kiosk };
-        // GPU composition (read back into the scanout buffer) unless --cpu; falls back to the CPU renderer
-        let gpu: Option<glass_compositor::kms::GpuFrame> = if o.gfx == GfxChoice::Cpu {
+        // the GPU display session; the CPU one (software rendering into dumb buffers) when the GPU cannot be used
+        let prepared = if o.gfx == GfxChoice::Cpu {
             None
         } else {
-            headless_gpu(o.gfx == GfxChoice::Gpu, (1280, 800)).map(|mut r| {
-                println!("renderer: GPU ({})", r.gpu.describe());
-                let mut timing: (u32, Duration, Duration, Duration) = Default::default();
-                Box::new(move |comp: &mut Compositor, dt: f32| -> Option<Vec<u8>> {
-                    let (w, h) = (comp.canvas.width() as u32, comp.canvas.height() as u32);
-                    if r.size() != (w, h) {
-                        r.resize((w, h));
-                        comp.invalidate();
-                    }
-                    let started = std::time::Instant::now();
-                    comp.render_scene(dt)?;
-                    let scene = started.elapsed();
-                    let layers = comp.take_layers();
-                    if let Some(pm) = comp.desktop.fullscreen_direct() {
-                        return Some(pm.data().to_vec());
-                    }
-                    if comp.desktop.take_wallpaper_dirty() {
-                        r.wallpaper_changed();
-                    }
-                    r.render(comp.desktop.wallpaper_image(), &layers, None);
-                    let count = layers.len();
-                    comp.canvas.recycle(layers);
-                    let sent = started.elapsed();
-                    let frame = r.read_fb();
-                    timing.0 += 1;
-                    timing.1 += scene;
-                    timing.2 += sent - scene;
-                    timing.3 += started.elapsed() - sent;
-                    if timing.0 == 200 {
-                        let ms = |d: Duration| d.as_secs_f32() * 1000.0 / 200.0;
-                        println!("gpu: per frame: scene {:.1} ms, send {:.1} ms, read back {:.1} ms ({} layers)", ms(timing.1), ms(timing.2), ms(timing.3), count);
-                        timing = Default::default();
-                    }
-                    Some(frame)
-                }) as glass_compositor::kms::GpuFrame
-            })
+            let software_ok = o.gfx == GfxChoice::Gpu || std::env::var("GLASS_GPU").is_ok_and(|v| v == "force");
+            glass_compositor::kms_gl::prepare(software_ok).map_err(|e| println!("renderer: the GPU session is not available ({e}); using the CPU")).ok()
         };
-        comp.desktop.renderer_info = if gpu.is_some() { "GPU compositing, KMS scanout".into() } else { "CPU (software rasterizer), KMS scanout".into() };
-        if let Err(e) = glass_compositor::kms::run(opts, comp, gpu) {
+        let result = match prepared {
+            Some(p) => glass_compositor::kms_gl::run(p, opts, comp, start_xwayland),
+            None => {
+                println!("renderer: CPU");
+                comp.desktop.renderer_info = "CPU (software rasterizer), KMS scanout".into();
+                start_xwayland(&mut comp);
+                glass_compositor::kms::run(opts, comp, None)
+            }
+        };
+        if let Err(e) = result {
             eprintln!("glass-session: {e}");
             std::process::exit(1);
         }
@@ -287,24 +268,6 @@ fn save_rgba(p: &std::path::Path, data: Vec<u8>, (w, h): (u32, u32)) -> Result<(
     let mut pm = tiny_skia::Pixmap::new(w, h).ok_or("size")?;
     pm.data_mut().copy_from_slice(&data);
     pm.save_png(p).map_err(|e| e.to_string())
-}
-
-/// A GPU renderer without a window (headless sessions, tests, screenshots).
-fn headless_gpu(software_ok: bool, size: (u32, u32)) -> Option<glass_gpu::Renderer> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let (attempts, chosen) = glass_gpu::open_gpu(&instance, None, software_ok);
-    match chosen {
-        Some((gpu, _)) => {
-            println!("renderer: GPU {}", gpu.describe());
-            Some(glass_gpu::Renderer::new(gpu, size))
-        }
-        None => {
-            for a in &attempts {
-                println!("  adapter {} [{} / {}]: {}", a.name, a.device_type, a.backend, a.result.as_ref().err().cloned().unwrap_or_default());
-            }
-            None
-        }
-    }
 }
 
 enum Gfx {

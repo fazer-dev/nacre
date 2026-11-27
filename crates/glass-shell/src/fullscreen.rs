@@ -127,7 +127,7 @@ impl Desktop {
                 continue;
             }
             let (ox, oy) = self.ext_origin(w);
-            let (cw, ch) = if w.fs_restore.is_some() { e.pm.as_ref().map(|p| ((p.width() as f32 / e.bscale) as u32, (p.height() as f32 / e.bscale) as u32)).unwrap_or((self.w as u32, self.h as u32)) } else { ext_size_c(w.rect, e.csd) };
+            let (cw, ch) = if w.fs_restore.is_some() { e.pm.as_ref().map(|p| ((p.width() as f32 / e.bscale) as u32, (p.height() as f32 / e.bscale) as u32)).unwrap_or((w.rect.w as u32, w.rect.h as u32)) } else { ext_size_c(w.rect, e.csd) };
             let now = (ox as i32, oy as i32, cw, ch);
             if e.placed != now {
                 out.push((id, now));
@@ -160,7 +160,8 @@ impl Desktop {
     pub(super) fn ext_origin(&self, w: &Window) -> (f32, f32) {
         if w.fs_restore.is_some() {
             let (cw, ch) = self.fs_content_size(w);
-            (((self.w - cw) / 2.0).max(0.0).floor(), ((self.h - ch) / 2.0).max(0.0).floor())
+            let s = self.screen_of(w.rect);
+            ((s.x + ((s.w - cw) / 2.0).max(0.0)).floor(), (s.y + ((s.h - ch) / 2.0).max(0.0)).floor())
         } else {
             let (pad, th) = match w.app {
                 AppKind::External(id) => deco(self.externals.get(&id).is_some_and(|e| e.csd)),
@@ -171,8 +172,8 @@ impl Desktop {
     }
     fn fs_content_size(&self, w: &Window) -> (f32, f32) {
         match w.app {
-            AppKind::External(id) => self.externals.get(&id).and_then(|e| e.pm.as_ref().map(|p| (p.width() as f32 / e.bscale, p.height() as f32 / e.bscale))).unwrap_or((self.w, self.h)),
-            _ => (self.w, self.h),
+            AppKind::External(id) => self.externals.get(&id).and_then(|e| e.pm.as_ref().map(|p| (p.width() as f32 / e.bscale, p.height() as f32 / e.bscale))).unwrap_or((w.rect.w, w.rect.h)),
+            _ => (w.rect.w, w.rect.h),
         }
     }
     /// The popup under the pointer (if any): (popup id, local x, local y).
@@ -263,8 +264,7 @@ impl Desktop {
     // ------------------------------------------------------------------ fullscreen
     /// The topmost visible window if it is fullscreen.
     pub fn fullscreen_top(&self) -> Option<usize> {
-        let i = self.windows.iter().rposition(|w| !w.closing && !w.minimized)?;
-        (self.windows[i].fs_restore.is_some() && matches!(self.windows[i].app, AppKind::External(_))).then_some(i)
+        self.fullscreen_on(self.primary())
     }
     pub fn is_fullscreen(&self, i: usize) -> bool {
         self.windows.get(i).map(|w| w.fs_restore.is_some()).unwrap_or(false)
@@ -273,17 +273,19 @@ impl Desktop {
     pub fn set_fullscreen_at(&mut self, i: usize, on: bool, from_client: bool) {
         let AppKind::External(id) = self.windows[i].app else { return };
         if on && self.windows[i].fs_restore.is_none() {
+            let screen = self.screen_of(self.windows[i].rect);
             self.windows[i].fs_restore = Some(self.windows[i].rect);
-            self.windows[i].rect = Rect::new(0.0, 0.0, self.w, self.h);
+            self.windows[i].rect = screen;
             // raise it
             let w = self.windows.remove(i);
             self.windows.push(w);
             self.ui.focus = None;
-            if !from_client {
-                self.events.push(ShellEvent::Fullscreen { id, on: true, w: self.w as u32, h: self.h as u32 });
+            // with several screens the app must be told this screen's size (its own request does not know it)
+            if !from_client || self.screens.len() > 1 {
+                self.events.push(ShellEvent::Fullscreen { id, on: true, w: screen.w as u32, h: screen.h as u32 });
             }
             if let Some(e) = self.externals.get_mut(&id) {
-                e.configured = (self.w as u32, self.h as u32);
+                e.configured = (screen.w as u32, screen.h as u32);
             }
         } else if !on {
             if let Some(prev) = self.windows[i].fs_restore.take() {
@@ -303,6 +305,21 @@ impl Desktop {
             self.set_fullscreen_at(i, on, on);
         }
     }
+    /// A game chose the screen it wants to fill.
+    pub fn set_external_fullscreen_on(&mut self, id: u32, screen: &str) {
+        let Some(target) = self.screens.iter().find(|s| s.name == screen).map(|s| s.rect) else {
+            return self.set_external_fullscreen(id, true);
+        };
+        let Some(i) = self.windows.iter().position(|w| w.app == AppKind::External(id)) else { return };
+        if self.screen_of(self.windows[i].rect) == target {
+            return self.set_external_fullscreen(id, true);
+        }
+        // move it there first (leaving fullscreen keeps it on that screen)
+        let was = self.windows[i].fs_restore.take().unwrap_or(self.windows[i].rect);
+        let (w, h) = (was.w.min(target.w), was.h.min(target.h));
+        self.windows[i].rect = Rect::new(target.x + (target.w - w) / 2.0, target.y + (target.h - h) / 2.0, w, h);
+        self.set_external_fullscreen(id, true);
+    }
     /// F11 / Super+F: toggle fullscreen of the top window (hosted apps; built-in windows maximize instead).
     pub fn key_toggle_fullscreen(&mut self) {
         if self.input_captured() || self.kiosk {
@@ -321,7 +338,8 @@ impl Desktop {
     /// screen-sized window instead of asking for fullscreen). Leaves again when the buffer shrinks.
     pub(super) fn auto_borderless(&mut self, id: u32, bw: u32, bh: u32) {
         let Some(i) = self.windows.iter().position(|w| w.app == AppKind::External(id)) else { return };
-        let (sw, sh) = (self.w as u32, self.h as u32);
+        let screen = self.screen_of(self.windows[i].rect);
+        let (sw, sh) = (screen.w as u32, screen.h as u32);
         // exactly the output size (a big window that merely does not fit the screen is not a game)
         let full = bw == sw && bh == sh;
         let was_auto = self.externals.get(&id).map(|e| e.auto_fs).unwrap_or(false);
@@ -340,12 +358,12 @@ impl Desktop {
     }
     pub(super) fn draw_fullscreen(&mut self, c: &mut Canvas, i: usize) {
         let AppKind::External(id) = self.windows[i].app else { return };
-        let (w, h) = (self.w, self.h);
+        let screen = self.screen_of(self.windows[i].rect);
         let (ox, oy) = self.ext_origin(&self.windows[i]);
         if c.recording {
-            c.begin_layer(Rect::new(0.0, 0.0, w, h), 1.0);
+            c.begin_layer(screen, 1.0);
         }
-        c.fill_rrect(Rect::new(0.0, 0.0, w, h), 0.0, [0, 0, 0, 255]);
+        c.fill_rrect(screen, 0.0, [0, 0, 0, 255]);
         if let Some((pm, bs)) = self.externals.get(&id).and_then(|e| e.pm.clone().map(|p| (p, e.bscale))) {
             let k = c.scale() / bs;
             pm.draw(c, ox, oy, k, 0.0);
@@ -375,10 +393,25 @@ impl Desktop {
             _ => None,
         }
     }
+    /// For the display backend: the client whose surfaces may be shown directly on `screen` (a fullscreen window there
+    /// with nothing of the shell's drawn over it).
+    pub fn direct_on(&self, screen: Rect) -> Option<u32> {
+        if self.locked || self.screen_wanted() {
+            return None;
+        }
+        let i = self.fullscreen_on(screen)?;
+        let AppKind::External(id) = self.windows[i].app else { return None };
+        let e = self.externals.get(&id)?;
+        let pm = e.pm.as_ref()?;
+        let covers = matches!(pm.src, ImageSrc::Gpu(_)) && (pm.width() as f32 / e.bscale - screen.w).abs() < 1.0 && (pm.height() as f32 / e.bscale - screen.h).abs() < 1.0;
+        let on_primary = screen == self.primary();
+        let shell_over = (on_primary && (self.launcher_open || self.qs_open || self.calendar_open)) || self.ctx.is_some() || self.switcher.is_some() || self.osd.is_some() || self.snap_win.is_some() || self.polkit_dialog.is_some() || self.overview || self.widgets.edit;
+        (covers && e.popups.is_empty() && !shell_over).then_some(id)
+    }
     /// Conditions for the fast path, evaluated each frame.
     pub(super) fn compute_direct(&self) -> bool {
-        if self.locked {
-            return false; // the lock screen must always be drawn
+        if self.locked || self.screens.len() > 1 {
+            return false; // the lock screen must always be drawn; several screens are composed (see `direct_on`)
         }
         let Some(i) = self.fullscreen_top() else { return false };
         let AppKind::External(id) = self.windows[i].app else { return false };
