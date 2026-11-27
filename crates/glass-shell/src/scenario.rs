@@ -3635,6 +3635,113 @@ mod focused {
     }
 
     #[test]
+    fn widget_menus_work_in_the_editor_and_widgets_resize_freely() {
+        let _turn = serial();
+        let mut h = fresh("widgetedit");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let shots: Option<&Path> = shots_dir.as_deref();
+        let s = &mut h;
+        s.d.windows.clear();
+        s.d.toasts.clear();
+        s.d.widgets.items.clear();
+        s.d.settings.widgets_show = true;
+        s.d.add_widget("clock");
+        s.d.add_widget("calendar");
+        s.settle();
+        let right = |s: &mut Harness, x: f32, y: f32| {
+            s.d.pointer_move(x, y);
+            s.frame();
+            s.d.pointer_button_right(true);
+            s.settle();
+        };
+        let labels = |s: &Harness| s.d.ctx.as_ref().map(|m| m.items.iter().map(|i| i.0.clone()).collect::<Vec<_>>()).unwrap_or_default();
+        let choose = |s: &mut Harness, label: &str| {
+            let k = labels(s).iter().position(|l| l == label).unwrap_or_else(|| panic!("no {label} in {:?}", labels(s)));
+            let r = s.d.ctx_item_rect(k).unwrap();
+            s.click(r.x + 20.0, r.y + r.h / 2.0);
+            s.settle();
+        };
+        let empty = (600.0, 600.0);
+        // from the normal desktop
+        let (cx, cy) = center(s.d.widget_rect(0));
+        right(s, cx, cy);
+        s.check("right-clicking a widget offers sizes, resizing and removal", ["Make medium", "Remove widget", "Move and resize widgets"].iter().all(|l| labels(s).iter().any(|x| x == l)), format!("{:?}", labels(s)));
+        choose(s, "Move and resize widgets");
+        s.check("which opens the editor", s.d.widgets.edit && s.d.ctx.is_none(), "editing".into());
+        // inside the editor
+        let (cx, cy) = center(s.d.widget_rect(0));
+        right(s, cx, cy);
+        s.check("in the editor the widget menu opens", labels(s).iter().any(|l| l == "Done editing") && s.d.ctx.is_some(), format!("{:?}", labels(s)));
+        s.shot(shots, "widget-menu-editing.png");
+        let w0 = s.d.widget_rect(0).w;
+        choose(s, "Make medium");
+        s.check("and its entries work", s.d.widget_rect(0).w > w0 + 50.0 && s.d.ctx.is_none() && s.d.widgets.edit && s.d.widgets.grab.is_none(), format!("{:?}", s.d.widget_rect(0)));
+        right(s, empty.0, empty.1);
+        s.check("right-clicking the desktop in the editor shows the editor's menu, not the desktop's", labels(s).iter().any(|l| l == "Add clock") && !labels(s).iter().any(|l| l == "Log out" || l == "New note"), format!("{:?}", labels(s)));
+        s.shot(shots, "widget-editor-menu.png");
+        let before: Vec<(i32, i32)> = s.d.widgets.items.iter().map(|p| (p.col, p.row)).collect();
+        let (cx, cy) = center(s.d.widget_rect(1));
+        s.click(cx, cy);
+        s.settle();
+        s.check("a click elsewhere closes the menu and does nothing else", s.d.ctx.is_none() && s.d.widgets.edit && s.d.widgets.grab.is_none() && s.d.widgets.items.iter().map(|p| (p.col, p.row)).collect::<Vec<_>>() == before, format!("{:?}", s.d.widgets.grab));
+        right(s, empty.0, empty.1);
+        right(s, empty.0 + 5.0, empty.1);
+        s.check("a second right click closes it", s.d.ctx.is_none(), "closed".into());
+        right(s, empty.0, empty.1);
+        s.d.key_escape();
+        s.settle();
+        s.check("Escape closes the menu first and stays in the editor", s.d.ctx.is_none() && s.d.widgets.edit, "edit".into());
+        right(s, empty.0, empty.1);
+        let n = s.d.widgets.items.len();
+        choose(s, "Add system");
+        s.check("the editor menu adds widgets", s.d.widgets.items.len() == n + 1, format!("{n}"));
+        s.d.remove_widget(n);
+        // drag the bottom-left corner: any size
+        let r = s.d.widget_rect(0);
+        let from = (r.x + 3.0, r.bottom() - 3.0);
+        s.drag(from, (from.0 - 63.0, from.1 + 0.0));
+        s.settle();
+        let a = s.d.widget_rect(0);
+        s.check("dragging the corner makes it exactly as wide as dragged, keeping the right and top edges", (a.w - (r.w + 63.0)).abs() < 1.5 && (a.right() - r.right()).abs() < 0.1 && (a.y - r.y).abs() < 0.1 && (a.h - r.h).abs() < 1.0, format!("{r:?} -> {a:?}"));
+        // bottom edge: taller, but never over the calendar below it
+        s.drag((a.x + a.w / 2.0, a.bottom() - 1.0), (a.x + a.w / 2.0, a.bottom() + 600.0));
+        s.settle();
+        let b = s.d.widget_rect(0);
+        s.check("growing over another widget is refused", b.bottom() <= s.d.widget_rect(1).y && (b.w - a.w).abs() < 1.0, format!("{b:?} {:?}", s.d.widget_rect(1)));
+        // the left edge alone, and snapping to whole cells
+        s.drag((b.x + 1.0, b.y + b.h / 2.0), (b.right() - (3.0 * 100.0 - 12.0) + 5.0, b.y + b.h / 2.0));
+        s.settle();
+        let c = s.d.widget_rect(0);
+        s.check("near a whole number of cells it snaps", (c.w - 288.0).abs() < 0.1 && (c.h - b.h).abs() < 0.1, format!("{c:?}"));
+        let r1 = s.d.widget_rect(1);
+        s.drag((r1.x + 3.0, r1.bottom() - 3.0), (r1.right() - 20.0, r1.y + 20.0));
+        s.settle();
+        let small = s.d.widget_rect(1);
+        let min = s.d.widgets.items[1].w.min_size();
+        s.check("it cannot be made smaller than it can show", (small.w - min.0).abs() < 0.5 && (small.h - min.1).abs() < 0.5, format!("{small:?} min {min:?}"));
+        s.drag((small.x + 3.0, small.bottom() - 3.0), (small.x - 250.0, small.bottom() + 170.0));
+        s.settle();
+        s.shot(shots, "widgets-resized-editor.png");
+        // done: resizing also works on the plain desktop, by the corner that appears under the pointer
+        right(s, empty.0, empty.1);
+        choose(s, "Done editing");
+        s.check("Done leaves the editor", !s.d.widgets.edit, "left".into());
+        let r = s.d.widget_rect(0);
+        s.drag((r.x + 3.0, r.bottom() - 3.0), (r.x - 40.0, r.bottom() - 3.0));
+        s.settle();
+        s.check("widgets resize on the desktop too", (s.d.widget_rect(0).w - (r.w + 43.0)).abs() < 1.5, format!("{r:?} -> {:?}", s.d.widget_rect(0)));
+        s.mv(s.d.widget_rect(1).x + 8.0, s.d.widget_rect(1).bottom() - 8.0);
+        s.shot(shots, "widgets-resized.png");
+        // the layout is saved and read back
+        s.d.widgets.persist = true;
+        s.d.widgets_save();
+        let sizes: Vec<(f32, f32, i32, i32)> = s.d.widgets.items.iter().map(|p| (p.width.round(), p.height.round(), p.col, p.row)).collect();
+        let back = crate::desktop::WidgetLayer::load();
+        s.check("sizes are saved", back.items.iter().map(|p| (p.width, p.height, p.col, p.row)).collect::<Vec<_>>() == sizes, format!("{sizes:?}"));
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
     fn keyboard_and_mouse_pages() {
         let _turn = serial();
         let mut h = fresh("inputpages");

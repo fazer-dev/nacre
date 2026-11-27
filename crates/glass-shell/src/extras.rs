@@ -517,13 +517,20 @@ impl Desktop {
         let n = p.w.sizes().len();
         if n > 1 {
             for s in 0..n {
-                if s != p.size {
+                if crate::desktop::widgets::preset(p.w.sizes()[s]) != (p.width, p.height) {
                     items.push((format!("Make {}", names[s.min(2)].to_lowercase()), CtxAct::WidgetSize(i, s)));
                 }
             }
         }
         items.push(("Remove widget".to_string(), CtxAct::RemoveWidget(i)));
-        items.push(("Edit widgets".to_string(), CtxAct::EditWidgets));
+        let done = if self.widgets.edit { "Done editing" } else { "Move and resize widgets" };
+        items.push((done.to_string(), CtxAct::EditWidgets));
+        self.open_ctx_at(items, x, y);
+    }
+    /// Right-click on the empty desktop while editing widgets.
+    pub(super) fn widget_editor_menu(&mut self, x: f32, y: f32) {
+        let mut items: Vec<(String, CtxAct)> = self.widgets.registry.kinds().into_iter().filter_map(|k| self.widgets.registry.create(k).map(|w| (format!("Add {}", w.title().to_lowercase()), CtxAct::AddWidget(w.kind())))).collect();
+        items.push(("Done editing".to_string(), CtxAct::EditWidgets));
         self.open_ctx_at(items, x, y);
     }
     pub(super) fn title_menu(&mut self, wid: u32, x: f32, y: f32) {

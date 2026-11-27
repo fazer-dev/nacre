@@ -43,7 +43,7 @@ pub use menus::{CtxAct, CtxMenu, SNAP_DELAY_MS, SNAP_LAYOUTS};
 #[path = "panels.rs"]
 mod panels;
 #[path = "widgets.rs"]
-mod widgets;
+pub(crate) mod widgets;
 #[path = "desktops.rs"]
 mod desktops;
 #[path = "lock.rs"]
@@ -62,7 +62,7 @@ pub use polkit_ui::PolkitDialog;
 pub mod accounts_ui;
 pub use lock::LockState;
 pub use desktops::DeskOsd;
-pub use widgets::{Placed, Registry, Stats, Widget, WidgetAction, WidgetCtx, WidgetLayer};
+pub use widgets::{Grab, Placed, Registry, Stats, Widget, WidgetAction, WidgetCtx, WidgetLayer};
 pub use panels::QsLayout;
 use crate::services::{PowerAction, Services, SysState};
 
@@ -807,16 +807,16 @@ impl Desktop {
         if self.set_search_focus || !self.set_query.is_empty() {
             self.set_query.clear();
             self.set_search_focus = false;
+        } else if self.close_tray_popups() {
+        } else if std::mem::take(&mut self.bt_ui.popup) {
+        } else if self.ctx.is_some() {
+            self.ctx = None;
         } else if self.overview {
             self.overview = false;
         } else if self.widgets.edit {
             self.toggle_widget_edit();
         } else if self.switcher.is_some() {
             self.switcher = None;
-        } else if self.close_tray_popups() {
-        } else if std::mem::take(&mut self.bt_ui.popup) {
-        } else if self.ctx.is_some() {
-            self.ctx = None;
         } else if self.calendar_open {
             self.calendar_open = false;
         } else if self.qs_open {
@@ -1672,6 +1672,10 @@ impl Desktop {
         }
         self.handle_right_click();
         if self.modal_overlay() {
+            // an open menu is used (or dismissed) first
+            if self.ui.clicked && self.ctx.is_some() {
+                self.ctx_click();
+            }
             return; // the widget editor / overview own the pointer
         }
         // continue drags

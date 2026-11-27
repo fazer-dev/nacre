@@ -81,10 +81,20 @@ pub trait Widget {
     fn sizes(&self) -> &'static [(u8, u8)];
     /// Draw into `r` (the card's content area, already padded) for size index `size`.
     fn draw(&mut self, c: &mut Canvas, r: Rect, size: usize, cx: &WidgetCtx) -> Option<WidgetAction>;
+    /// The smallest it can be resized to, in layout units (by default its first size, a little smaller).
+    fn min_size(&self) -> (f32, f32) {
+        let (w, h) = preset(self.sizes()[0]);
+        ((w * 0.75).max(CELL), (h * 0.75).max(CELL))
+    }
     /// Needs CPU/memory statistics.
     fn wants_stats(&self) -> bool {
         false
     }
+}
+
+/// How much to enlarge text and shapes for a content area of this size, relative to one `base` units big.
+fn scale_for(r: Rect, base: (f32, f32)) -> f32 {
+    (r.w / base.0).min(r.h / base.1).clamp(0.8, 2.6)
 }
 
 type Factory = fn() -> Box<dyn Widget>;
@@ -116,14 +126,49 @@ pub const CELL: f32 = 88.0;
 pub const GAP: f32 = 12.0;
 const STEP: f32 = CELL + GAP;
 const MARGIN: f32 = 14.0;
+/// While resizing, a width or height this close to a whole number of cells snaps to it.
+const SNAP: f32 = 9.0;
+
+/// The size in layout units of `(w, h)` grid cells.
+pub fn preset((w, h): (u8, u8)) -> (f32, f32) {
+    (w as f32 * STEP - GAP, h as f32 * STEP - GAP)
+}
+/// How many cells a length takes up.
+fn span(len: f32) -> i32 {
+    (((len + GAP) / STEP - 0.01).ceil() as i32).max(1)
+}
 
 pub struct Placed {
     pub kind: String,
     /// Cells from the right edge / top edge of the work area.
     pub col: i32,
     pub row: i32,
-    pub size: usize,
+    /// Size in layout units; any size can be chosen by dragging.
+    pub width: f32,
+    pub height: f32,
     pub w: Box<dyn Widget>,
+}
+impl Placed {
+    /// The largest of the widget's own sizes that fits in this one.
+    pub fn size_index(&self) -> usize {
+        let sizes = self.w.sizes();
+        (0..sizes.len())
+            .filter(|&i| {
+                let (w, h) = preset(sizes[i]);
+                w <= self.width + 1.0 && h <= self.height + 1.0
+            })
+            .max_by_key(|&i| sizes[i].0 as u32 * sizes[i].1 as u32)
+            .unwrap_or(0)
+    }
+}
+
+/// What the pointer is doing to a widget.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Grab {
+    /// Moving it; the pointer holds it at this offset from its top-left corner.
+    Move { i: usize, ox: f32, oy: f32 },
+    /// Resizing by its left edge, bottom edge or both (the right and top edges stay), keeping the pointer's offset.
+    Resize { i: usize, left: bool, bottom: bool, ox: f32, oy: f32 },
 }
 pub struct WidgetLayer {
     pub items: Vec<Placed>,
@@ -134,8 +179,7 @@ pub struct WidgetLayer {
     pub stats: Stats,
     stats_ms: f32,
     sampled: Option<std::time::Instant>,
-    /// (index, grab offset x, grab offset y) while dragging in edit mode.
-    drag: Option<(usize, f32, f32)>,
+    pub grab: Option<Grab>,
 }
 
 impl WidgetLayer {
@@ -143,7 +187,7 @@ impl WidgetLayer {
         glass_ui::settings::config_dir().join("widgets.txt")
     }
     pub fn new() -> WidgetLayer {
-        WidgetLayer { items: vec![], registry: Registry::builtin(), edit: false, persist: false, stats: Stats::default(), stats_ms: 1000.0, sampled: None, drag: None }
+        WidgetLayer { items: vec![], registry: Registry::builtin(), edit: false, persist: false, stats: Stats::default(), stats_ms: 1000.0, sampled: None, grab: None }
     }
     /// Saved layout, or the default (a clock) the first time.
     pub fn load() -> WidgetLayer {
@@ -159,18 +203,28 @@ impl WidgetLayer {
     fn parse(&mut self, text: &str) {
         for line in text.lines() {
             let p: Vec<&str> = line.split_whitespace().collect();
-            if p.len() != 4 {
+            if p.len() != 4 && p.len() != 5 {
                 continue;
             }
-            let (Ok(col), Ok(row), Ok(size)) = (p[1].parse::<i32>(), p[2].parse::<i32>(), p[3].parse::<usize>()) else { continue };
-            if let Some(w) = self.registry.create(p[0]) {
-                let size = size.min(w.sizes().len() - 1);
-                self.items.push(Placed { kind: p[0].into(), col: col.max(0), row: row.max(0), size, w });
-            }
+            let (Ok(col), Ok(row)) = (p[1].parse::<i32>(), p[2].parse::<i32>()) else { continue };
+            let Some(w) = self.registry.create(p[0]) else { continue };
+            // "kind col row width height"; older layouts: "kind col row size-number"
+            let (width, height) = if p.len() == 4 {
+                let Ok(size) = p[3].parse::<usize>() else { continue };
+                preset(w.sizes()[size.min(w.sizes().len() - 1)])
+            } else {
+                let (Ok(a), Ok(b)) = (p[3].parse::<f32>(), p[4].parse::<f32>()) else { continue };
+                if !(a.is_finite() && b.is_finite()) {
+                    continue;
+                }
+                let min = w.min_size();
+                (a.clamp(min.0, 4000.0), b.clamp(min.1, 4000.0))
+            };
+            self.items.push(Placed { kind: p[0].into(), col: col.clamp(0, 200), row: row.clamp(0, 200), width, height, w });
         }
     }
     pub fn save(&self) {
-        let text: String = self.items.iter().map(|i| format!("{} {} {} {}\n", i.kind, i.col, i.row, i.size)).collect();
+        let text: String = self.items.iter().map(|i| format!("{} {} {} {:.0} {:.0}\n", i.kind, i.col, i.row, i.width, i.height)).collect();
         let p = Self::path();
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
@@ -178,8 +232,7 @@ impl WidgetLayer {
         let _ = std::fs::write(p, text);
     }
     fn dims(p: &Placed) -> (i32, i32) {
-        let (w, h) = p.w.sizes()[p.size.min(p.w.sizes().len() - 1)];
-        (w as i32, h as i32)
+        (span(p.width), span(p.height))
     }
     fn overlaps(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
         a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
@@ -207,7 +260,8 @@ impl WidgetLayer {
         let Some(w) = self.registry.create(kind) else { return false };
         let (sw, sh) = w.sizes()[0];
         let Some((col, row)) = self.find_spot(sw as i32, sh as i32, 12, 8) else { return false };
-        self.items.push(Placed { kind: kind.into(), col, row, size: 0, w });
+        let (width, height) = preset(w.sizes()[0]);
+        self.items.push(Placed { kind: kind.into(), col, row, width, height, w });
         true
     }
 }
@@ -223,18 +277,24 @@ impl Desktop {
         Rect::new(wb.right() - MARGIN - (b.0 + b.2) as f32 * STEP + GAP, wb.y + MARGIN + b.1 as f32 * STEP, b.2 as f32 * STEP - GAP, b.3 as f32 * STEP - GAP)
     }
     pub fn widget_rect(&self, i: usize) -> Rect {
-        self.widget_rect_cells(WidgetLayer::cells(&self.widgets.items[i]))
+        let p = &self.widgets.items[i];
+        let wb = self.work_bounds();
+        // anchored by the top-right corner of its cell
+        let right = wb.right() - MARGIN - p.col as f32 * STEP;
+        Rect::new(right - p.width, wb.y + MARGIN + p.row as f32 * STEP, p.width, p.height)
+    }
+    /// Does it fit on this screen (those that do not are hidden, not lost)?
+    fn widget_fits(&self, i: usize) -> bool {
+        let (cols, rows) = self.widget_grid();
+        let b = WidgetLayer::cells(&self.widgets.items[i]);
+        b.0 + b.2 <= cols && b.1 + b.3 <= rows
     }
     /// Index of the widget under a point (only visible, fitting widgets count).
     pub fn widget_at(&self, x: f32, y: f32) -> Option<usize> {
         if !self.settings.widgets_show && !self.widgets.edit {
             return None;
         }
-        let (cols, rows) = self.widget_grid();
-        (0..self.widgets.items.len()).find(|&i| {
-            let b = WidgetLayer::cells(&self.widgets.items[i]);
-            b.0 + b.2 <= cols && b.1 + b.3 <= rows && self.widget_rect(i).contains(x, y)
-        })
+        (0..self.widgets.items.len()).find(|&i| self.widget_fits(i) && self.widget_rect(i).contains(x, y))
     }
     /// Use the saved layout (a clock the first time) and keep saving changes. Called by real sessions.
     pub fn load_widgets(&mut self) {
@@ -254,38 +314,68 @@ impl Desktop {
             self.notify("No room for another widget", "Remove one or make another smaller.");
             return false;
         };
-        self.widgets.items.push(Placed { kind: kind.into(), col, row, size: 0, w });
+        let (width, height) = preset(w.sizes()[0]);
+        self.widgets.items.push(Placed { kind: kind.into(), col, row, width, height, w });
         self.widgets_save();
         true
     }
     pub fn remove_widget(&mut self, i: usize) {
         if i < self.widgets.items.len() {
             self.widgets.items.remove(i);
+            self.widgets.grab = None;
             self.widgets_save();
         }
     }
     pub fn set_widget_size(&mut self, i: usize, size: usize) {
         let (cols, rows) = self.widget_grid();
         let Some(p) = self.widgets.items.get(i) else { return };
-        let size = size.min(p.w.sizes().len() - 1);
-        let (w, h) = p.w.sizes()[size];
+        let (width, height) = preset(p.w.sizes()[size.min(p.w.sizes().len() - 1)]);
         let row = p.row;
         // a bigger widget grows leftwards from its right edge; if that is taken, try further left
-        let col = (p.col..cols).find(|&col| self.widgets.free((col, row, w as i32, h as i32), Some(i), cols, rows));
-        let ok = col.is_some();
-        let col = col.unwrap_or(p.col);
-        if ok {
-            let p = &mut self.widgets.items[i];
-            p.size = size;
-            p.col = col;
-            self.widgets_save();
-        } else {
-            self.notify("No room", "That size does not fit here.");
+        let col = (p.col..cols).find(|&col| self.widgets.free((col, row, span(width), span(height)), Some(i), cols, rows));
+        match col {
+            Some(col) => {
+                let p = &mut self.widgets.items[i];
+                (p.width, p.height, p.col) = (width, height, col);
+                self.widgets_save();
+            }
+            None => {
+                self.notify("No room", "That size does not fit here.");
+            }
+        }
+    }
+    /// Give a widget any size (its right and top edges stay). Sizes are kept within what the widget allows and the
+    /// screen; if the new size would cover another widget, only the side that still fits changes.
+    pub fn resize_widget(&mut self, i: usize, width: f32, height: f32) {
+        if i >= self.widgets.items.len() {
+            return;
+        }
+        let (cols, rows) = self.widget_grid();
+        let wb = self.work_bounds();
+        let r = self.widget_rect(i);
+        let p = &self.widgets.items[i];
+        let (min_w, min_h) = p.w.min_size();
+        let max_w = (r.right() - wb.x - MARGIN).max(min_w);
+        let max_h = (wb.bottom() - MARGIN - r.y).max(min_h);
+        let snap = |v: f32| {
+            let cells = ((v + GAP) / STEP).round();
+            let whole = cells * STEP - GAP;
+            if cells >= 1.0 && (v - whole).abs() < SNAP { whole } else { v }
+        };
+        let (w, h) = (snap(width).clamp(min_w, max_w), snap(height).clamp(min_h, max_h));
+        let (col, row, old_w, old_h) = (p.col, p.row, p.width, p.height);
+        for (w, h) in [(w, h), (w, old_h), (old_w, h)] {
+            if self.widgets.free((col, row, span(w), span(h)), Some(i), cols, rows) {
+                let p = &mut self.widgets.items[i];
+                (p.width, p.height) = (w, h);
+                return;
+            }
         }
     }
     pub fn toggle_widget_edit(&mut self) {
         self.widgets.edit = !self.widgets.edit;
-        self.widgets.drag = None;
+        self.widgets.grab = None;
+        self.ctx = None;
         if self.widgets.edit {
             self.launcher_open = false;
             self.qs_open = false;
@@ -300,11 +390,81 @@ impl Desktop {
         if !self.settings.widgets_show || self.widgets.edit || self.widgets.items.is_empty() {
             return false;
         }
-        let blocked = self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.drag.is_some() || self.bar_contains(self.ui.mx, self.ui.my) || self.topmost_at(self.ui.mx, self.ui.my).is_some();
-        self.widgets_draw_all(c, dt_ms, !blocked, false)
+        let blocked = self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.tray_popup_open() || self.bt_ui.popup || self.drag.is_some() || self.bar_contains(self.ui.mx, self.ui.my) || self.topmost_at(self.ui.mx, self.ui.my).is_some();
+        let (mx, my) = (self.ui.mx, self.ui.my);
+        // the widget under the pointer shows its resize corner; dragging it (or the edges) resizes
+        let hovered = if blocked { None } else { (0..self.widgets.items.len()).find(|&i| self.widget_fits(i) && self.widget_rect(i).inset(-6.0).contains(mx, my)) };
+        if let Some(i) = hovered {
+            if self.ui.clicked && self.widgets.grab.is_none() {
+                if let Some(g) = self.resize_grab_at(i, mx, my) {
+                    self.widgets.grab = Some(g);
+                    self.ui.clicked = false;
+                }
+            }
+        }
+        self.update_widget_grab();
+        let live = !blocked && self.widgets.grab.is_none();
+        self.widgets_draw_all(c, dt_ms, live, false);
+        let shown = match self.widgets.grab {
+            Some(Grab::Resize { i, .. }) => Some(i),
+            _ => hovered,
+        };
+        if let Some(i) = shown.filter(|&i| i < self.widgets.items.len()) {
+            let r = self.widget_rect(i);
+            c.begin_layer(r.inset(-12.0), 1.0);
+            self.draw_resize_grip(c, r, self.resize_grab_at(i, mx, my).is_some() || matches!(self.widgets.grab, Some(Grab::Resize { .. })));
+            c.end_layer();
+        }
+        self.widgets.grab.is_some()
     }
-    fn widgets_draw_all(&mut self, c: &mut Canvas, dt_ms: f32, live: bool, editing: bool) -> bool {
+    /// The resize handle under the pointer: the bottom-left corner, the left edge or the bottom edge.
+    fn resize_grab_at(&self, i: usize, x: f32, y: f32) -> Option<Grab> {
+        let r = self.widget_rect(i);
+        let corner = Rect::new(r.x - 6.0, r.bottom() - 20.0, 26.0, 26.0).contains(x, y);
+        let left = corner || Rect::new(r.x - 5.0, r.y + 6.0, 10.0, r.h - 6.0).contains(x, y);
+        let bottom = corner || Rect::new(r.x, r.bottom() - 5.0, r.w - 6.0, 10.0).contains(x, y);
+        (left || bottom).then_some(Grab::Resize { i, left, bottom, ox: x - r.x, oy: y - r.bottom() })
+    }
+    /// The corner mark that shows a widget can be resized.
+    fn draw_resize_grip(&self, c: &mut Canvas, r: Rect, hot: bool) {
+        let t = &self.tokens;
+        let col = if hot { t.accent } else { t.wash(190) };
+        let (x, y) = (r.x + 6.0, r.bottom() - 6.0);
+        for k in [6.0, 11.0] {
+            c.line(x, y - k, x + k, y, 2.0, col);
+        }
+    }
+    /// Follow a move or resize; releasing the button ends it.
+    fn update_widget_grab(&mut self) {
+        let Some(g) = self.widgets.grab else { return };
+        let (mx, my) = (self.ui.mx, self.ui.my);
         let (cols, rows) = self.widget_grid();
+        let wb = self.work_bounds();
+        match g {
+            Grab::Resize { i, left, bottom, ox, oy } if i < self.widgets.items.len() => {
+                let r = self.widget_rect(i);
+                let w = if left { r.right() - (mx - ox) } else { r.w };
+                let h = if bottom { (my - oy) - r.y } else { r.h };
+                self.resize_widget(i, w, h);
+            }
+            Grab::Move { i, ox, oy } if i < self.widgets.items.len() && !self.ui.down => {
+                let p = &self.widgets.items[i];
+                let (w, h) = WidgetLayer::dims(p);
+                let col = ((wb.right() - MARGIN - (mx - ox + p.width)) / STEP).round() as i32;
+                let row = (((my - oy) - wb.y - MARGIN) / STEP).round() as i32;
+                if self.widgets.free((col, row, w, h), Some(i), cols, rows) {
+                    let p = &mut self.widgets.items[i];
+                    (p.col, p.row) = (col, row);
+                }
+            }
+            _ => {}
+        }
+        if !self.ui.down {
+            self.widgets.grab = None;
+            self.widgets_save();
+        }
+    }
+    fn widgets_draw_all(&mut self, c: &mut Canvas, dt_ms: f32, live: bool, editing: bool) {
         // statistics once a second, only when a visible widget wants them
         self.widgets.stats_ms += dt_ms;
         let wants = self.widgets.items.iter().any(|p| p.w.wants_stats());
@@ -315,15 +475,15 @@ impl Desktop {
         }
         let t = self.tokens.clone();
         let mut action = None;
-        let dragging = self.widgets.drag;
+        let rects: Vec<(bool, Rect)> = (0..self.widgets.items.len()).map(|i| (self.widget_fits(i), self.widget_rect(i))).collect();
+        let grab = self.widgets.grab;
         let mut items = std::mem::take(&mut self.widgets.items);
         for (i, p) in items.iter_mut().enumerate() {
-            let b = WidgetLayer::cells(p);
-            if b.0 + b.2 > cols || b.1 + b.3 > rows {
-                continue; // does not fit this screen: hidden, not lost
+            let (fits, mut r) = rects[i];
+            if !fits {
+                continue;
             }
-            let mut r = self.widget_rect_cells(b);
-            if let Some((di, ox, oy)) = dragging {
+            if let Some(Grab::Move { i: di, ox, oy }) = grab {
                 if di == i {
                     r = Rect::new(self.ui.mx - ox, self.ui.my - oy, r.w, r.h);
                 }
@@ -343,10 +503,12 @@ impl Desktop {
                 mouse: if live && !editing { (self.ui.mx, self.ui.my) } else { (-1000.0, -1000.0) },
                 clicked: live && !editing && self.ui.clicked,
             };
-            let size = p.size;
+            let size = p.size_index();
+            c.push_clip(r.inset(1.0));
             if let Some(a) = p.w.draw(c, content, size, &cx) {
                 action = Some(a);
             }
+            c.pop_clip();
             if editing {
                 c.stroke_rrect(r.inset(0.5), t.rad(18.0), 2.0, t.accent);
             }
@@ -356,8 +518,6 @@ impl Desktop {
         if let Some(a) = action {
             self.widget_action(a);
         }
-        // widgets change with time once a second (see `poll_services`); only dragging one needs continuous frames
-        editing && self.widgets.drag.is_some()
     }
     fn widget_action(&mut self, a: WidgetAction) {
         match a {
@@ -368,7 +528,7 @@ impl Desktop {
         }
     }
 
-    /// Edit mode: widgets over a dimmed desktop with remove / resize handles, drag to move, and the gallery.
+    /// Edit mode: widgets over a dimmed desktop with remove / size handles, drag to move or resize, and the gallery.
     pub(super) fn draw_widget_editor(&mut self, c: &mut Canvas, dt_ms: f32) -> bool {
         if !self.widgets.edit {
             return false;
@@ -386,46 +546,74 @@ impl Desktop {
                 c.stroke_rrect(r.inset(0.5), 10.0, 1.0, [255, 255, 255, 22]);
             }
         }
-        // snap target while dragging
-        if let Some((di, ox, oy)) = self.widgets.drag {
-            if let Some(p) = self.widgets.items.get(di) {
+        // snap target while moving
+        if let Some(Grab::Move { i, ox, oy }) = self.widgets.grab {
+            if let Some(p) = self.widgets.items.get(i) {
                 let (w, h) = WidgetLayer::dims(p);
-                let col = (((wb.right() - MARGIN + GAP) - (self.ui.mx - ox)) / STEP - w as f32).round() as i32;
+                let col = ((wb.right() - MARGIN - (self.ui.mx - ox + p.width)) / STEP).round() as i32;
                 let row = (((self.ui.my - oy) - wb.y - MARGIN) / STEP).round() as i32;
-                let b = (col, row, w, h);
-                let ok = self.widgets.free(b, Some(di), cols, rows);
-                let r = self.widget_rect_cells(b);
+                let ok = self.widgets.free((col, row, w, h), Some(i), cols, rows);
+                let right = wb.right() - MARGIN - col as f32 * STEP;
+                let r = Rect::new(right - p.width, wb.y + MARGIN + row as f32 * STEP, p.width, p.height);
                 c.fill_rrect(r, 18.0, if ok { [255, 255, 255, 40] } else { [255, 80, 80, 50] });
             }
         }
         c.end_layer();
+        // presses on the handles and widgets (an open menu has the pointer to itself)
+        let (mx, my) = (self.ui.mx, self.ui.my);
+        let menu = self.ctx.is_some();
+        let gallery = self.widget_gallery_rect();
+        let mut remove = None;
+        let mut next_size = None;
+        if self.ui.clicked && !menu && self.widgets.grab.is_none() && !gallery.contains(mx, my) {
+            for i in 0..self.widgets.items.len() {
+                if !self.widget_fits(i) {
+                    continue;
+                }
+                let r = self.widget_rect(i);
+                let (x_btn, s_btn) = Self::widget_buttons(r);
+                if x_btn.contains(mx, my) {
+                    remove = Some(i);
+                } else if s_btn.contains(mx, my) && self.widgets.items[i].w.sizes().len() > 1 {
+                    let k = self.widgets.items[i].w.sizes().len();
+                    next_size = Some((i, (self.widgets.items[i].size_index() + 1) % k));
+                } else if let Some(g) = self.resize_grab_at(i, mx, my) {
+                    self.widgets.grab = Some(g);
+                } else if r.contains(mx, my) {
+                    self.widgets.grab = Some(Grab::Move { i, ox: mx - r.x, oy: my - r.y });
+                } else {
+                    continue;
+                }
+                self.ui.clicked = false;
+                break;
+            }
+        }
+        if let Some((i, s)) = next_size {
+            self.set_widget_size(i, s);
+        }
+        if let Some(i) = remove {
+            self.remove_widget(i);
+        }
+        self.update_widget_grab();
         self.widgets_draw_all(c, dt_ms, false, true);
         c.begin_layer(screen, 1.0);
-        // handles and dragging
-        let (mx, my) = (self.ui.mx, self.ui.my);
-        let n = self.widgets.items.len();
-        let mut remove = None;
-        let mut resize = None;
-        let mut start_drag = None;
-        for i in 0..n {
-            let b = WidgetLayer::cells(&self.widgets.items[i]);
-            if b.0 + b.2 > cols || b.1 + b.3 > rows {
+        for i in 0..self.widgets.items.len() {
+            if !self.widget_fits(i) {
                 continue;
             }
             let mut r = self.widget_rect(i);
-            if let Some((di, ox, oy)) = self.widgets.drag {
+            if let Some(Grab::Move { i: di, ox, oy }) = self.widgets.grab {
                 if di == i {
                     r = Rect::new(mx - ox, my - oy, r.w, r.h);
                 }
             }
-            let x_btn = Rect::new(r.right() - 30.0, r.y + 6.0, 24.0, 24.0);
+            let (x_btn, s_btn) = Self::widget_buttons(r);
             let multi = self.widgets.items[i].w.sizes().len() > 1;
-            let s_btn = Rect::new(r.right() - 58.0, r.y + 6.0, 24.0, 24.0);
-            for (b, id, glyph) in [(x_btn, 9300 + i as u32, 'x'), (s_btn, 9400 + i as u32, 's')] {
+            for (b, glyph) in [(x_btn, 'x'), (s_btn, 's')] {
                 if glyph == 's' && !multi {
                     continue;
                 }
-                let hov = b.contains(mx, my);
+                let hov = b.contains(mx, my) && !menu;
                 c.fill_circle(b.x + 12.0, b.y + 12.0, 12.0, if hov { t.accent } else { [20, 22, 30, 200] });
                 let col = [255, 255, 255, 255];
                 if glyph == 'x' {
@@ -435,58 +623,36 @@ impl Desktop {
                     c.line(b.x + 8.0, b.y + 16.0, b.x + 16.0, b.y + 8.0, 1.8, col);
                     c.polyline(&[(b.x + 11.0, b.y + 8.0), (b.x + 16.0, b.y + 8.0), (b.x + 16.0, b.y + 13.0)], 1.8, col);
                 }
-                let _ = id;
-                if hov && self.ui.clicked {
-                    if glyph == 'x' {
-                        remove = Some(i);
-                    } else {
-                        let k = self.widgets.items[i].w.sizes().len();
-                        resize = Some((i, (self.widgets.items[i].size + 1) % k));
-                    }
-                    self.ui.clicked = false;
-                }
             }
-            if self.ui.clicked && self.widgets.drag.is_none() && r.contains(mx, my) && start_drag.is_none() {
-                start_drag = Some((i, mx - r.x, my - r.y));
-            }
-        }
-        if let Some((i, s)) = resize {
-            self.set_widget_size(i, s);
-        }
-        if let Some(i) = remove {
-            self.remove_widget(i);
-        }
-        if let Some(d) = start_drag {
-            self.widgets.drag = Some(d);
-        }
-        if let Some((di, ox, oy)) = self.widgets.drag {
-            if !self.ui.down {
-                if let Some(p) = self.widgets.items.get(di) {
-                    let (w, h) = WidgetLayer::dims(p);
-                    let col = (((wb.right() - MARGIN + GAP) - (mx - ox)) / STEP - w as f32).round() as i32;
-                    let row = (((my - oy) - wb.y - MARGIN) / STEP).round() as i32;
-                    if self.widgets.free((col, row, w, h), Some(di), cols, rows) {
-                        let p = &mut self.widgets.items[di];
-                        p.col = col;
-                        p.row = row;
-                        self.widgets_save();
-                    }
-                }
-                self.widgets.drag = None;
+            let hot = self.resize_grab_at(i, mx, my).is_some() && !menu;
+            self.draw_resize_grip(c, r, hot);
+            if matches!(self.widgets.grab, Some(Grab::Resize { i: gi, .. }) if gi == i) {
+                let text = format!("{:.0} × {:.0}", r.w, r.h);
+                let tw = c.text_width(&text, 12.0, true);
+                let tag = Rect::new(r.x + (r.w - tw) / 2.0 - 10.0, r.y + r.h / 2.0 - 13.0, tw + 20.0, 26.0);
+                c.fill_rrect(tag, 13.0, [20, 22, 30, 225]);
+                c.text(tag.x + 10.0, tag.y + 17.5, &text, 12.0, true, [255, 255, 255, 255]);
             }
         }
         self.draw_widget_gallery(c);
         c.end_layer();
         true
     }
+    /// The remove and next-size buttons at a widget's top-right corner.
+    fn widget_buttons(r: Rect) -> (Rect, Rect) {
+        (Rect::new(r.right() - 30.0, r.y + 6.0, 24.0, 24.0), Rect::new(r.right() - 58.0, r.y + 6.0, 24.0, 24.0))
+    }
+    pub fn widget_gallery_rect(&self) -> Rect {
+        let wb = self.work_bounds();
+        let h = (56.0 + self.widgets.registry.kinds().len() as f32 * 64.0 + 82.0).min(wb.h - 28.0);
+        Rect::new(wb.x + 14.0, wb.y + (wb.h - h) / 2.0, 320.0, h)
+    }
 
     fn draw_widget_gallery(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
-        let wb = self.work_bounds();
         let kinds = self.widgets.registry.kinds();
         let row_h = 64.0;
-        let h = (56.0 + kinds.len() as f32 * row_h + 64.0).min(wb.h - 28.0);
-        let r = Rect::new(wb.x + 14.0, wb.y + (wb.h - h) / 2.0, 320.0, h);
+        let r = self.widget_gallery_rect();
         c.soft_shadow(r, 22.0, 22.0, 0.7);
         c.glass(r, t.rad(22.0), &t);
         c.text(r.x + 20.0, r.y + 36.0, "Widgets", 18.0, true, t.text);
@@ -504,6 +670,7 @@ impl Desktop {
             }
             y += row_h;
         }
+        c.text(r.x + 20.0, r.bottom() - 66.0, "Drag to move; drag a left or bottom edge to resize", 11.5, false, t.text_dim);
         let done = Rect::new(r.x + 20.0, r.bottom() - 52.0, r.w - 40.0, 36.0);
         if self.ui.button(c, &t, 9599, done, "Done", true) {
             self.toggle_widget_edit();
@@ -546,6 +713,7 @@ impl Widget for ClockWidget {
     fn draw(&mut self, c: &mut Canvas, r: Rect, size: usize, cx: &WidgetCtx) -> Option<WidgetAction> {
         let t = cx.t;
         let mut text_x = r.x;
+        let k = scale_for(r, if size == 1 { (260.0, 160.0) } else { (160.0, 160.0) });
         if size == 1 {
             // analog face on the left
             let d = r.h.min(r.w * 0.45);
@@ -566,17 +734,23 @@ impl Widget for ClockWidget {
             text_x = r.x + d + 16.0;
         }
         let time = time_text(cx.now, cx.h24);
-        let fs = if size == 1 { 34.0 } else { 38.0 };
         let (ty, avail) = (r.y + r.h / 2.0, r.right() - text_x);
-        c.text(text_x, ty + 4.0, &time, fs, true, t.text);
+        let mut fs = if size == 1 { 34.0 } else { 38.0 } * k;
+        // a narrow widget gets smaller digits rather than cut ones
+        let wide = c.text_width(&time, fs, true);
+        if wide > avail {
+            fs *= avail / wide;
+        }
+        let small = 13.0 * k.min(1.6);
+        c.text(text_x, ty + 4.0 * k, &time, fs, true, t.text);
         let full = date_text(cx.now);
-        let date = if c.text_width(&full, 13.0, false) <= avail { full } else { cx.now.format("%a, %b %-d").to_string() };
-        let date = c.ellipsize(&date, 13.0, false, avail);
-        c.text(text_x, ty + 26.0, &date, 13.0, false, t.text_dim);
+        let date = if c.text_width(&full, small, false) <= avail { full } else { cx.now.format("%a, %b %-d").to_string() };
+        let date = c.ellipsize(&date, small, false, avail);
+        c.text(text_x, ty + 4.0 * k + small + 9.0 * k, &date, small, false, t.text_dim);
         if !cx.h24 {
             let tw = c.text_width(&time, fs, true);
-            if tw + 34.0 < avail {
-                c.text(text_x + tw + 6.0, ty + 4.0, if cx.now.hour() < 12 { "AM" } else { "PM" }, 13.0, true, t.text_dim);
+            if tw + small * 2.4 < avail {
+                c.text(text_x + tw + 6.0, ty + 4.0 * k, if cx.now.hour() < 12 { "AM" } else { "PM" }, small, true, t.text_dim);
             }
         }
         cx.clicked_in(r).then_some(WidgetAction::OpenCalendar)
@@ -604,7 +778,8 @@ impl Widget for CalendarWidget {
         let today = cx.now.date_naive();
         let (y, m) = extras::month_at(today, self.offset);
         let names = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-        c.text(r.x, r.y + 14.0, &format!("{} {}", names[m as usize - 1], y), 15.0, true, t.text);
+        let k = scale_for(r, (260.0, 250.0)).max(1.0);
+        c.text(r.x, r.y + 14.0 * k, &format!("{} {}", names[m as usize - 1], y), 15.0 * k, true, t.text);
         let (prev, next) = (Rect::new(r.right() - 52.0, r.y - 4.0, 26.0, 26.0), Rect::new(r.right() - 26.0, r.y - 4.0, 26.0, 26.0));
         for (b, dir) in [(prev, -1), (next, 1)] {
             if cx.hover(b) {
@@ -621,25 +796,26 @@ impl Widget for CalendarWidget {
             }
         }
         let cw = r.w / 7.0;
-        let top = r.y + 32.0;
-        for (k, d) in ["S", "M", "T", "W", "T", "F", "S"].iter().enumerate() {
-            let w = c.text_width(d, 11.0, true);
-            c.text(r.x + k as f32 * cw + (cw - w) / 2.0, top + 8.0, d, 11.0, true, t.text_dim);
+        let top = r.y + 32.0 * k;
+        for (col, d) in ["S", "M", "T", "W", "T", "F", "S"].iter().enumerate() {
+            let w = c.text_width(d, 11.0 * k, true);
+            c.text(r.x + col as f32 * cw + (cw - w) / 2.0, top + 8.0 * k, d, 11.0 * k, true, t.text_dim);
         }
         let grid = extras::month_grid(y, m);
         let rows = grid.len().div_ceil(7) as f32;
-        let rh = ((r.bottom() - top - 14.0) / rows).min(28.0);
-        for (k, day) in grid.iter().enumerate() {
+        let rh = (r.bottom() - top - 14.0 * k) / rows;
+        let fs = 12.0 * k;
+        for (cell, day) in grid.iter().enumerate() {
             let Some(day) = day else { continue };
-            let (col, row) = (k % 7, k / 7);
-            let (px, py) = (r.x + col as f32 * cw + cw / 2.0, top + 14.0 + row as f32 * rh + rh / 2.0);
+            let (col, row) = (cell % 7, cell / 7);
+            let (px, py) = (r.x + col as f32 * cw + cw / 2.0, top + 14.0 * k + row as f32 * rh + rh / 2.0);
             let is_today = (y, m, *day) == (today.year(), today.month(), today.day());
             if is_today {
-                c.fill_circle(px, py, (rh / 2.0).min(13.0), t.accent);
+                c.fill_circle(px, py, (rh / 2.0).min(cw / 2.0).min(13.0 * k), t.accent);
             }
             let s = day.to_string();
-            let w = c.text_width(&s, 12.0, is_today);
-            c.text(px - w / 2.0, py + 4.0, &s, 12.0, is_today, if is_today { [255, 255, 255, 255] } else if col == 0 || col == 6 { t.text_dim } else { t.text });
+            let w = c.text_width(&s, fs, is_today);
+            c.text(px - w / 2.0, py + fs / 3.0, &s, fs, is_today, if is_today { [255, 255, 255, 255] } else if col == 0 || col == 6 { t.text_dim } else { t.text });
         }
         None
     }
@@ -672,21 +848,22 @@ impl Widget for SystemWidget {
         if let Some((v, muted)) = cx.sys.volume {
             rows.push(("Volume", if muted { 0.0 } else { v as f32 / 100.0 }, if muted { "Muted".into() } else { format!("{v}%") }, P_SOUND));
         }
-        let rh = (r.h / rows.len() as f32).min(34.0);
-        for (k, (name, frac, val, page)) in rows.iter().enumerate() {
-            let y = r.y + k as f32 * rh;
+        let rh = (r.h / rows.len() as f32).min(34.0 * 2.0);
+        let k = scale_for(r, (160.0, rows.len() as f32 * 34.0)).clamp(1.0, 1.8);
+        for (n, (name, frac, val, page)) in rows.iter().enumerate() {
+            let y = r.y + n as f32 * rh;
             let row = Rect::new(r.x, y, r.w, rh);
             if cx.hover(row) {
                 c.fill_rrect(row.inset(-4.0), 8.0, t.wash(14));
             }
-            c.text(r.x, y + 13.0, name, 12.0, false, t.text);
-            let vw = c.text_width(val, 12.0, true);
-            c.text(r.right() - vw, y + 13.0, val, 12.0, true, t.text);
-            let bar = Rect::new(r.x, y + 19.0, r.w, 5.0);
-            c.fill_rrect(bar, 2.5, t.wash(24));
+            c.text(r.x, y + 13.0 * k, name, 12.0 * k, false, t.text);
+            let vw = c.text_width(val, 12.0 * k, true);
+            c.text(r.right() - vw, y + 13.0 * k, val, 12.0 * k, true, t.text);
+            let bar = Rect::new(r.x, y + 19.0 * k, r.w, 5.0 * k);
+            c.fill_rrect(bar, bar.h / 2.0, t.wash(24));
             if *frac > 0.01 {
                 let col = if *name == "Battery" && *frac < 0.2 { t.danger } else { t.accent };
-                c.fill_rrect(Rect::new(bar.x, bar.y, (bar.w * frac).max(5.0), bar.h), 2.5, col);
+                c.fill_rrect(Rect::new(bar.x, bar.y, (bar.w * frac).max(bar.h), bar.h), bar.h / 2.0, col);
             }
             if cx.clicked_in(row) && *name != "CPU" && *name != "Memory" {
                 act = Some(WidgetAction::OpenPage(*page));
@@ -743,8 +920,14 @@ mod tests {
         let mut l = WidgetLayer::new();
         l.parse("clock 0 0 1\ncalendar 0 2 0\nbogus 1 1 0\nclock x y z\nsystem 3 0 9\n");
         assert_eq!(l.items.len(), 3, "unknown and malformed lines are skipped");
-        assert_eq!(l.items[0].size, 1);
-        assert_eq!(l.items[2].size, 1, "sizes are clamped to what the widget offers");
+        assert_eq!(l.items[0].size_index(), 1);
+        assert_eq!(l.items[2].size_index(), 1, "old size numbers are clamped to what the widget offers");
+        // free sizes are kept; absurd ones are bounded
+        let mut l = WidgetLayer::new();
+        l.parse("clock 0 0 251 197\ncalendar 3 0 1 NaN\nsystem 0 3 5 5\n");
+        assert_eq!(l.items.len(), 2);
+        assert_eq!((l.items[0].width, l.items[0].height), (251.0, 197.0));
+        assert_eq!((l.items[1].width, l.items[1].height), l.items[1].w.min_size());
     }
 
     #[test]

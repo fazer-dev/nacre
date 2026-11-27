@@ -20,6 +20,7 @@ pub enum CtxAct {
     EditWidgets,
     MoveToDesktop(u32, usize),
     RemoveWidget(usize),
+    AddWidget(&'static str),
     WidgetSize(usize, usize),
     /// Start a desktop-entry action ("New Window", ...).
     Launch(Vec<String>),
@@ -100,7 +101,22 @@ impl Desktop {
             return;
         }
         let screen = self.screen_at(mx, my);
-        self.ctx = None;
+        let had_menu = self.ctx.take().is_some();
+        if self.widgets.edit {
+            // in the widget editor: a widget's menu, else the editor's own; never the desktop's
+            if self.widget_gallery_rect().contains(mx, my) {
+                return;
+            }
+            match self.widget_at(mx, my) {
+                Some(i) => self.widget_menu(i, mx, my),
+                None if !had_menu => self.widget_editor_menu(mx, my),
+                None => {}
+            }
+            return;
+        }
+        if self.overview {
+            return;
+        }
         if self.launcher_open {
             let entries = self.launcher_entries();
             let vis = self.launcher_visible(entries.len());
@@ -201,6 +217,9 @@ impl Desktop {
             CtxAct::EditWidgets => self.toggle_widget_edit(),
             CtxAct::MoveToDesktop(wid, d) => self.move_window_to_desktop(wid, d),
             CtxAct::RemoveWidget(i) => self.remove_widget(i),
+            CtxAct::AddWidget(kind) => {
+                self.add_widget(kind);
+            }
             CtxAct::WidgetSize(i, s) => self.set_widget_size(i, s),
             CtxAct::Launch(argv) => self.events.push(ShellEvent::Launch { argv }),
             CtxAct::Page(p) => self.open_settings_page(p),
