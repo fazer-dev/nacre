@@ -1,31 +1,20 @@
 # Status
 
-## Round 28 (2026-11-27 afternoon) — in progress
-The owner was running the old ~/.local copy (apps "missing"); the current build is now installed (tools/install.sh).
-Reported, to do: (1) Files: double-click and dragging files do not work; (2) mouse back/forward buttons;
-(3) sticky notes should live on the desktop and be managed by the widget system; (4) Calendar: local only, remove Google
-sync. After each: targeted tests, reinstall at the end.
-DONE (1): in-window drag and double-click already worked on the current build; added drag between windows/applications.
-DONE (2): mouse side buttons across the desktop and apps (docs/UX.md).
-DONE (3): sticky notes are widgets (gallery, grid, widget editor and menus).
-DONE (4): Calendar is local only; Google sign-in and sync removed (the Google setup notes below no longer apply).
-
-## Current (2026-11-27)
-All requests from the last two sessions are implemented: widget menus and free resize; sticky notes; Markdown reader and
-Markdown Editor; code editor; calendar with Google sync; drop-down/animation-pack fix; Files "Sort by", Trash
-confirmation and Properties; Settings → Graphics; installer graphics step and safe-graphics boot entry; long-uptime
-fixes. Evidence: artifacts/releases/20261127T142835Z-27-notes-editor-calendar/.
-Verification: full run 294 passed / 1 failed / 7 ignored; the failure (screen-sharing pill invisible) is fixed and its
-tests pass; install and recovery scripts pass.
+## Current (2026-11-27, after round 28)
+Done and installed to ~/.local: Files drag and drop between windows and applications; mouse back/forward buttons;
+sticky notes as desktop widgets; local-only Calendar. Also in this build: widget menus and free resize, Markdown reader
+and editor, code editor, Files sort/Trash confirmation/Properties, Settings → Graphics, installer graphics step,
+long-uptime fixes. Evidence: the *-27-* and *-28-* directories under artifacts/releases/.
+Verification: full run 295 passed, 0 failed, 7 ignored; install and recovery scripts pass.
 
 Needs the owner:
-- `bash tools/install.sh` — the copy in ~/.local is from 2026-11-26 21:24 and lacks all of the above.
+- Reopen the Glass window to run the new build.
 - ISO rebuild (administrator): `sudo tools/iso/build-iso.sh --out "$PWD/build/iso/next" --owner "$(id -u):$(id -g)"`,
-  then boot it in a VM (add `--serial` for tools/iso/vmtest.py). Not done for these changes.
-- Google Calendar: create your own OAuth client (docs/CALENDAR.md); never tried with a real account.
-Untested: physical-display login for the new features; real install with the graphics/gaming choices; AMD/Intel/hybrid
-hardware; THE FINALS. Known: CJK text draws as boxes.
-Testing: targeted tests; full run only at the end of a round.
+  then boot it in a VM (add `--serial` for tools/iso/vmtest.py). Not done for rounds 27-28.
+Untested: physical-screen and physical-mouse use of the new work; drag and drop with non-Glass applications (and none
+between the Glass window and the host desktop); real install with the graphics choices; AMD/Intel/hybrid hardware;
+THE FINALS. Known: CJK text draws as boxes.
+Testing: targeted tests; full run only at the end of a round. After finished work run tools/install.sh.
 
 ---
 (Older notes below; the first block dates from 2026-11-23.)

@@ -31,3 +31,6 @@
 
 ## Round 27
 - [20261127T142835Z-27-notes-editor-calendar](artifacts/releases/20261127T142835Z-27-notes-editor-calendar/release-notes.md) — sticky notes (Markdown, colours, session keyboard and clipboard); Markdown reader; code editor; calendar with Google sync; Files sort/trash/properties; Markdown Editor; Graphics page; installer graphics; final verification (final/)
+
+## Round 28
+- [20261127T180334Z-28-feedback](artifacts/releases/20261127T180334Z-28-feedback/release-notes.md) — drag between windows, mouse side buttons, sticky notes as widgets, local-only calendar

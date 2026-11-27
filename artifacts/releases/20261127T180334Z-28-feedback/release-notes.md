@@ -30,3 +30,8 @@ The copy being run (~/.local) predated them. The current build was installed wit
 ## Calendar is local only
 - Google sign-in, sync, their screens, tests and the network libraries are removed. Older calendar files still open.
 - Checks: calendar-local/tests.log. Screenshots: calendar-local/*.png (rendered by the app's tests).
+
+## Final verification
+Full workspace run: 295 passed, 0 failed, 7 ignored (final/tests.log). Install, session, boot-entry and recovery
+scripts pass (final/scripts.log). The build was installed to ~/.local. Not done: trying these on a physical screen with
+a real mouse, non-Glass drag-and-drop partners, ISO rebuild.
