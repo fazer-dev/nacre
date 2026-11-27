@@ -14,3 +14,9 @@ The copy being run (~/.local) predated them. The current build was installed wit
 - Screenshots: drag/files-drag-inside.png, files-drag-between.png (taken before the badge was moved above the pointer),
   files-drag-editor-opened.png, nested-session.png.
 - Not tested: dragging to or from non-Glass applications; between Glass and the host desktop is not bridged.
+
+## Mouse back and forward buttons
+- Settings/Task Manager pages, menus and pop-ups, Files, Photos, editors, installer; applications under the pointer
+  get the buttons (docs/UX.md). The old installed copy's Files had no side-button handling.
+- Checks (side-buttons/tests.log): real-session test with button codes, shell scenario, per-app tests. Not tried with
+  a physical mouse here.

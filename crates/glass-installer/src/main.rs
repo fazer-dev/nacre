@@ -700,6 +700,8 @@ impl ApplicationHandler for App {
             }
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::CursorMoved { position, .. } => self.inst.mouse = (position.x as f32, position.y as f32),
+            // the mouse's back button is the Back button (it does nothing while installing)
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Back, .. } => self.inst.activate(Hit::Back),
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
                 let (x, y) = self.inst.mouse;
                 self.inst.click(x, y);

@@ -1191,3 +1191,21 @@ fn draw_time_at_large_sizes() {
         println!("{w}x{h}: {:.1} ms per draw", t.elapsed().as_secs_f64() * 1000.0 / 20.0);
     }
 }
+
+#[test]
+fn the_side_buttons_go_through_the_folders_visited() {
+    let fx = fixture("sidebuttons");
+    let (mut a, _) = app(&fx.root);
+    draw(&mut a);
+    let start = a.b().dir.clone();
+    let sub = start.join("sidebutton-folder");
+    std::fs::create_dir_all(&sub).unwrap();
+    a.navigate(sub.clone());
+    a.side_button(false);
+    assert_eq!(a.b().dir, start);
+    a.side_button(true);
+    assert_eq!(a.b().dir, sub);
+    a.run(Cmd::Properties);
+    a.side_button(false);
+    assert!(a.dialog.is_none() && a.b().dir == sub, "back closes the dialog first");
+}

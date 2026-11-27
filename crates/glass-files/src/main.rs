@@ -137,8 +137,8 @@ impl ApplicationHandler for App {
                     (MouseButton::Right, ElementState::Pressed) => self.files.right_click(x, y),
                     // middle click: open a folder in a new tab, close a tab
                     (MouseButton::Middle, ElementState::Pressed) => self.files.middle_click(x, y),
-                    (MouseButton::Back, ElementState::Pressed) => self.files.run(Cmd::Back),
-                    (MouseButton::Forward, ElementState::Pressed) => self.files.run(Cmd::Forward),
+                    (MouseButton::Back, ElementState::Pressed) => self.files.side_button(false),
+                    (MouseButton::Forward, ElementState::Pressed) => self.files.side_button(true),
                     _ => {}
                 }
             }

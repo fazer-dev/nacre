@@ -196,8 +196,20 @@ struct Backup {
     text: String,
 }
 
+/// Somewhere the cursor has been.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Place {
+    tab: u64,
+    path: Option<PathBuf>,
+    line: usize,
+    column: usize,
+}
+
 pub struct App {
     pub tabs: Vec<Tab>,
+    /// Where "back" and "forward" lead, and where the cursor was last seen.
+    places: (Vec<Place>, Vec<Place>),
+    here: Option<Place>,
     pub active: usize,
     closed: Vec<PathBuf>,
     pub root: Option<PathBuf>,
@@ -248,7 +260,7 @@ impl App {
     pub fn new(prefs_file: Option<PathBuf>, backups: Option<PathBuf>) -> App {
         let prefs: Prefs = prefs_file.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let search = Search { what: field(""), case: false, word: false, regex: false, results: vec![], cut: false, error: None, running: None, generation: Arc::new(AtomicU64::new(0)), due: None, done_for: None, collapsed: BTreeSet::new(), scroll: 0.0 };
-        App { tabs: vec![], active: 0, closed: vec![], root: None, expanded: BTreeSet::new(), tree: vec![], tree_selected: None, tree_scroll: 0.0, side: Side::Explorer, focus: Focus::Text, find: None, search, palette: None, dialog: None, menu: None, prefs, prefs_file, backups, tokens: Tokens::from_settings(&Settings::default()), w: 1100.0, h: 740.0, mx: -1.0, my: -1.0, drag: None, hits: vec![], cell: (8.0, 20.0), last_click: None, clip: None, paste_into: Focus::Text, chord: false, status: None, requests: vec![], tab_scroll: 0.0, next_id: 1, untitled: 0, checked: Instant::now(), synchronous: false, md: None }
+        App { tabs: vec![], places: Default::default(), here: None, active: 0, closed: vec![], root: None, expanded: BTreeSet::new(), tree: vec![], tree_selected: None, tree_scroll: 0.0, side: Side::Explorer, focus: Focus::Text, find: None, search, palette: None, dialog: None, menu: None, prefs, prefs_file, backups, tokens: Tokens::from_settings(&Settings::default()), w: 1100.0, h: 740.0, mx: -1.0, my: -1.0, drag: None, hits: vec![], cell: (8.0, 20.0), last_click: None, clip: None, paste_into: Focus::Text, chord: false, status: None, requests: vec![], tab_scroll: 0.0, next_id: 1, untitled: 0, checked: Instant::now(), synchronous: false, md: None }
     }
     pub(crate) fn say(&mut self, s: impl Into<String>) {
         self.status = Some((s.into(), Instant::now()));
@@ -273,6 +285,49 @@ impl App {
     fn fresh_id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
+    }
+    fn place(&self) -> Option<Place> {
+        let t = self.tab()?;
+        let at = t.ed.head();
+        let line = t.ed.line_of(at);
+        Some(Place { tab: t.id, path: t.path.clone(), line, column: at - t.ed.offset(line, 0) })
+    }
+    /// Notice a jump (another file, or ten lines or more away): "back" returns to where it started.
+    pub(crate) fn track_place(&mut self) {
+        let Some(now) = self.place() else { return };
+        if let Some(was) = self.here.replace(now.clone()) {
+            if was.tab != now.tab || was.line.abs_diff(now.line) >= 10 {
+                self.places.0.push(was);
+                let excess = self.places.0.len().saturating_sub(50);
+                self.places.0.drain(..excess);
+                self.places.1.clear();
+            }
+        }
+    }
+    pub fn go_history(&mut self, forward: bool) {
+        self.track_place();
+        let current = self.here.clone();
+        loop {
+            let Some(to) = (if forward { &mut self.places.1 } else { &mut self.places.0 }).pop() else { return };
+            match self.index_of(to.tab) {
+                Some(i) => self.activate(i),
+                // the tab was closed: open its file again
+                None => match to.path.as_ref().filter(|p| p.is_file()) {
+                    Some(p) => self.open(&p.clone()),
+                    None => continue,
+                },
+            }
+            if let Some(t) = self.tab_mut() {
+                let at = t.ed.offset(to.line, to.column);
+                t.ed.select(at, at);
+                t.follow = true;
+            }
+            if let Some(c) = current {
+                if forward { &mut self.places.0 } else { &mut self.places.1 }.push(c);
+            }
+            self.here = self.place();
+            return;
+        }
     }
     pub fn activate(&mut self, i: usize) {
         if i < self.tabs.len() {
@@ -1447,6 +1502,7 @@ impl Program for App {
         self.tokens = Tokens::from_settings(s);
     }
     fn render(&mut self, c: &mut Canvas) {
+        self.track_place();
         self.draw(c);
     }
     fn pointer_move(&mut self, x: f32, y: f32) {
@@ -1462,6 +1518,10 @@ impl Program for App {
         self.scrolled(lines, sideways, mods);
     }
     fn key(&mut self, key: Key, mods: Mods) {
+        // Alt+Left / Alt+Right, like the mouse's side buttons
+        if mods.alt && !mods.ctrl && !mods.shift && matches!(key, Key::Left | Key::Right) && self.dialog.is_none() && self.palette.is_none() {
+            return self.go_history(key == Key::Right);
+        }
         self.handle_key(key, mods);
         self.refresh_matches();
     }

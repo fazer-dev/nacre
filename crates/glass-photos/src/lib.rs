@@ -106,6 +106,8 @@ pub struct Photos {
     pub fullscreen: bool,
     pub requests: Vec<Request>,
     drag: Option<(f32, f32, f32, f32)>,
+    /// Where the mouse's "forward" button leads after "back": a picture or a folder.
+    ahead: Option<PathBuf>,
     /// Named controls drawn last frame.
     pub hits: Vec<(String, Rect)>,
     /// Decode on the calling thread (tests).
@@ -150,11 +152,11 @@ impl Library {
 
 impl Photos {
     pub fn library(tokens: Tokens, places: Vec<(String, PathBuf)>) -> Photos {
-        Photos { tokens, w: 960.0, h: 640.0, mx: -1.0, my: -1.0, library: Some(Library::new(places)), viewer: None, fullscreen: false, requests: vec![], drag: None, hits: vec![], synchronous: false, last_click: (-1e9, 0.0, 0.0) }
+        Photos { tokens, w: 960.0, h: 640.0, mx: -1.0, my: -1.0, library: Some(Library::new(places)), viewer: None, fullscreen: false, requests: vec![], drag: None, ahead: None, hits: vec![], synchronous: false, last_click: (-1e9, 0.0, 0.0) }
     }
     /// The viewer on one file (the other pictures of its folder are reachable with the arrows).
     pub fn viewer(tokens: Tokens, file: &Path, synchronous: bool) -> Photos {
-        let mut p = Photos { tokens, w: 960.0, h: 640.0, mx: -1.0, my: -1.0, library: None, viewer: None, fullscreen: false, requests: vec![], drag: None, hits: vec![], synchronous, last_click: (-1e9, 0.0, 0.0) };
+        let mut p = Photos { tokens, w: 960.0, h: 640.0, mx: -1.0, my: -1.0, library: None, viewer: None, fullscreen: false, requests: vec![], drag: None, ahead: None, hits: vec![], synchronous, last_click: (-1e9, 0.0, 0.0) };
         p.show(file);
         p
     }
@@ -410,6 +412,36 @@ impl Photos {
                 v.pan = (px + x - sx, py + y - sy);
             }
             self.clamp_pan();
+        }
+    }
+    /// The mouse's back and forward buttons: out of a picture and up the folders, and back again.
+    pub fn side_button(&mut self, forward: bool) {
+        if self.viewer.is_some() {
+            return match (forward, self.library.is_some()) {
+                (false, true) => {
+                    self.ahead = self.viewer.as_ref().and_then(|v| v.files.get(v.index).cloned());
+                    self.back_to_library()
+                }
+                (false, false) => self.step(-1),
+                (true, _) => self.step(1),
+            };
+        }
+        if forward {
+            let Some(p) = self.ahead.take() else { return };
+            if p.is_dir() {
+                if let Some(l) = self.library.as_mut() {
+                    l.open(p);
+                }
+            } else {
+                self.show(&p);
+            }
+        } else if let Some(l) = self.library.as_mut() {
+            if l.folder != l.places[l.place].1 {
+                if let Some(up) = l.folder.parent().map(Path::to_path_buf) {
+                    self.ahead = Some(l.folder.clone());
+                    l.open(up);
+                }
+            }
         }
     }
     pub fn mouse_up(&mut self) {

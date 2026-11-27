@@ -2386,6 +2386,60 @@ mod focused {
     }
 
     #[test]
+    fn the_side_buttons_go_back_and_forward() {
+        let _turn = serial();
+        let mut h = fresh("sidebuttons");
+        let s = &mut h;
+        s.d.windows.clear();
+        s.d.open_app(AppKind::Settings);
+        s.settle();
+        let page = |s: &Harness| s.d.windows.last().unwrap().page;
+        let first = page(s);
+        for p in [P_DISPLAYS, P_GRAPHICS] {
+            s.d.windows.last_mut().unwrap().page = p;
+            s.settle();
+        }
+        let r = s.d.windows.last().unwrap().rect;
+        s.d.pointer_move(r.x + r.w * 0.6, r.y + r.h * 0.5);
+        let used = s.d.pointer_nav(false);
+        s.settle();
+        s.check("back returns to the previous Settings page", used && page(s) == P_DISPLAYS, format!("{}", page(s)));
+        s.d.pointer_nav(false);
+        s.settle();
+        s.check("and the one before", page(s) == first, format!("{}", page(s)));
+        s.d.pointer_nav(true);
+        s.d.pointer_nav(true);
+        s.settle();
+        s.check("forward goes ahead again", page(s) == P_GRAPHICS, format!("{}", page(s)));
+        s.d.toggle_launcher();
+        s.settle();
+        s.d.pointer_nav(false);
+        s.settle();
+        s.check("back closes the launcher, leaving the page", !s.d.launcher_open && page(s) == P_GRAPHICS, "closed".into());
+        s.d.pointer_move(4.0, 4.0);
+        s.d.pointer_button_right(true);
+        s.settle();
+        s.check("a menu is open", s.d.ctx.is_some(), "menu".into());
+        s.d.pointer_nav(false);
+        s.check("back closes a menu", s.d.ctx.is_none(), "closed".into());
+        s.d.toggle_widget_edit();
+        s.settle();
+        s.d.pointer_nav(false);
+        s.check("back leaves widget editing", !s.d.widgets.edit, "left".into());
+        // a window opened straight on a sub-page: back goes up
+        s.d.windows.clear();
+        s.d.open_app(AppKind::Settings);
+        s.d.windows.last_mut().unwrap().page = P_ABOUT;
+        s.d.page_history_forget();
+        s.settle();
+        let r = s.d.windows.last().unwrap().rect;
+        s.d.pointer_move(r.x + r.w * 0.6, r.y + r.h * 0.5);
+        s.d.pointer_nav(false);
+        s.check("with no history, back goes to the parent page", page(s) == P_GENERAL, format!("{}", page(s)));
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
     fn the_graphics_page_reports_cards_drivers_and_games() {
         let _turn = serial();
         let mut h = fresh("graphicspage");

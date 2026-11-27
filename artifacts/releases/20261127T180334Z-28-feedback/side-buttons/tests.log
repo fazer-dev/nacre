@@ -1,0 +1,2 @@
+[PASS] side buttons reach the application under the pointer and move through Settings
+shell scenario the_side_buttons_go_back_and_forward: ok; Files, Photos, editor side-button tests: ok

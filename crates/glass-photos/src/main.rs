@@ -80,6 +80,7 @@ impl ApplicationHandler for App {
                 return;
             }
             WindowEvent::CursorMoved { position, .. } => self.photos.mouse_move(position.x as f32, position.y as f32),
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: button @ (MouseButton::Back | MouseButton::Forward), .. } => self.photos.side_button(button == MouseButton::Forward),
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                 if state == ElementState::Pressed {
                     let (x, y) = (self.photos.mx, self.photos.my);

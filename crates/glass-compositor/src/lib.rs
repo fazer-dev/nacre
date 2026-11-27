@@ -821,6 +821,8 @@ pub struct Compositor {
     dirty: bool,
     was_animating: bool,
     /// The display backend sends frame callbacks itself, when frames reach the screen.
+    /// Side buttons whose press the desktop used (their release must not reach an application either).
+    desktop_buttons: Vec<u32>,
     pub external_pacing: bool,
     /// One wl_output per screen, when the backend drives several (empty: the single `_output`).
     outputs: Vec<(String, Output, smithay::reexports::wayland_server::backend::GlobalId)>,
@@ -950,7 +952,7 @@ impl Compositor {
             Box::new(glass_shell::services::SystemBackend::new())
         };
         desktop.attach_services(glass_shell::services::Services::start(backend));
-        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, outputs: vec![], managed_outputs: vec![], frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None })
+        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, outputs: vec![], managed_outputs: vec![], frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None, desktop_buttons: vec![] })
     }
 
     /// Compose on the GPU from now on (call before any client connects): clients get the GPU's buffer formats,
@@ -1412,6 +1414,17 @@ impl Compositor {
         }
         if code == 0x112 && self.desktop.external_under(self.last_ptr.0, self.last_ptr.1).is_none() {
             self.desktop.pointer_button_middle(down);
+        }
+        // the side buttons (mice report them as one of two pairs): the desktop's own windows and menus use them too
+        if let 0x113..=0x116 = code {
+            if down && self.desktop.pointer_nav(matches!(code, 0x114 | 0x115)) {
+                self.desktop_buttons.push(code);
+                return;
+            }
+            if let Some(k) = self.desktop_buttons.iter().position(|c| *c == code).filter(|_| !down) {
+                self.desktop_buttons.remove(k);
+                return;
+            }
         }
         let t = self.state.time_ms();
         if let Some(ptr) = self.state.seat.get_pointer() {

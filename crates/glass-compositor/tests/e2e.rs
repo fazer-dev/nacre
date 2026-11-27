@@ -1993,3 +1993,38 @@ fn files_in_a_nested_session() {
     let _ = std::fs::remove_dir_all(&home);
     assert!(moved && opened);
 }
+
+/// The mouse's side buttons reach the application under the pointer, and move through Settings on the desktop's own
+/// window.
+#[test]
+fn side_buttons_reach_apps_and_the_desktop() {
+    let mut c = setup("sidebuttons");
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let mut cl = Client::spawn(Command::new(bin), &c.socket_name);
+    assert!(run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some())), "no buffer; {:?}", cl.lines);
+    frames(&mut c, 10);
+    let r = ext_rect(&c);
+    c.pointer_move(r.x + 60.0, r.y + title_h() + 60.0);
+    frames(&mut c, 3);
+    for code in [0x113u32, 0x114, 0x116] {
+        c.pointer_button_code(code, true);
+        c.pointer_button_code(code, false);
+        frames(&mut c, 2);
+    }
+    assert!(run_until(&mut c, 5, |_| [275, 276, 278].iter().all(|k| cl.has(&format!("BUTTON {k} ")))), "{:?}", cl.lines);
+    c.desktop.open_app(AppKind::Settings);
+    frames(&mut c, 10);
+    let first = c.desktop.windows.last().unwrap().page;
+    c.desktop.windows.last_mut().unwrap().page = first + 1;
+    frames(&mut c, 4);
+    let w = c.desktop.windows.last().unwrap().rect;
+    c.pointer_move(w.x + w.w * 0.6, w.y + w.h * 0.5);
+    let before = { cl.drain(); cl.lines.len() };
+    c.pointer_button_code(0x113, true);
+    c.pointer_button_code(0x113, false);
+    frames(&mut c, 4);
+    assert_eq!(c.desktop.windows.last().unwrap().page, first, "back in Settings");
+    cl.drain();
+    assert!(!cl.lines[before..].iter().any(|l| l.starts_with("BUTTON")), "the application behind is not told");
+    log_line("[PASS] side buttons reach the application under the pointer and move through Settings");
+}

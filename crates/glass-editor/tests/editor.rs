@@ -618,3 +618,25 @@ fn the_markdown_editor_formats_previews_and_saves() {
         }
     }
 }
+
+#[test]
+fn the_side_buttons_go_back_to_where_the_cursor_was() {
+    let mut e = Ed::new("sidebuttons");
+    let main = e.root.join("src/main.rs");
+    let long = e.base.join("long.txt");
+    std::fs::write(&long, "line\n".repeat(200)).unwrap();
+    e.a.open(&main);
+    e.draw();
+    e.a.open(&long);
+    e.draw();
+    e.key(Key::End, CTRL);
+    let line = |e: &Ed| { let t = &e.a.tab().unwrap().ed; t.line_of(t.head()) };
+    assert_eq!(line(&e), 200);
+    e.click_at(500.0, 300.0, Button::Back, NONE);
+    assert_eq!(line(&e), 0, "back to the top, where the jump started");
+    e.click_at(500.0, 300.0, Button::Back, NONE);
+    assert_eq!(e.a.tab().unwrap().path.as_deref(), Some(main.as_path()), "then to the other file");
+    e.click_at(500.0, 300.0, Button::Forward, NONE);
+    e.key(Key::Right, Mods { alt: true, ..NONE });
+    assert_eq!(line(&e), 200, "forward (button or Alt+Right) goes ahead again");
+}

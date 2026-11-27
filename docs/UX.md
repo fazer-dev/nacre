@@ -32,5 +32,17 @@ Alt+Tab switcher · Super (tap) launcher · Super+arrows snap/maximize/restore �
 With no application focused: `F1` launcher · `F2` dock · `F3` switch window · `F4` Quick Settings (while an application has the keyboard these keys, `Ctrl+W` and `Alt+arrows` go to it; use `Super`, `Super+T`, `Alt+Tab`, `Super+A`, `Alt+F4` and `Super+Alt+(Shift+)arrows`) · `Alt+F9` minimize · `Alt+F10` maximize/restore · `Ctrl+W` close · `Alt+arrows` move · `Alt+Shift+arrows` resize · `Esc` close panel / clear focus · `Tab` move focus · `Space`/`Enter` activate · `Ctrl+S` save note · `F12` screenshot (window modes).
 Launcher: type to search, arrow keys to move, `Enter` to open. Files: arrows, `Enter` opens, `Backspace` goes up.
 
+## Mouse back and forward buttons
+| Where | Back / forward |
+|---|---|
+| Settings, Task Manager | previous / next page (Settings goes up a level when there is no history; Back first clears a search) |
+| Menus, launcher, Quick Settings, overview, widget editing | Back closes them |
+| Files | folders visited (Back first closes a menu or dialog) |
+| Photos | out of a picture and up the folders, and back again |
+| Editor, Markdown Editor | places the cursor jumped from (also Alt+Left / Alt+Right) |
+| Reader, Calendar | previous / next document or period |
+| Installer | the Back button |
+| Web browsers and other applications | passed to them |
+
 ## Not built yet (honest list)
 Light theme and custom wallpapers; panel/top-bar customization; window snapping/tiling and virtual desktops; global search of files; clipboard history; notification center; icon themes for installed apps; touch and gesture support; multi-monitor.

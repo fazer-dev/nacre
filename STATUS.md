@@ -6,6 +6,7 @@ Reported, to do: (1) Files: double-click and dragging files do not work; (2) mou
 (3) sticky notes should live on the desktop and be managed by the widget system; (4) Calendar: local only, remove Google
 sync. After each: targeted tests, reinstall at the end.
 DONE (1): in-window drag and double-click already worked on the current build; added drag between windows/applications.
+DONE (2): mouse side buttons across the desktop and apps (docs/UX.md).
 
 ## Current (2026-11-27)
 All requests from the last two sessions are implemented: widget menus and free resize; sticky notes; Markdown reader and

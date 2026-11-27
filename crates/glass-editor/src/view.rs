@@ -1001,6 +1001,16 @@ impl App {
         let name = hit.as_deref().unwrap_or("");
         let index = |p: &str| name.strip_prefix(p).and_then(|k| k.parse::<usize>().ok());
         let tab_of = |app: &App, p: &str| name.strip_prefix(p).and_then(|k| k.parse::<u64>().ok()).and_then(|id| app.tabs.iter().position(|t| t.id == id));
+        if let Button::Back | Button::Forward = button {
+            if self.dialog.is_some() || self.palette.is_some() || self.menu.is_some() {
+                if button == Button::Back {
+                    self.handle_key(glass_ui::edit::Key::Escape, Mods::default());
+                }
+            } else {
+                self.go_history(button == Button::Forward);
+            }
+            return;
+        }
         if self.dialog.is_some() {
             if button == Button::Left {
                 if let Some(label) = name.strip_prefix("dlg:") {

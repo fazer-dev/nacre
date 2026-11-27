@@ -50,6 +50,8 @@ mod desktops;
 pub mod notes;
 #[path = "graphics_ui.rs"]
 mod graphics_ui;
+#[path = "nav.rs"]
+mod nav;
 #[path = "lock.rs"]
 pub(crate) mod lock;
 #[path = "polkit_ui.rs"]
@@ -268,6 +270,8 @@ pub struct Desktop {
     pub notes: notes::NotesLayer,
     /// An application is dragging something between windows (a badge follows the pointer).
     pub dragging_files: bool,
+    /// Which pages each of the desktop's windows has shown (the mouse's back and forward buttons).
+    page_history: std::collections::HashMap<u32, nav::PageHistory>,
     /// Settings → Graphics: what was found (looked up when the page is first shown).
     pub graphics: Option<crate::graphics::Report>,
     /// More than one graphics card (asked once, when a menu first needs to know).
@@ -542,6 +546,7 @@ impl Desktop {
             widgets: WidgetLayer::new(),
             notes: Default::default(),
             graphics: None,
+            page_history: Default::default(),
             dragging_files: false,
             two_cards: None,
             notifyd: None,
@@ -1904,6 +1909,7 @@ impl Desktop {
         self.poll_font_job();
         self.poll_screencast();
         self.poll_tasks();
+        self.track_pages();
         c.set_font_family(&self.settings.font_family);
         // physical canvas -> UI scale -> logical size the layout works in
         self.phys = (c.pm.width(), c.pm.height());

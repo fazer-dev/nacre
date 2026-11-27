@@ -935,6 +935,16 @@ impl Files {
             }
         }
     }
+    /// The mouse's back and forward buttons: through the folders visited; "back" first closes a menu or dialog.
+    pub fn side_button(&mut self, forward: bool) {
+        if self.dialog.is_some() || self.menu.is_some() || self.picker.is_some() {
+            if !forward {
+                self.key(Key::Escape, Mods::default());
+            }
+            return;
+        }
+        self.run(if forward { Cmd::Forward } else { Cmd::Back });
+    }
     /// A press and release in one (tests and simple callers).
     pub fn click(&mut self, x: f32, y: f32, now_ms: f64) {
         self.press(x, y, now_ms, Mods::default());

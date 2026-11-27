@@ -195,6 +195,19 @@ fn library_browses_folders_and_opens_pictures() {
     assert!(l.viewer.is_some());
     l.key(Key::Escape);
     assert!(l.viewer.is_none() && l.requests.is_empty());
+    // the mouse's side buttons: up and down the folders, out of a picture and back into it
+    click(&mut l, &mut c, "tile:0");
+    l.side_button(false);
+    assert!(l.library.as_ref().unwrap().folder.ends_with("Pictures"));
+    l.side_button(true);
+    assert!(l.library.as_ref().unwrap().folder.ends_with("Trip"));
+    l.side_button(false);
+    l.render(&mut c);
+    click(&mut l, &mut c, "tile:1");
+    l.side_button(false);
+    assert!(l.viewer.is_none());
+    l.side_button(true);
+    assert!(l.viewer.is_some());
     let _ = std::fs::remove_dir_all(root);
 }
 
