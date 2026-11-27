@@ -1,0 +1,457 @@
+//! The desktop picture on the GPU: wallpaper, then the shell's layers in order (shadows and glass under each layer's
+//! own pixels), with client surfaces composited from their textures where the shell placed them. The result is a
+//! texture the display backends show (or tests read back).
+use super::shaders;
+use glass_ui::canvas::{GlassParams, Layer, Op, SurfaceQuad};
+use smithay::backend::{
+    allocator::Fourcc,
+    renderer::{
+        gles::{ffi, GlesError, GlesRenderer, GlesTexture},
+        Offscreen,
+    },
+};
+use smithay::utils::{Buffer as BufferCoord, Size};
+use tiny_skia::Pixmap;
+
+/// Draws one client surface into the scene texture: (renderer, target, quad, layer alpha, layer scale, anchor).
+pub type SurfaceDraw<'a> = dyn FnMut(&mut GlesRenderer, &mut GlesTexture, &SurfaceQuad, f32, f32, (f32, f32)) + 'a;
+
+#[derive(Clone, Copy)]
+struct Prog {
+    id: ffi::types::GLuint,
+    /// rect, a, b, c, d, e, f, g
+    u: [i32; 8],
+}
+#[derive(Clone, Copy)]
+struct Tex {
+    id: ffi::types::GLuint,
+    fbo: ffi::types::GLuint,
+    w: i32,
+    h: i32,
+}
+#[derive(Clone, Copy, Default)]
+struct Uni {
+    rect: [f32; 4],
+    a: [f32; 4],
+    b: [f32; 4],
+    c: [f32; 4],
+    d: [f32; 4],
+    e: [f32; 4],
+    f: [f32; 4],
+    g: [f32; 4],
+}
+struct Programs {
+    blit: Prog,
+    dim: Prog,
+    shadow: Prog,
+    down: Prog,
+    blur: Prog,
+    glass: Prog,
+}
+struct Targets {
+    scene_fbo: ffi::types::GLuint,
+    backdrop: Tex,
+    half: Tex,
+    half2: Tex,
+    quarter: Tex,
+    quarter2: Tex,
+}
+/// A texture that is filled from CPU pixels only when they change.
+#[derive(Clone, Copy)]
+struct Upload {
+    tex: Tex,
+    fp: u64,
+}
+
+pub struct Scene {
+    size: (i32, i32),
+    target: GlesTexture,
+    programs: Programs,
+    quad: ffi::types::GLuint,
+    targets: Targets,
+    wallpaper: Option<Upload>,
+    layers: Vec<Option<Upload>>,
+    pub glass_ops: u32,
+}
+
+unsafe fn compile(gl: &ffi::Gles2, kind: u32, src: &str) -> Result<u32, String> {
+    unsafe {
+        let s = gl.CreateShader(kind);
+        let len = src.len() as i32;
+        gl.ShaderSource(s, 1, &(src.as_ptr() as *const _), &len);
+        gl.CompileShader(s);
+        let mut ok = 0;
+        gl.GetShaderiv(s, ffi::COMPILE_STATUS, &mut ok);
+        if ok == 0 {
+            let mut buf = vec![0u8; 2048];
+            let mut n = 0;
+            gl.GetShaderInfoLog(s, buf.len() as i32, &mut n, buf.as_mut_ptr() as *mut _);
+            gl.DeleteShader(s);
+            return Err(String::from_utf8_lossy(&buf[..n.max(0) as usize]).into_owned());
+        }
+        Ok(s)
+    }
+}
+unsafe fn program(gl: &ffi::Gles2, frag: &str) -> Result<Prog, String> {
+    unsafe {
+        let v = compile(gl, ffi::VERTEX_SHADER, shaders::VERTEX)?;
+        let f = compile(gl, ffi::FRAGMENT_SHADER, frag)?;
+        let p = gl.CreateProgram();
+        gl.AttachShader(p, v);
+        gl.AttachShader(p, f);
+        gl.BindAttribLocation(p, 0, c"corner".as_ptr() as *const _);
+        gl.LinkProgram(p);
+        gl.DeleteShader(v);
+        gl.DeleteShader(f);
+        let mut ok = 0;
+        gl.GetProgramiv(p, ffi::LINK_STATUS, &mut ok);
+        if ok == 0 {
+            gl.DeleteProgram(p);
+            return Err("shader link failed".into());
+        }
+        let loc = |n: &std::ffi::CStr| gl.GetUniformLocation(p, n.as_ptr() as *const _);
+        let u = [loc(c"u_rect"), loc(c"u_a"), loc(c"u_b"), loc(c"u_c"), loc(c"u_d"), loc(c"u_e"), loc(c"u_f"), loc(c"u_g")];
+        gl.UseProgram(p);
+        gl.Uniform1i(loc(c"tex0"), 0);
+        gl.Uniform1i(loc(c"tex1"), 1);
+        gl.UseProgram(0);
+        Ok(Prog { id: p, u })
+    }
+}
+unsafe fn new_tex(gl: &ffi::Gles2, w: i32, h: i32) -> u32 {
+    unsafe {
+        let mut t = 0;
+        gl.GenTextures(1, &mut t);
+        gl.BindTexture(ffi::TEXTURE_2D, t);
+        gl.TexImage2D(ffi::TEXTURE_2D, 0, ffi::RGBA as i32, w, h, 0, ffi::RGBA, ffi::UNSIGNED_BYTE, std::ptr::null());
+        for (k, v) in [(ffi::TEXTURE_MIN_FILTER, ffi::LINEAR), (ffi::TEXTURE_MAG_FILTER, ffi::LINEAR), (ffi::TEXTURE_WRAP_S, ffi::CLAMP_TO_EDGE), (ffi::TEXTURE_WRAP_T, ffi::CLAMP_TO_EDGE)] {
+            gl.TexParameteri(ffi::TEXTURE_2D, k, v as i32);
+        }
+        t
+    }
+}
+unsafe fn new_fbo(gl: &ffi::Gles2, tex: u32) -> Result<u32, String> {
+    unsafe {
+        let mut f = 0;
+        gl.GenFramebuffers(1, &mut f);
+        gl.BindFramebuffer(ffi::FRAMEBUFFER, f);
+        gl.FramebufferTexture2D(ffi::FRAMEBUFFER, ffi::COLOR_ATTACHMENT0, ffi::TEXTURE_2D, tex, 0);
+        let ok = gl.CheckFramebufferStatus(ffi::FRAMEBUFFER) == ffi::FRAMEBUFFER_COMPLETE;
+        gl.BindFramebuffer(ffi::FRAMEBUFFER, 0);
+        if !ok {
+            gl.DeleteFramebuffers(1, &f);
+            return Err("framebuffer incomplete".into());
+        }
+        Ok(f)
+    }
+}
+unsafe fn render_target(gl: &ffi::Gles2, w: i32, h: i32) -> Result<Tex, String> {
+    unsafe {
+        let (w, h) = (w.max(1), h.max(1));
+        let id = new_tex(gl, w, h);
+        Ok(Tex { id, fbo: new_fbo(gl, id)?, w, h })
+    }
+}
+unsafe fn delete(gl: &ffi::Gles2, t: Tex) {
+    unsafe {
+        if t.fbo != 0 {
+            gl.DeleteFramebuffers(1, &t.fbo);
+        }
+        gl.DeleteTextures(1, &t.id);
+    }
+}
+
+/// A fast 64-bit fingerprint of every byte (to notice that a layer did not change).
+fn fingerprint(d: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325 ^ d.len() as u64;
+    let mut chunks = d.chunks_exact(8);
+    for c in &mut chunks {
+        h = (h.rotate_left(5) ^ u64::from_le_bytes(c.try_into().unwrap())).wrapping_mul(0x517cc1b727220a95);
+    }
+    for &b in chunks.remainder() {
+        h = (h.rotate_left(5) ^ b as u64).wrapping_mul(0x517cc1b727220a95);
+    }
+    h | 1
+}
+
+/// A pixel rectangle of the scene: x0, y0, x1, y1.
+#[derive(Clone, Copy)]
+struct Region(i32, i32, i32, i32);
+
+impl Scene {
+    pub fn new(renderer: &mut GlesRenderer, size: (i32, i32)) -> Result<Scene, String> {
+        let size = (size.0.max(4), size.1.max(4));
+        let target: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, Size::<i32, BufferCoord>::from(size)).map_err(|e| e.to_string())?;
+        let id = target.tex_id();
+        let (programs, quad, targets) = renderer
+            .with_context(|gl| unsafe {
+                let programs = Programs { blit: program(gl, shaders::BLIT)?, dim: program(gl, shaders::DIM)?, shadow: program(gl, shaders::SHADOW)?, down: program(gl, shaders::DOWN)?, blur: program(gl, shaders::BLUR)?, glass: program(gl, shaders::GLASS)? };
+                let mut quad = 0;
+                gl.GenBuffers(1, &mut quad);
+                gl.BindBuffer(ffi::ARRAY_BUFFER, quad);
+                let corners: [f32; 12] = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0];
+                gl.BufferData(ffi::ARRAY_BUFFER, std::mem::size_of_val(&corners) as isize, corners.as_ptr() as *const _, ffi::STATIC_DRAW);
+                gl.BindBuffer(ffi::ARRAY_BUFFER, 0);
+                // the picture is sampled by the display code: no mipmaps, no wrapping
+                gl.BindTexture(ffi::TEXTURE_2D, id);
+                for (k, v) in [(ffi::TEXTURE_MIN_FILTER, ffi::LINEAR), (ffi::TEXTURE_MAG_FILTER, ffi::LINEAR), (ffi::TEXTURE_WRAP_S, ffi::CLAMP_TO_EDGE), (ffi::TEXTURE_WRAP_T, ffi::CLAMP_TO_EDGE)] {
+                    gl.TexParameteri(ffi::TEXTURE_2D, k, v as i32);
+                }
+                let (w, h) = size;
+                let targets = Targets { scene_fbo: new_fbo(gl, id)?, backdrop: render_target(gl, w, h)?, half: render_target(gl, w / 2, h / 2)?, half2: render_target(gl, w / 2, h / 2)?, quarter: render_target(gl, w / 4, h / 4)?, quarter2: render_target(gl, w / 4, h / 4)? };
+                gl.BindTexture(ffi::TEXTURE_2D, 0);
+                Ok::<_, String>((programs, quad, targets))
+            })
+            .map_err(|e| e.to_string())??;
+        Ok(Scene { size, target, programs, quad, targets, wallpaper: None, layers: vec![], glass_ops: 0 })
+    }
+    pub fn size(&self) -> (i32, i32) {
+        self.size
+    }
+    /// The finished picture (row 0 is the top of the screen).
+    pub fn texture(&self) -> &GlesTexture {
+        &self.target
+    }
+    /// Free every GL object. Must be called before dropping a scene that is replaced (textures are not freed by drop).
+    pub fn destroy(self, renderer: &mut GlesRenderer) {
+        let Scene { programs, quad, targets, wallpaper, layers, .. } = self;
+        let _ = renderer.with_context(|gl| unsafe {
+            for p in [programs.blit, programs.dim, programs.shadow, programs.down, programs.blur, programs.glass] {
+                gl.DeleteProgram(p.id);
+            }
+            gl.DeleteBuffers(1, &quad);
+            gl.DeleteFramebuffers(1, &targets.scene_fbo);
+            for t in [targets.backdrop, targets.half, targets.half2, targets.quarter, targets.quarter2] {
+                delete(gl, t);
+            }
+            for u in wallpaper.into_iter().chain(layers.into_iter().flatten()) {
+                delete(gl, u.tex);
+            }
+        });
+    }
+
+    unsafe fn upload(gl: &ffi::Gles2, slot: &mut Option<Upload>, pm: &Pixmap) {
+        unsafe {
+            let (w, h) = (pm.width() as i32, pm.height() as i32);
+            let fp = fingerprint(pm.data());
+            if slot.is_some_and(|u| (u.tex.w, u.tex.h) != (w, h)) {
+                delete(gl, slot.take().unwrap().tex);
+            }
+            let u = slot.get_or_insert_with(|| Upload { tex: Tex { id: new_tex(gl, w, h), fbo: 0, w, h }, fp: 0 });
+            if u.fp != fp {
+                gl.BindTexture(ffi::TEXTURE_2D, u.tex.id);
+                gl.PixelStorei(ffi::UNPACK_ALIGNMENT, 4);
+                gl.TexSubImage2D(ffi::TEXTURE_2D, 0, 0, 0, w, h, ffi::RGBA, ffi::UNSIGNED_BYTE, pm.data().as_ptr() as *const _);
+                u.fp = fp;
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn pass(&self, gl: &ffi::Gles2, p: Prog, fbo: u32, view: (i32, i32), u: &Uni, tex: [u32; 2], blend: bool, scissor: Option<Region>) {
+        unsafe {
+            gl.BindFramebuffer(ffi::FRAMEBUFFER, fbo);
+            gl.Viewport(0, 0, view.0, view.1);
+            match scissor {
+                Some(Region(x0, y0, x1, y1)) => {
+                    gl.Enable(ffi::SCISSOR_TEST);
+                    gl.Scissor(x0, y0, (x1 - x0).max(0), (y1 - y0).max(0));
+                }
+                None => gl.Disable(ffi::SCISSOR_TEST),
+            }
+            if blend {
+                gl.Enable(ffi::BLEND);
+                gl.BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
+            } else {
+                gl.Disable(ffi::BLEND);
+            }
+            gl.UseProgram(p.id);
+            for (loc, v) in p.u.iter().zip([&u.rect, &u.a, &u.b, &u.c, &u.d, &u.e, &u.f, &u.g]) {
+                if *loc >= 0 {
+                    gl.Uniform4fv(*loc, 1, v.as_ptr());
+                }
+            }
+            gl.ActiveTexture(ffi::TEXTURE1);
+            gl.BindTexture(ffi::TEXTURE_2D, tex[1]);
+            gl.ActiveTexture(ffi::TEXTURE0);
+            gl.BindTexture(ffi::TEXTURE_2D, tex[0]);
+            gl.BindBuffer(ffi::ARRAY_BUFFER, self.quad);
+            gl.EnableVertexAttribArray(0);
+            gl.VertexAttribPointer(0, 2, ffi::FLOAT, ffi::FALSE, 0, std::ptr::null());
+            gl.DrawArrays(ffi::TRIANGLES, 0, 6);
+            gl.DisableVertexAttribArray(0);
+            gl.BindBuffer(ffi::ARRAY_BUFFER, 0);
+        }
+    }
+    /// Leave the state as the renderer expects to find it.
+    unsafe fn restore(gl: &ffi::Gles2) {
+        unsafe {
+            gl.UseProgram(0);
+            gl.ActiveTexture(ffi::TEXTURE1);
+            gl.BindTexture(ffi::TEXTURE_2D, 0);
+            gl.ActiveTexture(ffi::TEXTURE0);
+            gl.BindTexture(ffi::TEXTURE_2D, 0);
+            gl.BindFramebuffer(ffi::FRAMEBUFFER, 0);
+            gl.Disable(ffi::SCISSOR_TEST);
+            gl.Enable(ffi::BLEND);
+            gl.BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
+        }
+    }
+
+    /// The clip under the layer's transform, or None when nothing of it is on screen.
+    fn clipped(&self, clip: Option<glass_ui::Rect>, scale: f32, anchor: (f32, f32)) -> Option<Option<Region>> {
+        let Some(c) = clip else { return Some(None) };
+        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        let tx = |x: f32| anchor.0 + (x - anchor.0) * scale;
+        let ty = |y: f32| anchor.1 + (y - anchor.1) * scale;
+        let (x0, y0) = (tx(c.x).floor().clamp(0.0, w), ty(c.y).floor().clamp(0.0, h));
+        let (x1, y1) = (tx(c.right()).ceil().clamp(0.0, w), ty(c.bottom()).ceil().clamp(0.0, h));
+        (x1 > x0 && y1 > y0).then_some(Some(Region(x0 as i32, y0 as i32, x1 as i32, y1 as i32)))
+    }
+
+    unsafe fn glass(&mut self, gl: &ffi::Gles2, g: &GlassParams, alpha: f32, scale: f32, anchor: (f32, f32)) {
+        let Some(scissor) = self.clipped(g.clip, scale, anchor) else { return };
+        let (sw, sh) = (self.size.0, self.size.1);
+        let (w, h) = (sw as f32, sh as f32);
+        let r = glass_ui::Rect::new(anchor.0 + (g.rect.x - anchor.0) * scale, anchor.1 + (g.rect.y - anchor.1) * scale, g.rect.w * scale, g.rect.h * scale);
+        let (radius, bezel) = (g.radius * scale, g.bezel * scale.max(0.5));
+        if r.right() < 0.0 || r.bottom() < 0.0 || r.x > w || r.y > h {
+            return;
+        }
+        self.glass_ops += 1;
+        // only the part of the screen this pane can see is copied and blurred: the pane, grown by how far the blur
+        // and the lens reach
+        let blurred = g.blur >= 1.0;
+        let sigma = (g.blur * 0.27).max(0.3);
+        let reach_blur = if blurred { 4.0 * 16.0 * (sigma / 6.0).max(1.0) + 40.0 } else { 40.0 };
+        let reach_lens = g.refraction * bezel * 1.15 * (1.0 + 1.1 * g.chromatic) + 4.0;
+        let m = (2.0 * reach_blur.max(reach_lens)).ceil();
+        let reg = Region(((r.x - m).floor().max(0.0) as i32) & !3, ((r.y - m).floor().max(0.0) as i32) & !3, ((r.right() + m).ceil().min(w) as i32).min(sw), ((r.bottom() + m).ceil().min(h) as i32).min(sh));
+        let div = |k: i32| Region(reg.0 / k, reg.1 / k, (reg.2 + k - 1) / k, (reg.3 + k - 1) / k);
+        let (half, half2, quarter, quarter2, backdrop) = (self.targets.half, self.targets.half2, self.targets.quarter, self.targets.quarter2, self.targets.backdrop);
+        unsafe {
+            // 1. snapshot what is under the glass right now
+            gl.BindFramebuffer(ffi::FRAMEBUFFER, self.targets.scene_fbo);
+            gl.Disable(ffi::SCISSOR_TEST);
+            gl.ActiveTexture(ffi::TEXTURE0);
+            gl.BindTexture(ffi::TEXTURE_2D, backdrop.id);
+            gl.CopyTexSubImage2D(ffi::TEXTURE_2D, 0, reg.0, reg.1, reg.0, reg.1, reg.2 - reg.0, reg.3 - reg.1);
+            let full = |t: Tex| [0.0, 0.0, t.w as f32, t.h as f32];
+            // 2. half-resolution copy, lightly blurred (what the lens bends)
+            let mut u = Uni { rect: full(half), a: [1.0 / w, 1.0 / h, 0.0, 0.0], e: [half.w as f32, half.h as f32, 0.0, 0.0], ..Default::default() };
+            self.pass(gl, self.programs.down, half.fbo, (half.w, half.h), &u, [backdrop.id, 0], false, Some(div(2)));
+            u.a = [1.0 / half.w as f32, 0.0, 1.1, 0.0];
+            self.pass(gl, self.programs.blur, half2.fbo, (half2.w, half2.h), &u, [half.id, 0], false, Some(div(2)));
+            u.a = [0.0, 1.0 / half.h as f32, 1.1, 0.0];
+            self.pass(gl, self.programs.blur, half.fbo, (half.w, half.h), &u, [half2.id, 0], false, Some(div(2)));
+            // 3. quarter resolution, strongly blurred (the frosted inside)
+            if blurred {
+                let mut q = Uni { rect: full(quarter), a: [1.0 / half.w as f32, 1.0 / half.h as f32, 0.0, 0.0], e: [quarter.w as f32, quarter.h as f32, 0.0, 0.0], ..Default::default() };
+                self.pass(gl, self.programs.down, quarter.fbo, (quarter.w, quarter.h), &q, [half.id, 0], false, Some(div(4)));
+                q.a = [1.0 / quarter.w as f32, 0.0, sigma, 0.0];
+                self.pass(gl, self.programs.blur, quarter2.fbo, (quarter2.w, quarter2.h), &q, [quarter.id, 0], false, Some(div(4)));
+                q.a = [0.0, 1.0 / quarter.h as f32, sigma, 0.0];
+                self.pass(gl, self.programs.blur, quarter.fbo, (quarter.w, quarter.h), &q, [quarter2.id, 0], false, Some(div(4)));
+            }
+        }
+        // 4. the glass itself
+        let f = |v: u8| v as f32 / 255.0;
+        let ug = Uni {
+            rect: [r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0],
+            a: [radius, bezel, g.refraction, g.chromatic],
+            b: [r.x, r.y, r.w, r.h],
+            c: match g.opaque {
+                Some(o) => [f(o[0]), f(o[1]), f(o[2]), 1.0],
+                None => [f(g.tint[0]), f(g.tint[1]), f(g.tint[2]), f(g.tint[3])],
+            },
+            d: [f(g.border_hi), f(g.border_lo), alpha, if g.legibility { 1.0 } else { 0.0 }],
+            f: [f(g.text_dim[0]), f(g.text_dim[1]), f(g.text_dim[2]), g.specular],
+            e: [w, h, g.light_angle.to_radians(), if g.opaque.is_some() { 1.0 } else { 0.0 }],
+            g: [g.clarity, g.vibrancy, g.depth, 0.0],
+        };
+        let t0 = if blurred { quarter.id } else { backdrop.id };
+        unsafe { self.pass(gl, self.programs.glass, self.targets.scene_fbo, self.size, &ug, [t0, half.id], true, scissor) }
+    }
+
+    /// Compose a frame. `surfaces` draws the client surfaces the layers refer to.
+    pub fn render(&mut self, renderer: &mut GlesRenderer, wallpaper: &Pixmap, layers: &[Layer], surfaces: &mut SurfaceDraw<'_>) -> Result<(), GlesError> {
+        self.glass_ops = 0;
+        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        if self.layers.len() < layers.len() {
+            self.layers.resize_with(layers.len(), || None);
+        }
+        let mut next = 0;
+        let mut first = true;
+        // runs of shell layers are drawn with our shaders; each client surface goes through the renderer in between
+        while first || next < layers.len() {
+            let end = layers[next..].iter().position(|l| l.surface.is_some()).map(|p| next + p).unwrap_or(layers.len());
+            renderer.with_context(|gl| unsafe {
+                for (i, l) in layers.iter().enumerate().take(end).skip(next) {
+                    if l.drawn {
+                        gl.ActiveTexture(ffi::TEXTURE0);
+                        Self::upload(gl, &mut self.layers[i], &l.pm);
+                    }
+                }
+                if first {
+                    gl.ActiveTexture(ffi::TEXTURE0);
+                    Self::upload(gl, &mut self.wallpaper, wallpaper);
+                    gl.BindFramebuffer(ffi::FRAMEBUFFER, self.targets.scene_fbo);
+                    gl.Disable(ffi::SCISSOR_TEST);
+                    gl.ClearColor(0.0, 0.0, 0.0, 1.0);
+                    gl.Clear(ffi::COLOR_BUFFER_BIT);
+                    let u = Uni { rect: [0.0, 0.0, w, h], a: [1.0, 0.0, 0.0, 0.0], e: [w, h, 0.0, 0.0], ..Default::default() };
+                    self.pass(gl, self.programs.blit, self.targets.scene_fbo, self.size, &u, [self.wallpaper.unwrap().tex.id, 0], false, None);
+                }
+                for (i, l) in layers.iter().enumerate().take(end).skip(next) {
+                    for op in &l.ops {
+                        match op {
+                            Op::Shadow { rect, radius, spread, strength, clip } => {
+                                let (sc, an) = (l.scale, l.anchor);
+                                let Some(scissor) = self.clipped(*clip, sc, an) else { continue };
+                                let rect = glass_ui::Rect::new(an.0 + (rect.x - an.0) * sc, an.1 + (rect.y - an.1) * sc, rect.w * sc, rect.h * sc);
+                                let (radius, spread) = (radius * sc, spread * sc);
+                                let base = [rect.x, rect.y + spread * 0.35, rect.w, rect.h];
+                                let m = spread * 1.7 + 4.0;
+                                let u = Uni { rect: [base[0] - m, base[1] - m, base[2] + 2.0 * m, base[3] + 2.0 * m], a: [radius, spread, *strength, l.alpha], b: base, e: [w, h, 0.0, 0.0], ..Default::default() };
+                                self.pass(gl, self.programs.shadow, self.targets.scene_fbo, self.size, &u, [0, 0], true, scissor);
+                            }
+                            Op::Dim(a) => {
+                                let u = Uni { rect: [0.0, 0.0, w, h], a: [*a as f32 / 255.0 * l.alpha, 0.0, 0.0, 0.0], e: [w, h, 0.0, 0.0], ..Default::default() };
+                                self.pass(gl, self.programs.dim, self.targets.scene_fbo, self.size, &u, [0, 0], true, None);
+                            }
+                            Op::Glass(g) => self.glass(gl, g, l.alpha, l.scale, l.anchor),
+                        }
+                    }
+                    if l.drawn {
+                        let (sc, an) = (l.scale, l.anchor);
+                        let t = self.layers[i].unwrap().tex;
+                        let rect = [an.0 + (l.origin.0 as f32 - an.0) * sc, an.1 + (l.origin.1 as f32 - an.1) * sc, t.w as f32 * sc, t.h as f32 * sc];
+                        let u = Uni { rect, a: [l.alpha, 0.0, 0.0, 0.0], e: [w, h, 0.0, 0.0], ..Default::default() };
+                        self.pass(gl, self.programs.blit, self.targets.scene_fbo, self.size, &u, [t.id, 0], true, None);
+                    }
+                }
+                Self::restore(gl);
+            })?;
+            first = false;
+            if end < layers.len() {
+                let l = &layers[end];
+                if let Some(q) = &l.surface {
+                    surfaces(renderer, &mut self.target, q, l.alpha, l.scale, l.anchor);
+                }
+                next = end + 1;
+            } else {
+                next = layers.len();
+            }
+        }
+        // layers that no longer exist give their textures back
+        if self.layers.len() > layers.len() + 8 {
+            let gone: Vec<Upload> = self.layers.drain(layers.len()..).flatten().collect();
+            renderer.with_context(|gl| unsafe {
+                for u in gone {
+                    delete(gl, u.tex);
+                }
+            })?;
+        }
+        Ok(())
+    }
+}

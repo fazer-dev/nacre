@@ -32,6 +32,17 @@ impl State {
         self.ingest(root);
         let Some(x) = self.x_by_win(win_id) else { return };
         let (id, or, loc) = (x.id, x.or, x.win.geometry().loc);
+        if self.gpu_drawn(root) {
+            let Some(p) = self.pix.get(&root.id()) else { return };
+            let (w, h) = (p.w / p.scale.max(1) as u32, p.h / p.scale.max(1) as u32);
+            let key = self.key_for(root, (0, 0), (w as i32, h as i32));
+            if or {
+                self.events.push(ClientEvent::OrGpuWindow { id, x: loc.x, y: loc.y, key, w, h });
+            } else {
+                self.events.push(ClientEvent::GpuBuffer { id, key, w, h, scale: 1 });
+            }
+            return;
+        }
         let Some(img) = self.composite(root) else { return };
         if or {
             self.events.push(ClientEvent::OrWindow { id, x: loc.x, y: loc.y, w: img.w, h: img.h, rgba: img.rgba });

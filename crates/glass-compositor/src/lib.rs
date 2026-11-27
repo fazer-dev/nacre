@@ -6,8 +6,10 @@
 //!
 //! Frontends (nested winit window, headless tests) drive `pump`, `render_frame` and the input methods.
 //! Limits (see docs): wl_shm only (no dmabuf/GL clients), no popups, no clipboard, one output.
+pub mod gl;
 mod keys;
 pub mod kms;
+mod protocols;
 mod surfaces;
 mod xwayland;
 use smithay::{reexports::calloop::EventLoop, wayland::xwayland_shell::XWaylandShellState, xwayland::X11Wm};
@@ -15,6 +17,7 @@ use smithay::delegate_xwayland_shell;
 use glass_shell::desktop::{Desktop, PopupImg, ShellEvent};
 pub use surfaces::Pix;
 use surfaces::{blit_over, crop, read_dmabuf, read_shm, root_of, tree_bottom_up};
+use smithay::backend::renderer::utils::{on_commit_buffer_handler, with_renderer_surface_state};
 use std::collections::HashMap;
 use glass_ui::{Canvas, Settings};
 use smithay::utils::IsAlive;
@@ -76,6 +79,8 @@ enum ClientEvent {
     AppId { id: u32, app_id: String },
     Pid { id: u32, pid: u32 },
     Buffer { id: u32, w: u32, h: u32, rgba: Vec<u8>, scale: i32 },
+    /// GPU compositing: the window's content is the surfaces behind `key` (`w`x`h` buffer pixels).
+    GpuBuffer { id: u32, key: u64, w: u32, h: u32, scale: i32 },
     Gone { id: u32 },
     /// The window draws its own decorations (it never asked for server-side ones).
     Csd { id: u32, on: bool },
@@ -89,6 +94,7 @@ enum ClientEvent {
     /// The window is an X11 client (Xwayland).
     X11 { id: u32 },
     OrWindow { id: u32, x: i32, y: i32, w: u32, h: u32, rgba: Vec<u8> },
+    OrGpuWindow { id: u32, x: i32, y: i32, key: u64, w: u32, h: u32 },
     OrMove { id: u32, x: i32, y: i32 },
     OrGone { id: u32 },
 }
@@ -141,7 +147,8 @@ pub struct State {
     activation_state: XdgActivationState,
     cursor_shape_state: CursorShapeManagerState,
     dmabuf_state: DmabufState,
-    _dmabuf_global: DmabufGlobal,
+    /// The linux-dmabuf global (replaced when the GPU compositor takes over).
+    dmabuf_global: DmabufGlobal,
     seat_state: SeatState<State>,
     seat: Seat<State>,
     _output: Output,
@@ -174,6 +181,16 @@ pub struct State {
     kbd_focus: Option<u32>,
     /// Human-readable protocol log (kept for evidence).
     pub log: Vec<String>,
+    /// The GPU compositor, when there is one (otherwise client pixels are copied and composed on the CPU).
+    gpu: Option<Box<gl::GpuState>>,
+    protocols: Option<protocols::GpuProtocols>,
+    syncobj: Option<smithay::wayland::drm_syncobj::DrmSyncobjState>,
+    /// Windows and pop-ups the shell can place in the GPU scene, by key.
+    surface_refs: HashMap<u64, gl::SurfaceRef>,
+    surface_keys: HashMap<ObjectId, u64>,
+    next_key: u64,
+    loop_handle: smithay::reexports::calloop::LoopHandle<'static, State>,
+    ui_scale: f64,
 }
 
 impl State {
@@ -194,6 +211,9 @@ impl State {
     }
     /// Take the pending buffer of one surface into the pixel store (and release it: we keep a copy).
     fn ingest(&mut self, surface: &WlSurface) {
+        if self.gpu.is_some() {
+            return self.ingest_gpu(surface);
+        }
         let (assign, callbacks, bscale) = with_states(surface, |st| {
             let mut guard = st.cached_state.get::<SurfaceAttributes>();
             let cur = guard.current();
@@ -220,6 +240,54 @@ impl State {
             }
             None => {}
         }
+    }
+    /// GPU compositing: smithay holds the buffer (and imports it when drawing). Pixels are copied only where the shell
+    /// itself needs them: Glass's own see-through apps and pointer images.
+    fn ingest_gpu(&mut self, surface: &WlSurface) {
+        let callbacks = with_states(surface, |st| std::mem::take(&mut st.cached_state.get::<SurfaceAttributes>().current().frame_callbacks));
+        self.frame_callbacks.extend(callbacks);
+        let role = smithay::wayland::compositor::get_role(surface);
+        // looked up before the surface's state is locked below (the root may be this very surface)
+        let alpha_in_x = surfaces::ALPHA_IN_X_APPS.contains(&State::app_id_of(&root_of(surface)).as_str());
+        let wants_pixels = role == Some("cursor_image") || alpha_in_x;
+        let state = with_renderer_surface_state(surface, |s| {
+            let buffer = s.buffer()?;
+            let view = s.view()?;
+            let scale = s.buffer_scale().max(1);
+            let pixels = if wants_pixels { read_shm(buffer, alpha_in_x).or_else(|| smithay::wayland::dmabuf::get_dmabuf(buffer).ok().and_then(read_dmabuf)) } else { None };
+            Some((pixels, (view.dst.w * scale).max(0) as u32, (view.dst.h * scale).max(0) as u32, scale))
+        })
+        .flatten();
+        match state {
+            Some((pixels, w, h, scale)) => {
+                let mut p = pixels.unwrap_or(Pix { w, h, rgba: vec![], scale });
+                p.scale = scale;
+                self.pix.insert(surface.id(), p);
+            }
+            None => {
+                self.pix.remove(&surface.id());
+            }
+        }
+    }
+    /// The key under which the shell refers to this surface tree in the GPU scene.
+    fn key_for(&mut self, root: &WlSurface, origin: (i32, i32), size: (i32, i32)) -> u64 {
+        let next = &mut self.next_key;
+        let key = *self.surface_keys.entry(root.id()).or_insert_with(|| {
+            *next += 1;
+            *next
+        });
+        self.surface_refs.insert(key, gl::SurfaceRef { surface: root.clone(), origin, size });
+        key
+    }
+    fn forget_surface(&mut self, surface: &WlSurface) {
+        self.pix.remove(&surface.id());
+        if let Some(k) = self.surface_keys.remove(&surface.id()) {
+            self.surface_refs.remove(&k);
+        }
+    }
+    /// A surface whose content the GPU draws (everything but Glass's own apps, whose pixels the shell composes).
+    fn gpu_drawn(&self, root: &WlSurface) -> bool {
+        self.gpu.is_some() && self.pix.get(&root.id()).is_some_and(|p| p.rgba.is_empty())
     }
     /// The window geometry an app reported (xdg_surface.set_window_geometry): the part of its buffer that is the window
     /// itself, without client-side shadow margins. (0,0)-origin and the whole buffer when it did not report one.
@@ -255,7 +323,14 @@ impl State {
         for (s, _) in tree_bottom_up(root) {
             self.ingest(&s);
         }
-        if let Some(img) = self.composite(root) {
+        if self.gpu_drawn(root) {
+            let p = &self.pix[&root.id()];
+            let (full_w, full_h, sc) = (p.w as i32 / p.scale, p.h as i32 / p.scale, p.scale);
+            // only the window geometry (apps with client-side shadows draw a margin around the window)
+            let (x, y, w, h) = self.geometry_of(root).filter(|g| g.2 > 0 && g.3 > 0).unwrap_or((0, 0, full_w, full_h));
+            let key = self.key_for(root, (x, y), (w, h));
+            self.events.push(ClientEvent::GpuBuffer { id, key, w: (w * sc) as u32, h: (h * sc) as u32, scale: sc });
+        } else if let Some(img) = self.composite(root) {
             // show only the window geometry: apps with client-side shadows draw a margin around the window
             let sc = img.scale;
             let img = match self.geometry_of(root).and_then(|(x, y, w, h)| crop(&img, x * sc, y * sc, w * sc, h * sc)) {
@@ -271,9 +346,16 @@ impl State {
                 self.ingest(&s);
             }
             let Some(pid) = self.popup_ids.get(&psurf.id()).copied() else { continue };
-            let Some(img) = self.composite(&psurf) else { continue };
             let geo = kind.geometry().loc;
-            list.push(PopupImg { id: pid, scale: img.scale as f32, x: off.x - geo.x, y: off.y - geo.y, w: img.w, h: img.h, rgba: img.rgba });
+            if self.gpu_drawn(&psurf) {
+                let p = &self.pix[&psurf.id()];
+                let (w, h, sc) = (p.w, p.h, p.scale);
+                let key = self.key_for(&psurf, (0, 0), (w as i32 / sc, h as i32 / sc));
+                list.push(PopupImg { id: pid, scale: sc as f32, x: off.x - geo.x, y: off.y - geo.y, w, h, rgba: vec![], gpu: Some(key) });
+                continue;
+            }
+            let Some(img) = self.composite(&psurf) else { continue };
+            list.push(PopupImg { id: pid, scale: img.scale as f32, x: off.x - geo.x, y: off.y - geo.y, w: img.w, h: img.h, rgba: img.rgba, gpu: None });
         }
         self.events.push(ClientEvent::Popups { parent: id, list });
     }
@@ -319,7 +401,16 @@ impl CompositorHandler for State {
         }
         &client.get_data::<ClientState>().unwrap().compositor_state
     }
+    fn new_surface(&mut self, surface: &WlSurface) {
+        if self.gpu.is_some() {
+            State::add_sync_hook(surface);
+        }
+    }
     fn commit(&mut self, surface: &WlSurface) {
+        if self.gpu.is_some() {
+            // takes the new buffer into smithay's per-surface state (released when replaced)
+            on_commit_buffer_handler::<State>(surface);
+        }
         self.popups.commit(surface);
         let root = root_of(surface);
         if let Some(&win) = self.x_surface_win.get(&root.id()) {
@@ -365,7 +456,7 @@ impl CompositorHandler for State {
         }
     }
     fn destroyed(&mut self, surface: &WlSurface) {
-        self.pix.remove(&surface.id());
+        self.forget_surface(surface);
     }
 }
 
@@ -383,6 +474,15 @@ impl DmabufHandler for State {
     }
     fn dmabuf_imported(&mut self, _global: &DmabufGlobal, dmabuf: smithay::backend::allocator::dmabuf::Dmabuf, notifier: ImportNotifier) {
         use smithay::backend::allocator::{Buffer, Fourcc, Modifier};
+        if let Some(gpu) = self.gpu.as_mut() {
+            if gpu.can_import(&dmabuf) {
+                let _ = notifier.successful::<State>();
+            } else {
+                self.log.push(format!("dmabuf rejected by the GPU: {:?}", dmabuf.format()));
+                notifier.failed();
+            }
+            return;
+        }
         let f = dmabuf.format();
         let ok = dmabuf.num_planes() == 1 && f.modifier == Modifier::Linear && matches!(f.code, Fourcc::Argb8888 | Fourcc::Xrgb8888 | Fourcc::Abgr8888 | Fourcc::Xbgr8888);
         if ok {
@@ -453,7 +553,7 @@ impl XdgShellHandler for State {
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         if let Some(id) = self.id_of(surface.wl_surface()) {
             self.log.push(format!("toplevel destroyed id={id}"));
-            self.pix.remove(&surface.wl_surface().id());
+            self.forget_surface(surface.wl_surface());
             self.deco.remove(&surface.wl_surface().id());
             self.deco_client.remove(&surface.wl_surface().id());
             self.csd_sent.remove(&id);
@@ -538,7 +638,7 @@ impl XdgShellHandler for State {
         if let Some(id) = self.popup_ids.remove(&surface.wl_surface().id()) {
             self.popup_list.retain(|(i, _)| *i != id);
             self.grabbed_popups.retain(|i| *i != id);
-            self.pix.remove(&surface.wl_surface().id());
+            self.forget_surface(surface.wl_surface());
             // republish the parent so the popup disappears
             if let Ok(top) = smithay::desktop::find_popup_root_surface(&PopupKind::Xdg(surface)) {
                 if let Some(tid) = self.id_of(&top) {
@@ -711,6 +811,7 @@ impl Compositor {
             let formats = [Fourcc::Argb8888, Fourcc::Xrgb8888, Fourcc::Abgr8888, Fourcc::Xbgr8888].map(|code| Format { code, modifier: Modifier::Linear });
             dmabuf_state.create_global::<State>(&dh, formats)
         };
+        let event_loop: EventLoop<'static, State> = EventLoop::try_new().map_err(|e| format!("event loop: {e}"))?;
         let state = State {
             compositor_state: CompositorState::new::<State>(&dh),
             xdg_shell_state: XdgShellState::new::<State>(&dh),
@@ -730,7 +831,8 @@ impl Compositor {
             activation_state: XdgActivationState::new::<State>(&dh),
             cursor_shape_state: CursorShapeManagerState::new::<State>(&dh),
             dmabuf_state,
-            _dmabuf_global: dmabuf_global,
+            dmabuf_global,
+    
             seat_state,
             seat,
             _output: output,
@@ -758,6 +860,14 @@ impl Compositor {
             start: Instant::now(),
             kbd_focus: None,
             log: vec![],
+            gpu: None,
+            protocols: None,
+            syncobj: None,
+            surface_refs: HashMap::new(),
+            surface_keys: HashMap::new(),
+            next_key: 0,
+            loop_handle: event_loop.handle(),
+            ui_scale: 1.0,
         };
         let _ = (&state.output_manager_state, &state.tablet_state, &state.xdg_decoration_state, &state.relative_pointer_state, &state.constraints_state, &state.idle_inhibit_state, &state.cursor_shape_state);
         let mut desktop = Desktop::new(w, h, settings);
@@ -774,7 +884,58 @@ impl Compositor {
             Box::new(glass_shell::services::SystemBackend::new())
         };
         desktop.attach_services(glass_shell::services::Services::start(backend));
-        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop: EventLoop::try_new().map_err(|e| format!("event loop: {e}"))?, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None })
+        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None })
+    }
+
+    /// Compose on the GPU from now on (call before any client connects): clients get the GPU's buffer formats,
+    /// explicit sync where the device supports it, and the protocols games expect.
+    pub fn enable_gpu(&mut self, gpu: gl::GpuState) {
+        let dh = self.state.dh.clone();
+        let formats = gpu.dmabuf_formats();
+        match gpu.device_id().and_then(|dev| smithay::wayland::dmabuf::DmabufFeedbackBuilder::new(dev as _, formats.clone()).build().ok()) {
+            Some(feedback) => {
+                let global = self.state.dmabuf_state.create_global_with_default_feedback::<State>(&dh, &feedback);
+                let old = std::mem::replace(&mut self.state.dmabuf_global, global);
+                self.state.dmabuf_state.destroy_global::<State>(&dh, old);
+            }
+            None => self.state.log.push("gpu: no dmabuf feedback; only linear buffers are offered".into()),
+        }
+        let fd = gpu.device_fd();
+        if let Some(fd) = fd.filter(smithay::wayland::drm_syncobj::supports_syncobj_eventfd) {
+            self.state.syncobj = Some(smithay::wayland::drm_syncobj::DrmSyncobjState::new::<State>(&dh, fd));
+        }
+        self.state.protocols = Some(protocols::GpuProtocols::new(&dh));
+        self.state.log.push(format!("gpu: {} ({} buffer formats, explicit sync {})", gpu.description, formats.len(), if self.state.syncobj.is_some() { "on" } else { "off" }));
+        self.state.gpu = Some(Box::new(gpu));
+        self.dirty = true;
+    }
+    pub fn gpu_description(&self) -> Option<&str> {
+        self.state.gpu.as_ref().map(|g| g.description.as_str())
+    }
+    pub fn gpu(&mut self) -> Option<&mut gl::GpuState> {
+        self.state.gpu.as_deref_mut()
+    }
+    /// GPU path: draw the shell and compose the scene texture. None when nothing changed, else Some(still animating).
+    pub fn render_gpu(&mut self, dt_ms: f32) -> Option<bool> {
+        let animating = self.render_scene(dt_ms)?;
+        let layers = self.take_layers();
+        let size = (self.canvas.width() as u32, self.canvas.height() as u32);
+        if let Some(gpu) = self.state.gpu.as_mut() {
+            if let Err(e) = gpu.compose(size, self.desktop.wallpaper_image(), &layers, &self.state.surface_refs) {
+                eprintln!("gpu: composing failed: {e}");
+            }
+        }
+        self.canvas.recycle(layers);
+        Some(animating)
+    }
+    /// The last GPU frame as RGBA (screenshots, tests).
+    pub fn read_gpu_frame(&mut self) -> Result<Vec<u8>, String> {
+        self.state.gpu.as_mut().ok_or("no GPU")?.read_scene()
+    }
+    /// Report to clients that the last frame is on screen.
+    pub fn presented(&mut self, seq: u64) {
+        self.state.send_presented(seq, smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind::Vsync);
+        let _ = self.display.flush_clients();
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -815,6 +976,7 @@ impl Compositor {
                 ClientEvent::AppId { id, app_id } => self.desktop.set_external_app_id(id, &app_id),
                 ClientEvent::Pid { id, pid } => self.desktop.set_external_pid(id, pid),
                 ClientEvent::Buffer { id, w, h, rgba, scale } => self.desktop.update_external_scaled(id, w, h, rgba, scale.max(1) as u32),
+                ClientEvent::GpuBuffer { id, key, w, h, scale } => self.desktop.update_external_image(id, Some(glass_shell::desktop::ClientImage::gpu(key, w, h)), w, h, scale.max(1) as u32),
                 ClientEvent::Gone { id } => self.desktop.remove_external(id),
                 ClientEvent::Csd { id, on } => self.desktop.set_external_csd(id, on),
                 ClientEvent::MoveRequest { id } => self.desktop.begin_client_move(id),
@@ -826,6 +988,7 @@ impl Compositor {
                 ClientEvent::Popups { parent, list } => self.desktop.set_popups(parent, list),
                 ClientEvent::X11 { id } => self.desktop.set_external_x11(id),
                 ClientEvent::OrWindow { id, x, y, w, h, rgba } => self.desktop.set_override_redirect(id, x, y, w, h, rgba),
+                ClientEvent::OrGpuWindow { id, x, y, key, w, h } => self.desktop.set_override_redirect_image(id, x, y, glass_shell::desktop::ClientImage::gpu(key, w, h)),
                 ClientEvent::OrMove { id, x, y } => self.desktop.move_override_redirect(id, x, y),
                 ClientEvent::OrGone { id } => self.desktop.remove_override_redirect(id),
             }
@@ -957,6 +1120,9 @@ impl Compositor {
         // the output tells apps the (integer) scale to render at; fullscreen uses the logical size
         self.state.out_size = (self.desktop.w as i32, self.desktop.h as i32);
         let int_scale = self.desktop.scale.ceil().max(1.0) as i32;
+        if (self.desktop.scale as f64 - self.state.ui_scale).abs() > 1e-3 {
+            self.state.ui_scale = self.desktop.scale as f64;
+        }
         if int_scale != self.out_scale {
             self.out_scale = int_scale;
             self.state._output.change_current_state(None, None, Some(Scale::Integer(int_scale)), None);

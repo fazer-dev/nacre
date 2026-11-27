@@ -24,7 +24,7 @@ pub use settings_pages::*;
 pub mod iconload;
 #[path = "fullscreen.rs"]
 mod fullscreen;
-pub use fullscreen::{ExtPopup, PopupImg};
+pub use fullscreen::{ClientImage, ExtPopup, ImageSrc, PopupImg};
 #[path = "extras.rs"]
 mod extras;
 pub use extras::{month_at, month_grid, HistItem, Osd, OsdKind};
@@ -112,7 +112,7 @@ pub struct ExtSurface {
     pub title: String,
     /// The client's app id (matches a desktop entry's StartupWMClass or id).
     pub app_id: String,
-    pub pm: Option<Pixmap>,
+    pub pm: Option<ClientImage>,
     /// `pm` with the glass key colour made transparent (glass-aware apps only), and a flag for whether to use it.
     pub keyed: Option<Pixmap>,
     pub popups: Vec<ExtPopup>,
@@ -969,7 +969,7 @@ impl Desktop {
     pub fn set_external_app_id(&mut self, id: u32, app_id: &str) {
         if let Some(e) = self.externals.get_mut(&id) {
             e.app_id = app_id.to_string();
-            e.keyed = if app_id.starts_with("glass-") { e.pm.as_ref().map(key_out) } else { None };
+            e.keyed = if app_id.starts_with("glass-") { e.pm.as_ref().and_then(|p| p.pixmap()).map(key_out) } else { None };
         }
         // Glass's own apps (installer, Files) rely on the Glass frame and glass background, whatever they negotiated
         if app_id.starts_with("glass-") {
@@ -1259,6 +1259,10 @@ impl Desktop {
     }
     /// Like `update_external` for a buffer of `w`x`h` physical pixels drawn at `bscale` pixels per logical unit.
     pub fn update_external_scaled(&mut self, id: u32, pw: u32, ph: u32, rgba: Vec<u8>, bscale: u32) {
+        self.update_external_image(id, ClientImage::from_rgba(pw, ph, rgba), pw, ph, bscale)
+    }
+    /// A client committed a new frame: pixels, or surfaces the GPU compositor holds.
+    pub fn update_external_image(&mut self, id: u32, image: Option<ClientImage>, pw: u32, ph: u32, bscale: u32) {
         let Some(ext) = self.externals.get_mut(&id) else { return };
         let first = ext.pm.is_none();
         let bs = bscale.max(1) as f32;
@@ -1267,8 +1271,8 @@ impl Desktop {
         let (dpad, dtitle) = deco(csd);
         // everything below works in logical units
         let (w, h) = (((pw as f32 / bs).round() as u32).max(1), ((ph as f32 / bs).round() as u32).max(1));
-        ext.pm = tiny_skia::IntSize::from_wh(pw, ph).and_then(|sz| Pixmap::from_vec(rgba, sz));
-        ext.keyed = if ext.app_id.starts_with("glass-") { ext.pm.as_ref().map(key_out) } else { None };
+        ext.pm = image;
+        ext.keyed = if ext.app_id.starts_with("glass-") { ext.pm.as_ref().and_then(|p| p.pixmap()).map(key_out) } else { None };
         let is_fs = self.windows.iter().any(|x| x.app == AppKind::External(id) && x.fs_restore.is_some());
         let screen_sized = w as f32 >= self.w && h as f32 >= self.h;
         if first && !is_fs && !screen_sized {
@@ -1423,7 +1427,22 @@ impl Desktop {
         } else {
             c.fill_rrect(area, rad, if t.opaque { t.opaque_surface } else { [18, 20, 30, 255] });
         }
-        let Some(pm) = (if glass_app { ext.keyed.as_ref() } else { ext.pm.as_ref() }) else { return };
+        let keyed = if glass_app { ext.keyed.as_ref() } else { None };
+        let pm = match (keyed, ext.pm.as_ref()) {
+            (Some(k), _) => k,
+            (None, Some(img)) => match img.pixmap() {
+                Some(p) => p,
+                None => {
+                    // drawn by the GPU compositor from the client's textures, clipped to the window's content
+                    let (img, bs) = (img.clone(), ext.bscale);
+                    c.push_clip_rounded(area, rad);
+                    img.draw(c, content.x + pad, content.y, c.scale() / bs, rad);
+                    c.pop_clip();
+                    return;
+                }
+            },
+            (None, None) => return,
+        };
         let (cw, ch) = ext_size(Rect::new(content.x, content.y - title_h(), content.w, content.h + title_h()));
         let bs = ext.bscale;
         let (x, y) = (content.x + pad, content.y);
@@ -2296,7 +2315,7 @@ impl Desktop {
                 if let Some(ext) = self.externals.get(&id) {
                     if let Some(pm) = ext.pm.as_ref() {
                         let (pm, k) = (pm.clone(), c.scale() / ext.bscale);
-                        c.draw_image_k(r.x, r.y, &pm, k, 0.0);
+                        pm.draw(c, r.x, r.y, k, 0.0);
                     }
                 }
                 return;

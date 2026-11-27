@@ -118,6 +118,22 @@ fn main() {
         eprintln!("{n}");
         comp.desktop.notify("Settings reset", "Your old settings file was kept as a backup.");
     }
+    // headless sessions compose on the GPU (a render node) so GPU clients work; enabled before any client connects
+    if o.headless && o.gfx != GfxChoice::Cpu {
+        let software_ok = o.gfx == GfxChoice::Gpu || std::env::var("GLASS_GPU").is_ok_and(|v| v == "force");
+        match glass_compositor::gl::GpuState::open_any(software_ok) {
+            Ok(g) => {
+                println!("renderer: GPU {}", g.description);
+                comp.desktop.renderer_info = format!("GPU ({})", g.description);
+                comp.enable_gpu(g);
+            }
+            Err(e) if o.gfx == GfxChoice::Gpu => {
+                eprintln!("glass-session: no GPU renderer: {e}");
+                std::process::exit(1);
+            }
+            Err(e) => println!("renderer: CPU ({e})"),
+        }
+    }
     // X11 applications run through Xwayland (when installed)
     if std::env::var("GLASS_XWAYLAND").map(|v| v != "0").unwrap_or(true) && !std::env::args().any(|a| a == "--no-xwayland") {
         match comp.enable_xwayland() {
@@ -212,38 +228,37 @@ fn main() {
     if o.headless {
         comp.desktop.kiosk = o.kiosk;
         let mut child = spawn_client(&comp, &o.spawn);
-        let mut gpu = if o.gfx == GfxChoice::Cpu { None } else { headless_gpu(o.gfx == GfxChoice::Gpu, (1280, 800)) };
-        if gpu.is_none() {
+        let gpu = comp.gpu_description().is_some();
+        if o.gfx == GfxChoice::Cpu {
             println!("renderer: CPU");
         }
+        let (mut frames, started) = (0u64, Instant::now());
         let end = Instant::now() + Duration::from_secs_f64(o.seconds.unwrap_or(10.0));
         while Instant::now() < end {
             if o.kiosk && child.as_mut().is_some_and(|c| c.try_wait().ok().flatten().is_some()) {
                 break; // the greeter has finished: the session ends
             }
             comp.pump();
-            match gpu.as_mut() {
-                Some(r) => {
-                    if comp.render_scene(1000.0 / 60.0).is_some() {
-                        let layers = comp.take_layers();
-                        if comp.desktop.take_wallpaper_dirty() {
-                        r.wallpaper_changed();
-                    }
-                    r.render(comp.desktop.wallpaper_image(), &layers, None);
-                        comp.canvas.recycle(layers);
-                    }
+            if gpu {
+                if comp.render_gpu(1000.0 / 60.0).is_some() {
+                    frames += 1;
+                    comp.presented(frames);
                 }
-                None => {
-                    comp.render_frame(1000.0 / 60.0);
-                }
+            } else {
+                comp.render_frame(1000.0 / 60.0);
             }
-            std::thread::sleep(Duration::from_millis(8));
+            std::thread::sleep(Duration::from_millis(if gpu { 4 } else { 8 }));
         }
         if let Some(p) = &o.screenshot {
-            match gpu.as_ref() {
-                Some(r) => println!("screenshot {} -> {:?}", p.display(), save_rgba(p, r.read_fb(), r.size())),
-                None => println!("screenshot {} -> {:?}", p.display(), comp.save_screen_png(p)),
+            if gpu {
+                let size = (comp.canvas.width() as u32, comp.canvas.height() as u32);
+                println!("screenshot {} -> {:?}", p.display(), comp.read_gpu_frame().and_then(|d| save_rgba(p, d, size)));
+            } else {
+                println!("screenshot {} -> {:?}", p.display(), comp.save_screen_png(p));
             }
+        }
+        if gpu {
+            println!("gpu: {frames} frames composed in {:.1} s", started.elapsed().as_secs_f32());
         }
         if std::env::var("GLASS_LOG").is_ok() {
             for l in &comp.state.log {
@@ -252,7 +267,7 @@ fn main() {
             for w in &comp.desktop.windows {
                 println!("window {:?} rect {:?} fullscreen={}", w.app, w.rect, w.fs_restore.is_some());
                 if let glass_shell::desktop::AppKind::External(id) = w.app {
-                    println!("  buffer: {:?}", comp.desktop.externals.get(&id).and_then(|e| e.pm.as_ref()).map(|p| (p.width(), p.height(), p.data().iter().step_by(4099).map(|v| *v as u32).sum::<u32>())));
+                    println!("  buffer: {:?}", comp.desktop.externals.get(&id).and_then(|e| e.pm.as_ref()).map(|p| (p.width(), p.height(), p.pixmap().map(|p| p.data().iter().step_by(4099).map(|v| *v as u32).sum::<u32>()))));
                 }
             }
         }

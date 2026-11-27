@@ -1,6 +1,56 @@
 //! Fullscreen and borderless-fullscreen windows, the unredirected fast path, and popups of hosted apps.
 //! A child module of `desktop`.
 use super::*;
+use std::sync::Arc;
+
+/// What a hosted window (or one of its pop-ups) shows.
+#[derive(Clone)]
+pub struct ClientImage {
+    /// Size in buffer pixels (logical size × buffer scale).
+    pub w: u32,
+    pub h: u32,
+    pub src: ImageSrc,
+}
+#[derive(Clone)]
+pub enum ImageSrc {
+    /// Pixels the shell draws itself (CPU compositing, and Glass's own apps).
+    Pixels(Arc<Pixmap>),
+    /// Surfaces the GPU compositor draws from the client's textures, named by a key.
+    Gpu(u64),
+}
+impl ClientImage {
+    pub fn pixels(pm: Pixmap) -> ClientImage {
+        ClientImage { w: pm.width(), h: pm.height(), src: ImageSrc::Pixels(Arc::new(pm)) }
+    }
+    pub fn gpu(key: u64, w: u32, h: u32) -> ClientImage {
+        ClientImage { w, h, src: ImageSrc::Gpu(key) }
+    }
+    pub fn from_rgba(w: u32, h: u32, rgba: Vec<u8>) -> Option<ClientImage> {
+        tiny_skia::IntSize::from_wh(w, h).and_then(|s| Pixmap::from_vec(rgba, s)).map(ClientImage::pixels)
+    }
+    pub fn width(&self) -> u32 {
+        self.w
+    }
+    pub fn height(&self) -> u32 {
+        self.h
+    }
+    pub fn pixmap(&self) -> Option<&Pixmap> {
+        match &self.src {
+            ImageSrc::Pixels(p) => Some(p),
+            ImageSrc::Gpu(_) => None,
+        }
+    }
+    /// Draw at logical (x, y), `k` physical pixels per buffer pixel, corners rounded by `rad`.
+    pub fn draw(&self, c: &mut Canvas, x: f32, y: f32, k: f32, rad: f32) {
+        match &self.src {
+            ImageSrc::Pixels(p) => c.draw_image_k(x, y, p, k, rad),
+            ImageSrc::Gpu(key) => {
+                let s = c.scale();
+                c.external(*key, Rect::new(x, y, self.w as f32 * k / s, self.h as f32 * k / s), rad);
+            }
+        }
+    }
+}
 
 /// A popup (menu, drop-down, tooltip) of a hosted app: its pixels and where its top-left sits relative to the parent
 /// window's content area.
@@ -13,14 +63,24 @@ pub struct PopupImg {
     pub y: i32,
     pub w: u32,
     pub h: u32,
+    /// Premultiplied pixels, or empty when `gpu` names the surface instead.
     pub rgba: Vec<u8>,
+    pub gpu: Option<u64>,
+}
+impl PopupImg {
+    fn image(self) -> Option<ClientImage> {
+        match self.gpu {
+            Some(k) => (self.w > 0 && self.h > 0).then(|| ClientImage::gpu(k, self.w, self.h)),
+            None => ClientImage::from_rgba(self.w, self.h, self.rgba),
+        }
+    }
 }
 pub struct ExtPopup {
     pub id: u32,
     pub bscale: f32,
     pub x: i32,
     pub y: i32,
-    pub pm: Pixmap,
+    pub pm: ClientImage,
 }
 
 impl Desktop {
@@ -34,7 +94,10 @@ impl Desktop {
     }
     /// An override-redirect X11 window (menu, tooltip, combo drop-down, splash): shown at its own screen position.
     pub fn set_override_redirect(&mut self, id: u32, x: i32, y: i32, w: u32, h: u32, rgba: Vec<u8>) {
-        let Some(pm) = tiny_skia::IntSize::from_wh(w, h).and_then(|sz| Pixmap::from_vec(rgba, sz)) else { return };
+        let Some(pm) = ClientImage::from_rgba(w, h, rgba) else { return };
+        self.set_override_redirect_image(id, x, y, pm)
+    }
+    pub fn set_override_redirect_image(&mut self, id: u32, x: i32, y: i32, pm: ClientImage) {
         match self.or_windows.iter_mut().find(|o| o.id == id) {
             Some(o) => {
                 o.x = x;
@@ -91,7 +154,7 @@ impl Desktop {
     // ------------------------------------------------------------------ popups
     pub fn set_popups(&mut self, parent: u32, list: Vec<PopupImg>) {
         let Some(e) = self.externals.get_mut(&parent) else { return };
-        e.popups = list.into_iter().filter_map(|p| tiny_skia::IntSize::from_wh(p.w, p.h).and_then(|sz| Pixmap::from_vec(p.rgba, sz)).map(|pm| ExtPopup { id: p.id, bscale: p.scale.max(1.0), x: p.x, y: p.y, pm })).collect();
+        e.popups = list.into_iter().filter_map(|p| { let (id, bscale, x, y) = (p.id, p.scale.max(1.0), p.x, p.y); p.image().map(|pm| ExtPopup { id, bscale, x, y, pm }) }).collect();
     }
     /// Where a hosted window's surface origin is on screen.
     pub(super) fn ext_origin(&self, w: &Window) -> (f32, f32) {
@@ -138,13 +201,13 @@ impl Desktop {
         None
     }
     pub(super) fn draw_override_redirect(&mut self, c: &mut Canvas) {
-        let items: Vec<(i32, i32, Pixmap, f32)> = self.or_windows.iter().map(|o| (o.x, o.y, o.pm.clone(), o.bscale)).collect();
+        let items: Vec<(i32, i32, ClientImage, f32)> = self.or_windows.iter().map(|o| (o.x, o.y, o.pm.clone(), o.bscale)).collect();
         for (x, y, pm, bs) in items {
             if c.recording {
                 c.begin_layer(Rect::new(x as f32, y as f32, pm.width() as f32 / bs, pm.height() as f32 / bs), 1.0);
             }
             let k = c.scale() / bs;
-            c.draw_image_k(x as f32, y as f32, &pm, k, 0.0);
+            pm.draw(c, x as f32, y as f32, k, 0.0);
             if c.recording {
                 c.end_layer();
             }
@@ -168,7 +231,7 @@ impl Desktop {
                 c.begin_layer(Rect::new(x, y, pm.width() as f32 / bs, pm.height() as f32 / bs), 1.0);
             }
             let k = c.scale() / bs;
-            c.draw_image_k(x, y, &pm, k, 0.0);
+            pm.draw(c, x, y, k, 0.0);
             if c.recording {
                 c.end_layer();
             }
@@ -285,7 +348,7 @@ impl Desktop {
         c.fill_rrect(Rect::new(0.0, 0.0, w, h), 0.0, [0, 0, 0, 255]);
         if let Some((pm, bs)) = self.externals.get(&id).and_then(|e| e.pm.clone().map(|p| (p, e.bscale))) {
             let k = c.scale() / bs;
-            c.draw_image_k(ox, oy, &pm, k, 0.0);
+            pm.draw(c, ox, oy, k, 0.0);
         }
         if c.recording {
             c.end_layer();
@@ -300,7 +363,17 @@ impl Desktop {
         }
         let i = self.fullscreen_top()?;
         let AppKind::External(id) = self.windows[i].app else { return None };
-        self.externals.get(&id).and_then(|e| e.pm.as_ref())
+        self.externals.get(&id).and_then(|e| e.pm.as_ref()).and_then(|p| p.pixmap())
+    }
+    /// The same fast path for the GPU compositor: the fullscreen window whose surfaces can go straight to the display.
+    pub fn fullscreen_direct_client(&self) -> Option<u32> {
+        if !self.direct_ok {
+            return None;
+        }
+        match self.windows[self.fullscreen_top()?].app {
+            AppKind::External(id) => Some(id),
+            _ => None,
+        }
     }
     /// Conditions for the fast path, evaluated each frame.
     pub(super) fn compute_direct(&self) -> bool {
@@ -311,7 +384,12 @@ impl Desktop {
         let AppKind::External(id) = self.windows[i].app else { return false };
         let Some(e) = self.externals.get(&id) else { return false };
         let Some(pm) = e.pm.as_ref() else { return false };
-        (pm.width(), pm.height()) == self.phys
+        // pixels must match the screen exactly; a GPU surface only has to cover it (the display hardware may scale)
+        let covers = match pm.src {
+            ImageSrc::Pixels(_) => (pm.width(), pm.height()) == self.phys,
+            ImageSrc::Gpu(_) => (pm.width() as f32 / e.bscale - self.w).abs() < 1.0 && (pm.height() as f32 / e.bscale - self.h).abs() < 1.0,
+        };
+        covers
             && e.popups.is_empty()
             && !self.launcher_open
             && !self.qs_open

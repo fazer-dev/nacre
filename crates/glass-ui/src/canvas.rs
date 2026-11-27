@@ -91,8 +91,23 @@ pub enum Op {
     Dim(u8),
 }
 
+/// A client's surface drawn by the GPU compositor straight from its texture (physical pixels).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceQuad {
+    /// Which client surface; the compositor knows the textures.
+    pub key: u64,
+    /// Where its content goes (before the layer's transform).
+    pub rect: Rect,
+    /// Corner rounding of `rect`.
+    pub radius: f32,
+    /// The clip in force: nothing is drawn outside it.
+    pub clip: Option<Rect>,
+}
+
 /// One drawable surface: GPU ops first, then the CPU-drawn pixels (`pm`, premultiplied RGBA) placed at `origin`.
+/// A layer with `surface` holds no pixels of its own: it is that client surface at this place in the stack.
 pub struct Layer {
+    pub surface: Option<SurfaceQuad>,
     pub origin: (i32, i32),
     pub pm: Pixmap,
     pub ops: Vec<Op>,
@@ -204,7 +219,7 @@ impl Canvas {
             }
             None => Pixmap::new(w, h).unwrap(),
         };
-        let mut layer = Layer { origin: (x0, y0), pm, ops: vec![], alpha, scale: 1.0, anchor: (0.0, 0.0), drawn: false, bounds };
+        let mut layer = Layer { surface: None, origin: (x0, y0), pm, ops: vec![], alpha, scale: 1.0, anchor: (0.0, 0.0), drawn: false, bounds };
         std::mem::swap(&mut self.pm, &mut layer.pm);
         self.origin = (x0 as f32, y0 as f32);
         self.cur = Some(layer);
@@ -213,7 +228,7 @@ impl Canvas {
     /// Hand back the layers of a finished frame: their buffers are used again, which spares the system fresh memory (and
     /// its page faults) every frame.
     pub fn recycle(&mut self, layers: Vec<Layer>) {
-        self.pool.extend(layers.into_iter().map(|l| l.pm));
+        self.pool.extend(layers.into_iter().filter(|l| l.surface.is_none()).map(|l| l.pm));
         let excess = self.pool.len().saturating_sub(24);
         self.pool.drain(..excess);
     }
@@ -225,6 +240,18 @@ impl Canvas {
             self.origin = (0.0, 0.0);
             self.rebuild_mask();
         }
+    }
+    /// Put a client surface here in the stack (recording mode): what was drawn so far goes beneath it, what follows on top.
+    fn external_p(&mut self, key: u64, rect: Rect, radius: f32) {
+        if !self.recording {
+            return;
+        }
+        let Some((bounds, alpha, scale, anchor)) = self.cur.as_ref().map(|l| (l.bounds, l.alpha, l.scale, l.anchor)) else { return };
+        let clip = self.clip_rect();
+        self.end_layer();
+        self.layers.push(Layer { surface: Some(SurfaceQuad { key, rect, radius, clip }), origin: (0, 0), pm: Pixmap::new(1, 1).unwrap(), ops: vec![], alpha, scale, anchor, drawn: false, bounds });
+        self.begin_layer_p(bounds, alpha);
+        self.set_layer_transform_p(scale, anchor);
     }
     /// Scale the current layer about `anchor` (GPU renderer only; later glass surfaces in the layer inherit it).
     fn set_layer_transform_p(&mut self, scale: f32, anchor: (f32, f32)) {
@@ -917,6 +944,11 @@ impl Canvas {
         x.blur_radius *= self.scale;
         x.bezel *= self.scale;
         x
+    }
+    /// A client surface filling logical rectangle `r` with corners rounded by `rad` (GPU compositor only).
+    pub fn external(&mut self, key: u64, r: Rect, rad: f32) {
+        let (r, rad) = (self.sr(r), rad * self.scale);
+        self.external_p(key, r, rad)
     }
     pub fn begin_layer(&mut self, bounds: Rect, alpha: f32) {
         let r = self.sr(bounds);

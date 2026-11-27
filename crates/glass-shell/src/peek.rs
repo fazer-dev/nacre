@@ -180,7 +180,7 @@ impl Desktop {
             match ext {
                 Some((p, _)) => {
                     c.fill_rrect(pic, 6.0, [18, 20, 30, 255]);
-                    c.draw_image_k(pic.x, pic.y, &p, pic.w * c.scale() / src_w, 6.0);
+                    p.draw(c, pic.x, pic.y, pic.w * c.scale() / src_w, 6.0);
                 }
                 None if matches!(self.windows[i].app, AppKind::External(_)) => c.fill_rrect(pic, 6.0, t.wash(30)),
                 None => {

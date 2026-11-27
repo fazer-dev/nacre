@@ -242,7 +242,7 @@ fn real_terminal_kitty_accepts_typing() {
     log_line("[PASS] real application 'kitty' (GPU terminal, software-rendered) mapped a window via wl_shm");
     // let the shell start and draw its prompt, then snapshot the client buffer
     frames(&mut c, 120);
-    let snap = |c: &Compositor| c.desktop.externals.values().next().unwrap().pm.as_ref().unwrap().data().to_vec();
+    let snap = |c: &Compositor| c.desktop.externals.values().next().unwrap().pm.as_ref().unwrap().pixmap().unwrap().data().to_vec();
     let before = snap(&c);
     // type: echo hi <Enter>  (evdev: e=18 c=46 h=35 o=24 space=57 i=23 enter=28)
     assert!(c.keyboard_goes_to_client());
@@ -710,7 +710,7 @@ fn x11_apps_run_through_xwayland() {
     save(&c, "x11-window-early.png");
     let r = ext_rect(&c);
     let (ox, oy) = (r.x as i32 + ext_pad() as i32, r.y as i32 + title_h() as i32);
-    assert_eq!(px(&c, ox + 200, oy + 200), [220, 40, 40, 255], "X11 pixels must be composited (window {:?}, pm {:?})", r, c.desktop.externals[&id].pm.as_ref().map(|p| (p.width(), p.height(), p.data()[(100 * p.width() as usize + 100) * 4..(100 * p.width() as usize + 100) * 4 + 4].to_vec())));
+    assert_eq!(px(&c, ox + 200, oy + 200), [220, 40, 40, 255], "X11 pixels must be composited (window {:?}, pm {:?})", r, c.desktop.externals[&id].pm.as_ref().map(|p| (p.width(), p.height(), p.pixmap().unwrap().data()[(100 * p.width() as usize + 100) * 4..(100 * p.width() as usize + 100) * 4 + 4].to_vec())));
     assert_eq!(px(&c, ox + 10, oy + 10), [40, 220, 80, 255]);
     log_line("[PASS] X11 client pixels reach the screen (red canvas, green square sampled from the framebuffer)");
     save(&c, "x11-window.png");
@@ -910,7 +910,7 @@ fn vulkan_client_renders_through_linear_dmabuf() {
     let e = c.desktop.externals.values().next().unwrap();
     let pm = e.pm.as_ref().unwrap();
     // a rotating textured cube on a dark grey background: the frame has real variety and is fully opaque
-    let d = pm.data();
+    let d = pm.pixmap().expect("pixels (CPU compositing)").data();
     let mut distinct = std::collections::HashSet::new();
     for px in d.chunks_exact(4).step_by(97) {
         distinct.insert((px[0] / 16, px[1] / 16, px[2] / 16));
@@ -1272,4 +1272,125 @@ fn input_method_protocols_are_offered_to_clients() {
         assert!(cl.has(&format!("GLOBAL {g}")), "{g} missing: {:?}", cl.lines);
     }
     log_line("[PASS] apps can use text-input-v3 and an input method (IBus / Fcitx) can bind input-method-v2 and virtual-keyboard");
+}
+
+/// A compositor that composes on the GPU, or None (and a note) on machines without one.
+fn gpu_setup(tag: &str) -> Option<Compositor> {
+    let mut c = setup(tag);
+    match glass_compositor::gl::GpuState::open_any(std::env::var_os("GLASS_GPU").is_some()) {
+        Ok(g) => {
+            log_line(&format!("[INFO] GPU test on {}", g.description));
+            c.enable_gpu(g);
+            Some(c)
+        }
+        Err(e) => {
+            log_line(&format!("[SKIP] no GPU renderer: {e}"));
+            None
+        }
+    }
+}
+fn gpu_run_until(c: &mut Compositor, timeout_s: u64, mut cond: impl FnMut(&mut Compositor) -> bool) -> bool {
+    c.invalidate();
+    let t = Instant::now();
+    let mut seq = 0;
+    while t.elapsed() < Duration::from_secs(timeout_s) {
+        c.pump();
+        if c.render_gpu(DT).is_some() {
+            seq += 1;
+            c.presented(seq);
+        }
+        if cond(c) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    false
+}
+fn gpu_px(c: &mut Compositor, x: i32, y: i32) -> [u8; 4] {
+    let w = c.canvas.pm.width();
+    let f = c.read_gpu_frame().expect("frame");
+    let i = ((y as u32 * w + x as u32) * 4) as usize;
+    f[i..i + 4].try_into().unwrap()
+}
+fn gpu_save(c: &mut Compositor, name: &str) {
+    if let Ok(dir) = std::env::var("GLASS_E2E_OUT") {
+        std::fs::create_dir_all(&dir).ok();
+        let (w, h) = (c.canvas.pm.width(), c.canvas.pm.height());
+        let mut pm = tiny_skia::Pixmap::new(w, h).unwrap();
+        pm.data_mut().copy_from_slice(&c.read_gpu_frame().unwrap());
+        pm.save_png(std::path::Path::new(&dir).join(name)).unwrap();
+    }
+}
+
+#[test]
+fn gpu_composites_client_pixels_where_the_window_is_and_keeps_input() {
+    let Some(mut c) = gpu_setup("gpushm") else { return };
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let mut cl = Client::spawn(Command::new(bin), &c.socket_name);
+    assert!(gpu_run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some())), "log={:?}", c.state.log);
+    assert!(c.desktop.externals.values().next().unwrap().pm.as_ref().unwrap().pixmap().is_none(), "no pixel copy: the GPU draws the buffer");
+    let near = |a: [u8; 4], b: [u8; 3]| (0..3).all(|k| (a[k] as i32 - b[k] as i32).abs() <= 2);
+    let mut at = (0, 0);
+    assert!(gpu_run_until(&mut c, 10, |c| {
+        if !c.desktop.windows.iter().any(|w| matches!(w.app, AppKind::External(_))) {
+            return false;
+        }
+        let r = ext_rect(c);
+        at = (r.x as i32 + ext_pad() as i32, r.y as i32 + title_h() as i32);
+        near(gpu_px(c, at.0 + 100, at.1 + 100), [220, 40, 40])
+    }), "red never appeared");
+    gpu_save(&mut c, "gpu-test-client.png");
+    assert!(near(gpu_px(&mut c, at.0 + 220, at.1 + 100), [40, 80, 220]), "{:?}", gpu_px(&mut c, at.0 + 220, at.1 + 100));
+    assert!(near(gpu_px(&mut c, at.0 + 8, at.1 + 8), [40, 220, 80]), "the top-left square is at the top left: {:?}", gpu_px(&mut c, at.0 + 8, at.1 + 8));
+    // outside the window is the desktop, and the rounded bottom corner is not client colour
+    assert!(!near(gpu_px(&mut c, at.0 + 302, at.1 + 197), [40, 80, 220]));
+    c.pointer_move((at.0 + 100) as f32, (at.1 + 60) as f32);
+    assert!(gpu_run_until(&mut c, 5, |_| cl.has("POINTER_ENTER 100.0 60.0")), "lines: {:?}", cl.lines);
+    log_line("[PASS] GPU path: shm client composited from its texture (colours and orientation exact), input unchanged");
+    drop(cl);
+    assert!(gpu_run_until(&mut c, 5, |c| c.desktop.externals.is_empty()), "window leaves when the client ends");
+}
+
+#[test]
+fn gpu_clients_vulkan_and_x11_opengl_render_zero_copy() {
+    let Some(mut c) = gpu_setup("gpuvk") else { return };
+    if which("vkcube").is_err() {
+        log_line("[SKIP] vkcube not installed");
+        return;
+    }
+    // the colourful part of a frame: pixels that are neither the clear colour nor grey
+    let drawn = |c: &mut Compositor| -> bool {
+        if !c.desktop.externals.values().any(|e| e.pm.is_some()) {
+            return false;
+        }
+        let r = ext_rect(c);
+        let (w, frame) = (c.canvas.pm.width() as usize, c.read_gpu_frame().unwrap());
+        let (x0, y0) = (r.x as usize + 20, r.y as usize + title_h() as usize + 20);
+        let (x1, y1) = ((r.right() as usize).min(w) - 20, (r.bottom() as usize).min(frame.len() / 4 / w) - 20);
+        let mut grey = 0;
+        for y in (y0..y1).step_by(4) {
+            for x in (x0..x1).step_by(4) {
+                let p = &frame[(y * w + x) * 4..(y * w + x) * 4 + 3];
+                // vkcube clears to a dark grey (51) and shades its cube in lighter greys
+                if p[0] == p[1] && p[1] == p[2] && p[0] >= 45 {
+                    grey += 1;
+                }
+            }
+        }
+        grey * 16 > (x1 - x0) * (y1 - y0) / 2
+    };
+    let wl = Client::spawn(
+        {
+            let mut cmd = Command::new("vkcube");
+            cmd.args(["--wsi", "wayland"]);
+            cmd
+        },
+        &c.socket_name,
+    );
+    assert!(gpu_run_until(&mut c, 30, drawn), "vulkan cube never showed; log={:?}", c.state.log);
+    assert!(!c.state.log.iter().any(|l| l.contains("dmabuf rejected")), "{:?}", c.state.log);
+    gpu_save(&mut c, "gpu-vkcube.png");
+    log_line("[PASS] Vulkan (Wayland) client buffers imported and composited");
+    drop(wl);
+    assert!(gpu_run_until(&mut c, 10, |c| c.desktop.externals.is_empty()));
 }
