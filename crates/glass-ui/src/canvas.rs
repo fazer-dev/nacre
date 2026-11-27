@@ -4,7 +4,30 @@ use crate::Rect;
 use std::collections::HashMap;
 use tiny_skia::*;
 
+/// A style of text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Face {
+    #[default]
+    Regular,
+    Medium,
+    Bold,
+    Italic,
+    BoldItalic,
+    /// Every character the same width (code).
+    Mono,
+    MonoBold,
+}
+/// The font files of the faces beyond regular and medium (Noto, else DejaVu), loaded when first used.
+const FACE_FILES: [[&str; 2]; 5] = [
+    ["/usr/share/fonts/noto/NotoSans-Bold.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf"],
+    ["/usr/share/fonts/noto/NotoSans-Italic.ttf", "/usr/share/fonts/TTF/DejaVuSans-Oblique.ttf"],
+    ["/usr/share/fonts/noto/NotoSans-BoldItalic.ttf", "/usr/share/fonts/TTF/DejaVuSans-BoldOblique.ttf"],
+    ["/usr/share/fonts/noto/NotoSansMono-Regular.ttf", "/usr/share/fonts/TTF/DejaVuSansMono.ttf"],
+    ["/usr/share/fonts/noto/NotoSansMono-Bold.ttf", "/usr/share/fonts/TTF/DejaVuSansMono-Bold.ttf"],
+];
+
 pub struct Fonts {
+    faces: [Option<Option<fontdue::Font>>; 5],
     pub regular: fontdue::Font,
     pub medium: fontdue::Font,
     /// The built-in fonts, used for any character the chosen family does not have (arrows, symbols, other scripts).
@@ -38,7 +61,7 @@ impl Fonts {
         ])
         .unwrap_or_else(|| load_font(&["/usr/share/fonts/TTF/DejaVuSans.ttf"]).unwrap());
         let symbols = load_font(&["/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/dejavu/DejaVuSans.ttf"]);
-        Fonts { fallback: reg.clone(), fallback_medium: med.clone(), regular: reg, medium: med, symbols, family: String::new() }
+        Fonts { faces: Default::default(), fallback: reg.clone(), fallback_medium: med.clone(), regular: reg, medium: med, symbols, family: String::new() }
     }
     /// Switch to an installed family (empty or unknown = the built-in one). Returns whether the family is in use.
     pub fn use_family(&mut self, name: &str) -> bool {
@@ -130,7 +153,7 @@ pub struct Canvas {
     /// Shape clip for the innermost clip rect (text clips use the integer rect directly).
     mask: Option<Mask>,
     pub fonts: Fonts,
-    glyphs: HashMap<(char, u32, bool), (fontdue::Metrics, Vec<u8>)>,
+    glyphs: HashMap<(char, u32, Face), (fontdue::Metrics, Vec<u8>)>,
     clip: Vec<(i32, i32, i32, i32, f32)>,
     /// Global text-size multiplier (accessibility setting).
     pub text_scale: f32,
@@ -723,7 +746,24 @@ impl Canvas {
         }
         self.mask = Some(m);
     }
-    fn font(&self, medium: bool, ch: char) -> &fontdue::Font {
+    fn font(&mut self, face: Face, ch: char) -> &fontdue::Font {
+        let extra = match face {
+            Face::Regular | Face::Medium => None,
+            Face::Bold => Some(0),
+            Face::Italic => Some(1),
+            Face::BoldItalic => Some(2),
+            Face::Mono => Some(3),
+            Face::MonoBold => Some(4),
+        };
+        if let Some(k) = extra {
+            if self.fonts.faces[k].is_none() {
+                self.fonts.faces[k] = Some(load_font(&FACE_FILES[k]));
+            }
+            if self.fonts.faces[k].as_ref().and_then(|f| f.as_ref()).is_some_and(|f| f.lookup_glyph_index(ch) != 0 || ch == ' ') {
+                return self.fonts.faces[k].as_ref().and_then(|f| f.as_ref()).expect("just checked");
+            }
+        }
+        let medium = matches!(face, Face::Medium | Face::Bold | Face::BoldItalic | Face::MonoBold);
         let (main, back) = if medium { (&self.fonts.medium, &self.fonts.fallback_medium) } else { (&self.fonts.regular, &self.fonts.fallback) };
         if main.lookup_glyph_index(ch) != 0 || ch == ' ' {
             return main;
@@ -761,11 +801,17 @@ impl Canvas {
         String::new()
     }
     fn text_width_p(&mut self, s: &str, size: f32, medium: bool) -> f32 {
+        self.width_face_p(s, size, if medium { Face::Medium } else { Face::Regular })
+    }
+    fn width_face_p(&mut self, s: &str, size: f32, face: Face) -> f32 {
         let size = size * self.text_scale;
-        s.chars().map(|c| self.font(medium, c).metrics(c, size).advance_width).sum()
+        s.chars().map(|c| self.font(face, c).metrics(c, size).advance_width).sum()
     }
     /// Draw text with its baseline at `y`. Returns advance width.
     fn text_p(&mut self, x: f32, y: f32, s: &str, size: f32, medium: bool, c: Rgba) -> f32 {
+        self.text_face_p(x, y, s, size, if medium { Face::Medium } else { Face::Regular }, c)
+    }
+    fn text_face_p(&mut self, x: f32, y: f32, s: &str, size: f32, face: Face, c: Rgba) -> f32 {
         let size = size * self.text_scale;
         let (x, y) = (x - self.origin.0, y - self.origin.1);
         let (ocx, ocy) = (self.origin.0 as i32, self.origin.1 as i32);
@@ -774,9 +820,13 @@ impl Canvas {
         let (cx0, cy0, cx1, cy1) = self.clip.last().map(|&(a, b, c2, d, _)| (a - ocx, b - ocy, c2 - ocx, d - ocy)).unwrap_or((0, 0, w, h));
         let key_size = size.to_bits();
         for ch in s.chars() {
-            let key = (ch, key_size, medium);
+            let key = (ch, key_size, face);
             if !self.glyphs.contains_key(&key) {
-                let g = self.font(medium, ch).rasterize(ch, size);
+                // many sizes and scripts add up: start over rather than grow without end
+                if self.glyphs.len() > 20_000 {
+                    self.glyphs.clear();
+                }
+                let g = self.font(face, ch).rasterize(ch, size);
                 self.glyphs.insert(key, g);
             }
             let (m, bmp) = &self.glyphs[&key];
@@ -1108,6 +1158,16 @@ impl Canvas {
         let k = self.scale;
         self.text_width_p(s, size * k, medium) / k
     }
+    /// The logical width of text in a face.
+    pub fn text_width_face(&mut self, s: &str, size: f32, face: Face) -> f32 {
+        let k = self.scale;
+        self.width_face_p(s, size * k, face) / k
+    }
+    /// Draw text in a face with its baseline at logical (x, y); returns the logical width.
+    pub fn text_face(&mut self, x: f32, y: f32, s: &str, size: f32, face: Face, c: Rgba) -> f32 {
+        let k = self.scale;
+        self.text_face_p(x * k, y * k, s, size * k, face, c) / k
+    }
     /// Draw text with its baseline at logical (x, y); returns the logical width.
     pub fn text(&mut self, x: f32, y: f32, s: &str, size: f32, medium: bool, c: Rgba) -> f32 {
         let k = self.scale;
@@ -1368,10 +1428,10 @@ mod scale_tests {
 
     #[test]
     fn arrows_have_a_glyph_even_though_the_text_font_lacks_them() {
-        let c = Canvas::new(4, 4);
+        let mut c = Canvas::new(4, 4);
         for ch in ['↑', '↓', '←', '→'] {
-            let f = c.font(false, ch);
-            assert!(f.lookup_glyph_index(ch) != 0 || c.fonts.symbols.is_none(), "{ch} would be a missing-glyph box");
+            let found = c.font(Face::Regular, ch).lookup_glyph_index(ch) != 0;
+            assert!(found || c.fonts.symbols.is_none(), "{ch} would be a missing-glyph box");
         }
     }
 

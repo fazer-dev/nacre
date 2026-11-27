@@ -17,7 +17,8 @@ pub mod tokens;
 pub mod wallpaper;
 pub mod ui;
 
-pub use canvas::Canvas;
+pub use canvas::{Canvas, Face};
+pub mod markdown;
 pub use settings::Settings;
 pub use tokens::Tokens;
 pub use ui::Ui;
