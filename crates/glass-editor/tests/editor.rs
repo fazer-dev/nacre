@@ -1,5 +1,5 @@
 use glass_app::{Button, Program, Request};
-use glass_editor::{App, Ask, Cmd, Focus, Mode, Side};
+use glass_editor::{App, Ask, Cmd, Focus, MdView, Mode, Side};
 use glass_ui::edit::{Key, Mods};
 use glass_ui::{Canvas, Settings};
 use std::path::{Path, PathBuf};
@@ -532,4 +532,89 @@ fn random_input_does_not_break_anything() {
         }
     }
     e.draw();
+}
+
+#[test]
+fn the_markdown_editor_formats_previews_and_saves() {
+    let base = project("markdown");
+    let root = base.join("hello");
+    let mut a = App::new(None, Some(base.join("md-backups")));
+    a.markdown_mode();
+    a.prefs.sidebar = false;
+    a.prefs.wrap = true;
+    let mut s = Settings::default();
+    s.theme = 1;
+    s.opaque = true;
+    a.theme(&s);
+    let mut e = Ed { a, c: Canvas::new(1120, 740), root: root.clone(), base: base.clone() };
+    assert_eq!(e.a.app_id(), "glass-markdown");
+    e.a.open(&root.join("README.md"));
+    e.draw();
+    assert_eq!(e.a.title(), "README.md — Markdown Editor");
+    assert!(e.a.preview().unwrap().headings[0].1 == "Hello");
+    let (editor, preview) = (e.a.editor_area(), e.a.preview_area());
+    assert!(editor.w > 400.0 && preview.w > 400.0 && (editor.right() - preview.x).abs() < 1.0);
+    // toolbar and keys format the text, and the preview follows
+    e.key(Key::End, CTRL);
+    e.typed("\nShopping");
+    e.key(Key::Home, SHIFT);
+    e.click("md:heading");
+    e.key(Key::End, NONE);
+    e.typed("\nmilk");
+    e.key(Key::Home, SHIFT);
+    e.click("md:check");
+    e.key(Key::End, NONE);
+    e.typed("\nbread");
+    e.typed("\n\nvery ");
+    e.ctrl('b');
+    e.typed("fresh");
+    e.key(Key::End, NONE);
+    e.typed(" and ");
+    e.click("md:color:0");
+    e.typed("hot");
+    e.draw();
+    assert!(e.text().contains("## Shopping\n- [ ] milk\n- [ ] bread\n\nvery **fresh** and {red}hot{/}"), "{:?}", e.text());
+    let p = e.a.preview().unwrap();
+    assert!(p.headings.iter().any(|h| h.1 == "Shopping") && p.tasks.len() == 2);
+    assert!(p.face_of("fresh") == Some(glass_ui::Face::Bold) && p.color_of("hot").is_some_and(|c| c[0] > c[2]));
+    e.shot("102-markdown-split.png");
+    // a check box in the preview changes the text
+    let area = e.a.preview_area();
+    let r = e.a.preview().unwrap().tasks[0].0;
+    let column = (area.w - 44.0).clamp(60.0, 820.0);
+    e.click_at(area.x + ((area.w - column) / 2.0).round() + r.x + r.w / 2.0, area.y + 22.0 + r.y + r.h / 2.0, Button::Left, NONE);
+    assert!(e.text().contains("- [x] milk"), "{:?}", e.text());
+    e.click("md:table");
+    assert!(e.text().contains("| Column | Column |"));
+    // the three views
+    e.click("view:preview");
+    assert!(e.a.editor_area().w == 0.0 && e.a.preview_area().w > 1000.0);
+    let before = e.text().to_string();
+    e.typed("not typed");
+    assert_eq!(e.text(), before, "reading does not type");
+    e.shot("103-markdown-preview.png");
+    e.key(Key::Char('V'), CTRL_SHIFT);
+    assert_eq!(e.a.md.as_ref().unwrap().view, MdView::Write);
+    assert!(e.a.preview_area().w == 0.0);
+    // saving, and a new document is Markdown from the start
+    e.ctrl('s');
+    assert!(e.disk("README.md").contains("- [x] milk"));
+    e.ctrl('n');
+    assert_eq!((e.name().ends_with(".md"), e.a.tab().unwrap().lang.name), (true, "Markdown"));
+    e.click("view:split");
+    e.shot("104-markdown-new.png");
+    // narrow windows show the text, with the preview one click away
+    e.c = Canvas::new(460, 520);
+    e.draw();
+    assert!(e.a.preview_area().w == 0.0 && e.a.editor_area().w > 400.0);
+    e.click("view:preview");
+    assert!(e.a.preview_area().w > 400.0);
+    e.shot("105-markdown-narrow.png");
+    for (w, h) in [(1, 1), (120, 90)] {
+        e.c = Canvas::new(w, h);
+        for _ in 0..3 {
+            e.a.cycle_view();
+            e.draw();
+        }
+    }
 }

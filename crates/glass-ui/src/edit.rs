@@ -1223,7 +1223,7 @@ impl Editor {
     }
     /// Make the selected lines headings, list items or check boxes (again: plain lines). Replaces another such mark.
     pub fn toggle_line_prefix(&mut self, prefix: &str) {
-        const MARKS: [&str; 8] = ["- [ ] ", "- [x] ", "- ", "* ", "> ", "### ", "## ", "# "];
+        const MARKS: [&str; 9] = ["- [ ] ", "- [x] ", "- ", "* ", "1. ", "> ", "### ", "## ", "# "];
         let lines: Vec<usize> = self.line_blocks().iter().flat_map(|&(a, b)| a..=b).collect();
         let only = lines.len() == 1;
         let lines: Vec<usize> = lines.into_iter().filter(|&l| only || !self.line(l).trim().is_empty()).collect();

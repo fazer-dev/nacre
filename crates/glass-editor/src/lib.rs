@@ -3,6 +3,7 @@
 //! without a display.
 pub mod commands;
 pub mod files;
+pub mod md;
 pub mod syntax;
 pub mod tab;
 mod view;
@@ -20,6 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 pub use commands::{Cmd, COMMANDS};
 pub use tab::Tab;
+pub use md::{Format, MdView};
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
@@ -237,6 +239,8 @@ pub struct App {
     checked: Instant,
     /// Run searches at once rather than in the background (tests).
     pub synchronous: bool,
+    /// Set in the Markdown Editor.
+    pub md: Option<md::Markdown>,
 }
 
 impl App {
@@ -244,7 +248,7 @@ impl App {
     pub fn new(prefs_file: Option<PathBuf>, backups: Option<PathBuf>) -> App {
         let prefs: Prefs = prefs_file.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let search = Search { what: field(""), case: false, word: false, regex: false, results: vec![], cut: false, error: None, running: None, generation: Arc::new(AtomicU64::new(0)), due: None, done_for: None, collapsed: BTreeSet::new(), scroll: 0.0 };
-        App { tabs: vec![], active: 0, closed: vec![], root: None, expanded: BTreeSet::new(), tree: vec![], tree_selected: None, tree_scroll: 0.0, side: Side::Explorer, focus: Focus::Text, find: None, search, palette: None, dialog: None, menu: None, prefs, prefs_file, backups, tokens: Tokens::from_settings(&Settings::default()), w: 1100.0, h: 740.0, mx: -1.0, my: -1.0, drag: None, hits: vec![], cell: (8.0, 20.0), last_click: None, clip: None, paste_into: Focus::Text, chord: false, status: None, requests: vec![], tab_scroll: 0.0, next_id: 1, untitled: 0, checked: Instant::now(), synchronous: false }
+        App { tabs: vec![], active: 0, closed: vec![], root: None, expanded: BTreeSet::new(), tree: vec![], tree_selected: None, tree_scroll: 0.0, side: Side::Explorer, focus: Focus::Text, find: None, search, palette: None, dialog: None, menu: None, prefs, prefs_file, backups, tokens: Tokens::from_settings(&Settings::default()), w: 1100.0, h: 740.0, mx: -1.0, my: -1.0, drag: None, hits: vec![], cell: (8.0, 20.0), last_click: None, clip: None, paste_into: Focus::Text, chord: false, status: None, requests: vec![], tab_scroll: 0.0, next_id: 1, untitled: 0, checked: Instant::now(), synchronous: false, md: None }
     }
     pub(crate) fn say(&mut self, s: impl Into<String>) {
         self.status = Some((s.into(), Instant::now()));
@@ -285,6 +289,10 @@ impl App {
         let id = self.fresh_id();
         let mut t = Tab::new(id, None, "");
         t.untitled = format!("Untitled-{}", self.untitled);
+        if self.md.is_some() {
+            t.untitled.push_str(".md");
+            t.set_language(syntax::Language::of(Path::new("new.md"), ""));
+        }
         self.tabs.push(t);
         self.activate(self.tabs.len() - 1);
     }
@@ -1189,6 +1197,25 @@ impl App {
             return true;
         }
         let Mods { ctrl, shift, alt } = m;
+        if self.md.is_some() && ctrl && !alt && matches!(self.focus, Focus::Text) {
+            if let Key::Char(c) = key {
+                match (c.to_ascii_lowercase(), shift) {
+                    ('b', false) => self.format(Format::Bold),
+                    ('i', false) => self.format(Format::Italic),
+                    ('v', true) => self.cycle_view(),
+                    ('b', true) => self.run(Cmd::ToggleSidebar),
+                    _ => {
+                        self.sync_preview();
+                        return self.other_global_key(key, m);
+                    }
+                }
+                return true;
+            }
+        }
+        self.other_global_key(key, m)
+    }
+    fn other_global_key(&mut self, key: Key, m: Mods) -> bool {
+        let Mods { ctrl, shift, alt } = m;
         let cmd = match key {
             Key::F(1) => Cmd::Palette,
             Key::F(3) if shift => Cmd::FindPrevious,
@@ -1338,6 +1365,24 @@ impl App {
         }
     }
     fn text_key(&mut self, key: Key, m: Mods) {
+        if self.md.as_ref().is_some_and(|v| v.view == MdView::Preview) {
+            // reading: keys scroll the preview
+            let page = (self.preview_area().h - 60.0).max(40.0);
+            if let Some(v) = self.md.as_mut() {
+                v.scroll += match key {
+                    Key::Up => -44.0,
+                    Key::Down => 44.0,
+                    Key::PageUp => -page,
+                    Key::PageDown | Key::Char(' ') => page,
+                    Key::Home => -1e9,
+                    Key::End => 1e9,
+                    _ => 0.0,
+                };
+                v.scroll = v.scroll.max(0.0);
+            }
+            return;
+        }
+        self.sync_preview();
         let page = ((self.editor_area().h / self.cell.1) as usize).max(3);
         let Some(t) = self.tabs.get_mut(self.active) else { return };
         t.follow = true;
@@ -1380,12 +1425,13 @@ pub fn expand(p: &str) -> PathBuf {
 
 impl Program for App {
     fn app_id(&self) -> &'static str {
-        "glass-editor"
+        if self.md.is_some() { "glass-markdown" } else { "glass-editor" }
     }
     fn title(&self) -> String {
+        let name = if self.md.is_some() { "Markdown Editor" } else { "Editor" };
         match self.tab() {
-            Some(t) => format!("{}{} — Editor", if t.is_dirty() { "● " } else { "" }, t.name()),
-            None => self.root.as_ref().and_then(|r| r.file_name()).map_or("Editor".into(), |n| format!("{} — Editor", n.to_string_lossy())),
+            Some(t) => format!("{}{} — {name}", if t.is_dirty() { "● " } else { "" }, t.name()),
+            None => self.root.as_ref().and_then(|r| r.file_name()).map_or(name.into(), |n| format!("{} — {name}", n.to_string_lossy())),
         }
     }
     fn initial_size(&self) -> (f32, f32) {

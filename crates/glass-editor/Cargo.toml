@@ -8,6 +8,10 @@ description = "Editor: a small code and text editor with the keys of VS Code and
 name = "glass-editor"
 path = "src/main.rs"
 
+[[bin]]
+name = "glass-markdown"
+path = "src/markdown_main.rs"
+
 [dependencies]
 glass-ui = { version = "0.1.0", path = "../glass-ui" }
 glass-app = { version = "0.1.0", path = "../glass-app" }
@@ -15,3 +19,4 @@ glass-files = { version = "0.1.0", path = "../glass-files" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.154"
 libc = "0.2.191"
+tiny-skia = "0.12.0"

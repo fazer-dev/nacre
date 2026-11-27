@@ -7,7 +7,7 @@
 | Pictures, GIFs and other animations | Image Viewer |
 | PDF, web pages, SVG | the web browser chosen in Settings (Firefox on the ISO) |
 | Folders | Files |
-| Markdown and README files | Reader (formatted) |
+| Markdown and README files | Reader (formatted); Markdown Editor under *Open with* |
 | Text and code | Glass Editor, else an installed editor, else the browser |
 
 Change it in **Settings → General → Default Apps** (browser, video, audio, pictures, PDF, Markdown, text, archives). Choices are written to `~/.config/glass-mimeapps.list`; the shared `mimeapps.list` is only read. GLib programs in a Glass session read the same file (`XDG_CURRENT_DESKTOP=Glass`). Order: your choice, Glass's default above, other association files, then an installed application that declares the type.
@@ -21,6 +21,13 @@ Right-click a file or folder, or press the Menu key / Shift+F10:
 - **Always open .ext files with…**: the same list, and it becomes the default for that type.
 
 The file manager itself is described in docs/FILES.md.
+
+## Markdown Editor (`glass-markdown FILE…`)
+A separate app for writing Markdown: formatting toolbar (bold, italic, strike, heading, lists, check box, quote, code,
+link, table, text colours), live preview beside the text, and Write / Split / Preview views (**Ctrl+Shift+V**).
+**Ctrl+B** bold, **Ctrl+I** italic, **Ctrl+Shift+B** side bar; everything else is the Editor's (docs/EDITOR.md),
+including safe saving and recovery of unsaved text. Tick check boxes in the preview. In Files: right-click a `.md`
+file → **Open with Markdown Editor** (or *Always open .md files with…*); the Reader stays the default for reading.
 
 ## Calendar
 `glass-calendar`: events on this computer and two-way Google Calendar sync (docs/CALENDAR.md).

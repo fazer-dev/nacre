@@ -56,9 +56,17 @@ impl App {
     pub fn side_width(&self) -> f32 {
         if self.prefs.sidebar && self.w >= SIDE_FROM { SIDE_W.min((self.w * 0.4).round()) } else { 0.0 }
     }
-    pub fn editor_area(&self) -> Rect {
+    /// Everything between the tabs (and toolbar) and the status bar, beside the side bar.
+    pub(crate) fn body_area(&self) -> Rect {
         let side = self.side_width();
-        Rect::new(side, TABS_H, (self.w - side).max(0.0), (self.h - TABS_H - STATUS_H).max(0.0))
+        let top = TABS_H + self.md_top();
+        Rect::new(side, top, (self.w - side).max(0.0), (self.h - top - STATUS_H).max(0.0))
+    }
+    /// Where the text is edited (empty while only the Markdown preview shows).
+    pub fn editor_area(&self) -> Rect {
+        let body = self.body_area();
+        let preview = self.preview_area();
+        Rect::new(body.x, body.y, (body.w - preview.w).max(0.0), body.h)
     }
     fn gutter(&self) -> f32 {
         let lines = self.tab().map_or(1, |t| t.ed.line_count());
@@ -127,6 +135,7 @@ impl App {
 
     // ------------------------------------------------------------------ drawing
     pub(crate) fn draw(&mut self, c: &mut Canvas) {
+        // (`preview_area` and `md_top` decide how the space is shared)
         let (w, h) = c.logical_size();
         (self.w, self.h) = (w, h);
         let size = FONT * self.prefs.zoom;
@@ -143,7 +152,11 @@ impl App {
         };
         c.fill_rrect(Rect::new(0.0, 0.0, w, h), 0.0, base);
         self.hits.clear();
-        self.draw_editor(c);
+        if self.editor_area().w > 0.0 || self.tabs.is_empty() {
+            self.draw_editor(c);
+        }
+        self.draw_preview(c);
+        self.draw_md_toolbar(c);
         self.draw_sidebar(c);
         self.draw_tabs(c);
         self.draw_find(c);
@@ -159,7 +172,7 @@ impl App {
         !self.blocked() && r.contains(self.mx, self.my)
     }
     /// A small square or text button.
-    fn button(&mut self, c: &mut Canvas, name: &str, r: Rect, on: bool) -> Rgba {
+    pub(crate) fn button(&mut self, c: &mut Canvas, name: &str, r: Rect, on: bool) -> Rgba {
         let t = &self.tokens;
         if on {
             c.fill_rrect(r, 6.0, solid(t.accent, 90));
@@ -1053,6 +1066,13 @@ impl App {
         if button != Button::Left {
             return;
         }
+        if self.md_button(name) {
+            return;
+        }
+        let preview = self.preview_area();
+        if preview.contains(x, y) && !name.starts_with("find:") {
+            return self.preview_click(x, y);
+        }
         match name {
             "newtab" => return self.new_file(),
             "sidebar" => return self.run(Cmd::ToggleSidebar),
@@ -1226,6 +1246,14 @@ impl App {
             }
             return;
         }
+        if self.preview_area().contains(self.mx, self.my) {
+            if let Some(m) = self.md.as_mut() {
+                m.synced = false;
+                m.scroll = (m.scroll + lines * 48.0).max(0.0);
+            }
+            return;
+        }
+        self.sync_preview();
         if self.my < TABS_H {
             self.tab_scroll = (self.tab_scroll + (lines + sideways) * 60.0).max(0.0);
             // scrolling the tab strip away from the active tab switches to the neighbour

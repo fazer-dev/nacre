@@ -358,6 +358,7 @@ impl App {
                 }
             }
             Cmd::Language => self.open_palette(Mode::Language),
+            Cmd::Preview if self.md.is_some() => self.cycle_view(),
             Cmd::Preview => match self.tab().and_then(|t| t.path.clone()) {
                 Some(p) => {
                     // the Reader follows the file as it is saved

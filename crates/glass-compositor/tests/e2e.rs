@@ -1787,3 +1787,30 @@ fn soak_client_churn() {
     assert!(after.2 < before.2 + 40_000, "memory grows");
     assert!(c.state.log.len() <= glass_compositor::LOG_LINES);
 }
+
+/// The Markdown Editor as its own program: opened on a file like Files would, formatting and saving through the session.
+#[test]
+fn markdown_editor_in_the_session() {
+    let dir = std::env::temp_dir().join(format!("glass-e2e-md-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("notes.md");
+    std::fs::write(&file, "# Notes\n\nSome **bold** text, a [link](https://example.org) and a list:\n\n- one\n- two\n").unwrap();
+    let mut c = setup("markdown");
+    let mut cmd = Command::new(glass_binary("glass-markdown"));
+    cmd.arg(&file);
+    let _app = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 30, |c| c.desktop.externals.values().any(|e| e.pm.is_some() && e.app_id == "glass-markdown")), "never mapped; log={:?}", c.state.log);
+    assert!(run_until(&mut c, 10, |c| c.desktop.externals.values().any(|e| e.title == "notes.md — Markdown Editor")));
+    frames(&mut c, 20);
+    press_keys(&mut c, Some(29), 107); // Ctrl+End
+    press_keys(&mut c, Some(29), 48); // Ctrl+B
+    for key in [24u32, 49] {
+        press_keys(&mut c, None, key); // o n
+    }
+    press_keys(&mut c, Some(29), 31); // Ctrl+S
+    assert!(run_until(&mut c, 10, |_| std::fs::read_to_string(&file).unwrap_or_default().ends_with("**on**")), "{:?}", std::fs::read_to_string(&file));
+    frames(&mut c, 30);
+    save(&c, "markdown-session.png");
+    log_line("[PASS] glass-markdown opened a file, Ctrl+B bolded the typing and Ctrl+S saved it");
+}

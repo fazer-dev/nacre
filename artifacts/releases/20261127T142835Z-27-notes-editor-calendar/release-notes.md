@@ -47,3 +47,8 @@ Git revision: the commit that adds each section.
 - "Sort by" button that stays in narrow windows; confirmation before moving to the Trash; Properties window with
   General, Permissions, Open With and Checksums tabs (docs/FILES.md).
 - Checks: files/tests.log. Screenshots: files/*.png (permission views are left out: they show account names).
+
+## Markdown Editor (requested)
+- glass-markdown: toolbar, live preview, Write/Split/Preview; offered for .md under "Open with" in Files.
+- Checks: app test (formatting, preview, saving, narrow windows), markdown-editor/e2e.log (real process in the headless
+  compositor), markdown-editor/install.log. Screenshots: markdown-editor/*.png.
