@@ -157,7 +157,7 @@ def main():
     q.key("ret")                       # time zone: keep UTC
     time.sleep(.5); q.shot(os.path.join(out, "03-installer-account.png"))
     m = s.mark(); q.key("ret"); ok("Account filled in -> Review", s.wait("page Review", 20, m) >= 0)
-    time.sleep(1); q.key("spc"); time.sleep(.5); q.shot(os.path.join(out, "04-installer-review.png"))
+    time.sleep(1); q.key("tab"); q.key("tab"); q.key("spc"); time.sleep(.5)   # past Graphics and Games to the confirmation; q.shot(os.path.join(out, "04-installer-review.png"))
     m = s.mark(); q.key("tab"); q.key("tab"); q.key("ret")
     ok("Install started", s.wait("page Install", 20, m) >= 0)
     t1 = time.time(); last = 0

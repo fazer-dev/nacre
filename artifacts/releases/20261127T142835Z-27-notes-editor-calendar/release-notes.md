@@ -57,3 +57,10 @@ Git revision: the commit that adds each section.
 - New Settings page: cards, driver and gaming checks, NVIDIA Settings (docs/GRAPHICS.md).
 - Checks: unit tests with a stand-in computer, a page test, graphics/this-computer.log (read-only report of this host).
 - Screenshot graphics/75-graphics.png shows made-up data from the test. THE FINALS not tested.
+
+## Installer graphics and safe boot entry
+- Review page: graphics detected or chosen; optional gaming set. ISO menus get a "safe graphics" entry.
+- Checks: installer unit tests, tools/test_boot_entries.sh against archiso's menus (installer/boot-entries.log),
+  all added package names found in the host's package database, a printed plan (installer/plan-nvidia-gaming.txt).
+- Screenshot installer/installer-review.png: test render (no disk selected), placed on a dark background.
+- Not tested: a real installation or ISO boot with these choices; AMD, Intel and hybrid hardware.

@@ -1,0 +1,48 @@
+1. Partitioning the disk
+     umount -R /mnt
+     sgdisk --zap-all /dev/vda
+     sgdisk -n1:0:+512M -t1:ef00 -c1:ESP -n2:0:0 -t2:8300 -c2:glass-root /dev/vda
+     partprobe /dev/vda
+     udevadm settle
+2. Creating file systems
+     mkfs.fat -F32 -n ESP /dev/vda1
+     mkfs.ext4 -F -L glass-root /dev/vda2
+3. Mounting
+     mount /dev/vda2 /mnt
+     mkdir -p /mnt/boot
+     mount /dev/vda1 /mnt/boot
+4. Installing Arch Linux (this takes a few minutes)
+     pacstrap -K /mnt base linux linux-firmware intel-ucode amd-ucode grub efibootmgr sudo nano networkmanager dbus mesa vulkan-icd-loader vulkan-radeon vulkan-intel vulkan-nouveau libinput seatd libxkbcommon xorg-xwayland wl-clipboard udisks2 7zip unrar kitty noto-fonts ttf-dejavu pipewire pipewire-pulse wireplumber bluez bluez-utils bluez-obex brightnessctl xdg-utils sddm qt6-declarative qt6-svg xorg-server xdg-desktop-portal xdg-desktop-portal-gtk ffmpeg vlc vlc-plugins-extra firefox curl fontconfig nvidia-open nvidia-utils nvidia-settings
+5. Writing the file system table
+     genfstab -U /mnt  >> /mnt/etc/fstab
+6. Installing the Glass desktop
+     sh -c tar -C / -cf - -T /usr/share/glass-installer/glass-files.txt | tar -C /mnt -xf -
+     [in new system] sh -c mkdir -p /usr/share/wayland-sessions && test -x /usr/local/bin/glass-start && test -x /usr/local/bin/glass-session
+7. Configuring the system and creating your account
+     [in new system] ln -sf /usr/share/zoneinfo/UTC /etc/localtime
+     [in new system] hwclock --systohc
+     write /etc/locale.gen (mode 644)
+     [in new system] locale-gen 
+     write /etc/locale.conf (mode 644)
+     write /etc/hostname (mode 644)
+     write /etc/hosts (mode 644)
+     [in new system] useradd -m -G wheel,video,input,audio -s /bin/bash user
+     [in new system] chpasswd    (secret on stdin)
+     [in new system] passwd -l root
+     write /etc/sudoers.d/10-wheel (mode 440)
+     [in new system] systemctl enable NetworkManager systemd-timesyncd
+     write /etc/sddm.conf.d/10-glass.conf (mode 644)
+     [in new system] systemctl enable sddm
+8. Setting up for games (Steam and 32-bit libraries)
+     [in new system] sed -i /^#\[multilib\]/,/^#Include/s/^#// /etc/pacman.conf
+     [in new system] pacman -Syu --noconfirm --needed steam gamemode lib32-gamemode lib32-mesa lib32-vulkan-icd-loader lib32-nvidia-utils
+     write /etc/sysctl.d/80-glass-games.conf (mode 644)
+     write /etc/modules-load.d/ntsync.conf (mode 644)
+     [in new system] usermod -aG gamemode user
+9. Installing the boot loader
+     [in new system] sed -i s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT="loglevel=3 quiet nvidia_drm.modeset=1"| /etc/default/grub
+     [in new system] grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=Glass --removable
+     [in new system] grub-mkconfig -o /boot/grub/grub.cfg
+10. Finishing
+     sync 
+     umount -R /mnt

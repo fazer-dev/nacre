@@ -18,6 +18,14 @@ Needs an Arch Linux host with `archiso` (`sudo pacman -S archiso libisoburn squa
 Arch base + Mesa/Vulkan/Xwayland/NetworkManager/PipeWire, the Glass desktop (session, shell, Files, installer) and the
 installer's tools. Auto-login as `live` on tty1 starts Glass with the installer; tty2+ are plain consoles.
 
+## Graphics
+The boot menu has a second entry, **(safe graphics)**, which starts with `nomodeset` for screens that stay black.
+On the installer's review page, **Graphics** is detected automatically (click to choose: NVIDIA, older NVIDIA, AMD,
+Intel, hybrid laptop, virtual machine). NVIDIA gets `nvidia-open`, its tools and kernel mode setting. **Set up for
+games** enables `multilib` and adds Steam, the 32-bit graphics libraries, GameMode, ntsync and a higher memory map
+limit. From a terminal: `glass-installer --plan --graphics nvidia --gaming` prints the steps without changing
+anything. AMD, Intel and hybrid set-ups are planned from detection tests only; only NVIDIA hardware was available.
+
 ## Test it automatically
 `tools/iso/vmtest.py build/iso/out/glass-os-*.iso --out vmtest-out` boots the ISO in QEMU (UEFI, KVM), drives the
 installer with the keyboard, reboots into the installed system and checks that Glass starts. Needs a build made with `--serial`.

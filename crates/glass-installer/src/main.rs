@@ -37,6 +37,8 @@ enum Hit {
     Disk(usize),
     Autologin,
     LoginScreen,
+    Graphics,
+    Gaming,
     Confirm,
     Back,
     Next,
@@ -51,6 +53,10 @@ struct Installer {
     fields: [String; 6],
     autologin: bool,
     login_screen: bool,
+    graphics: glass_installer::Graphics,
+    gaming: bool,
+    /// The graphics cards of this computer.
+    cards: Vec<(u16, u16)>,
     confirmed: bool,
     focus: usize,
     error: String,
@@ -94,6 +100,9 @@ impl Installer {
             page: Page::Welcome,
             disks: list_disks(),
             disk_sel: None,
+            graphics: Default::default(),
+            gaming: false,
+            cards: glass_installer::Graphics::cards(std::path::Path::new("/sys")),
             fields: ["glass-pc".into(), "".into(), "".into(), "".into(), "UTC".into(), "en_US.UTF-8".into()],
             autologin: true,
             login_screen: true,
@@ -128,7 +137,7 @@ impl Installer {
     }
     fn config(&self) -> Option<Config> {
         let disk = self.disks.get(self.disk_sel?)?.path.clone();
-        Some(Config { disk, hostname: self.fields[0].clone(), username: self.fields[1].clone(), password: self.fields[2].clone(), timezone: self.fields[4].clone(), locale: self.fields[5].clone(), autologin: self.autologin, firmware: self.firmware, serial_console: std::fs::read_to_string("/proc/cmdline").map(|c| c.contains("console=ttyS0")).unwrap_or(false), login_screen: self.login_screen })
+        Some(Config { disk, hostname: self.fields[0].clone(), username: self.fields[1].clone(), password: self.fields[2].clone(), timezone: self.fields[4].clone(), locale: self.fields[5].clone(), autologin: self.autologin, firmware: self.firmware, serial_console: std::fs::read_to_string("/proc/cmdline").map(|c| c.contains("console=ttyS0")).unwrap_or(false), login_screen: self.login_screen, graphics: self.graphics.resolve(&self.cards), gaming: self.gaming })
     }
     fn goto(&mut self, p: Page) {
         self.page = p;
@@ -279,6 +288,11 @@ impl Installer {
             }
             Hit::Autologin => self.autologin = !self.autologin,
             Hit::LoginScreen => self.login_screen = !self.login_screen,
+            Hit::Graphics => {
+                let all = glass_installer::Graphics::ALL;
+                self.graphics = all[(all.iter().position(|g| *g == self.graphics).unwrap_or(0) + 1) % all.len()];
+            }
+            Hit::Gaming => self.gaming = !self.gaming,
             Hit::Confirm => self.confirmed = !self.confirmed,
             Hit::Restart => {
                 self.note("reboot requested");
@@ -475,7 +489,12 @@ impl Installer {
                     c.text(x, y + 62.0 + i as f32 * 26.0, k, 13.0, false, t.text_dim);
                     c.text(x + 160.0, y + 62.0 + i as f32 * 26.0, v, 14.0, true, t.text);
                 }
-                let r = Rect::new(x, y + 62.0 + 7.0 * 26.0 + 10.0, cw, 34.0);
+                let found = glass_installer::Graphics::detect(&self.cards).label();
+                let graphics = if self.graphics == glass_installer::Graphics::Auto { format!("Graphics: automatic · {found}") } else { format!("Graphics: {}", self.graphics.label()) };
+                let top = y + 62.0 + 7.0 * 26.0;
+                self.button(c, Rect::new(x, top, cw, 30.0), &format!("{graphics}  ▸ change"), false, Hit::Graphics, true);
+                self.check(c, Rect::new(x, top + 36.0, cw, 30.0), "Set up for games (Steam, 32-bit libraries, GameMode)", self.gaming, Hit::Gaming);
+                let r = Rect::new(x, top + 72.0, cw, 34.0);
                 let label = format!("Erase {} and install Glass OS", self.disk_sel.and_then(|i| self.disks.get(i)).map(|d| d.path.clone()).unwrap_or_default());
                 self.check(c, r, &label, self.confirmed, Hit::Confirm);
                 self.buttons(c, x, h, cw, Some("Back"), Some("Install"), self.confirmed);
@@ -719,7 +738,15 @@ fn main() {
         return;
     }
     if flag("--plan") {
-        let cfg = Config { disk: value("--disk").unwrap_or_else(|| "/dev/vda".into()), hostname: "glass-pc".into(), username: "user".into(), password: "********".into(), timezone: "UTC".into(), locale: "en_US.UTF-8".into(), autologin: true, firmware: if flag("--bios") { Firmware::Bios } else { Firmware::Uefi }, serial_console: flag("--serial"), login_screen: !flag("--no-login-screen") };
+        let cfg = Config { disk: value("--disk").unwrap_or_else(|| "/dev/vda".into()), hostname: "glass-pc".into(), username: "user".into(), password: "********".into(), timezone: "UTC".into(), locale: "en_US.UTF-8".into(), autologin: true, firmware: if flag("--bios") { Firmware::Bios } else { Firmware::Uefi }, serial_console: flag("--serial"), login_screen: !flag("--no-login-screen"), graphics: match value("--graphics").as_deref() {
+                Some("nvidia") => glass_installer::Graphics::Nvidia,
+                Some("nouveau") => glass_installer::Graphics::Nouveau,
+                Some("amd") => glass_installer::Graphics::Amd,
+                Some("intel") => glass_installer::Graphics::Intel,
+                Some("hybrid") => glass_installer::Graphics::Hybrid,
+                Some("basic") => glass_installer::Graphics::Basic,
+                _ => glass_installer::Graphics::Auto.resolve(&glass_installer::Graphics::cards(std::path::Path::new("/sys"))),
+            }, gaming: flag("--gaming") };
         print!("{}", describe(&plan(&cfg, &package_list(DEFAULT_PACKAGES), "/mnt")));
         return;
     }
@@ -766,6 +793,9 @@ mod tests {
                     assert!(r.x >= 0.0 && r.y >= 0.0 && r.right() <= lw + 0.5 && r.bottom() <= lh + 0.5, "{w}x{h} {page:?} {hit:?}: {r:?} outside {lw}x{lh}");
                 }
                 assert!(lw >= 939.0 && lh >= 659.0, "the whole design is visible: {lw}x{lh}");
+                if let (Ok(dir), 940, Page::Review) = (std::env::var("GLASS_SHOTS"), w, page) {
+                    c.save_png(&std::path::Path::new(&dir).join("installer-review.png")).unwrap();
+                }
             }
         }
         // a click in window pixels reaches the control drawn there

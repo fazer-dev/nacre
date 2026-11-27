@@ -39,6 +39,99 @@ pub struct Config {
     /// Install SDDM with the Glass theme as the graphical login screen (instead of logging in on the text console).
     #[serde(default = "yes")]
     pub login_screen: bool,
+    /// Which graphics drivers the new system gets.
+    #[serde(default)]
+    pub graphics: Graphics,
+    /// Also install Steam, 32-bit graphics libraries and GameMode, and the settings games want.
+    #[serde(default)]
+    pub gaming: bool,
+}
+
+/// The kind of graphics hardware to set up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Graphics {
+    /// Whatever is found in this computer.
+    #[default]
+    Auto,
+    /// NVIDIA's driver (GeForce GTX 16 / RTX 20 and newer).
+    Nvidia,
+    /// Older NVIDIA cards, with the open driver (nouveau).
+    Nouveau,
+    Amd,
+    Intel,
+    /// Intel or AMD graphics together with an NVIDIA card (laptops).
+    Hybrid,
+    /// A virtual machine, or nothing special.
+    Basic,
+}
+impl Graphics {
+    pub const ALL: [Graphics; 7] = [Graphics::Auto, Graphics::Nvidia, Graphics::Nouveau, Graphics::Amd, Graphics::Intel, Graphics::Hybrid, Graphics::Basic];
+    pub fn label(self) -> &'static str {
+        match self {
+            Graphics::Auto => "Automatic",
+            Graphics::Nvidia => "NVIDIA (GTX 16 / RTX 20 or newer)",
+            Graphics::Nouveau => "Older NVIDIA (open driver)",
+            Graphics::Amd => "AMD",
+            Graphics::Intel => "Intel",
+            Graphics::Hybrid => "Intel or AMD with NVIDIA (laptop)",
+            Graphics::Basic => "Virtual machine / basic",
+        }
+    }
+    /// What fits these (vendor, device) PCI ids.
+    pub fn detect(cards: &[(u16, u16)]) -> Graphics {
+        // NVIDIA's open kernel modules start with the Turing generation (device ids from 0x1e00)
+        let new_nvidia = cards.iter().any(|c| c.0 == 0x10de && c.1 >= 0x1e00);
+        let old_nvidia = cards.iter().any(|c| c.0 == 0x10de && c.1 < 0x1e00);
+        let amd = cards.iter().any(|c| c.0 == 0x1002);
+        let intel = cards.iter().any(|c| c.0 == 0x8086);
+        match (new_nvidia, old_nvidia, amd, intel) {
+            (true, _, a, i) if a || i => Graphics::Hybrid,
+            (true, ..) => Graphics::Nvidia,
+            (false, true, ..) => Graphics::Nouveau,
+            (_, _, true, _) => Graphics::Amd,
+            (_, _, _, true) => Graphics::Intel,
+            _ => Graphics::Basic,
+        }
+    }
+    /// The graphics cards of this computer.
+    pub fn cards(sys: &std::path::Path) -> Vec<(u16, u16)> {
+        let Ok(dir) = std::fs::read_dir(sys.join("class/drm")) else { return vec![] };
+        let hex = |p: PathBuf| std::fs::read_to_string(p).ok().and_then(|s| u16::from_str_radix(s.trim().trim_start_matches("0x"), 16).ok());
+        dir.filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().strip_prefix("card").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
+            .filter_map(|e| Some((hex(e.path().join("device/vendor"))?, hex(e.path().join("device/device"))?)))
+            .collect()
+    }
+    /// Automatic resolved for the cards present.
+    pub fn resolve(self, cards: &[(u16, u16)]) -> Graphics {
+        if self == Graphics::Auto { Graphics::detect(cards) } else { self }
+    }
+    fn nvidia(self) -> bool {
+        matches!(self, Graphics::Nvidia | Graphics::Hybrid)
+    }
+    /// Packages added to the new system.
+    pub fn packages(self) -> Vec<&'static str> {
+        match self {
+            Graphics::Nvidia => vec!["nvidia-open", "nvidia-utils", "nvidia-settings"],
+            Graphics::Hybrid => vec!["nvidia-open", "nvidia-utils", "nvidia-settings", "nvidia-prime", "intel-media-driver"],
+            Graphics::Intel => vec!["intel-media-driver"],
+            _ => vec![],
+        }
+    }
+    /// 32-bit libraries games need.
+    pub fn gaming_packages(self) -> Vec<&'static str> {
+        let mut v = vec!["steam", "gamemode", "lib32-gamemode", "lib32-mesa", "lib32-vulkan-icd-loader"];
+        v.extend(match self {
+            Graphics::Nvidia => vec!["lib32-nvidia-utils"],
+            Graphics::Hybrid => vec!["lib32-nvidia-utils", "lib32-vulkan-intel", "lib32-vulkan-radeon"],
+            Graphics::Amd => vec!["lib32-vulkan-radeon"],
+            Graphics::Intel => vec!["lib32-vulkan-intel"],
+            Graphics::Nouveau => vec!["lib32-vulkan-nouveau"],
+            // every open driver, so Steam never has to guess
+            _ => vec!["lib32-vulkan-radeon", "lib32-vulkan-intel", "lib32-vulkan-nouveau"],
+        });
+        v
+    }
 }
 fn yes() -> bool {
     true
@@ -229,8 +322,11 @@ pub fn plan(cfg: &Config, packages: &[String], root: &str) -> Vec<Step> {
     }
     steps.push(Step { title: "Mounting".into(), ops: mount });
 
+    // plan() is given a resolved choice; an unresolved one means nothing special
+    let graphics = if cfg.graphics == Graphics::Auto { Graphics::Basic } else { cfg.graphics };
     let mut pac = vec!["-K".to_string(), root.to_string()];
     pac.extend(packages.iter().cloned());
+    pac.extend(graphics.packages().into_iter().map(String::from).filter(|p| !packages.contains(p)));
     steps.push(Step { title: "Installing Arch Linux (this takes a few minutes)".into(), ops: vec![Op::Run { prog: "pacstrap".into(), args: pac, chroot: false, stdin: None, stdout_append: None }] });
 
     steps.push(Step {
@@ -283,9 +379,35 @@ pub fn plan(cfg: &Config, packages: &[String], root: &str) -> Vec<Step> {
     }
     steps.push(Step { title: "Configuring the system and creating your account".into(), ops: conf });
 
+    if cfg.gaming {
+        let mut args = vec!["-Syu".to_string(), "--noconfirm".into(), "--needed".into()];
+        args.extend(graphics.gaming_packages().into_iter().map(String::from));
+        steps.push(Step {
+            title: "Setting up for games (Steam and 32-bit libraries)".into(),
+            ops: vec![
+                // 32-bit packages live in the multilib repository
+                chroot("sed", &["-i", "/^#\\[multilib\\]/,/^#Include/s/^#//", "/etc/pacman.conf"]),
+                Op::Run { prog: "pacman".into(), args, chroot: true, stdin: None, stdout_append: None },
+                Op::Write { path: "/etc/sysctl.d/80-glass-games.conf".into(), content: "vm.max_map_count = 1048576\n".into(), mode: 0o644 },
+                Op::Write { path: "/etc/modules-load.d/ntsync.conf".into(), content: "ntsync\n".into(), mode: 0o644 },
+                chroot("usermod", &["-aG", "gamemode", u]),
+            ],
+        });
+    }
+
     let mut boot = vec![];
+    let mut options = vec![];
     if cfg.serial_console {
-        boot.push(chroot("sh", &["-c", "sed -i 's|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"loglevel=4 console=tty0 console=ttyS0,115200\"|' /etc/default/grub"]));
+        options.push("loglevel=4 console=tty0 console=ttyS0,115200");
+    } else if graphics.nvidia() {
+        options.push("loglevel=3 quiet");
+    }
+    if graphics.nvidia() {
+        options.push("nvidia_drm.modeset=1");
+    }
+    if !options.is_empty() {
+        let line = format!("s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"{}\"|", options.join(" "));
+        boot.push(chroot("sed", &["-i", &line, "/etc/default/grub"]));
     }
     boot.extend(if uefi {
         vec![
@@ -425,7 +547,39 @@ mod tests {
     use super::*;
 
     fn cfg(disk: &str, fw: Firmware) -> Config {
-        Config { disk: disk.into(), hostname: "glass-pc".into(), username: "sam".into(), password: "s3cret!".into(), timezone: "Europe/Berlin".into(), locale: "en_US.UTF-8".into(), autologin: true, firmware: fw, serial_console: false, login_screen: true }
+        Config { disk: disk.into(), hostname: "glass-pc".into(), username: "sam".into(), password: "s3cret!".into(), timezone: "Europe/Berlin".into(), locale: "en_US.UTF-8".into(), autologin: true, firmware: fw, serial_console: false, login_screen: true, graphics: Graphics::Basic, gaming: false }
+    }
+
+    #[test]
+    fn graphics_are_detected_and_planned() {
+        use Graphics::*;
+        for (cards, want) in [
+            (vec![(0x10de, 0x2504)], Nvidia),
+            (vec![(0x10de, 0x1b80)], Nouveau),
+            (vec![(0x8086, 0x9a49), (0x10de, 0x25a0)], Hybrid),
+            (vec![(0x1002, 0x73bf)], Amd),
+            (vec![(0x8086, 0x4680)], Intel),
+            (vec![(0x1af4, 0x1050)], Basic),
+            (vec![], Basic),
+        ] {
+            assert_eq!(Graphics::detect(&cards), want, "{cards:x?}");
+            assert_eq!(Auto.resolve(&cards), want);
+            assert_eq!(Amd.resolve(&cards), Amd, "a choice is kept");
+        }
+        let packages = package_list(DEFAULT_PACKAGES);
+        let mut c = cfg("/dev/vda", Firmware::Uefi);
+        c.graphics = Nvidia;
+        c.gaming = true;
+        let text = describe(&plan(&c, &packages, "/mnt"));
+        assert!(text.contains("nvidia-open nvidia-utils") && text.contains("nvidia_drm.modeset=1") && text.contains("lib32-nvidia-utils") && text.contains("multilib") && text.contains("/etc/sysctl.d/80-glass-games.conf"), "{text}");
+        assert!(text.find("multilib").unwrap() < text.find("lib32-nvidia-utils").unwrap(), "the repository is enabled first");
+        c.graphics = Amd;
+        c.gaming = false;
+        let text = describe(&plan(&c, &packages, "/mnt"));
+        assert!(!text.contains("nvidia") && !text.contains("multilib") && !text.contains("GRUB_CMDLINE"), "{text}");
+        // an older configuration file still loads, with automatic graphics
+        let old: Config = serde_json::from_str(r#"{"disk":"/dev/vda","hostname":"a","username":"b","password":"c","timezone":"UTC","locale":"en_US.UTF-8","autologin":false,"firmware":"Uefi"}"#).unwrap();
+        assert_eq!((old.graphics, old.gaming), (Auto, false));
     }
 
     #[test]

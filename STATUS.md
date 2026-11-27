@@ -12,7 +12,8 @@ long-uptime stability (leaks, compositor `State.log` grows unbounded, crash rest
 Fixed since: drop-downs and dialogs invisible under GPU rendering (animation packs bug); bounded log, thumbnail cap,
 crash restart (tools/test_glass_start.sh); soak test (ignored e2e `soak`).
 DONE: Files "Sort by", Trash confirmation, tabbed Properties window; separate Markdown Editor app (glass-markdown);
-Settings → Graphics page (docs/GRAPHICS.md). NEXT: installer graphics step + ISO boot entries, then final verify. Then graphics/NVIDIA settings, installer graphics step, final verify/ISO.
+Settings → Graphics page (docs/GRAPHICS.md). DONE: installer graphics step (detect/choose, gaming set) and "safe graphics" boot entry (unit tests,
+tools/test_boot_entries.sh; no real install run with them yet). NEXT: final verification, then ISO rebuild (needs sudo). Then graphics/NVIDIA settings, installer graphics step, final verify/ISO.
 The installed copy in ~/.local is from 2026-11-26 21:24 and lacks everything since: `bash tools/install.sh` updates it.
 Testing: targeted tests only; one full run at the end (see memory: fewer-test-runs).
 Resume: `cd ~/Projects/glass-desktop && git status && cargo build --release`

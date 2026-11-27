@@ -184,6 +184,10 @@ for f in "$PROFILE"/grub/grub.cfg "$PROFILE"/grub/loopback.cfg "$PROFILE"/syslin
   [ "$SERIAL" -eq 1 ] && sed -i -e 's|archisosearchuuid=%ARCHISO_UUID%|archisosearchuuid=%ARCHISO_UUID% console=tty0 console=ttyS0,115200|g' "$f"
 done
 
+# a second entry with basic graphics, for screens that stay black
+. "$ROOT/tools/iso/boot-entries.sh"
+add_safe_graphics "$PROFILE"/grub/grub.cfg "$PROFILE"/grub/loopback.cfg "$PROFILE"/syslinux/*.cfg
+
 # --- build (root needed)
 echo "building the ISO into $OUT (this downloads packages and takes several minutes)..."
 $AS_ROOT mkarchiso -v -w "$WORK/mkarchiso" -o "$OUT" "$PROFILE"
