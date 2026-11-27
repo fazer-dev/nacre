@@ -86,6 +86,10 @@ pub trait Widget {
         let (w, h) = preset(self.sizes()[0]);
         ((w * 0.75).max(CELL), (h * 0.75).max(CELL))
     }
+    /// A sticky note's number (notes are widgets the desktop draws itself; see notes.rs).
+    fn note(&self) -> Option<u64> {
+        None
+    }
     /// Needs CPU/memory statistics.
     fn wants_stats(&self) -> bool {
         false
@@ -107,6 +111,7 @@ impl Registry {
         r.register("calendar", || Box::new(CalendarWidget { offset: 0 }));
         r.register("system", || Box::new(SystemWidget));
         r.register("notifications", || Box::new(NotificationsWidget));
+        r.register("note", || Box::new(NoteWidget { id: 0 }));
         r
     }
     pub fn register(&mut self, kind: &'static str, f: Factory) {
@@ -203,11 +208,19 @@ impl WidgetLayer {
     fn parse(&mut self, text: &str) {
         for line in text.lines() {
             let p: Vec<&str> = line.split_whitespace().collect();
-            if p.len() != 4 && p.len() != 5 {
+            // sticky notes carry their number: "note col row width height id"
+            let note = if p.first() == Some(&"note") { p.get(5).and_then(|v| v.parse::<u64>().ok()) } else { None };
+            if p.len() != 4 && p.len() != 5 && note.is_none() {
+                continue;
+            }
+            if p[0] == "note" && note.is_none() {
                 continue;
             }
             let (Ok(col), Ok(row)) = (p[1].parse::<i32>(), p[2].parse::<i32>()) else { continue };
-            let Some(w) = self.registry.create(p[0]) else { continue };
+            let Some(mut w) = self.registry.create(p[0]) else { continue };
+            if let Some(id) = note {
+                w = Box::new(NoteWidget { id });
+            }
             // "kind col row width height"; older layouts: "kind col row size-number"
             let (width, height) = if p.len() == 4 {
                 let Ok(size) = p[3].parse::<usize>() else { continue };
@@ -224,7 +237,7 @@ impl WidgetLayer {
         }
     }
     pub fn save(&self) {
-        let text: String = self.items.iter().map(|i| format!("{} {} {} {:.0} {:.0}\n", i.kind, i.col, i.row, i.width, i.height)).collect();
+        let text: String = self.items.iter().map(|i| format!("{} {} {} {:.0} {:.0}{}\n", i.kind, i.col, i.row, i.width, i.height, i.w.note().map_or(String::new(), |id| format!(" {id}")))).collect();
         let p = Self::path();
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
@@ -283,6 +296,33 @@ impl Desktop {
         let right = wb.right() - MARGIN - p.col as f32 * STEP;
         Rect::new(right - p.width, wb.y + MARGIN + p.row as f32 * STEP, p.width, p.height)
     }
+    /// The rectangle a widget is drawn in (following the pointer while it is moved); `None` if it does not fit.
+    pub(super) fn widget_shown_rect(&self, i: usize) -> Option<Rect> {
+        if i >= self.widgets.items.len() || !self.widget_fits(i) {
+            return None;
+        }
+        let r = self.widget_rect(i);
+        Some(match self.widgets.grab {
+            Some(Grab::Move { i: moving, ox, oy }) if moving == i => Rect::new(self.ui.mx - ox, self.ui.my - oy, r.w, r.h),
+            _ => r,
+        })
+    }
+    /// The grid cell for a widget of this size whose top-left corner should be near (x, y): the nearest free one.
+    pub(super) fn widget_cell_near(&self, x: f32, y: f32, width: f32, height: f32) -> (i32, i32) {
+        let (cols, rows) = self.widget_grid();
+        let wb = self.work_bounds();
+        let (w, h) = (span(width), span(height));
+        let col = (((wb.right() - MARGIN - (x + width)) / STEP).round() as i32).clamp(0, (cols - w).max(0));
+        let row = (((y - wb.y - MARGIN) / STEP).round() as i32).clamp(0, (rows - h).max(0));
+        let mut free: Vec<(i32, i32)> = (0..=(cols - w).max(0)).flat_map(|c| (0..=(rows - h).max(0)).map(move |r| (c, r))).filter(|&(c, r)| self.widgets.free((c, r, w, h), None, cols, rows)).collect();
+        free.sort_by_key(|&(c, r)| (c - col).pow(2) + (r - row).pow(2));
+        // a full screen: overlap rather than hide it
+        free.first().copied().unwrap_or((col, row))
+    }
+    /// Is (x, y) on an edge that resizes widget `i`?
+    pub(super) fn widget_resize_edge(&self, i: usize, x: f32, y: f32) -> bool {
+        self.resize_grab_at(i, x, y).is_some()
+    }
     /// Does it fit on this screen (those that do not are hidden, not lost)?
     fn widget_fits(&self, i: usize) -> bool {
         let (cols, rows) = self.widget_grid();
@@ -307,6 +347,10 @@ impl Desktop {
         }
     }
     pub fn add_widget(&mut self, kind: &str) -> bool {
+        // a note is a widget with its own contents: make both
+        if kind == "note" {
+            return self.add_note_widget();
+        }
         let (cols, rows) = self.widget_grid();
         let Some(w) = self.widgets.registry.create(kind) else { return false };
         let (sw, sh) = w.sizes()[0];
@@ -320,6 +364,12 @@ impl Desktop {
         true
     }
     pub fn remove_widget(&mut self, i: usize) {
+        // removing a note deletes its text, so one with text asks first
+        if let Some(id) = self.widgets.items.get(i).and_then(|p| p.w.note()) {
+            if self.note_text(id).is_some() {
+                return self.ask_delete_note(id);
+            }
+        }
         if i < self.widgets.items.len() {
             self.widgets.items.remove(i);
             self.widgets.grab = None;
@@ -390,7 +440,7 @@ impl Desktop {
         if !self.settings.widgets_show || self.widgets.edit || self.widgets.items.is_empty() {
             return false;
         }
-        let blocked = self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.tray_popup_open() || self.bt_ui.popup || self.drag.is_some() || self.bar_contains(self.ui.mx, self.ui.my) || self.topmost_at(self.ui.mx, self.ui.my).is_some() || self.note_at(self.ui.mx, self.ui.my).is_some();
+        let blocked = self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.tray_popup_open() || self.bt_ui.popup || self.drag.is_some() || self.bar_contains(self.ui.mx, self.ui.my) || self.topmost_at(self.ui.mx, self.ui.my).is_some();
         let (mx, my) = (self.ui.mx, self.ui.my);
         // the widget under the pointer shows its resize corner; dragging it (or the edges) resizes
         let hovered = if blocked { None } else { (0..self.widgets.items.len()).find(|&i| self.widget_fits(i) && self.widget_rect(i).inset(-6.0).contains(mx, my)) };
@@ -478,9 +528,14 @@ impl Desktop {
         let rects: Vec<(bool, Rect)> = (0..self.widgets.items.len()).map(|i| (self.widget_fits(i), self.widget_rect(i))).collect();
         let grab = self.widgets.grab;
         let mut items = std::mem::take(&mut self.widgets.items);
+        let mut notes = vec![];
         for (i, p) in items.iter_mut().enumerate() {
             let (fits, mut r) = rects[i];
             if !fits {
+                continue;
+            }
+            if let Some(id) = p.w.note() {
+                notes.push(id);
                 continue;
             }
             if let Some(Grab::Move { i: di, ox, oy }) = grab {
@@ -515,6 +570,9 @@ impl Desktop {
             c.end_layer();
         }
         self.widgets.items = items;
+        for id in notes {
+            self.draw_note(c, id);
+        }
         if let Some(a) = action {
             self.widget_action(a);
         }
@@ -565,6 +623,9 @@ impl Desktop {
         let gallery = self.widget_gallery_rect();
         let mut remove = None;
         let mut next_size = None;
+        if self.ui.clicked && !menu && self.note_confirm_click(mx, my) {
+            self.ui.clicked = false;
+        }
         if self.ui.clicked && !menu && self.widgets.grab.is_none() && !gallery.contains(mx, my) {
             for i in 0..self.widgets.items.len() {
                 if !self.widget_fits(i) {
@@ -694,6 +755,34 @@ fn date_text(now: DateTime<Local>) -> String {
     let wd = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][now.weekday().num_days_from_monday() as usize];
     let mo = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][now.month0() as usize];
     format!("{wd}, {mo} {}", now.day())
+}
+
+/// A sticky note's place on the desktop. The desktop draws its contents (notes.rs).
+pub struct NoteWidget {
+    pub id: u64,
+}
+impl Widget for NoteWidget {
+    fn kind(&self) -> &'static str {
+        "note"
+    }
+    fn title(&self) -> &'static str {
+        "Sticky note"
+    }
+    fn about(&self) -> &'static str {
+        "Markdown, check boxes and colours"
+    }
+    fn sizes(&self) -> &'static [(u8, u8)] {
+        &[(3, 3), (2, 2), (4, 3), (4, 4)]
+    }
+    fn min_size(&self) -> (f32, f32) {
+        (188.0, 138.0)
+    }
+    fn note(&self) -> Option<u64> {
+        Some(self.id)
+    }
+    fn draw(&mut self, _c: &mut Canvas, _r: Rect, _size: usize, _cx: &WidgetCtx) -> Option<WidgetAction> {
+        None
+    }
 }
 
 pub struct ClockWidget;

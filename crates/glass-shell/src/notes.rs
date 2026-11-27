@@ -1,6 +1,6 @@
-//! Sticky notes on the desktop. A note shows its Markdown (headings, lists, check boxes, code, text colours...);
-//! double-click it to edit the text with the same keys as the editor. Notes sit above widgets and under windows,
-//! and are saved to `notes.json` in the Glass configuration folder.
+//! Sticky notes: a kind of desktop widget. The widget system places, moves, resizes, removes and remembers them; this
+//! file holds their text (saved to `notes.json` in the Glass configuration folder), shows its Markdown (headings, lists,
+//! check boxes, code, text colours...) and edits it with the same keys as the editor (double-click a note).
 use super::*;
 use glass_ui::edit::{self, Editor, Key, Mods, Outcome, Sel};
 use glass_ui::markdown::{self, Doc, Style};
@@ -39,7 +39,7 @@ const TOOL: f32 = 28.0;
 const TEXT: f32 = 14.0;
 const ROW: f32 = 21.0;
 const PAD: f32 = 14.0;
-const MIN: (f32, f32) = (190.0, 130.0);
+const MIN: (f32, f32) = (188.0, 130.0);
 const MAX: (f32, f32) = (1000.0, 900.0);
 const MAX_NOTES: usize = 100;
 const MAX_TEXT: usize = 100_000;
@@ -76,12 +76,6 @@ struct Editing {
     goal: Option<f32>,
 }
 
-#[derive(Clone, Copy)]
-enum Grab {
-    Move { id: u64, ox: f32, oy: f32 },
-    Size { id: u64, ox: f32, oy: f32 },
-}
-
 #[derive(Default)]
 pub struct NotesLayer {
     /// Back to front.
@@ -89,7 +83,6 @@ pub struct NotesLayer {
     /// Where the notes are saved; none until `load_stickies`, so nothing can overwrite a file that was never read.
     file: Option<PathBuf>,
     editing: Option<Editing>,
-    grab: Option<Grab>,
     /// Note whose colour choices are showing.
     palette: Option<u64>,
     /// Note asking to be deleted.
@@ -286,7 +279,6 @@ pub struct NoteLayout {
     pub colour: Rect,
     pub edit: Rect,
     pub close: Rect,
-    pub grip: Rect,
     pub body: Rect,
     pub tools: Vec<(Tool, Rect)>,
 }
@@ -297,6 +289,7 @@ impl Desktop {
         if let Some(p) = self.notes.load(glass_ui::settings::config_dir().join("notes.json")) {
             self.notify("Sticky notes", &p);
         }
+        self.sync_note_widgets();
     }
     /// A new note at (x, y), ready for typing.
     pub fn new_note(&mut self, x: f32, y: f32) -> Option<u64> {
@@ -308,13 +301,53 @@ impl Desktop {
         let id = self.notes.next_id();
         let color = self.notes.items.last().map_or(0, |n| (n.color + 1) % 5);
         let wb = self.work_bounds_in(self.screen_at(x, y));
-        let (w, h) = (320.0, 240.0);
+        let (w, h) = widgets::preset((3, 3));
         let x = x.clamp(wb.x + 8.0, (wb.right() - w - 8.0).max(wb.x + 8.0));
         let y = y.clamp(wb.y + 8.0, (wb.bottom() - h - 8.0).max(wb.y + 8.0));
         self.notes.items.push(Sticky { id, x, y, w, h, color, text: String::new() });
         self.notes.changed();
+        self.place_note(id, x, y, (w, h));
+        // a note that cannot be seen would be lost: show the widgets
+        if !self.settings.widgets_show {
+            self.settings.widgets_show = true;
+            self.settings_dirty = true;
+        }
         self.edit_note(id);
         Some(id)
+    }
+    /// Give a note its widget, in the free cells nearest to where it was asked for.
+    fn place_note(&mut self, id: u64, x: f32, y: f32, size: (f32, f32)) {
+        let (width, height) = (size.0.clamp(MIN.0, MAX.0), size.1.clamp(MIN.1, MAX.1));
+        let (col, row) = self.widget_cell_near(x, y, width, height);
+        self.widgets.items.push(widgets::Placed { kind: "note".into(), col, row, width, height, w: Box::new(widgets::NoteWidget { id }) });
+        self.widgets_save();
+    }
+    /// "Add" in the widget gallery or the editor's menu.
+    pub(super) fn add_note_widget(&mut self) -> bool {
+        let editing = self.widgets.edit;
+        let s = self.primary();
+        let made = self.new_note(s.x + s.w * 0.45, s.y + s.h * 0.2).is_some();
+        if editing {
+            // typing starts once the widget editor is left (double-click the note)
+            self.finish_note();
+        }
+        made
+    }
+    /// Every note has one widget and every note widget a note (after loading).
+    fn sync_note_widgets(&mut self) {
+        if self.notes.file.is_none() {
+            return;
+        }
+        let notes = &self.notes;
+        let mut seen = std::collections::HashSet::new();
+        self.widgets.items.retain(|p| p.w.note().is_none_or(|id| notes.index(id).is_some() && seen.insert(id)));
+        let missing: Vec<Sticky> = self.notes.items.iter().filter(|n| !seen.contains(&n.id)).cloned().collect();
+        for n in missing {
+            self.place_note(n.id, n.x, n.y, (n.w, n.h));
+        }
+    }
+    fn note_widget(&self, id: u64) -> Option<usize> {
+        self.widgets.items.iter().position(|p| p.w.note() == Some(id))
     }
     /// A new note where it does not hide an earlier new one (keyboard shortcut).
     pub fn new_note_somewhere(&mut self) {
@@ -328,14 +361,13 @@ impl Desktop {
             return;
         }
         self.finish_note();
-        let n = self.notes.items.remove(i);
+        let n = &self.notes.items[i];
         let mut ed = Editor::new(&n.text);
         ed.markdown = true;
         ed.auto_pairs = false;
         ed.tab_width = 2;
         let end = ed.text().len();
         ed.select(end, end);
-        self.notes.items.push(n);
         self.notes.editing = Some(Editing { id, ed, rows: vec![], wrapped: (u64::MAX, 0), widths: HashMap::new(), scroll: 0.0, follow: true, selecting: false, goal: None });
         self.notes.confirm = None;
         self.notes.palette = None;
@@ -368,6 +400,11 @@ impl Desktop {
             self.notes.editing = None;
         }
         if let Some(i) = self.notes.index(id) {
+            if let Some(k) = self.note_widget(id) {
+                self.widgets.items.remove(k);
+                self.widgets.grab = None;
+                self.widgets_save();
+            }
             self.notes.items.remove(i);
             self.notes.confirm = None;
             self.notes.docs.remove(&id);
@@ -395,7 +432,11 @@ impl Desktop {
         n.id = self.notes.next_id();
         n.x += 28.0;
         n.y += 28.0;
+        let at = self.note_rect(id).map_or((n.x, n.y), |r| (r.x, r.y + r.h + widgets::GAP));
+        let size = self.note_rect(id).map_or((n.w, n.h), |r| (r.w, r.h));
+        let new = n.id;
         self.notes.items.push(n);
+        self.place_note(new, at.0, at.1, size);
         self.notes.changed();
         self.save_stickies();
     }
@@ -511,15 +552,23 @@ impl Desktop {
     }
 
     // ------------------------------------------------------------------ layout and pointer
-    /// A note's rectangle, kept reachable if the screens changed since it was placed.
-    fn note_rect(&self, n: &Sticky) -> Rect {
-        let wb = self.work_bounds_in(self.screen_at(n.x + n.w / 2.0, n.y + HEAD / 2.0));
-        let (w, h) = (n.w.min(wb.w), n.h.min(wb.h));
-        Rect::new(n.x.clamp(wb.x - w + 60.0, (wb.right() - 60.0).max(wb.x)), n.y.clamp(wb.y, (wb.bottom() - HEAD).max(wb.y)), w, h)
+    /// Where a note is: its widget's rectangle (following the pointer while it is moved). `None` while it is not shown
+    /// (widgets switched off, or no room on this screen).
+    fn note_rect(&self, id: u64) -> Option<Rect> {
+        if !self.settings.widgets_show && !self.widgets.edit {
+            return None;
+        }
+        let i = self.note_widget(id)?;
+        self.widget_shown_rect(i)
+    }
+    /// A note's rectangle, also while the widget editor is open (tests).
+    #[cfg(test)]
+    pub fn note_layout_in_editor(&self, id: u64) -> Option<Rect> {
+        self.note_rect(id)
     }
     pub fn note_layout(&self, id: u64) -> Option<NoteLayout> {
-        let n = &self.notes.items[self.notes.index(id)?];
-        let r = self.note_rect(n);
+        self.notes.index(id)?;
+        let r = self.note_rect(id)?;
         let editing = self.editing_note() == Some(id);
         let button = |k: f32| Rect::new(r.right() - 8.0 - 24.0 * (k + 1.0), r.y + 4.0, 22.0, 22.0);
         let mut tools = vec![];
@@ -539,7 +588,7 @@ impl Desktop {
             }
         }
         let top = tools.last().map_or(r.y + HEAD, |t| t.1.bottom() + 4.0);
-        Some(NoteLayout { rect: r, head: Rect::new(r.x, r.y, r.w, HEAD), close: button(0.0), edit: button(1.0), colour: button(2.0), grip: Rect::new(r.right() - 18.0, r.bottom() - 18.0, 18.0, 18.0), body: Rect::new(r.x + PAD, top + 2.0, r.w - 2.0 * PAD, (r.bottom() - top - 12.0).max(10.0)), tools })
+        Some(NoteLayout { rect: r, head: Rect::new(r.x, r.y, r.w, HEAD), close: button(0.0), edit: button(1.0), colour: button(2.0), body: Rect::new(r.x + PAD, top + 2.0, r.w - 2.0 * PAD, (r.bottom() - top - 12.0).max(10.0)), tools })
     }
     fn colour_swatches(r: Rect) -> [Rect; 7] {
         std::array::from_fn(|k| Rect::new(r.x + 10.0 + k as f32 * ((r.w - 20.0) / 7.0), r.y + HEAD + 2.0, ((r.w - 20.0) / 7.0).min(26.0), 24.0))
@@ -551,7 +600,7 @@ impl Desktop {
     /// Something above the desktop is in the way of the notes.
     fn notes_covered(&self) -> bool {
         let (mx, my) = (self.ui.mx, self.ui.my);
-        self.input_captured() || self.kiosk || self.modal_overlay() || self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.tray_popup_open() || self.bt_ui.popup || self.drag.is_some() || self.widgets.grab.is_some() || self.bar_contains(mx, my) || self.topmost_at(mx, my).is_some() || self.toast_under(mx, my)
+        self.input_captured() || self.kiosk || self.modal_overlay() || self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.tray_popup_open() || self.bt_ui.popup || self.drag.is_some() || self.widgets.grab.is_some() || self.widgets.edit || self.bar_contains(mx, my) || self.topmost_at(mx, my).is_some() || self.toast_under(mx, my)
     }
     /// Where the k-th check box of a note's formatted view is on screen.
     pub fn note_task_rect(&self, id: u64, k: usize) -> Option<Rect> {
@@ -560,12 +609,26 @@ impl Desktop {
         let scroll = self.notes.scroll.get(&id).copied().unwrap_or(0.0);
         Some(Rect::new(l.body.x + r.x, l.body.y + r.y - scroll, r.w, r.h))
     }
-    /// The front-most note under a point (nothing else in the way).
+    /// A click on the "Delete this note?" question. True when it answered it.
+    pub(super) fn note_confirm_click(&mut self, x: f32, y: f32) -> bool {
+        let Some(id) = self.notes.confirm else { return false };
+        let Some(r) = self.note_rect(id) else { return false };
+        let (yes, no) = Self::confirm_buttons(r);
+        if yes.contains(x, y) {
+            self.delete_note(id);
+        } else if no.contains(x, y) {
+            self.notes.confirm = None;
+        } else {
+            return false;
+        }
+        true
+    }
+    /// The note under a point (nothing else in the way).
     pub fn note_at(&self, x: f32, y: f32) -> Option<u64> {
         if self.windows.iter().any(|w| !w.closing && !w.minimized && w.rect.contains(x, y)) || self.bar_contains(x, y) {
             return None;
         }
-        self.notes.items.iter().rev().find(|n| self.note_rect(n).contains(x, y)).map(|n| n.id)
+        self.notes.items.iter().find(|n| self.note_rect(n.id).is_some_and(|r| r.contains(x, y))).map(|n| n.id)
     }
     /// Pointer input for the notes; runs before the widgets so a note on top of one gets the click.
     pub(super) fn notes_pointer(&mut self) {
@@ -574,43 +637,16 @@ impl Desktop {
         self.notes.was_down = down;
         let (mx, my) = (self.ui.mx, self.ui.my);
         let fresh = std::mem::take(&mut self.notes.fresh);
+        // while widgets are edited, the editor handles every click (including a note's delete question)
+        if self.widgets.edit {
+            self.finish_note();
+            return;
+        }
         if self.notes.editing.is_some() {
             let top = self.windows.iter().rev().find(|w| !w.closing && !w.minimized).map(|w| w.id);
             if top != self.notes.top_at_edit || self.input_captured() {
                 self.finish_note();
             }
-        }
-        // moving and resizing follow the pointer wherever it goes
-        if let Some(g) = self.notes.grab {
-            match g {
-                Grab::Move { id, ox, oy } => {
-                    if let Some(i) = self.notes.index(id) {
-                        let wb = self.work_bounds_in(self.screen_at(mx, my));
-                        let (x, y) = (mx - ox, (my - oy).max(wb.y));
-                        let n = &mut self.notes.items[i];
-                        if (n.x, n.y) != (x, y) {
-                            (n.x, n.y) = (x, y);
-                            self.notes.changed();
-                        }
-                    }
-                }
-                Grab::Size { id, ox, oy } => {
-                    if let Some(i) = self.notes.index(id) {
-                        let n = &mut self.notes.items[i];
-                        let (w, h) = ((mx - n.x + ox).clamp(MIN.0, MAX.0), (my - n.y + oy).clamp(MIN.1, MAX.1));
-                        if (n.w, n.h) != (w, h) {
-                            (n.w, n.h) = (w, h);
-                            self.notes.changed();
-                        }
-                    }
-                }
-            }
-            if !down {
-                self.notes.grab = None;
-                self.save_stickies();
-            }
-            self.ui.clicked = false;
-            return;
         }
         if let Some(e) = self.notes.editing.as_mut() {
             if e.selecting {
@@ -651,26 +687,20 @@ impl Desktop {
         if self.editing_note().is_some_and(|e| e != id) {
             self.finish_note();
         }
-        // to the front
-        if let Some(i) = self.notes.index(id) {
-            if i + 1 != self.notes.items.len() {
-                let n = self.notes.items.remove(i);
-                self.notes.items.push(n);
-                self.notes.changed();
+        let Some(l) = self.note_layout(id) else { return };
+        // the left and bottom edges resize, as on every widget
+        if let Some(i) = self.note_widget(id) {
+            if self.widget_resize_edge(i, mx, my) && !l.tools.iter().any(|(_, r)| r.contains(mx, my)) {
+                self.ui.clicked = true;
+                return;
             }
         }
-        let Some(l) = self.note_layout(id) else { return };
         let now = Instant::now();
         let double = self.notes.last_click.is_some_and(|(last, t, x, y)| last == id && now - t < Duration::from_millis(400) && (x - mx).hypot(y - my) < 6.0);
         // a third click starts over rather than counting as another double
         self.notes.last_click = (!double).then_some((id, now, mx, my));
         if self.notes.confirm == Some(id) {
-            let (yes, no) = Self::confirm_buttons(l.rect);
-            if yes.contains(mx, my) {
-                self.delete_note(id);
-            } else if no.contains(mx, my) {
-                self.notes.confirm = None;
-            }
+            self.note_confirm_click(mx, my);
             return;
         }
         if self.notes.palette == Some(id) {
@@ -695,14 +725,15 @@ impl Desktop {
             self.notes.palette = Some(id);
         } else if let Some(&(t, _)) = l.tools.iter().find(|(_, r)| r.contains(mx, my)) {
             self.note_tool(t);
-        } else if l.grip.contains(mx, my) {
-            self.notes.grab = Some(Grab::Size { id, ox: l.rect.right() - mx, oy: l.rect.bottom() - my });
         } else if l.head.contains(mx, my) {
             if double {
                 self.edit_note(id);
                 self.notes.fresh = false;
             } else {
-                self.notes.grab = Some(Grab::Move { id, ox: mx - l.rect.x, oy: my - l.rect.y });
+                // the widget system moves it (and snaps it to the grid when released)
+                if let Some(i) = self.note_widget(id) {
+                    self.widgets.grab = Some(widgets::Grab::Move { i, ox: mx - l.rect.x, oy: my - l.rect.y });
+                }
             }
         } else if self.editing_note() == Some(id) {
             let e = self.notes.editing.as_mut().expect("editing");
@@ -761,8 +792,8 @@ impl Desktop {
     }
 
     // ------------------------------------------------------------------ drawing
-    /// Draw the notes; returns true while something needs further frames.
-    pub(super) fn draw_stickies(&mut self, c: &mut Canvas) -> bool {
+    /// Key repeat and the delayed save (the widgets draw the notes); true while further frames are needed.
+    pub(super) fn tick_stickies(&mut self) -> bool {
         // key repeat and the delayed save
         if let Some((key, m, when)) = self.notes.held {
             if !self.note_wants_keys() {
@@ -775,16 +806,12 @@ impl Desktop {
                 }
             }
         }
-        if self.notes.dirty.is_some_and(|t| t.elapsed() >= SAVE_AFTER) && self.notes.grab.is_none() {
+        if self.notes.dirty.is_some_and(|t| t.elapsed() >= SAVE_AFTER) {
             self.save_stickies();
-        }
-        let ids: Vec<u64> = self.notes.items.iter().map(|n| n.id).collect();
-        for id in ids {
-            self.draw_note(c, id);
         }
         self.notes.held.is_some() || self.notes.dirty.is_some()
     }
-    fn draw_note(&mut self, c: &mut Canvas, id: u64) {
+    pub(super) fn draw_note(&mut self, c: &mut Canvas, id: u64) {
         let (Some(l), Some(i)) = (self.note_layout(id), self.notes.index(id)) else { return };
         let t = self.tokens.clone();
         let n = self.notes.items[i].clone();
@@ -904,14 +931,6 @@ impl Desktop {
             }
         }
         c.pop_clip();
-        // resize mark
-        if hover || editing {
-            let g = l.grip;
-            for k in 0..2 {
-                let o = 5.0 + k as f32 * 5.0;
-                c.line(g.right() - o - 1.0, g.bottom() - 5.0, g.right() - 5.0, g.bottom() - o - 1.0, 1.5, a(140));
-            }
-        }
         if self.notes.palette == Some(id) {
             let sw = Self::colour_swatches(r);
             c.fill_rrect(Rect::new(r.x + 6.0, sw[0].y - 2.0, r.w - 12.0, 28.0), 9.0, [28, 30, 40, 240]);

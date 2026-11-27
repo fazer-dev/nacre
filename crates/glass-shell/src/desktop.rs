@@ -2107,7 +2107,7 @@ impl Desktop {
         if fs.is_none() && !self.kiosk {
             self.notes_pointer();
             animating |= self.draw_widgets(c, dt_ms);
-            animating |= self.draw_stickies(c);
+            animating |= self.tick_stickies();
         }
 
         // Keyboard focus belongs to a window: switching the active window clears it.

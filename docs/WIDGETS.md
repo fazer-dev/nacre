@@ -1,5 +1,7 @@
 # Widgets
 
+Sticky notes are one of the widgets (see STICKY_NOTES.md).
+
 Widgets are small glass cards on the desktop (clock, calendar, system, notifications). **Resize** one to any size by dragging its left edge, bottom edge or bottom-left corner (the mark appears under the pointer; a size within a few units of whole grid cells snaps to them). Right-click one for its preset sizes, removal and the editor. Right-click the desktop → **Edit widgets** (or **Super+W**) to drag them around the grid, resize, add more from the gallery, step through preset sizes (↗) or remove (✕); in the editor a right click offers adding widgets and **Done editing**. Settings → **Widgets** turns them on or off and adds them too. The layout is saved to `~/.config/glass-desktop/widgets.txt` (`kind col row width height` per line: grid cell from the top-right of the work area, size in layout units). A widget that does not fit a smaller screen is hidden, not lost.
 
 ## Writing a widget (for apps and future packages)

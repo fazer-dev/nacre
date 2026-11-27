@@ -508,17 +508,6 @@ impl Desktop {
         ];
         self.open_ctx_at(items, x, y);
     }
-    pub(super) fn note_menu(&mut self, id: u64, x: f32, y: f32) {
-        let items = vec![
-            ("Edit note".to_string(), CtxAct::EditSticky(id)),
-            ("Colour…".to_string(), CtxAct::StickyColours(id)),
-            ("Copy text".to_string(), CtxAct::CopySticky(id)),
-            ("Duplicate".to_string(), CtxAct::DuplicateSticky(id)),
-            ("New sticky note".to_string(), CtxAct::NewSticky(x + 24.0, y + 24.0)),
-            ("Delete note".to_string(), CtxAct::DeleteSticky(id)),
-        ];
-        self.open_ctx_at(items, x, y);
-    }
     /// Right-click on a part of the taskbar with no app.
     pub(super) fn bar_menu(&mut self, x: f32, y: f32) {
         let items = vec![("Task Manager".to_string(), CtxAct::OpenApp(AppKind::Tasks)), ("Taskbar settings…".to_string(), CtxAct::Page(P_TASKBAR))];
@@ -536,7 +525,25 @@ impl Desktop {
                 }
             }
         }
-        items.push(("Remove widget".to_string(), CtxAct::RemoveWidget(i)));
+        match p.w.note() {
+            // a note's own actions come first
+            Some(id) => {
+                let mut all = vec![
+                    ("Edit note".to_string(), CtxAct::EditSticky(id)),
+                    ("Colour…".to_string(), CtxAct::StickyColours(id)),
+                    ("Copy text".to_string(), CtxAct::CopySticky(id)),
+                    ("Duplicate".to_string(), CtxAct::DuplicateSticky(id)),
+                ];
+                if self.widgets.edit {
+                    // while editing widgets a note is moved and resized, not written in
+                    all.retain(|a| matches!(a.1, CtxAct::DuplicateSticky(_) | CtxAct::CopySticky(_)));
+                }
+                all.append(&mut items);
+                items = all;
+                items.push(("Delete note".to_string(), CtxAct::DeleteSticky(id)));
+            }
+            None => items.push(("Remove widget".to_string(), CtxAct::RemoveWidget(i))),
+        }
         let done = if self.widgets.edit { "Done editing" } else { "Move and resize widgets" };
         items.push((done.to_string(), CtxAct::EditWidgets));
         self.open_ctx_at(items, x, y);

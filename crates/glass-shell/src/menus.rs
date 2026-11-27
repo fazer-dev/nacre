@@ -161,10 +161,9 @@ impl Desktop {
                     self.title_menu(wid, mx, my);
                 }
                 Some(_) => {}
-                None => match (self.note_at(mx, my), self.widget_at(mx, my)) {
-                    (Some(id), _) => self.note_menu(id, mx, my),
-                    (None, Some(i)) => self.widget_menu(i, mx, my),
-                    (None, None) => self.desktop_menu(mx, my),
+                None => match self.widget_at(mx, my) {
+                    Some(i) => self.widget_menu(i, mx, my),
+                    None => self.desktop_menu(mx, my),
                 },
             }
             return;

@@ -2486,6 +2486,7 @@ mod focused {
         let shots: Option<&Path> = shots_dir.as_deref();
         let s = &mut h;
         s.d.windows.clear();
+        s.d.load_widgets();
         s.d.load_stickies();
         let none = Mods::default();
         let ctrl = Mods { ctrl: true, ..none };
@@ -2551,14 +2552,18 @@ mod focused {
         let r = s.d.note_task_rect(id, 0).expect("check box");
         s.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
         s.check("clicking a check box ticks it", s.d.note_text(id).unwrap().contains("- [x] oat milk"), format!("{:?}", s.d.note_text(id)));
-        // drag by the header, resize by the corner
+        // notes are widgets: the header drags them (snapping to the widget grid), the left and bottom edges resize
+        let widget_of = |s: &Harness, id: u64| s.d.widgets.items.iter().position(|p| p.w.note() == Some(id));
+        s.check("a note is a widget", widget_of(s, id).is_some(), "widget".into());
         let before = s.d.note_layout(id).unwrap().rect;
-        s.drag((before.x + 60.0, before.y + 12.0), (before.x - 140.0, before.y + 62.0));
+        s.drag((before.x + 60.0, before.y + 12.0), (before.x - 240.0, before.y + 112.0));
+        s.settle();
         let moved = s.d.note_layout(id).unwrap().rect;
-        s.check("dragging the header moves the note", (moved.x - (before.x - 200.0)).abs() < 1.0 && (moved.y - (before.y + 50.0)).abs() < 1.0, format!("{before:?} -> {moved:?}"));
-        s.drag((moved.right() - 7.0, moved.bottom() - 7.0), (moved.right() + 53.0, moved.bottom() + 73.0));
+        s.check("dragging the header moves the note", (moved.x - (before.x - 300.0)).abs() < 1.0 && (moved.y - (before.y + 100.0)).abs() < 1.0, format!("{before:?} -> {moved:?}"));
+        s.drag((moved.x + 2.0, moved.bottom() - 2.0), (moved.x - 98.0, moved.bottom() + 98.0));
+        s.settle();
         let sized = s.d.note_layout(id).unwrap().rect;
-        s.check("dragging the corner resizes it", (sized.w - moved.w - 60.0).abs() < 1.0 && (sized.h - moved.h - 80.0).abs() < 1.0, format!("{sized:?}"));
+        s.check("dragging its corner resizes it", (sized.w - moved.w - 100.0).abs() < 1.5 && (sized.h - moved.h - 100.0).abs() < 1.5 && (sized.right() - moved.right()).abs() < 1.0, format!("{moved:?} -> {sized:?}"));
         // double click edits again
         s.click(sized.x + 100.0, sized.bottom() - 40.0);
         s.click(sized.x + 100.0, sized.bottom() - 40.0);
@@ -2625,10 +2630,39 @@ mod focused {
         s.d.finish_note();
         let mine = s.d.notes.items.clone();
         let mut again = Desktop::new(1280, 800, Settings::default());
+        again.load_widgets();
         again.load_stickies();
         s.check("notes persist", again.notes.items == mine, format!("{} notes", again.notes.items.len()));
+        let places = |d: &Desktop| mine.iter().map(|n| d.note_layout(n.id).map(|l| (l.rect.x, l.rect.y, l.rect.w, l.rect.h))).collect::<Vec<_>>();
+        s.check("where they were put", places(&again) == places(&s.d), format!("{:?} / {:?}", places(&again), places(&s.d)));
+        // a layout without the notes (an older version's) gets widgets for them again
+        std::fs::write(crate::desktop::widgets::WidgetLayer::path(), "clock 0 0 188 88\n").unwrap();
+        let mut old = Desktop::new(1280, 800, Settings::default());
+        old.load_widgets();
+        old.load_stickies();
+        s.check("notes without a widget are given one", old.widgets.items.iter().filter(|p| p.w.note().is_some()).count() == mine.len() && mine.iter().all(|n| old.note_layout(n.id).is_some()), format!("{}", old.widgets.items.len()));
+        s.d.widgets_save();
+        // the widget editor manages them: add from the gallery, remove (asking first when there is text)
+        s.d.toggle_widget_edit();
+        s.settle();
+        let count = s.d.notes.items.len();
+        s.d.add_widget("note");
+        s.settle();
+        s.check("the widget gallery adds a note", s.d.notes.items.len() == count + 1 && s.d.editing_note().is_none() && s.d.widgets.edit, format!("{}", s.d.notes.items.len()));
+        s.shot(shots, "72-sticky-widget-editor.png");
+        let k = widget_of(&s, a).unwrap();
+        let r = s.d.widget_rect(k);
+        s.click(r.right() - 18.0, r.y + 18.0);
+        s.settle();
+        s.check("removing a note with text asks first", s.d.notes.items.len() == count + 1, "asked".into());
+        let r = s.d.note_layout_in_editor(a).unwrap();
+        s.click(r.x + r.w / 2.0 - 40.0, r.bottom() - 30.0);
+        s.settle();
+        s.check("Delete removes the note and its widget", s.d.notes.items.len() == count && widget_of(&s, a).is_none(), format!("{}", s.d.notes.items.len()));
+        s.d.toggle_widget_edit();
+        s.settle();
         // locked: notes take no keys
-        s.d.edit_note(a);
+        s.d.edit_note(b);
         s.d.lock_now();
         s.frame();
         s.check("the lock screen takes the keyboard from notes", !s.d.note_wants_keys(), "locked".into());

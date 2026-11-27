@@ -20,3 +20,9 @@ The copy being run (~/.local) predated them. The current build was installed wit
   get the buttons (docs/UX.md). The old installed copy's Files had no side-button handling.
 - Checks (side-buttons/tests.log): real-session test with button codes, shell scenario, per-app tests. Not tried with
   a physical mouse here.
+
+## Sticky notes are widgets
+- Added from the widget gallery, placed on the grid, moved, resized and removed by the widget system; existing notes get
+  a widget on first start (docs/STICKY_NOTES.md).
+- Checks: notes-widgets/tests.log. Screenshots: notes-widgets/*.png (shell test renders and a headless session).
+- Change from before: free placement is now grid placement, and notes are on the primary screen only.
