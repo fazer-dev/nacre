@@ -74,7 +74,7 @@ pub static PAGES: &[PageDef] = pages![
     P_LOCKSCREEN, "Lock Screen", "Look and idle lock", LockScreen, None, |d, c, _| d.page_lockscreen(c);
     P_KEYBOARD, "Keyboard", "Layouts, keys, repeat", Keyboard, None, |d, c, _| d.page_keyboard(c);
     P_MOUSE, "Mouse & Touchpad", "Pointer speed and gestures", Mouse, None, |d, c, _| d.page_mouse(c);
-    P_ABOUT, "About", "This computer and Glass", General, Some(P_GENERAL), |d, c, _| d.page_about(c);
+    P_ABOUT, "About", "This computer and Nacre", General, Some(P_GENERAL), |d, c, _| d.page_about(c);
     P_DATETIME, "Date & Time", "Clock format and date", LockScreen, Some(P_GENERAL), |d, c, _| d.page_datetime(c);
     P_DEFAULTS, "Default Apps", "What opens links, videos, pictures and files", Software, Some(P_GENERAL), |d, c, _| d.page_defaults(c);
     P_RESET, "Reset", "Restore the default settings", Power, Some(P_GENERAL), |d, c, _| d.page_reset(c);

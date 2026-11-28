@@ -14,7 +14,7 @@ pub struct Shortcut {
     pub target: String,
     /// Shown under the icon (empty: the application's name, or the address's site).
     pub label: String,
-    /// A Glass icon ("star:blue"); empty: the application's own, or a globe.
+    /// A Nacre icon ("star:blue"); empty: the application's own, or a globe.
     pub icon: String,
 }
 

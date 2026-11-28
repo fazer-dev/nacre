@@ -1,4 +1,4 @@
-//! glass-installer: the graphical installer of Glass OS. Runs as a normal window inside the live Glass session.
+//! glass-installer: the graphical installer of Nacre. Runs as a normal window inside the live Nacre session.
 //!   glass-installer                 the installer (keyboard and mouse)
 //!   glass-installer --plan [--disk /dev/vda] [--bios]   print exactly what an install would do, change nothing
 //!   glass-installer --list-disks    list the disks it would offer
@@ -436,8 +436,8 @@ impl Installer {
                 if mark >= 56.0 {
                     glass_ui::brand::mark(c, Rect::new(x + cw - mark, y + 214.0, mark, mark));
                 }
-                c.text(x, y + 20.0, "Install Glass OS", 22.0, true, t.text);
-                let lines = ["This installs Arch Linux with the Glass desktop on a disk of this computer.", "", "• You will pick the disk, create your account and review everything first.", "• Nothing is changed on any disk until you confirm on the last page.", "• You can keep using the live desktop (Wi-Fi, apps) before you start.", "", &format!("This computer starts in {} mode.", if self.firmware == Firmware::Uefi { "UEFI" } else { "BIOS (legacy)" })];
+                c.text(x, y + 20.0, "Install Nacre", 22.0, true, t.text);
+                let lines = ["This installs Arch Linux with the Nacre desktop on a disk of this computer.", "", "• You will pick the disk, create your account and review everything first.", "• Nothing is changed on any disk until you confirm on the last page.", "• You can keep using the live desktop (Wi-Fi, apps) before you start.", "", &format!("This computer starts in {} mode.", if self.firmware == Firmware::Uefi { "UEFI" } else { "BIOS (legacy)" })];
                 for (i, l) in lines.iter().enumerate() {
                     c.text(x, y + 56.0 + i as f32 * 24.0, l, 14.0, false, if i == 6 { t.text_dim } else { t.text });
                 }
@@ -470,7 +470,7 @@ impl Installer {
                 let r = Rect::new(x, y + 46.0 + 6.0 * 58.0, cw, 34.0);
                 self.check(c, r, "Log in automatically", self.autologin, Hit::Autologin);
                 let r2 = Rect::new(x, y + 46.0 + 6.0 * 58.0 + 36.0, cw, 34.0);
-                self.check(c, r2, "Graphical login screen (SDDM with the Glass theme)", self.login_screen, Hit::LoginScreen);
+                self.check(c, r2, "Graphical login screen (SDDM with the Nacre theme)", self.login_screen, Hit::LoginScreen);
                 self.buttons(c, x, h, cw, Some("Back"), Some("Next"), true);
             }
             Page::Review => {
@@ -482,7 +482,7 @@ impl Installer {
                     ("User", self.fields[1].clone()),
                     ("Time zone", self.fields[4].clone()),
                     ("Language", self.fields[5].clone()),
-                    ("Login", format!("{}, {}", if self.login_screen { "Glass login screen" } else { "text console" }, if self.autologin { "automatic" } else { "asks for the password" })),
+                    ("Login", format!("{}, {}", if self.login_screen { "Nacre login screen" } else { "text console" }, if self.autologin { "automatic" } else { "asks for the password" })),
                     ("Boot", if self.firmware == Firmware::Uefi { "UEFI (GRUB)".into() } else { "BIOS (GRUB)".into() }),
                 ];
                 for (i, (k, v)) in rows.iter().enumerate() {
@@ -495,7 +495,7 @@ impl Installer {
                 self.button(c, Rect::new(x, top, cw, 30.0), &format!("{graphics}  ▸ change"), false, Hit::Graphics, true);
                 self.check(c, Rect::new(x, top + 36.0, cw, 30.0), "Set up for games (Steam, 32-bit libraries, GameMode)", self.gaming, Hit::Gaming);
                 let r = Rect::new(x, top + 72.0, cw, 34.0);
-                let label = format!("Erase {} and install Glass OS", self.disk_sel.and_then(|i| self.disks.get(i)).map(|d| d.path.clone()).unwrap_or_default());
+                let label = format!("Erase {} and install Nacre", self.disk_sel.and_then(|i| self.disks.get(i)).map(|d| d.path.clone()).unwrap_or_default());
                 self.check(c, r, &label, self.confirmed, Hit::Confirm);
                 self.buttons(c, x, h, cw, Some("Back"), Some("Install"), self.confirmed);
             }
@@ -520,8 +520,8 @@ impl Installer {
             }
             Page::Done => {
                 c.text(x, y + 20.0, "Installation complete", 22.0, true, t.text);
-                c.text(x, y + 56.0, "Glass OS is installed. Remove the installation medium, then restart.", 14.0, false, t.text);
-                c.text(x, y + 80.0, &format!("Sign in as \"{}\"; Glass starts automatically on the first console.", self.fields[1]), 13.0, false, t.text_dim);
+                c.text(x, y + 56.0, "Nacre is installed. Remove the installation medium, then restart.", 14.0, false, t.text);
+                c.text(x, y + 80.0, &format!("Sign in as \"{}\"; Nacre starts automatically on the first console.", self.fields[1]), 13.0, false, t.text_dim);
                 let b = Rect::new(x + cw - 170.0, h - 80.0, 170.0, 42.0);
                 self.button(c, b, "Restart now", true, Hit::Restart, true);
             }
@@ -654,7 +654,7 @@ impl ApplicationHandler for App {
         if self.window.is_some() {
             return;
         }
-        let attrs = Window::default_attributes().with_title("Install Glass OS").with_inner_size(LogicalSize::new(940.0, 660.0)).with_decorations(false).with_name("glass-installer", "glass-installer");
+        let attrs = Window::default_attributes().with_title("Install Nacre").with_inner_size(LogicalSize::new(940.0, 660.0)).with_decorations(false).with_name("glass-installer", "glass-installer");
         let win = Arc::new(el.create_window(attrs).expect("create window"));
         let ctx = softbuffer::Context::new(win.clone()).expect("softbuffer context");
         self.surface = Some(softbuffer::Surface::new(&ctx, win.clone()).expect("softbuffer surface"));
@@ -680,7 +680,7 @@ impl ApplicationHandler for App {
                     s.resize(w, h).ok();
                     if let Ok(mut buf) = s.buffer_mut() {
                         for (dst, px) in buf.iter_mut().zip(self.canvas.pm.data().chunks_exact(4)) {
-                            // the top byte carries alpha: Glass shows its glass through the see-through parts
+                            // the top byte carries alpha: Nacre shows its glass through the see-through parts
                             *dst = (px[3] as u32) << 24 | (px[0] as u32) << 16 | (px[1] as u32) << 8 | px[2] as u32;
                         }
                         buf.present().ok();

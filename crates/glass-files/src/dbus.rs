@@ -1,6 +1,6 @@
 //! `org.freedesktop.FileManager1`: the interface browsers, chat apps, editors and download managers use to "show in
 //! folder". Firefox calls `ShowItems` for "Show in folder". Each request opens a Files window; the service exits after
-//! it has been quiet for a while when D-Bus started it (a Glass session keeps it running).
+//! it has been quiet for a while when D-Bus started it (a Nacre session keeps it running).
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -84,7 +84,7 @@ impl Service {
 }
 
 /// Serve until another file manager has the name (then there is nothing to do). Started by D-Bus it exits after a quiet
-/// minute; with `GLASS_FILES_DBUS_PERSIST` (a Glass session) it stays until the program that started it ends.
+/// minute; with `GLASS_FILES_DBUS_PERSIST` (a Nacre session) it stays until the program that started it ends.
 pub fn serve() -> Result<(), String> {
     let persist = std::env::var_os("GLASS_FILES_DBUS_PERSIST").is_some();
     let started = Instant::now();

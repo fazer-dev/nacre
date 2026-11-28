@@ -1,4 +1,4 @@
-//! The installation engine of the Glass OS installer: validation, disk discovery and safety rules, the exact list of
+//! The installation engine of the Nacre installer: validation, disk discovery and safety rules, the exact list of
 //! operations that turn a blank disk into an installed system (`plan`), and a runner that executes them.
 //!
 //! The plan is data (`Vec<Step>` of `Op`s): it can be printed (`--plan`), unit-tested, and run. Passwords only ever travel
@@ -30,13 +30,13 @@ pub struct Config {
     pub timezone: String,
     /// e.g. "en_US.UTF-8".
     pub locale: String,
-    /// Log the user in automatically on tty1 (Glass starts right away).
+    /// Log the user in automatically on tty1 (Nacre starts right away).
     pub autologin: bool,
     pub firmware: Firmware,
     /// Also use the first serial port as a kernel/login console (set when the live system was started that way: VMs, servers).
     #[serde(default)]
     pub serial_console: bool,
-    /// Install SDDM with the Glass theme as the graphical login screen (instead of logging in on the text console).
+    /// Install SDDM with the Nacre theme as the graphical login screen (instead of logging in on the text console).
     #[serde(default = "yes")]
     pub login_screen: bool,
     /// Which graphics drivers the new system gets.
@@ -137,7 +137,7 @@ fn yes() -> bool {
     true
 }
 
-/// SDDM's configuration for the Glass login screen.
+/// SDDM's configuration for the Nacre login screen.
 pub fn sddm_conf(user: &str, autologin: bool) -> String {
     let mut s = String::from("[Theme]\nCurrent=glass\n\n[General]\nHaltCommand=/usr/bin/systemctl poweroff\nRebootCommand=/usr/bin/systemctl reboot\n");
     if autologin {
@@ -335,7 +335,7 @@ pub fn plan(cfg: &Config, packages: &[String], root: &str) -> Vec<Step> {
     });
 
     steps.push(Step {
-        title: "Installing the Glass desktop".into(),
+        title: "Installing the Nacre desktop".into(),
         ops: vec![
             run("sh", &["-c", &format!("tar -C / -cf - -T /usr/share/glass-installer/glass-files.txt | tar -C {root} -xf -")]),
             chroot("sh", &["-c", "mkdir -p /usr/share/wayland-sessions && test -x /usr/local/bin/glass-start && test -x /usr/local/bin/glass-session"]),
@@ -358,14 +358,14 @@ pub fn plan(cfg: &Config, packages: &[String], root: &str) -> Vec<Step> {
         chroot("systemctl", &["enable", "NetworkManager", "systemd-timesyncd", "cups.socket"]),
     ];
     if cfg.login_screen {
-        // the graphical login screen: SDDM with the Glass theme; picking the Glass session (or logging in automatically) starts the desktop
+        // the graphical login screen: SDDM with the Nacre theme; picking the Nacre session (or logging in automatically) starts the desktop
         conf.push(Op::Write { path: "/etc/sddm.conf.d/10-glass.conf".into(), content: sddm_conf(u, cfg.autologin), mode: 0o644 });
         conf.push(chroot("systemctl", &["enable", "sddm"]));
     } else {
         // no login manager: logging in on the first console starts the desktop
         conf.push(Op::Write {
             path: format!("/home/{u}/.bash_profile"),
-            content: "# Start the Glass desktop when logging in on the first console\n[ -f ~/.bashrc ] && . ~/.bashrc\nif [ -z \"$WAYLAND_DISPLAY\" ] && [ \"$(tty)\" = /dev/tty1 ]; then\n  exec glass-start\nfi\n".into(),
+            content: "# Start the Nacre desktop when logging in on the first console\n[ -f ~/.bashrc ] && . ~/.bashrc\nif [ -z \"$WAYLAND_DISPLAY\" ] && [ \"$(tty)\" = /dev/tty1 ]; then\n  exec glass-start\nfi\n".into(),
             mode: 0o644,
         });
         conf.push(chroot("chown", &[&format!("{u}:{u}"), &format!("/home/{u}/.bash_profile")]));
@@ -411,7 +411,7 @@ pub fn plan(cfg: &Config, packages: &[String], root: &str) -> Vec<Step> {
     }
     boot.extend(if uefi {
         vec![
-            chroot("grub-install", &["--target=x86_64-efi", "--efi-directory=/boot", "--bootloader-id=Glass", "--removable"]),
+            chroot("grub-install", &["--target=x86_64-efi", "--efi-directory=/boot", "--bootloader-id=Nacre", "--removable"]),
             chroot("grub-mkconfig", &["-o", "/boot/grub/grub.cfg"]),
         ]
     } else {
@@ -644,7 +644,7 @@ mod tests {
         assert!(titles[0].starts_with("Partitioning") && titles[3].starts_with("Installing Arch") && titles[7].contains("boot loader") && titles[8] == "Finishing");
         let text = describe(&p);
         assert!(text.contains("sgdisk -n1:0:+512M -t1:ef00") && text.contains("mkfs.fat -F32 -n ESP /dev/vda1") && text.contains("mkfs.ext4 -F -L glass-root /dev/vda2"));
-        assert!(text.contains("mount /dev/vda1 /mnt/boot") && text.contains("grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=Glass --removable"));
+        assert!(text.contains("mount /dev/vda1 /mnt/boot") && text.contains("grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=Nacre --removable"));
         assert!(text.contains("genfstab -U /mnt") && text.contains(">> /mnt/etc/fstab"));
         assert!(text.contains("useradd -m -G wheel,video,input,audio -s /bin/bash sam"));
         assert!(text.contains("/etc/sddm.conf.d/10-glass.conf") && text.contains("systemctl enable sddm"), "the graphical login screen is the default");
@@ -657,7 +657,7 @@ mod tests {
     fn the_login_screen_is_sddm_with_the_glass_theme_and_can_be_left_out() {
         let c = cfg("/dev/vda", Firmware::Uefi);
         let text = describe(&plan(&c, &[], "/mnt"));
-        // the theme travels with the Glass files and SDDM is enabled in the new system, after the account exists
+        // the theme travels with the Nacre files and SDDM is enabled in the new system, after the account exists
         assert!(text.contains("/etc/sddm.conf.d/10-glass.conf"), "{text}");
         let (user, sddm) = (text.find("useradd").unwrap(), text.find("systemctl enable sddm").unwrap());
         assert!(user < sddm);

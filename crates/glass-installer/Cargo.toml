@@ -2,7 +2,7 @@
 name = "glass-installer"
 version = "0.1.0"
 edition = "2024"
-description = "Graphical installer for Glass OS (Arch Linux + the Glass desktop)"
+description = "Graphical installer for Nacre (Arch Linux + the Nacre desktop)"
 
 [lib]
 path = "src/lib.rs"

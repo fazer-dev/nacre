@@ -1,4 +1,4 @@
-//! glass-session: the Glass desktop as a Wayland compositor.
+//! glass-session: the Nacre desktop as a Wayland compositor.
 //!
 //!   glass-session                         nested: a window on the host desktop; Wayland clients connect to the
 //!                                         printed WAYLAND_DISPLAY socket and appear as glass windows
@@ -102,10 +102,10 @@ fn start_xwayland(comp: &mut Compositor) {
     }
 }
 
-/// What a real Glass session provides to other programs, once its displays exist:
+/// What a real Nacre session provides to other programs, once its displays exist:
 /// - the activation environment, so services started on demand (portals, file choosers) appear on this desktop;
 /// - Files as the file manager: "Show in folder" in browsers and chat apps (`org.freedesktop.FileManager1`), and the
-///   application that opens folders. Both apply to Glass only; other desktops keep their own file manager.
+///   application that opens folders. Both apply to Nacre only; other desktops keep their own file manager.
 fn session_services(comp: &Compositor) {
     let mut vars = vec![("WAYLAND_DISPLAY".to_string(), comp.socket_name.clone()), ("XDG_CURRENT_DESKTOP".into(), "Glass".into()), ("XDG_SESSION_TYPE".into(), "wayland".into())];
     if let Some(n) = comp.x_display() {
@@ -558,7 +558,7 @@ impl ApplicationHandler for App {
         if self.window.is_some() {
             return;
         }
-        let attrs = Window::default_attributes().with_title("Glass Session (nested compositor)").with_inner_size(LogicalSize::new(1280.0, 800.0));
+        let attrs = Window::default_attributes().with_title("Nacre Session (nested compositor)").with_inner_size(LogicalSize::new(1280.0, 800.0));
         let win = Arc::new(el.create_window(attrs).expect("create window"));
         let software_ok = self.opts.gfx == GfxChoice::Gpu || std::env::var("GLASS_GPU").map(|v| v == "force").unwrap_or(false);
         let mut gfx = None;

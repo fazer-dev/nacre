@@ -29,7 +29,7 @@ pub mod effects;
 pub mod art;
 pub mod sound;
 
-/// The Glass program `name` beside the running one (the same build), else whatever the PATH finds.
+/// The Nacre program `name` beside the running one (the same build), else whatever the PATH finds.
 pub fn beside_program(name: &str) -> String {
     let near = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(name))).filter(|e| e.is_file());
     near.map_or_else(|| name.to_string(), |e| e.display().to_string())

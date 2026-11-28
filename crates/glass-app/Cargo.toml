@@ -2,7 +2,7 @@
 name = "glass-app"
 version = "0.1.0"
 edition = "2024"
-description = "The window around a Glass application: events, drawing, theme and clipboard"
+description = "The window around a Nacre application: events, drawing, theme and clipboard"
 
 [dependencies]
 glass-ui = { version = "0.1.0", path = "../glass-ui" }

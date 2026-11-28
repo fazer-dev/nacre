@@ -1,5 +1,5 @@
-//! Screen sharing. Glass is its own `xdg-desktop-portal` ScreenCast backend: an app (browser, OBS, a call) asks the portal, the
-//! portal asks Glass, Glass shows "Share your screen?", and on approval publishes the desktop as a PipeWire video stream that
+//! Screen sharing. Nacre is its own `xdg-desktop-portal` ScreenCast backend: an app (browser, OBS, a call) asks the portal, the
+//! portal asks Glass, Nacre shows "Share your screen?", and on approval publishes the desktop as a PipeWire video stream that
 //! only that app is given. Frames come from the compositor's finished picture. The picture is only copied while someone watches.
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -234,7 +234,7 @@ fn make_stream(core: &pw::core::CoreRc, key: u64, w: u32, h: u32, shared: Arc<Sh
         pw::properties::properties! {
             *pw::keys::MEDIA_CLASS => "Video/Source",
             *pw::keys::NODE_NAME => format!("glass-screen-{key}"),
-            *pw::keys::NODE_DESCRIPTION => "Glass desktop",
+            *pw::keys::NODE_DESCRIPTION => "Nacre desktop",
             *pw::keys::MEDIA_TYPE => "Video",
             *pw::keys::MEDIA_CATEGORY => "Capture",
             *pw::keys::MEDIA_ROLE => "Screen",
@@ -402,6 +402,6 @@ pub fn start(address: Option<&str>) -> Result<Portal, String> {
     Ok(Portal { rx: Mutex::new(rx), shared, st, conn })
 }
 
-/// The portal description file that makes xdg-desktop-portal use this backend in a Glass session.
+/// The portal description file that makes xdg-desktop-portal use this backend in a Nacre session.
 pub const PORTAL_FILE: &str = "[portal]\nDBusName=org.freedesktop.impl.portal.desktop.glass\nInterfaces=org.freedesktop.impl.portal.ScreenCast;\nUseIn=glass;\n";
 pub const PORTALS_CONF: &str = "[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.ScreenCast=glass\n";

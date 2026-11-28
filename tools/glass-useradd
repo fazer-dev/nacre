@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Add a local user account, interactively. Run from Settings -> Users & Accounts -> Add an account (it opens a terminal),
 # or by hand. Every step that needs administrator rights goes through sudo, which asks for YOUR password here in the
-# terminal: Glass never sees or stores it.
+# terminal: Nacre never sees or stores it.
 set -u
 say() { printf '%s\n' "$*"; }
 if ! command -v sudo >/dev/null 2>&1 && [ "$(id -u)" -ne 0 ]; then say "sudo is not installed and you are not root: cannot add an account."; exit 1; fi

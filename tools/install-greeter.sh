@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Set up the Glass login screen with greetd. This does NOT replace your current login manager: it installs the programs and
+# Set up the Nacre login screen with greetd. This does NOT replace your current login manager: it installs the programs and
 # greetd's configuration, and prints the one command that would switch over (you run it yourself, ideally from a text console).
 #   tools/install-greeter.sh --check                       what is installed / missing
 #   sudo tools/install-greeter.sh --install [--prefix /usr/local]   install glass-session, glass-greeter, glass-start + /etc/greetd/config.toml
@@ -32,7 +32,7 @@ if [ "$ACTION" = check ]; then
   echo "greetd:           $(command -v greetd >/dev/null 2>&1 && echo installed || echo 'NOT installed (install the greetd package first)')"
   echo "greeter user:     $(getent passwd greeter >/dev/null && echo present || echo 'missing (the greetd package normally creates it)')"
   for b in glass-session glass-greeter glass-start; do echo "$b: $([ -x "$BIN/$b" ] && echo "$BIN/$b" || echo missing)"; done
-  echo "greetd config:    $([ -f "$CONF" ] && { grep -q "$MARK" "$CONF" && echo 'Glass login screen' || echo 'someone else'"'"'s config'; } || echo none)"
+  echo "greetd config:    $([ -f "$CONF" ] && { grep -q "$MARK" "$CONF" && echo 'Nacre login screen' || echo 'someone else'"'"'s config'; } || echo none)"
   dm="$(readlink "$ROOT/etc/systemd/system/display-manager.service" 2>/dev/null | xargs -r basename 2>/dev/null || true)"
   echo "login manager now: ${dm:-none}"
   exit 0
@@ -54,7 +54,7 @@ if [ "$ACTION" = install ]; then
   chmod 0644 "$CONF"
   echo "installed: $BIN/{glass-session,glass-greeter,glass-start} and $CONF"
   echo
-  echo "Nothing about your current login screen has changed yet. To switch to the Glass login screen, from a text console run:"
+  echo "Nothing about your current login screen has changed yet. To switch to the Nacre login screen, from a text console run:"
   echo "    sudo systemctl disable <your current manager, e.g. sddm>.service && sudo systemctl enable greetd.service"
   echo "and reboot. To go back: re-enable your old manager and disable greetd."
   exit 0

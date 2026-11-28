@@ -269,7 +269,7 @@ fn capture_command() -> Command {
     }
     if glass_ui::apps::in_path("parec") {
         let mut c = Command::new("parec");
-        c.args(["--device=@DEFAULT_MONITOR@", "--format=s16le", "--rate=44100", "--channels=1", "--latency-msec=25", "--client-name=Glass visualizer"]);
+        c.args(["--device=@DEFAULT_MONITOR@", "--format=s16le", "--rate=44100", "--channels=1", "--latency-msec=25", "--client-name=Nacre visualizer"]);
         return c;
     }
     let mut c = Command::new("pw-record");

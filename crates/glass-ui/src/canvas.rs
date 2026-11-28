@@ -458,7 +458,7 @@ impl Canvas {
     fn glass_p(&mut self, r: Rect, rad: f32, t: &Tokens) {
         self.glass_with_p(r, rad, t, None);
     }
-    /// Glass with an optional tint override (the top bar uses a lighter tint).
+    /// Nacre with an optional tint override (the top bar uses a lighter tint).
     fn glass_with_p(&mut self, r: Rect, rad: f32, t: &Tokens, tint: Option<Rgba>) {
         if self.recording {
             // a glass surface starts a fresh layer: everything drawn after it sits on top of it

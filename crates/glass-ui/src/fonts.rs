@@ -204,9 +204,9 @@ mod net_tests {
         let f = super::install_google("Inter").expect("download");
         assert!(f.regular.exists() && f.medium.as_ref().is_some_and(|m| m.exists()), "{f:?}");
         let mut cv = crate::Canvas::new(200, 60);
-        let w0 = cv.text_width("Glass fonts", 14.0, false);
+        let w0 = cv.text_width("Nacre fonts", 14.0, false);
         assert!(cv.set_font_family("Inter"));
-        let w1 = cv.text_width("Glass fonts", 14.0, false);
+        let w1 = cv.text_width("Nacre fonts", 14.0, false);
         assert!((w0 - w1).abs() > 1.0, "{w0} {w1}");
         assert!(super::install_google("Not A Real Family").is_err());
         let _ = std::fs::remove_dir_all(d);

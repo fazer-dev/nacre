@@ -1,4 +1,6 @@
-# Glass Desktop
+# Nacre
+
+*(formerly "Glass Desktop"; programs are still named `glass-*`)*
 Build: `cargo build --release`
 Run windowed nested session (needs a Wayland/X11 display): `./target/release/glass-shell`  (F1 launcher, F12 screenshot)
 Tests: `cargo test --release`

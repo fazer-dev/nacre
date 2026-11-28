@@ -88,7 +88,7 @@ impl Desktop {
         let checking = self.checking_updates();
         let found = self.updates.result.clone();
         let headline = match &found {
-            _ if self.updates.system.is_none() => "Updates are checked in the Glass session".to_string(),
+            _ if self.updates.system.is_none() => "Updates are checked in the Nacre session".to_string(),
             _ if checking => "Checking…".into(),
             Some(u) if u.packages.is_empty() => "Everything is up to date".into(),
             Some(u) => format!("{} available", count(u.packages.len())),

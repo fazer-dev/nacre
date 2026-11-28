@@ -560,7 +560,7 @@ impl Desktop {
         let open_rows: usize = s.bt_devs.iter().filter(|d| self.bt_open.as_deref() == Some(&d.addr)).map(|d| self.bluetooth_detail_rows(d)).sum();
         self.card(c, (n + open_rows).max(1) as f32 * row_h());
         if n == 0 {
-            let empty = if self.bt.is_some() { "No paired devices yet. Choose Search to add one." } else { "No known devices. Pairing needs the Glass session." };
+            let empty = if self.bt.is_some() { "No paired devices yet. Choose Search to add one." } else { "No known devices. Pairing needs the Nacre session." };
             c.text(self.sp.x + 18.0, self.sp.ry + 32.0, empty, 13.0, false, t.text_dim);
         }
         for d in s.bt_devs.iter() {
@@ -705,7 +705,7 @@ impl Desktop {
         let options = || MINUTES.iter().map(|m| minutes_label(*m)).collect::<Vec<_>>();
         let at = |m: u32| MINUTES.iter().position(|x| *x == m).unwrap_or(0);
         if !self.power.managed {
-            self.caption(c, "When idle (used when Glass runs the screen itself, not in a window)");
+            self.caption(c, "When idle (used when Nacre runs the screen itself, not in a window)");
         } else {
             self.caption(c, if self.on_battery() { "When idle on mains power" } else { "When idle on mains power (in use now)" });
         }
@@ -792,10 +792,10 @@ impl Desktop {
         let card = self.card(c, 104.0);
         let t = self.tokens.clone();
         glass_ui::brand::mark(c, Rect::new(card.x + 20.0, card.y + 20.0, 64.0, 64.0));
-        c.text(card.x + 102.0, card.y + 50.0, "Glass", 26.0, true, t.text);
-        c.text(card.x + 102.0, card.y + 72.0, "A desktop made of glass", 13.0, false, t.text_dim);
+        c.text(card.x + 102.0, card.y + 50.0, "Nacre", 26.0, true, t.text);
+        c.text(card.x + 102.0, card.y + 72.0, "A desktop with a pearl finish", 13.0, false, t.text_dim);
         self.card(c, (row_h() - 6.0) * 4.0);
-        self.row_info(c, "Glass Desktop", "0.1 (development)");
+        self.row_info(c, "Nacre Desktop", "0.1 (development)");
         let r = if self.renderer_info.is_empty() { "unknown".to_string() } else { self.renderer_info.clone() };
         self.row_info(c, "Renderer", &r);
         self.row_info(c, "Display", &format!("{} × {}", self.w as u32, self.h as u32));
@@ -1472,7 +1472,7 @@ impl Desktop {
         self.settings.icon_gap = self.row_slider(c, "Icon spacing", &format!("{g:.0} px"), g, 0.0, 20.0);
         let m = self.settings.bar_magnify;
         self.settings.bar_magnify = self.row_slider(c, "Magnify on hover", &format!("{:.0}%", m * 100.0), m, 0.0, 0.6);
-        let v = self.row_toggle(c, "Glass logo button", "Off shows a grid of dots for the app launcher", self.settings.launcher_logo);
+        let v = self.row_toggle(c, "Nacre logo button", "Off shows a grid of dots for the app launcher", self.settings.launcher_logo);
         self.settings.launcher_logo = v;
         let ind = self.settings.bar_indicator.min(2) as usize;
         if let Some(k) = self.row_segmented(c, "Running apps", ["Bar under the icon", "Dot", "No marker"][ind], &["Bar", "Dot", "None"], ind) {
@@ -1569,7 +1569,7 @@ impl Desktop {
         let v = self.row_toggle(c, "Do not disturb", "Hide pop-up notifications", self.settings.dnd);
         self.settings.dnd = v;
         if self.row_button(c, "Test notification", if self.settings.dnd { "Disabled while Do not disturb is on" } else { "Show a sample pop-up" }, "Send", false) {
-            self.notify("Test notification", "Glass notifications are working.");
+            self.notify("Test notification", "Nacre notifications are working.");
         }
     }
 
@@ -1603,7 +1603,7 @@ impl Desktop {
         self.caption(c, &format!("Installed applications ({n})"));
         if n == 0 {
             self.card(c, row_h());
-            self.row_info(c, "Applications", "Available in the Glass session");
+            self.row_info(c, "Applications", "Available in the Nacre session");
             return;
         }
         self.card(c, n as f32 * row_h());
@@ -1734,18 +1734,18 @@ impl Desktop {
         self.caption(c, "Signing in");
         self.card(c, row_h() * 5.0 - 24.0);
         self.row_info(c, "Login screen", &if info.login_manager.is_empty() { "None (text console)".to_string() } else { info.login_manager.to_uppercase() });
-        self.row_info(c, "Glass in the login menu", &match &info.glass_entry {
+        self.row_info(c, "Nacre in the login menu", &match &info.glass_entry {
             Some(p) => format!("Yes ({})", p.to_string_lossy()),
             None => "Not registered".into(),
         });
         self.row_info(c, "Automatic login", &info.autologin);
-        self.row_info(c, "Glass login screen", &info.glass_greeter);
+        self.row_info(c, "Nacre login screen", &info.glass_greeter);
         let reg = info.glass_entry.is_none();
-        if self.row_button(c, "Add Glass to the login menu", if reg { "Needs administrator rights: sudo asks in the terminal" } else { "Already there" }, if reg { "Register…" } else { "Registered" }, false) && reg {
+        if self.row_button(c, "Add Nacre to the login menu", if reg { "Needs administrator rights: sudo asks in the terminal" } else { "Already there" }, if reg { "Register…" } else { "Registered" }, false) && reg {
             match &info.install_session {
                 Some(p) => self.run_in_terminal(&format!("'{}' --system --prefix \"$HOME/.local\"", p.to_string_lossy())),
                 None => {
-                    self.notify("Add Glass to the login menu", "Run:  sudo tools/install-session.sh --system --prefix ~/.local  (from the Glass source folder)");
+                    self.notify("Add Nacre to the login menu", "Run:  sudo tools/install-session.sh --system --prefix ~/.local  (from the Nacre source folder)");
                 }
             }
         }
@@ -1753,7 +1753,7 @@ impl Desktop {
         self.card(c, row_h() * 2.0 - 12.0);
         let role = info.me.as_ref().map(Self::role).unwrap_or("Unknown");
         self.row_info(c, "Account type", role);
-        self.row_info(c, "Session", &format!("{} on {}", std::env::var("XDG_SESSION_TYPE").unwrap_or_else(|_| "Wayland".into()), if self.external_launch { "Glass session" } else { "a nested window" }));
+        self.row_info(c, "Session", &format!("{} on {}", std::env::var("XDG_SESSION_TYPE").unwrap_or_else(|_| "Wayland".into()), if self.external_launch { "Nacre session" } else { "a nested window" }));
     }
 
     /// The avatar picture, loaded once (None when there is none).
@@ -2271,7 +2271,7 @@ impl Desktop {
         }
         self.caption(c, "About");
         self.card(c, row_h() - 6.0);
-        self.row_info(c, "Applies to", if self.external_launch { "This session's mice and touchpads" } else { "The Glass session (a nested window follows the host)" });
+        self.row_info(c, "Applies to", if self.external_launch { "This session's mice and touchpads" } else { "The Nacre session (a nested window follows the host)" });
     }
 }
 

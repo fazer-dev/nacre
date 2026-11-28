@@ -195,7 +195,7 @@ fn an_app_can_share_the_screen_through_the_portal() {
     assert!(l[0] > 180 && l[2] < 60, "left half is red: {l:?}");
     assert!(r[2] > 180 && r[0] < 60, "right half is blue: {r:?}");
 
-    // Glass ends the share (the Stop sharing button): the stream goes away and frames stop being copied
+    // Nacre ends the share (the Stop sharing button): the stream goes away and frames stop being copied
     eprintln!("STEP {}", line!());
     portal.stop_all();
     std::thread::sleep(Duration::from_millis(400));

@@ -1,4 +1,4 @@
-//! The engine of the Glass ISO Builder: what is needed, whether it is there, the exact command that builds the image, and
+//! The engine of the Nacre ISO Creator: what is needed, whether it is there, the exact command that builds the image, and
 //! how to turn the build tool's output into a progress value. The GUI (main.rs) is a thin layer over this.
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -7,7 +7,7 @@ use std::process::Command;
 pub struct Opts {
     /// Directory containing `build-iso.sh` (tools/iso).
     pub tools_dir: PathBuf,
-    /// Folder with the built Glass programs (glass-session, glass-shell, glass-files, glass-installer).
+    /// Folder with the built Nacre programs (glass-session, glass-shell, glass-files, glass-installer).
     pub src_dir: PathBuf,
     pub out_dir: PathBuf,
     pub name: String,
@@ -59,7 +59,7 @@ pub fn find_tools() -> Option<PathBuf> {
     }
     c.into_iter().find(|d| d.join("build-iso.sh").is_file())
 }
-/// Folder with the Glass programs: next to this executable, or target/release of a checkout.
+/// Folder with the Nacre programs: next to this executable, or target/release of a checkout.
 pub fn find_programs() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let here = exe.parent()?.to_path_buf();
@@ -84,9 +84,9 @@ pub fn free_gb(dir: &Path) -> Option<u64> {
 pub fn preflight(o: &Opts, auth: Auth) -> Vec<Check> {
     let mut v = vec![];
     let tools = o.tools_dir.join("build-iso.sh").is_file();
-    v.push(Check { label: "Build script found".into(), ok: tools, hint: "The tools/iso folder is missing. Run the builder from a Glass source checkout.".into() });
+    v.push(Check { label: "Build script found".into(), ok: tools, hint: "The tools/iso folder is missing. Run the builder from a Nacre source checkout.".into() });
     let missing: Vec<&str> = PROGRAMS.iter().copied().filter(|p| !o.src_dir.join(p).is_file()).collect();
-    v.push(Check { label: "Glass programs built".into(), ok: missing.is_empty(), hint: format!("Missing in {}: {}. Run: cargo build --release", o.src_dir.display(), missing.join(", ")) });
+    v.push(Check { label: "Nacre programs built".into(), ok: missing.is_empty(), hint: format!("Missing in {}: {}. Run: cargo build --release", o.src_dir.display(), missing.join(", ")) });
     let arch = Path::new("/etc/arch-release").exists() || which("pacman");
     v.push(Check { label: "Arch Linux host (pacman)".into(), ok: arch, hint: "The ISO is built from Arch packages: use an Arch Linux machine or container.".into() });
     v.push(Check { label: "archiso installed (mkarchiso)".into(), ok: which("mkarchiso"), hint: "Install it with: sudo pacman -S archiso".into() });
@@ -246,7 +246,7 @@ mod tests {
         let c = preflight(&o, Auth::Root);
         let tools = c.iter().find(|x| x.label.starts_with("Build script")).unwrap();
         assert!(!tools.ok && tools.hint.contains("tools/iso"));
-        let progs = c.iter().find(|x| x.label.starts_with("Glass programs")).unwrap();
+        let progs = c.iter().find(|x| x.label.starts_with("Nacre programs")).unwrap();
         assert!(!progs.ok && progs.hint.contains("cargo build --release") && progs.hint.contains("glass-installer"));
         assert!(!all_ok(&c));
         let bad = Opts { name: "Bad Name".into(), ..opts() };

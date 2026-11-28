@@ -1,7 +1,7 @@
 //! glass-editor: a small code and text editor with the keys of VS Code.
 //!   glass-editor [FILE[:LINE[:COLUMN]]...] [FOLDER]
 //! Ctrl+Shift+P lists every command with its keys; Ctrl+P opens files; Ctrl+O opens by path.
-//! Unsaved text is kept in the Glass configuration folder and comes back if the editor or the session ends.
+//! Unsaved text is kept in the Nacre configuration folder and comes back if the editor or the session ends.
 use std::path::PathBuf;
 
 /// `file:12:3` names a place in a file, unless a file by that whole name exists.

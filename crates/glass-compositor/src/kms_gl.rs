@@ -126,7 +126,7 @@ fn render_node_of(card: &Path) -> Option<(DrmNode, PathBuf)> {
 
 /// Open the seat, the card and its OpenGL renderer.
 pub fn prepare(software_ok: bool) -> Result<Prepared, String> {
-    let (mut session, notifier) = LibSeatSession::new().map_err(|e| format!("cannot open a seat session ({e:?}). Start Glass from a text console or the display manager, not inside another desktop; logind or seatd must be running"))?;
+    let (mut session, notifier) = LibSeatSession::new().map_err(|e| format!("cannot open a seat session ({e:?}). Start Nacre from a text console or the display manager, not inside another desktop; logind or seatd must be running"))?;
     let seat = session.seat();
     let path: PathBuf = std::env::var_os("GLASS_DRM_DEVICE").map(PathBuf::from).or_else(|| primary_gpu(&seat).ok().flatten()).or_else(|| all_gpus(&seat).ok().and_then(|v| v.into_iter().next())).ok_or("no GPU found for this seat")?;
     println!("kms: seat {seat}, GPU {}", path.display());
@@ -638,7 +638,7 @@ fn save_screenshot(comp: &mut Compositor, w: u32, h: u32, frame: &[u8], to: Opti
     let dir = glass_shell::desktop::pictures_dir();
     let p = to.map(Path::to_path_buf).unwrap_or_else(|| {
         let _ = std::fs::create_dir_all(&dir);
-        dir.join(format!("Glass-{}.png", chrono_stamp()))
+        dir.join(format!("Nacre-{}.png", chrono_stamp()))
     });
     let Some(mut pm) = tiny_skia::Pixmap::new(w, h) else { return };
     if pm.data().len() != frame.len() {

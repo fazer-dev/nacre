@@ -1,4 +1,4 @@
-//! Files: the Glass desktop's file manager. A separate application (its own binary and desktop entry); it only depends
+//! Files: the Nacre desktop's file manager. A separate application (its own binary and desktop entry); it only depends
 //! on the shared UI library. State and input live here, drawing in `view`, actions in `commands`, so everything can be
 //! tested without a window.
 pub mod archive;

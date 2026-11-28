@@ -1,6 +1,6 @@
 //! A polkit authentication agent: when an app asks for administrator rights (pkexec, "Install", mount a disk, change a
-//! system setting), polkitd calls this agent, Glass shows a dialog, and the password is checked by polkit's own setuid
-//! helper (`polkit-agent-helper-1`), never by Glass. Glass only passes the typed password to that helper.
+//! system setting), polkitd calls this agent, Nacre shows a dialog, and the password is checked by polkit's own setuid
+//! helper (`polkit-agent-helper-1`), never by Glass. Nacre only passes the typed password to that helper.
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};

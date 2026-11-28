@@ -1,5 +1,5 @@
 //! The freedesktop notification service (`org.freedesktop.Notifications`): other apps' notifications (notify-send, Discord,
-//! Firefox, ...) arrive here and become Glass toasts and entries in the notification centre.
+//! Firefox, ...) arrive here and become Nacre toasts and entries in the notification centre.
 //! It runs on its own thread on the session bus; the desktop reads `Daemon::rx` every frame.
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -90,7 +90,7 @@ impl Daemon {
 }
 
 /// Claim `org.freedesktop.Notifications` on the session bus (or on the bus at `address`). Fails, harmlessly, if another
-/// notification service already owns the name (for example when Glass runs inside another desktop).
+/// notification service already owns the name (for example when Nacre runs inside another desktop).
 pub fn start(address: Option<&str>) -> Result<Daemon, String> {
     let (tx, rx) = channel();
     let (close_tx, close_rx) = channel();

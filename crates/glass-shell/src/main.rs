@@ -79,7 +79,7 @@ impl ApplicationHandler for App {
         if self.window.is_some() {
             return;
         }
-        let attrs = Window::default_attributes().with_title("Glass Desktop (nested session)").with_inner_size(LogicalSize::new(1280.0, 800.0));
+        let attrs = Window::default_attributes().with_title("Nacre Desktop (nested session)").with_inner_size(LogicalSize::new(1280.0, 800.0));
         let win = Rc::new(el.create_window(attrs).expect("create window"));
         let ctx = softbuffer::Context::new(win.clone()).expect("softbuffer context");
         self.surface = Some(softbuffer::Surface::new(&ctx, win.clone()).expect("softbuffer surface"));
@@ -190,8 +190,8 @@ fn edit_key(key: &Key, text: Option<&str>, ctrl: bool) -> Option<EditKey> {
     })
 }
 
-const USAGE: &str = "glass-shell: the Glass desktop shell in one window (no external Wayland clients; see glass-session for those)
-  glass-shell                      start the Glass session (same as glass-session: compositor, your installed apps)
+const USAGE: &str = "glass-shell: the Nacre desktop shell in one window (no external Wayland clients; see glass-session for those)
+  glass-shell                      start the Nacre session (same as glass-session: compositor, your installed apps)
   glass-shell --demo               old single-window demo without external apps
   glass-shell --selftest N OUT.png run N frames windowed, save a PNG, exit
   glass-shell headless OUT_DIR     run the scripted scenario, write screenshots + checks

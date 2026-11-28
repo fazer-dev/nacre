@@ -2,7 +2,7 @@
 name = "glass-greeter"
 version = "0.1.0"
 edition = "2024"
-description = "The Glass login screen (a greetd greeter)"
+description = "The Nacre login screen (a greetd greeter)"
 
 [lib]
 path = "src/lib.rs"

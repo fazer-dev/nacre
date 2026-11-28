@@ -1,4 +1,4 @@
-// Glass SDDM theme (theme API 2.0): the Glass lock screen look for the login screen.
+// Nacre SDDM theme (theme API 2.0): the Nacre lock screen look for the login screen.
 import QtQuick 2.15
 import SddmComponents 2.0
 
@@ -35,7 +35,7 @@ Rectangle {
     Row {
         x: 28; y: 24; spacing: 12
         Image { source: "logo.png"; width: 34; height: 34; sourceSize.width: 68; sourceSize.height: 68; smooth: true }
-        Text { anchors.verticalCenter: parent.verticalCenter; text: "Glass"; color: "#f0ffffff"; font.pixelSize: 20; font.weight: Font.DemiBold }
+        Text { anchors.verticalCenter: parent.verticalCenter; text: "Nacre"; color: "#f0ffffff"; font.pixelSize: 20; font.weight: Font.DemiBold }
     }
 
     // ---- clock

@@ -23,7 +23,7 @@ impl Authenticator for Pam {
         authenticate(&service(), user, password)
     }
 }
-/// Accepts exactly one password. For tests and demos only: nothing in Glass uses it by default.
+/// Accepts exactly one password. For tests and demos only: nothing in Nacre uses it by default.
 pub struct FixedPassword(pub String);
 impl Authenticator for FixedPassword {
     fn check(&self, _user: &str, password: &str) -> Result<(), AuthError> {

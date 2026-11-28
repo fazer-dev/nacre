@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Build the Glass OS live + installer ISO (Arch Linux based, BIOS + UEFI).
+# Build the Nacre live + installer ISO (Arch Linux based, BIOS + UEFI).
 #   tools/iso/build-iso.sh [--out DIR] [--src target/release] [--work DIR] [--no-clean] [--name NAME]
 #                          [--extra-packages "pkg1 pkg2"] [--serial] [--owner UID:GID]
 #   --serial   add a serial console to the boot entries (VMs, servers, automated tests)
 #   --owner    give the finished ISO to this user (when the script itself runs as root)
 # Needs: archiso (mkarchiso), a release build of Glass (cargo build --release), network access to an Arch mirror,
 #        about 6 GB of free disk space, and root for the mkarchiso step (the script calls sudo for it).
-# The ISO contains: the live Arch system, the Glass desktop (compositor, shell, Files, installer), a session that starts
-# on tty1 with the graphical installer open, and everything the installer needs to put Glass on a disk.
+# The ISO contains: the live Arch system, the Nacre desktop (compositor, shell, Files, installer), a session that starts
+# on tty1 with the graphical installer open, and everything the installer needs to put Nacre on a disk.
 # Nothing outside --work and --out is touched.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -56,8 +56,8 @@ cat > "$PROFILE/profiledef.sh" <<'PROF'
 # shellcheck disable=SC2034
 iso_name="@ISO_NAME@"
 iso_label="GLASS_OS_$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y%m)"
-iso_publisher="Glass Desktop"
-iso_application="Glass OS live and installer"
+iso_publisher="Nacre Desktop"
+iso_application="Nacre live and installer"
 iso_version="$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y.%m.%d)"
 install_dir="arch"
 buildmodes=('iso')
@@ -123,7 +123,7 @@ ln -sf /usr/lib/systemd/system/NetworkManager.service "$AIR/etc/systemd/system/m
 ln -sf /usr/lib/systemd/system/systemd-timesyncd.service "$AIR/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service" 2>/dev/null || true
 rm -f "$AIR/etc/systemd/network/20-ethernet.network"   # NetworkManager manages the network
 
-# --- the Glass desktop
+# --- the Nacre desktop
 install -Dm755 "$SRC/glass-session"   "$AIR/usr/local/bin/glass-session"
 install -Dm755 "$SRC/glass-shell"     "$AIR/usr/local/bin/glass-shell"
 install -Dm755 "$SRC/glass-files"     "$AIR/usr/local/bin/glass-files"
@@ -146,7 +146,7 @@ done
 install -Dm644 "$ROOT/packaging/applications/glass-mimeapps.list" "$AIR/usr/share/applications/glass-mimeapps.list"
 sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/dbus/org.freedesktop.FileManager1.service" | install -Dm644 /dev/stdin "$AIR/usr/local/share/dbus-1/services/org.freedesktop.FileManager1.service"
 install -Dm644 "$ROOT/README.md" "$AIR/usr/share/doc/glass-desktop/README.md"
-# the Glass theme for the SDDM login screen (the installed system uses it)
+# the Nacre theme for the SDDM login screen (the installed system uses it)
 mkdir -p "$AIR/usr/share/sddm/themes" "$AIR/usr/share/glass-desktop"
 cp -r "$ROOT/assets/wallpapers" "$AIR/usr/share/glass-desktop/wallpapers"
 cp -r "$ROOT/packaging/sddm/glass" "$AIR/usr/share/sddm/themes/glass"
@@ -193,10 +193,10 @@ usr/share/glass-desktop/wallpapers
 LIST
 cp "$ROOT/crates/glass-installer/packages-target.txt" "$AIR/usr/share/glass-installer/packages-target.txt"
 
-# --- boot menus: Glass OS names and a serial console for testing/diagnostics
+# --- boot menus: Nacre names and a serial console for testing/diagnostics
 for f in "$PROFILE"/grub/grub.cfg "$PROFILE"/grub/loopback.cfg "$PROFILE"/syslinux/*.cfg; do
   [ -f "$f" ] || continue
-  sed -i -e 's/Arch Linux install medium/Glass OS (live + installer)/g' -e 's/Arch Linux/Glass OS/g' "$f"
+  sed -i -e 's/Arch Linux install medium/Nacre (live + installer)/g' -e 's/Arch Linux/Nacre/g' "$f"
   [ "$SERIAL" -eq 1 ] && sed -i -e 's|archisosearchuuid=%ARCHISO_UUID%|archisosearchuuid=%ARCHISO_UUID% console=tty0 console=ttyS0,115200|g' "$f"
 done
 

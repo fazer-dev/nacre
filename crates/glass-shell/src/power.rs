@@ -41,7 +41,7 @@ pub struct Power {
     pub lid_closed: bool,
     /// Sleep was asked for and nothing has happened since.
     asleep: bool,
-    /// Holds logind's lid handling while Glass does something else than sleeping.
+    /// Holds logind's lid handling while Nacre does something else than sleeping.
     lid_hold: Option<zbus::zvariant::OwnedFd>,
     lid_held_for: Option<u8>,
 }
@@ -49,7 +49,7 @@ pub struct Power {
 /// Ask logind to leave the lid switch to us while the returned descriptor is open.
 fn hold_lid_switch() -> Option<zbus::zvariant::OwnedFd> {
     let conn = zbus::blocking::connection::Builder::system().ok()?.method_timeout(std::time::Duration::from_secs(2)).build().ok()?;
-    let reply = conn.call_method(Some("org.freedesktop.login1"), "/org/freedesktop/login1", Some("org.freedesktop.login1.Manager"), "Inhibit", &("handle-lid-switch", "Glass", "The lid setting in Glass", "block")).ok()?;
+    let reply = conn.call_method(Some("org.freedesktop.login1"), "/org/freedesktop/login1", Some("org.freedesktop.login1.Manager"), "Inhibit", &("handle-lid-switch", "Nacre", "The lid setting in Nacre", "block")).ok()?;
     reply.body().deserialize().ok()
 }
 
@@ -149,7 +149,7 @@ impl Desktop {
         if self.settings.lid_close != LID_SLEEP {
             self.power.lid_hold = hold_lid_switch();
             if self.power.lid_hold.is_none() {
-                self.notify("Lid setting", "The system did not let Glass handle the lid; closing it may still sleep.");
+                self.notify("Lid setting", "The system did not let Nacre handle the lid; closing it may still sleep.");
             }
         }
     }

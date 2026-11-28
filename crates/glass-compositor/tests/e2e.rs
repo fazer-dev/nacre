@@ -2032,7 +2032,7 @@ fn side_buttons_reach_apps_and_the_desktop() {
     log_line("[PASS] side buttons reach the application under the pointer and move through Settings");
 }
 
-/// Typing into a sticky note when Glass runs as a window on another desktop (the way the owner runs it).
+/// Typing into a sticky note when Nacre runs as a window on another desktop (the way the owner runs it).
 #[test]
 fn notes_take_typing_in_a_nested_session() {
     let cfg = std::env::temp_dir().join(format!("glass-e2e-nestednotes-{}", std::process::id()));

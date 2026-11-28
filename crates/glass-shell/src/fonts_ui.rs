@@ -213,7 +213,7 @@ impl Desktop {
             let m = c.ellipsize(&m, 12.5, false, card.w - 52.0 - 110.0);
             c.text(card.x + 26.0, card.bottom() - 30.0, &m, 12.5, false, if self.font_msg.is_some() { t.danger } else { t.text_dim });
         }
-        c.text(card.x + 26.0, card.bottom() - 54.0, if tab == 1 { "Google Fonts are downloaded once and kept on this computer." } else { if widget.is_some() { "Pick one to use it for this widget." } else { "Pick one to use it everywhere in Glass right away." } }, 12.0, false, t.text_dim);
+        c.text(card.x + 26.0, card.bottom() - 54.0, if tab == 1 { "Google Fonts are downloaded once and kept on this computer." } else { if widget.is_some() { "Pick one to use it for this widget." } else { "Pick one to use it everywhere in Nacre right away." } }, 12.0, false, t.text_dim);
         let done = Rect::new(card.right() - 26.0 - 90.0, card.bottom() - 44.0, 90.0, 34.0);
         self.reg_crop("font done", done);
         let close = self.ui.button(c, &t, 9871 + 5, done, "Done", true);

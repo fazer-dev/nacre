@@ -1,5 +1,5 @@
 #!/bin/sh
-# Glass Desktop session starter. The login manager runs this as the session command; you can also run it from a text
+# Nacre Desktop session starter. The login manager runs this as the session command; you can also run it from a text
 # console (Ctrl+Alt+F3, log in, `glass-start`). It starts the compositor on the display (DRM/KMS) with a session bus.
 #   GLASS_SESSION_ARGS="--cpu"        extra/different glass-session options (default: --drm)
 #   GLASS_SESSION_ARGS="--drm --cpu"  force the software renderer (safe mode)

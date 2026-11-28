@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Install or uninstall Glass Desktop into a prefix. Default prefix: ~/.local (no root needed).
+# Install or uninstall Nacre Desktop into a prefix. Default prefix: ~/.local (no root needed).
 #   tools/install.sh [--prefix DIR] [--src target/release]           install (also upgrades in place)
 #   tools/install.sh [--prefix DIR] --uninstall                       remove exactly what was installed
 # Safety: only files listed in <prefix>/share/glass-desktop/install-manifest.txt are ever removed; existing files that
 # are not ours are never overwritten; user settings/data (~/.config/glass-desktop, ~/.local/share/glass-desktop) are never touched.
 # System prefixes (/usr, /opt, /etc, /) are refused unless --allow-system is given (and need root anyway).
 # NOTE: this installs the shell, the compositor (nested or bare-metal), glass-start and the session entry TEMPLATE under
-# <prefix>/share/wayland-sessions. Registering Glass with the login manager (a file in /usr/share/wayland-sessions) is a
+# <prefix>/share/wayland-sessions. Registering Nacre with the login manager (a file in /usr/share/wayland-sessions) is a
 # separate, privileged step: tools/install-session.sh --system (it tells you the exact sudo command).
 set -euo pipefail
 
@@ -106,7 +106,7 @@ for a in glass-claude glass-print glass-software glass-feedback glass-files glas
 done
 install -m 0644 "$DOCS_SRC/README.md" "$PREFIX/share/doc/glass-desktop/README.md"
 install -m 0644 "$DOCS_SRC/docs/UX.md" "$PREFIX/share/doc/glass-desktop/UX.md"
-# screen sharing: tell xdg-desktop-portal that Glass provides the ScreenCast portal
+# screen sharing: tell xdg-desktop-portal that Nacre provides the ScreenCast portal
 mk "$PREFIX/share/xdg-desktop-portal/portals"
 install -m 0644 "$DOCS_SRC/packaging/portal/glass.portal" "$PREFIX/share/xdg-desktop-portal/portals/glass.portal"
 install -m 0644 "$DOCS_SRC/packaging/portal/glass-portals.conf" "$PREFIX/share/xdg-desktop-portal/glass-portals.conf"
@@ -117,8 +117,8 @@ done
 cat > "$PREFIX/share/applications/glass-desktop.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Glass Desktop (nested session)
-Comment=Run the Glass desktop in a window; applications connect to it as Wayland clients
+Name=Nacre Desktop (nested session)
+Comment=Run the Nacre desktop in a window; applications connect to it as Wayland clients
 Exec=$PREFIX/bin/glass-session
 Terminal=false
 Categories=System;

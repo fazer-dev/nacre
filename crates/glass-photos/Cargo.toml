@@ -2,7 +2,7 @@
 name = "glass-photos"
 version = "0.1.0"
 edition = "2024"
-description = "Photos and Image Viewer for the Glass desktop: browse pictures, view images and animations"
+description = "Photos and Image Viewer for the Nacre desktop: browse pictures, view images and animations"
 
 [[bin]]
 name = "glass-photos"

@@ -21,3 +21,9 @@
   saved index loads in 40 ms. Real home folders were not timed.
 - Checks: engine tests (matching, index changes and reload, contents, conversions), desktop scenario, shortcut,
   settings-search and session keyboard tests. Screenshots spotlight/*.png (made-up files).
+
+## Name and logo: Nacre
+- The product is now **Nacre** (visible names, installer, ISO creator, login screen, session entry, boot loader id for
+  new installs) with an original nautilus mark. Programs and the settings folder keep their `glass-*` names.
+- Checks: logo drawing test, all application test crates (greeter default session follows the new name), install and
+  login-theme scripts. brand/*.png. Trademark clearance not checked.

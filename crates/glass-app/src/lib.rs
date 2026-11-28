@@ -1,4 +1,4 @@
-//! The window around a Glass application. An application implements [`Program`] with plain data (so it can be tested
+//! The window around a Nacre application. An application implements [`Program`] with plain data (so it can be tested
 //! without a display); [`run`] gives it a window, draws it, turns input into its calls and does what it asks for.
 pub mod dnd;
 
@@ -91,7 +91,7 @@ pub mod clipboard {
     use std::time::Duration;
 }
 
-/// A key as winit reports it, as the Glass text editor knows it.
+/// A key as winit reports it, as the Nacre text editor knows it.
 pub fn translate(logical: &WKey, text: Option<&str>, mods: Mods) -> Option<Key> {
     Some(match logical {
         WKey::Named(n) => match n {
@@ -204,7 +204,7 @@ impl<P: Program> Host<P> {
             s.resize(w, h).ok();
             if let Ok(mut buf) = s.buffer_mut() {
                 for (dst, px) in buf.iter_mut().zip(self.canvas.pm.data().chunks_exact(4)) {
-                    // the top byte carries alpha: Glass shows its glass through the see-through parts
+                    // the top byte carries alpha: Nacre shows its glass through the see-through parts
                     *dst = (px[3] as u32) << 24 | (px[0] as u32) << 16 | (px[1] as u32) << 8 | px[2] as u32;
                 }
                 buf.present().ok();

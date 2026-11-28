@@ -118,7 +118,7 @@ impl KeyboardShortcutsInhibitHandler for State {
         &mut self.protocols.as_mut().expect("shortcut inhibiting is only offered with the GPU protocols").shortcuts
     }
     fn new_inhibitor(&mut self, inhibitor: KeyboardShortcutsInhibitor) {
-        // games and remote desktops take the keyboard; Glass keeps Ctrl+Alt (see the key handling)
+        // games and remote desktops take the keyboard; Nacre keeps Ctrl+Alt (see the key handling)
         inhibitor.activate();
     }
 }

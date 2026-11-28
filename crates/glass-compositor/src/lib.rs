@@ -711,7 +711,7 @@ impl smithay::wayland::input_method::InputMethodHandler for State {
     }
 }
 impl XdgDecorationHandler for State {
-    /// Glass draws the window frame, so clients are asked to leave theirs out.
+    /// Nacre draws the window frame, so clients are asked to leave theirs out.
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {
         self.deco.insert(toplevel.wl_surface().id());
         toplevel.with_pending_state(|s| s.decoration_mode = Some(DecoMode::ServerSide));
@@ -901,7 +901,7 @@ impl Compositor {
         let mut seat = seat_state.new_wl_seat(&dh, "glass-seat");
         seat.add_keyboard(XkbConfig::default(), 400, 30).map_err(|e| format!("keyboard: {e:?}"))?;
         seat.add_pointer();
-        let output = Output::new("glass-0".into(), PhysicalProperties { size: (0, 0).into(), subpixel: Subpixel::Unknown, make: "Glass".into(), model: "Nested".into() });
+        let output = Output::new("glass-0".into(), PhysicalProperties { size: (0, 0).into(), subpixel: Subpixel::Unknown, make: "Nacre".into(), model: "Nested".into() });
         output.create_global::<State>(&dh);
         let mode = Mode { size: (w as i32, h as i32).into(), refresh: 60_000 };
         output.change_current_state(Some(mode), Some(Transform::Normal), Some(Scale::Integer(1)), Some((0, 0).into()));
@@ -1081,7 +1081,7 @@ impl Compositor {
                 match self.outputs.iter().find(|(n, _, _)| n == &s.name) {
                     Some((_, o, _)) => o.clone(),
                     None => {
-                        let o = Output::new(s.name.clone(), PhysicalProperties { size: (s.mm.0 as i32, s.mm.1 as i32).into(), subpixel: Subpixel::Unknown, make: "Glass".into(), model: s.name.clone() });
+                        let o = Output::new(s.name.clone(), PhysicalProperties { size: (s.mm.0 as i32, s.mm.1 as i32).into(), subpixel: Subpixel::Unknown, make: "Nacre".into(), model: s.name.clone() });
                         let global = o.create_global::<State>(&dh);
                         self.outputs.push((s.name.clone(), o.clone(), global));
                         o

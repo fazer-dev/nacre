@@ -1830,9 +1830,9 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
         s.d.sec_info = Some(fixture());
         s.settle();
         s.shot(shots, "47t-login-security.png");
-        s.check("Login & Security reports the login manager, session registration, automatic login and the Glass login screen", ["Login screen", "Glass in the login menu", "Automatic login", "Glass login screen"].iter().all(|l| s.d.srect(l).is_some()), "rows".into());
+        s.check("Login & Security reports the login manager, session registration, automatic login and the Nacre login screen", ["Login screen", "Nacre in the login menu", "Automatic login", "Nacre login screen"].iter().all(|l| s.d.srect(l).is_some()), "rows".into());
         s.d.events.clear();
-        sclick(s, "Add Glass to the login menu");
+        sclick(s, "Add Nacre to the login menu");
         let ev = s.d.events.clone();
         s.check("registering Glass at login runs the helper in a terminal (sudo asks there; nothing privileged happens silently)", ev.iter().any(|e| matches!(e, ShellEvent::Launch { argv } if argv.iter().any(|a| a.contains("glass-install-session") && a.contains("--system")))), format!("{ev:?}"));
         goto_page(s, P_LOCKSCREEN);
@@ -2039,7 +2039,7 @@ fn section_17(s: &mut Harness, w: u32, h: u32, shots: Option<&Path>) {
     }
     m.d.settings.dnd = true;
     m.d.notify("Backup finished", "Documents were copied to the external drive.");
-    m.d.notify("Update available", "Glass Desktop 0.2 is ready to install.");
+    m.d.notify("Update available", "Nacre Desktop 0.2 is ready to install.");
     m.d.settings.dnd = false;
     s.check("the notification centre keeps notifications even while Do not disturb hides the pop-ups", m.d.history.len() == 2 && m.d.toasts.is_empty(), format!("history={} toasts={}", m.d.history.len(), m.d.toasts.len()));
     let ck = center(m.d.clock_rect());
@@ -5473,7 +5473,7 @@ mod focused {
         sclick(s, "font theme:Glass");
         s.settle();
         let w_back = s.c.text_width("The quick brown fox jumps", 14.0, false);
-        s.check("the Glass theme returns to the built-in font", s.d.settings.font_family.is_empty() && (w_back - w_default).abs() < 0.01, format!("{w_back:.1}"));
+        s.check("the Nacre theme returns to the built-in font", s.d.settings.font_family.is_empty() && (w_back - w_default).abs() < 0.01, format!("{w_back:.1}"));
         s.d.use_font(&other);
         s.settle();
         s.check("a chosen family survives a restart (settings reload)", Settings::load().font_family == other, "persisted".into());
@@ -5570,7 +5570,7 @@ mod focused {
         let s = &mut h;
         // an app that negotiates no server decorations (as the installer's toolkit does), in both orders of the two messages
         for (id, id_first) in [(901u32, true), (902, false)] {
-            s.d.add_external(id, "Install Glass OS");
+            s.d.add_external(id, "Install Nacre");
             if id_first {
                 s.d.set_external_app_id(id, "glass-installer");
                 s.d.set_external_csd(id, true);
@@ -5698,7 +5698,7 @@ mod focused {
             volumes: vec![Volume { mount: "/".into(), device: "/dev/nvme0n1p2".into(), kind: "ext4".into(), total: 900 << 30, free: 300 << 30 }],
             nets: vec![Net { name: "enp5s0".into(), up: true, rx_bps: 2.0e6, tx_bps: 1.0e5, link_mbps: Some(1000), mac: "02:00:00:00:00:01".into(), ..Default::default() }],
             gpus: vec![Gpu { name: "Sample Graphics RTX".into(), driver: "sample 1.0".into(), pdev: "0000:01:00.0".into(), usage: Some(22.0), mem_used: Some(2 << 30), mem_total: Some(12 << 30), temperature: Some(51.0), encoder: Some(4.0), decoder: Some(11.0), mem_busy: Some(9.0), clock_mhz: Some(1860), max_clock_mhz: Some(2100), mem_clock_mhz: Some(7500), power_w: Some(84.0), power_limit_w: Some(170.0), fan: Some(41.0), pstate: "P2".into(), pcie: "Gen 4 x16".into(), vbios: "94.06.00.00".into() }],
-            uptime_s: 93784, threads: 640, os: "Glass OS".into(), kernel: "6.12".into(), host: "glass-pc".into(), my_uid: me,
+            uptime_s: 93784, threads: 640, os: "Nacre".into(), kernel: "6.12".into(), host: "glass-pc".into(), my_uid: me,
         };
         s.d.open_task_manager(0);
         s.d.tasks.fixed = true;

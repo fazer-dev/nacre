@@ -1,4 +1,4 @@
-// Glass desktop GPU compositor. One uniform layout for every pass:
+// Nacre desktop GPU compositor. One uniform layout for every pass:
 //   rect : destination rectangle in pixels (x, y, w, h)           [quad passes]
 //   a..f : per-pass parameters, documented at each entry point
 //   e.xy : size in pixels of the render target (so pixel->NDC works for any pass)

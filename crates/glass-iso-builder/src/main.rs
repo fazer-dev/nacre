@@ -1,4 +1,4 @@
-//! glass-iso-builder: a graphical tool that builds the Glass OS live + installer ISO.
+//! glass-iso-builder: a graphical tool that builds the Nacre live + installer ISO.
 //!   glass-iso-builder                the app
 //!   glass-iso-builder --check        print the preflight checklist and exit (exit code 1 if something is missing)
 //!   glass-iso-builder --dry-run      the full interface with a simulated build (no root, nothing written)
@@ -29,7 +29,7 @@ enum Hit {
     Vm,
     Folder,
 }
-const LABELS: [&str; 5] = ["ISO name", "Output folder", "Glass programs folder", "Extra packages (optional, space separated)", "Administrator password"];
+const LABELS: [&str; 5] = ["ISO name", "Output folder", "Nacre programs folder", "Extra packages (optional, space separated)", "Administrator password"];
 
 enum Msg {
     Line(String),
@@ -72,7 +72,7 @@ impl Builder {
         let root = std::fs::canonicalize(tools.join("../..")).unwrap_or_else(|_| tools.join("../.."));
         let out = if root.join("Cargo.toml").exists() { root.join("build/iso/out") } else { PathBuf::from(&home).join("glass-os-iso") };
         let mut b = Builder {
-            fields: ["glass-os".into(), out.to_string_lossy().to_string(), src.to_string_lossy().to_string(), String::new(), String::new()],
+            fields: ["nacre".into(), out.to_string_lossy().to_string(), src.to_string_lossy().to_string(), String::new(), String::new()],
             serial: false,
             pkexec: false,
             focus: 0,
@@ -367,8 +367,8 @@ impl Builder {
         let cw = 660.0f32.min(w - 40.0);
         let x = (w - cw) / 2.0;
         let mut y = 22.0;
-        c.text(x, y + 22.0, "Glass ISO Builder", 24.0, true, t.text);
-        c.text(x, y + 44.0, "Build a bootable Glass OS live + installer image (Arch Linux, BIOS and UEFI).", 12.5, false, t.text_dim);
+        c.text(x, y + 22.0, "Nacre ISO Creator", 24.0, true, t.text);
+        c.text(x, y + 44.0, "Build a bootable Nacre live + installer image (Arch Linux, BIOS and UEFI).", 12.5, false, t.text_dim);
         y += 62.0;
         for i in 0..4 {
             self.field(c, Rect::new(x, y, cw, 50.0), i, false);
@@ -504,7 +504,7 @@ impl ApplicationHandler for App {
         if self.window.is_some() {
             return;
         }
-        let attrs = Window::default_attributes().with_title("Glass ISO Builder").with_inner_size(LogicalSize::new(760.0, 700.0)).with_decorations(false).with_name("glass-iso-builder", "glass-iso-builder");
+        let attrs = Window::default_attributes().with_title("Nacre ISO Creator").with_inner_size(LogicalSize::new(760.0, 700.0)).with_decorations(false).with_name("glass-iso-builder", "glass-iso-builder");
         let win = Arc::new(el.create_window(attrs).expect("create window"));
         let ctx = softbuffer::Context::new(win.clone()).expect("softbuffer context");
         self.surface = Some(softbuffer::Surface::new(&ctx, win.clone()).expect("softbuffer surface"));

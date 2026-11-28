@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Boot the Glass OS ISO in QEMU (UEFI, KVM), run the graphical installer by keyboard, reboot into the installed system and
-check that it boots to the Glass desktop. Everything happens inside a throw-away VM and a throw-away virtual disk.
+"""Boot the Nacre ISO in QEMU (UEFI, KVM), run the graphical installer by keyboard, reboot into the installed system and
+check that it boots to the Nacre desktop. Everything happens inside a throw-away VM and a throw-away virtual disk.
 
   tools/iso/vmtest.py ISO [--out DIR] [--disk-size 24G] [--keep] [--no-kvm] [--stage live|install|boot]
 
@@ -138,7 +138,7 @@ def main():
     p, q, s = boot(True, "live")
     t0 = time.time()
     up = s.wait("installer window opened", 420) >= 0
-    ok("the live ISO boots and the Glass desktop opens the graphical installer", up, f"{time.time()-t0:.0f}s" if up else s.tail())
+    ok("the live ISO boots and the Nacre desktop opens the graphical installer", up, f"{time.time()-t0:.0f}s" if up else s.tail())
     if not up:
         q.shot(os.path.join(out, "00-live-failed.png")); stop(p, q); sys.exit(1)
     time.sleep(3); q.shot(os.path.join(out, "01-installer-welcome.png"))
@@ -190,7 +190,7 @@ def main():
                 return s.buf[mk:]
         time.sleep(25)  # the desktop starts on tty1 (automatic login)
         out1 = run("pgrep -a glass-session; echo SESSION-END")
-        ok("the Glass session (glass-session) is running on the installed system", "glass-session" in out1 and "--drm" in out1, out1.strip()[-200:])
+        ok("the Nacre session (glass-session) is running on the installed system", "glass-session" in out1 and "--drm" in out1, out1.strip()[-200:])
         out2 = run("tail -n 12 ~/.local/state/glass-desktop/session.log; echo LOG-END", 3)
         open(os.path.join(out, "installed-session-log.txt"), "w").write(out2)
         out3 = run("systemctl is-active NetworkManager; id -un; hostnamectl --static; echo X-END", 3)

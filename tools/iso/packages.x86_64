@@ -1,4 +1,4 @@
-# Glass OS live image. One package per line.
+# Nacre live image. One package per line.
 # --- base system and live-boot machinery
 base
 linux

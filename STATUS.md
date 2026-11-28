@@ -30,7 +30,7 @@ Desktop
 - [ ] Sound pack creator (opened only from Settings) with pack export and import; each sound can be switched off
 - [ ] More display settings, including refresh rate (check what exists first)
 - [ ] Check every screen's padding and margins; nothing overlapping, out of place or contradicting
-- [ ] A creative new name for the whole project and an original logo
+- [x] A creative new name (Nacre) and an original logo (nautilus)
 Installing and booting ("installation and boot menus WAY more clean")
 - [ ] ISO creator (installed by default) with many settings: bundled apps and packages, custom packages, default
       settings for the install, a folder of files to copy over, etc.

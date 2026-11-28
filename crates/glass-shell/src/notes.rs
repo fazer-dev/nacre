@@ -1,5 +1,5 @@
 //! Sticky notes: a kind of desktop widget. The widget system places, moves, resizes, removes and remembers them; this
-//! file holds their text (saved to `notes.json` in the Glass configuration folder), shows its Markdown (headings, lists,
+//! file holds their text (saved to `notes.json` in the Nacre configuration folder), shows its Markdown (headings, lists,
 //! check boxes, code, text colours...) and edits it with the same keys as the editor (double-click a note).
 use super::*;
 use glass_ui::edit::{self, Editor, Key, Mods, Outcome, Sel};

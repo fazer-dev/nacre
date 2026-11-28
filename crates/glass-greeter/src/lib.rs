@@ -1,4 +1,4 @@
-//! The Glass login screen, a greetd greeter: pick a user, type the password, choose a session, sign in.
+//! The Nacre login screen, a greetd greeter: pick a user, type the password, choose a session, sign in.
 //! greetd does the authentication (PAM) and starts the session; this program only draws and talks the greetd protocol
 //! (glass-auth::greetd). It never sees anything but the password you type, and only hands it to greetd.
 use glass_auth::accounts::Account;
@@ -85,8 +85,9 @@ pub fn attempt(connect: &Connector, user: &str, password: &str, exec: &str) -> O
 
 impl Greeter {
     pub fn new(users: Vec<Account>, sessions: Vec<(String, String)>, connect: Connector) -> Greeter {
-        // prefer the Glass session as the default choice
-        let sess = sessions.iter().position(|(n, _)| n.eq_ignore_ascii_case("glass")).unwrap_or(0);
+        // prefer the Nacre session as the default choice
+        // the desktop's own session (older installations still call it Glass)
+        let sess = sessions.iter().position(|(n, _)| n.eq_ignore_ascii_case("nacre") || n.eq_ignore_ascii_case("glass")).unwrap_or(0);
         Greeter { users, sel: 0, sessions, sess, pw: String::new(), msg: None, rx: None, done: false, fails: 0, wait_ms: 0.0, shake: 0.0, since_ms: 0.0, connect, mouse: (0.0, 0.0), hits: vec![], tokens: Tokens::from_settings(&Settings::default()), wallpaper: None, power_request: None }
     }
     pub fn typed_len(&self) -> usize {
@@ -387,8 +388,8 @@ mod tests {
     #[test]
     fn the_right_password_signs_in_and_starts_the_chosen_session() {
         let started = Arc::new(std::sync::Mutex::new(vec![]));
-        let mut g = Greeter::new(vec![acct("ada", "Ada Lovelace")], vec![("GNOME".into(), "gnome-session".into()), ("Glass".into(), "glass-start".into())], fake(started.clone()));
-        assert_eq!(g.sessions[g.sess].0, "Glass", "Glass is the default choice when installed");
+        let mut g = Greeter::new(vec![acct("ada", "Ada Lovelace")], vec![("GNOME".into(), "gnome-session".into()), ("Nacre".into(), "glass-start".into())], fake(started.clone()));
+        assert_eq!(g.sessions[g.sess].0, "Nacre", "Nacre is the default choice when installed");
         g.type_text("correct horse");
         assert_eq!(g.typed_len(), 13);
         g.submit();
@@ -400,7 +401,7 @@ mod tests {
     #[test]
     fn a_wrong_password_shows_an_error_pauses_and_allows_a_retry() {
         let started = Arc::new(std::sync::Mutex::new(vec![]));
-        let mut g = Greeter::new(vec![acct("ada", "Ada")], vec![("Glass".into(), "glass-start".into())], fake(started.clone()));
+        let mut g = Greeter::new(vec![acct("ada", "Ada")], vec![("Nacre".into(), "glass-start".into())], fake(started.clone()));
         g.type_text("nope");
         g.submit();
         wait(&mut g);
@@ -418,7 +419,7 @@ mod tests {
     }
     #[test]
     fn unreachable_greetd_is_reported_not_crashed() {
-        let mut g = Greeter::new(vec![acct("ada", "Ada")], vec![("Glass".into(), "x".into())], Arc::new(|| Err(io::Error::other("no socket"))));
+        let mut g = Greeter::new(vec![acct("ada", "Ada")], vec![("Nacre".into(), "x".into())], Arc::new(|| Err(io::Error::other("no socket"))));
         g.type_text("pw");
         g.submit();
         wait(&mut g);
@@ -441,7 +442,7 @@ mod tests {
     }
     #[test]
     fn the_screen_draws_and_clicks_hit_the_right_things() {
-        let mut g = Greeter::new(vec![acct("ada", "Ada Lovelace"), acct("bob", "Bob Builder")], vec![("Glass".into(), "glass-start".into())], Arc::new(|| Err(io::Error::other("x"))));
+        let mut g = Greeter::new(vec![acct("ada", "Ada Lovelace"), acct("bob", "Bob Builder")], vec![("Nacre".into(), "glass-start".into())], Arc::new(|| Err(io::Error::other("x"))));
         let mut c = Canvas::new(1280, 800);
         g.draw(&mut c);
         // click the second user's avatar, then Shut down

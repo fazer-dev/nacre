@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Add a new Glass application to the places that list them all: tools/register_app.py glass-name"""
+"""Add a new Nacre application to the places that list them all: tools/register_app.py glass-name"""
 import re
 import sys
 import os

@@ -97,7 +97,7 @@ impl Document {
         let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
         match String::from_utf8(bytes) {
             Ok(t) if !t.contains('\0') => Ok(Document::Text(t)),
-            _ => Err("Glass can print PDF files, pictures and text. Open this file in its application and export it as PDF.".into()),
+            _ => Err("Nacre can print PDF files, pictures and text. Open this file in its application and export it as PDF.".into()),
         }
     }
 

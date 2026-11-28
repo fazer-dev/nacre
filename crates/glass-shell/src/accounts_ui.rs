@@ -10,7 +10,7 @@ pub struct SecInfo {
     pub avatar_path: Option<PathBuf>,
     /// "sddm", "gdm", "greetd", "lightdm", ... or empty when the machine starts in a text console.
     pub login_manager: String,
-    /// Where the Glass session entry is registered, if it is.
+    /// Where the Nacre session entry is registered, if it is.
     pub glass_entry: Option<PathBuf>,
     /// "Off", or "<user> (<manager>)".
     pub autologin: String,

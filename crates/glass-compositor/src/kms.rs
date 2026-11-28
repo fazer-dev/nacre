@@ -648,7 +648,7 @@ pub fn probe() -> Vec<String> {
 
 /// Run the desktop on the display. Returns when the session ends (logout, Ctrl+Alt+Backspace or `seconds`).
 pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Result<(), String> {
-    let (mut session, notifier) = LibSeatSession::new().map_err(|e| format!("cannot open a seat session ({e:?}). Start Glass from a text console or the display manager, not inside another desktop; logind or seatd must be running"))?;
+    let (mut session, notifier) = LibSeatSession::new().map_err(|e| format!("cannot open a seat session ({e:?}). Start Nacre from a text console or the display manager, not inside another desktop; logind or seatd must be running"))?;
     let seat = session.seat();
     let path: PathBuf = primary_gpu(&seat).ok().flatten().or_else(|| all_gpus(&seat).ok().and_then(|v| v.into_iter().next())).ok_or("no GPU found for this seat")?;
     println!("kms: seat {seat}, GPU {}", path.display());
@@ -762,7 +762,7 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
         if runner.comp.take_screenshot_request() {
             let dir = glass_shell::desktop::pictures_dir();
             let _ = std::fs::create_dir_all(&dir);
-            let p = dir.join(format!("Glass-{}.png", chrono_stamp()));
+            let p = dir.join(format!("Nacre-{}.png", chrono_stamp()));
             if let Some(mut pm) = tiny_skia::Pixmap::new(runner.size.0, runner.size.1) {
                 if runner.last_frame.len() == pm.data().len() {
                     pm.data_mut().copy_from_slice(&runner.last_frame);

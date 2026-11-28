@@ -187,7 +187,7 @@ pub struct Settings {
     pub anim_bounce: f32,
     pub anim_hover: usize,
     pub anim_press: bool,
-    /// The taskbar's launcher button: the Glass logo, or the classic grid of dots.
+    /// The taskbar's launcher button: the Nacre logo, or the classic grid of dots.
     pub launcher_logo: bool,
     /// Taskbar style: 0 Glass, 1 Windows, 2 macOS, 3 GNOME, 4 Ubuntu (macOS/GNOME/Ubuntu add a top panel).
     pub bar_style: u8,

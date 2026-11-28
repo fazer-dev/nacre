@@ -375,7 +375,7 @@ impl Desktop {
         }
         if self.tray_vertical() { Rect::new(tr.x, tr.y + icons, tr.w, (ck.y - tr.y - icons).max(0.0)) } else { Rect::new(tr.x + icons, tr.y, (ck.x - tr.x - icons).max(0.0), tr.h) }
     }
-    /// The interactive part at the left of the panel: the Glass menu (macOS) or "Activities" (GNOME / Ubuntu).
+    /// The interactive part at the left of the panel: the Nacre menu (macOS) or "Activities" (GNOME / Ubuntu).
     pub fn panel_left_rect(&self) -> Rect {
         let p = self.panel_rect();
         if self.settings.bar_style == 2 { Rect::new(p.x + 6.0, p.y + 2.0, 34.0, p.h - 4.0) } else { Rect::new(p.x + 6.0, p.y + 2.0, 96.0, p.h - 4.0) }
@@ -556,7 +556,7 @@ impl Desktop {
         }
     }
 
-    /// The top panel: a thin glass strip with the Glass menu / Activities on the left, the clock and the status icons.
+    /// The top panel: a thin glass strip with the Nacre menu / Activities on the left, the clock and the status icons.
     pub(super) fn draw_panel(&mut self, c: &mut Canvas) {
         if !self.has_panel() {
             return;
@@ -567,7 +567,7 @@ impl Desktop {
         c.soft_shadow(p, 0.0, 10.0, 0.35);
         c.glass(p, 0.0, &t);
         let cy = p.y + p.h / 2.0;
-        // left: the Glass menu (macOS) or Activities (GNOME / Ubuntu)
+        // left: the Nacre menu (macOS) or Activities (GNOME / Ubuntu)
         let left = self.panel_left_rect();
         let hov = left.contains(self.ui.mx, self.ui.my);
         if self.settings.bar_style == 2 {

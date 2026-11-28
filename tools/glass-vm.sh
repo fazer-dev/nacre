@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A throwaway UEFI virtual machine for trying the Glass ISO and its installer. Nothing outside the VM folder is touched.
+# A throwaway UEFI virtual machine for trying the Nacre ISO and its installer. Nothing outside the VM folder is touched.
 #   tools/glass-vm.sh new  [ISO]   create a fresh VM (new disk, new UEFI vars) and boot the ISO in a window
 #   tools/glass-vm.sh run          boot the installed system from the VM's disk (after installing)
 #   tools/glass-vm.sh iso  [ISO]   boot the ISO again with the existing disk (retry the installer without wiping)

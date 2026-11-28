@@ -37,7 +37,7 @@ pub struct Choice {
 pub fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 127 && !name.starts_with('-') && name.chars().all(|c| c.is_alphanumeric() || "_-.@".contains(c))
 }
-/// A printer address Glass will add: a known kind, one word, nothing odd in it.
+/// A printer address Nacre will add: a known kind, one word, nothing odd in it.
 pub fn valid_uri(uri: &str) -> bool {
     const KINDS: [&str; 9] = ["ipp://", "ipps://", "dnssd://", "usb://", "socket://", "lpd://", "http://", "https://", "smb://"];
     uri.len() <= 400 && KINDS.iter().any(|k| uri.starts_with(k) && uri.len() > k.len()) && !uri.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'`$;|<>\\".contains(c))
@@ -208,5 +208,5 @@ pub fn pause(name: &str, paused: bool) -> Result<Change, String> {
 pub const TEST_PAGE: &str = "/usr/share/cups/data/default-testpage.pdf";
 pub fn test_page(name: &str) -> Result<Change, String> {
     named(name)?;
-    Ok(change("Printing a test page", &["lp", "-d", name, "-t", "Glass test page", "--", TEST_PAGE], false))
+    Ok(change("Printing a test page", &["lp", "-d", name, "-t", "Nacre test page", "--", TEST_PAGE], false))
 }

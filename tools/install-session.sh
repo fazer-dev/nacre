@@ -61,4 +61,4 @@ fi
 install -m 0644 "$ENTRY_SRC" "$TARGET"
 echo "registered $TARGET -> $START"
 echo "log out, pick \"Glass\" in the session menu (the gear/session selector on the login screen) and log in."
-echo "If Glass cannot start, the login screen returns; the reason is in ~/.local/state/glass-desktop/session.log"
+echo "If Nacre cannot start, the login screen returns; the reason is in ~/.local/state/glass-desktop/session.log"

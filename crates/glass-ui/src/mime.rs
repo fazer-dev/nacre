@@ -1,6 +1,6 @@
 //! File types and default applications. Types come from the file name (a built-in table, then the shared MIME database),
 //! with a look inside for files without a known ending. Defaults follow the XDG association files; your choices made in
-//! Glass are written to `glass-mimeapps.list`, so other desktops on the same computer keep theirs.
+//! Nacre are written to `glass-mimeapps.list`, so other desktops on the same computer keep theirs.
 use crate::apps::DesktopApp;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -125,7 +125,7 @@ fn textual(mime: &str) -> bool {
     mime.starts_with("text/") || matches!(mime, "application/x-shellscript" | "application/json" | "application/toml" | "application/yaml" | "application/x-yaml" | "application/xml")
 }
 
-/// What Glass prefers when you have not chosen.
+/// What Nacre prefers when you have not chosen.
 fn glass_preference(mime: &str, browser: &str) -> Vec<String> {
     let v: &[&str] = if mime.starts_with("video/") || mime.starts_with("audio/") {
         &["vlc.desktop", "org.videolan.VLC.desktop"]
@@ -156,7 +156,7 @@ pub struct Associations {
 fn config_home() -> PathBuf {
     std::env::var("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config"))
 }
-/// Where choices made in Glass are written.
+/// Where choices made in Nacre are written.
 pub fn glass_list() -> PathBuf {
     config_home().join("glass-mimeapps.list")
 }

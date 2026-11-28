@@ -1,4 +1,4 @@
-//! The list of things to fix, kept in `feedback.json` in the Glass configuration folder. Every change is made under a
+//! The list of things to fix, kept in `feedback.json` in the Nacre configuration folder. Every change is made under a
 //! lock on the latest copy on disk, so the app and the command line never undo each other's work.
 use serde::{Deserialize, Serialize};
 use std::io::Write;

@@ -690,7 +690,7 @@ fn source(m: &zbus::Message) -> Option<(String, String)> {
 }
 
 /// Become the session's tray (on the bus at `address`, else the session bus). Fails, harmlessly, when another tray is
-/// already there (for example when Glass runs inside another desktop).
+/// already there (for example when Nacre runs inside another desktop).
 pub fn start(address: Option<&str>) -> Result<Tray, String> {
     let (tx, rx) = channel::<Msg>();
     let state: Arc<Mutex<State>> = Default::default();

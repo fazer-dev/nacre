@@ -1,4 +1,4 @@
-//! glass-greeter: the Glass login screen for greetd.
+//! glass-greeter: the Nacre login screen for greetd.
 //!   glass-greeter                 run as the greetd greeter (needs $GREETD_SOCK; started by `glass-session --drm --spawn glass-greeter`)
 //!   glass-greeter --demo          try the screen anywhere: fake users, no real sign-in
 //!   glass-greeter --screenshot F  render the demo screen once to a PNG and exit (no window needed)
@@ -22,7 +22,7 @@ fn demo_users() -> Vec<Account> {
 fn build(demo: bool) -> Greeter {
     let mut sessions = accounts::sessions();
     if demo && sessions.is_empty() {
-        sessions = vec![("Glass".into(), "glass-start".into()), ("GNOME".into(), "gnome-session".into())];
+        sessions = vec![("Nacre".into(), "glass-start".into()), ("GNOME".into(), "gnome-session".into())];
     }
     let users = if demo { demo_users() } else { accounts::list() };
     let connect: Connector = if demo {
@@ -45,7 +45,7 @@ impl ApplicationHandler for App {
         if self.window.is_some() {
             return;
         }
-        let attrs = Window::default_attributes().with_title("Glass login").with_decorations(false).with_fullscreen(Some(Fullscreen::Borderless(None))).with_name("glass-greeter", "glass-greeter");
+        let attrs = Window::default_attributes().with_title("Nacre login").with_decorations(false).with_fullscreen(Some(Fullscreen::Borderless(None))).with_name("glass-greeter", "glass-greeter");
         let win = Arc::new(el.create_window(attrs).expect("create window"));
         let ctx = softbuffer::Context::new(win.clone()).expect("softbuffer context");
         self.surface = Some(softbuffer::Surface::new(&ctx, win.clone()).expect("softbuffer surface"));

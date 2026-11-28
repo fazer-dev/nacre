@@ -143,7 +143,7 @@ impl Host {
         self.conn.create_window(self.depth, container, self.root, AWAY as i16, AWAY as i16, SIZE, SIZE, 0, WindowClass::INPUT_OUTPUT, self.visual, &aux)?;
         self.conn.change_property8(PropMode::REPLACE, container, AtomEnum::WM_CLASS, AtomEnum::STRING, format!("{CLASS}\0{CLASS}\0").as_bytes())?;
         self.conn.change_window_attributes(icon, &x11rb::protocol::xproto::ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY))?;
-        // if Glass ends, the icon goes back to the root window instead of being destroyed
+        // if Nacre ends, the icon goes back to the root window instead of being destroyed
         self.conn.change_save_set(SetMode::INSERT, icon)?;
         self.conn.map_window(container)?;
         self.conn.reparent_window(icon, container, 0, 0)?;

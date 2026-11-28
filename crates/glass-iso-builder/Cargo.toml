@@ -2,7 +2,7 @@
 name = "glass-iso-builder"
 version = "0.1.0"
 edition = "2024"
-description = "Graphical tool that builds the Glass OS live + installer ISO"
+description = "Graphical tool that builds the Nacre live + installer ISO"
 
 [lib]
 path = "src/lib.rs"

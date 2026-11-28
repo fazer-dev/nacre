@@ -74,7 +74,7 @@ impl Options {
         }
         Ok(v)
     }
-    /// The `lp` command. `laid_out`: Glass made the PDF for this paper and orientation itself.
+    /// The `lp` command. `laid_out`: Nacre made the PDF for this paper and orientation itself.
     pub fn lp(&self, printer: &str, title: &str, file: &str, count: usize, laid_out: bool) -> Result<Vec<String>, String> {
         if !crate::cups::valid_name(printer) {
             return Err("Choose a printer".into());

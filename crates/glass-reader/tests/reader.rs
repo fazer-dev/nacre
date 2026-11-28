@@ -14,7 +14,7 @@ fn folder(tag: &str) -> PathBuf {
     let filler: String = (1..=14).map(|i| format!("Paragraph {i}: the glass desktop keeps text calm and readable, with enough lines to scroll through.\n\n")).collect();
     std::fs::write(
         d.join("README.md"),
-        format!("# Glass Desktop\n\n<p align=\"center\"><img src=\"docs/banner.png\" width=\"220\"></p>\n\nA **desktop** with *glass*, [a guide](docs/guide.md#second-part), [the site](https://example.org), [a script](run.sh) and [nothing](missing.md).\n\n## Install\n\n```sh\ncargo build --release\n./target/release/glass-session\n```\n\n- [x] launcher\n- [ ] more glass\n\n| Key | Does |\n|-----|------|\n| `Super` | launcher |\n| `Super+S` | sticky note |\n\n> Notes: {{orange}}colours{{/}} work too.\n\n## Reading\n\n{filler}## The end\n\nLast glass line. [Back to top](#glass-desktop)\n"),
+        format!("# Nacre Desktop\n\n<p align=\"center\"><img src=\"docs/banner.png\" width=\"220\"></p>\n\nA **desktop** with *glass*, [a guide](docs/guide.md#second-part), [the site](https://example.org), [a script](run.sh) and [nothing](missing.md).\n\n## Install\n\n```sh\ncargo build --release\n./target/release/glass-session\n```\n\n- [x] launcher\n- [ ] more glass\n\n| Key | Does |\n|-----|------|\n| `Super` | launcher |\n| `Super+S` | sticky note |\n\n> Notes: {{orange}}colours{{/}} work too.\n\n## Reading\n\n{filler}## The end\n\nLast glass line. [Back to top](#nacre-desktop)\n"),
     )
     .unwrap();
     std::fs::write(d.join("docs/guide.md"), "# Guide\n\nFirst part.\n\n".to_string() + &"filler line\n\n".repeat(30) + "## Second part\n\nHere it is.\n\n" + &"more\n\n".repeat(30)).unwrap();
@@ -83,10 +83,10 @@ fn a_readme_is_shown_formatted_with_contents_links_find_and_copy() {
     v.draw();
     let doc = v.r.document().unwrap();
     let text = doc.lines().join("\n");
-    assert!(text.contains("Glass Desktop") && !text.contains("# Glass") && !text.contains("**"), "formatted, not raw: {text}");
+    assert!(text.contains("Nacre Desktop") && !text.contains("# Glass") && !text.contains("**"), "formatted, not raw: {text}");
     assert_eq!(doc.images(), 1, "the local picture is shown");
     let headings: Vec<_> = doc.headings.iter().map(|h| h.1.clone()).collect();
-    assert_eq!(headings, ["Glass Desktop", "Install", "Reading", "The end"]);
+    assert_eq!(headings, ["Nacre Desktop", "Install", "Reading", "The end"]);
     assert!(v.r.control("heading:3").is_some(), "contents list");
     v.shot("81-reader-readme.png");
     // contents jump
@@ -137,7 +137,7 @@ fn a_readme_is_shown_formatted_with_contents_links_find_and_copy() {
     let end = v.r.scroll;
     v.r.wheel(100.0, 0.0, Mods::default());
     assert_eq!(v.r.scroll, end);
-    v.link("#glass-desktop");
+    v.link("#nacre-desktop");
     assert!(v.r.scroll < 60.0);
     // text size is remembered, and so is the document
     let h = v.r.document().unwrap().height;

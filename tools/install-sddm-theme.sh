@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the Glass login-screen theme for SDDM (the login manager many distributions use).
+# Install the Nacre login-screen theme for SDDM (the login manager many distributions use).
 #   sudo tools/install-sddm-theme.sh --install                 copy the theme to /usr/share/sddm/themes/glass (it only appears in SDDM's theme list)
 #   sudo tools/install-sddm-theme.sh --install --set-default   ... and make SDDM use it (writes /etc/sddm.conf.d/10-glass.conf)
 #   sudo tools/install-sddm-theme.sh --uninstall               remove the theme and that config file (if it is ours)
@@ -27,7 +27,7 @@ done
 DEST="$ROOT/usr/share/sddm/themes/glass"; CONF="$ROOT/etc/sddm.conf.d/10-glass.conf"; MARK="# glass-sddm-theme-managed"
 if [ "$ACTION" = check ]; then
   echo "SDDM:        $(command -v sddm >/dev/null 2>&1 && echo installed || echo 'not installed')"
-  echo "Glass theme: $([ -f "$DEST/Main.qml" ] && echo "installed ($DEST)" || echo 'not installed')"
+  echo "Nacre theme: $([ -f "$DEST/Main.qml" ] && echo "installed ($DEST)" || echo 'not installed')"
   echo "In use:      $([ -f "$CONF" ] && grep -q "$MARK" "$CONF" && echo yes || echo no)"
   exit 0
 fi
@@ -38,7 +38,7 @@ if [ "$ACTION" = install ]; then
   rm -rf -- "$DEST"; mkdir -p "$DEST"
   cp -r "$HERE/packaging/sddm/glass/." "$DEST/"
   touch "$DEST/.glass-managed"; chmod -R a+rX "$DEST"
-  echo "installed the Glass theme to $DEST"
+  echo "installed the Nacre theme to $DEST"
   if [ "$SETDEF" -eq 1 ]; then
     if [ -e "$CONF" ] && ! grep -q "$MARK" "$CONF"; then die "$CONF exists and is not ours; not overwriting"; fi
     mkdir -p "$(dirname "$CONF")"

@@ -129,7 +129,7 @@ impl Desktop {
                 let own = p.pid == std::process::id();
                 match self.app_of_pid(p.pid) {
                     Some(w) => (0, p.clone(), self.window_title(w)),
-                    None if own => (0, p.clone(), "Glass Desktop".to_string()),
+                    None if own => (0, p.clone(), "Nacre Desktop".to_string()),
                     None if p.uid == s.my_uid => (1, p.clone(), p.name.clone()),
                     None => (2, p.clone(), p.name.clone()),
                 }
@@ -625,7 +625,7 @@ impl Desktop {
             let d = c.ellipsize(&detail, 11.5, false, r.w - 310.0);
             c.text(r.x + 12.0, r.y + 34.0, &d, 11.5, false, t.text_dim);
             let tg = Rect::new(r.right() - 56.0, r.y + 8.0, 44.0, 26.0);
-            let state = if e.other_desktop { "Not in Glass" } else if e.enabled { "Enabled" } else { "Disabled" };
+            let state = if e.other_desktop { "Not in Nacre" } else if e.enabled { "Enabled" } else { "Disabled" };
             let sw = c.text_width(state, 12.0, false);
             c.text(tg.x - 10.0 - sw, r.y + 26.0, state, 12.0, false, t.text_dim);
             let (hx, hy, hc) = (self.ui.mx, self.ui.my, self.ui.clicked);

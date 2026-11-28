@@ -1,7 +1,7 @@
 [SddmGreeterTheme]
-Name=Glass
-Description=The Glass desktop login screen: a blurred wallpaper, a big clock, frosted-glass controls
-Author=Glass Desktop
+Name=Nacre
+Description=The Nacre desktop login screen: a blurred wallpaper, a big clock, frosted-glass controls
+Author=Nacre Desktop
 License=MIT
 Type=sddm-theme
 Version=0.1

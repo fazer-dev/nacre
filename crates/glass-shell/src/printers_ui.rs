@@ -134,7 +134,7 @@ impl Desktop {
         let t = self.tokens.clone();
         if self.updates.system().is_none() {
             self.card(c, row_h());
-            self.row_info(c, "Printers", "Managed in the Glass session");
+            self.row_info(c, "Printers", "Managed in the Nacre session");
             return;
         }
         if let Some(note) = self.printers.note.clone() {
