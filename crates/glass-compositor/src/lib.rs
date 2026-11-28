@@ -83,6 +83,8 @@ enum ClientEvent {
     NewWindow { id: u32, title: String },
     Title { id: u32, title: String },
     AppId { id: u32, app_id: String },
+    /// An X11 window asked for this size.
+    XSize { id: u32, w: u32, h: u32 },
     Pid { id: u32, pid: u32 },
     Buffer { id: u32, w: u32, h: u32, rgba: Vec<u8>, scale: i32 },
     /// GPU compositing: the window's content is the surfaces behind `key` (`w`x`h` buffer pixels).
@@ -1206,6 +1208,7 @@ impl Compositor {
                 ClientEvent::OrWindow { id, x, y, w, h, rgba } => self.desktop.set_override_redirect(id, x, y, w, h, rgba),
                 ClientEvent::OrGpuWindow { id, x, y, key, w, h } => self.desktop.set_override_redirect_image(id, x, y, glass_shell::desktop::ClientImage::gpu(key, w, h)),
                 ClientEvent::OrMove { id, x, y } => self.desktop.move_override_redirect(id, x, y),
+                ClientEvent::XSize { id, w, h } => self.desktop.x11_resize_requested(id, w, h),
                 ClientEvent::OrGone { id } => self.desktop.remove_override_redirect(id),
             }
         }

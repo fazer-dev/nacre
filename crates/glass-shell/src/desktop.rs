@@ -1688,7 +1688,9 @@ impl Desktop {
             if let Some(i) = self.windows.iter().position(|x| x.app == AppKind::External(id)) {
                 let configured = self.externals.get(&id).map(|e| e.configured).unwrap_or((w, h));
                 let busy = matches!(&self.drag, Some(d) if d.id == self.windows[i].id);
-                if (w, h) != configured && !busy && self.windows[i].restore.is_none() && self.windows[i].fs_restore.is_none() && !screen_sized {
+                // (X11 applications say what size they want; their late frames must not pull the window back and forth)
+                let x11 = self.externals.get(&id).is_some_and(|e| e.x11);
+                if (w, h) != configured && !busy && !x11 && self.windows[i].restore.is_none() && self.windows[i].fs_restore.is_none() && !screen_sized {
                     let r = self.windows[i].rect;
                     let want = Rect::new(r.x, r.y, w as f32 + 2.0 * dpad, h as f32 + dtitle + dpad);
                     self.windows[i].rect = self.fit_rect(want);

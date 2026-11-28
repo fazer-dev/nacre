@@ -2403,3 +2403,29 @@ fn x11_and_wayland_apps_paste_from_each_other() {
     let _ = w.kill();
     let _ = w.wait();
 }
+
+#[test]
+fn an_x11_app_that_sizes_itself_settles_at_that_size() {
+    if which("Xwayland").is_err() || Command::new("python3").args(["-c", "import tkinter"]).status().map(|s| !s.success()).unwrap_or(true) {
+        eprintln!("skipping: Xwayland or python3-tk missing");
+        return;
+    }
+    let mut c = setup("x11size");
+    let display = c.enable_xwayland().expect("Xwayland starts");
+    assert!(run_until(&mut c, 20, |c| c.state.log.iter().any(|l| l.contains("window manager started"))), "{:?}", c.state.log);
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/x11_client.py");
+    let mut child = Command::new("python3").arg(script).arg("--resize").env("DISPLAY", format!(":{display}")).env_remove("WAYLAND_DISPLAY").stdout(Stdio::null()).spawn().expect("python3");
+    let size = |c: &Compositor| c.desktop.windows.iter().rev().find(|w| matches!(w.app, AppKind::External(_))).map(|w| glass_shell::desktop::ext_size(w.rect));
+    assert!(run_until(&mut c, 20, |c| size(c) == Some((460, 330))), "never reached the last size: {:?}", size(&c));
+    // and stays there: nothing pulls it back and forth
+    let mut seen = std::collections::BTreeSet::new();
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(3) {
+        frames(&mut c, 3);
+        seen.extend(size(&c));
+    }
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), [(460, 330)]);
+    log_line("[PASS] an X11 application that resizes itself (as VLC does) ends at its size and stays there");
+    let _ = child.kill();
+    let _ = child.wait();
+}

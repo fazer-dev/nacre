@@ -29,5 +29,12 @@ def post_menu():
 root.after(600, lambda: print("X_READY", flush=True))
 if "--menu" in sys.argv:
     root.after(1500, post_menu)
+if "--resize" in sys.argv:
+    # a media player fitting its window to the video, twice
+    def grow(w, h):
+        canvas.configure(width=w, height=h)
+        root.geometry(f"{w}x{h}")
+    root.after(1500, lambda: grow(520, 380))
+    root.after(2600, lambda: grow(460, 330))
 root.after(60000, root.destroy)
 root.mainloop()

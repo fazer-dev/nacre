@@ -125,10 +125,19 @@ impl XwmHandler for State {
         self.x_gone(&window);
     }
     fn configure_request(&mut self, _xwm: XwmId, window: X11Surface, x: Option<i32>, y: Option<i32>, w: Option<u32>, h: Option<u32>, _reorder: Option<Reorder>) {
-        // grant what the app asks for; the shell then re-places managed windows
+        // grant the size the app asks for and tell the shell, which sizes its frame to match. Where a managed window
+        // sits is the shell's business: only menus and the like place themselves
         let g = window.geometry();
-        let rect = Rectangle::<i32, Logical>::new((x.unwrap_or(g.loc.x), y.unwrap_or(g.loc.y)).into(), (w.map(|v| v as i32).unwrap_or(g.size.w), h.map(|v| v as i32).unwrap_or(g.size.h)).into());
-        let _ = window.configure(rect);
+        let managed = self.x_by_win(window.window_id()).filter(|x| !x.or).map(|x| x.id);
+        let at: (i32, i32) = match managed {
+            Some(_) => (g.loc.x, g.loc.y),
+            None => (x.unwrap_or(g.loc.x), y.unwrap_or(g.loc.y)),
+        };
+        let size: (i32, i32) = (w.map(|v| v as i32).unwrap_or(g.size.w), h.map(|v| v as i32).unwrap_or(g.size.h));
+        let _ = window.configure(Rectangle::<i32, Logical>::new(at.into(), size.into()));
+        if let Some(id) = managed.filter(|_| w.is_some() || h.is_some()) {
+            self.events.push(ClientEvent::XSize { id, w: size.0.max(1) as u32, h: size.1.max(1) as u32 });
+        }
     }
     fn configure_notify(&mut self, _xwm: XwmId, window: X11Surface, geometry: Rectangle<i32, Logical>, _above: Option<X11Window>) {
         if let Some(x) = self.x_by_win(window.window_id()) {

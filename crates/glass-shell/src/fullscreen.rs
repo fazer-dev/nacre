@@ -116,6 +116,36 @@ impl Desktop {
     pub fn remove_override_redirect(&mut self, id: u32) {
         self.or_windows.retain(|o| o.id != id);
     }
+    /// An X11 application asked for another size. The frame follows; a maximized, split or fullscreen window keeps the
+    /// size the desktop gave it, and the application is told again.
+    pub fn x11_resize_requested(&mut self, id: u32, w: u32, h: u32) {
+        let Some(i) = self.windows.iter().position(|x| x.app == AppKind::External(id)) else { return };
+        let busy = matches!(&self.drag, Some(d) if d.id == self.windows[i].id);
+        let free = !busy && self.windows[i].restore.is_none() && self.windows[i].fs_restore.is_none();
+        let drawn = self.externals.get(&id).is_some_and(|e| e.pm.is_some());
+        let csd = self.externals.get(&id).is_some_and(|e| e.csd);
+        if free && drawn {
+            let (pad, th) = deco(csd);
+            let r = self.windows[i].rect;
+            let want = Rect::new(r.x, r.y, w as f32 + 2.0 * pad, h as f32 + th + pad);
+            let screen = self.screen_of(r);
+            // unchanged frames stay exactly where they are
+            if (want.w - r.w).abs() >= 1.0 || (want.h - r.h).abs() >= 1.0 {
+                self.windows[i].rect = self.fit_rect(want);
+                self.keep_window_clear(i, screen);
+            }
+        }
+        let size = ext_size_c(self.windows[i].rect, csd);
+        if let Some(e) = self.externals.get_mut(&id) {
+            if drawn {
+                e.configured = size;
+                // said again if it differs from what was asked
+                if size != (w, h) {
+                    e.placed = (0, 0, 0, 0);
+                }
+            }
+        }
+    }
     /// Emit `ShellEvent::Place` for X11 windows whose content moved or resized.
     pub(super) fn sync_x11_places(&mut self) {
         let mut out = vec![];
