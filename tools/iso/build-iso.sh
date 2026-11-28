@@ -332,7 +332,22 @@ if [ "$OFFLINE" -eq 1 ]; then
   fi
   # an empty package database makes pacman fetch every dependency too
   SANDBOX=""; [ "$ROOTLESS" -eq 0 ] || SANDBOX="--disable-sandbox"
-  $AS_ROOT pacman $SANDBOX --config "$WORK/download.conf" --dbpath "$DB" --cachedir "$REPO" --logfile "$WORK/offline.log" --noconfirm -Syw $LIST
+  FETCH="$AS_ROOT pacman $SANDBOX --config $WORK/download.conf --dbpath $DB --cachedir $REPO --logfile $WORK/offline.log --noconfirm"
+  $FETCH -Sy
+  # what an earlier build or this computer already downloaded is taken from there (pacman checks each file)
+  mkdir -p "$WORK/pkgcache"
+  NEEDED="$($AS_ROOT pacman $SANDBOX --config "$WORK/download.conf" --dbpath "$DB" --cachedir "$DB/none" --logfile "$WORK/offline.log" -Sp --print-format '%f' $LIST)" || die "could not work out which packages are needed"
+  for f in $NEEDED; do
+    for from in "$WORK/pkgcache" /var/cache/pacman/pkg; do
+      if [ -f "$from/$f" ]; then
+        $AS_ROOT cp -n "$from/$f" "$REPO/" || true
+        [ -f "$from/$f.sig" ] && $AS_ROOT cp -n "$from/$f.sig" "$REPO/" || true
+        break
+      fi
+    done
+  done
+  $FETCH -Sw $LIST
+  for f in $NEEDED; do [ -f "$REPO/$f" ] && [ ! -f "$WORK/pkgcache/$f" ] && $AS_ROOT cp -n "$REPO/$f" "$WORK/pkgcache/" || true; done
   [ "${#LOCAL_FILES[@]}" -eq 0 ] || $AS_ROOT cp -n "${LOCAL_FILES[@]}" "$REPO/"
   PKGS=()
   for f in "$REPO"/*.pkg.tar.*; do [[ "$f" == *.sig ]] || PKGS+=("$f"); done
@@ -349,13 +364,14 @@ shopt -u nullglob
 # --- boot menus: Nacre names and a serial console for testing/diagnostics
 for f in "$PROFILE"/grub/grub.cfg "$PROFILE"/grub/loopback.cfg "$PROFILE"/syslinux/*.cfg; do
   [ -f "$f" ] || continue
-  sed -i -e 's/Arch Linux install medium/Nacre (live + installer)/g' -e 's/Arch Linux/Nacre/g' "$f"
+  ENTRY="Nacre (live and installer)"; [ "$TYPE" = flash ] && ENTRY="Nacre (write to this computer)"
+  sed -i -e "s/Arch Linux install medium/$ENTRY/g" -e "s/Arch Linux ([^)]*)/$ENTRY/g" -e 's/Arch Linux/Nacre/g' "$f"
   # straight to the loading screen; Esc at the menu's one-second wait still shows the other entries
   sed -i -e 's/^timeout=15$/timeout=1/' -e 's/^timeout_style=menu$/timeout_style=hidden/' -e 's/^TIMEOUT .*/TIMEOUT 30/' "$f"
   [ "$SERIAL" -eq 1 ] || sed -i -e 's|archisosearchuuid=%ARCHISO_UUID%|archisosearchuuid=%ARCHISO_UUID% quiet splash loglevel=3 rd.udev.log_level=3 vt.global_cursor_default=0|g' "$f"
   [ "$SERIAL" -eq 1 ] && sed -i -e 's|archisosearchuuid=%ARCHISO_UUID%|archisosearchuuid=%ARCHISO_UUID% console=tty0 console=ttyS0,115200|g' "$f"
   if [ "$TYPE" = flash ]; then
-    sed -i -e 's/Nacre (live + installer)/Nacre (write to this computer)/g' -e 's|archisosearchuuid=%ARCHISO_UUID%|archisosearchuuid=%ARCHISO_UUID% nacre.mode=flash|g' "$f"
+    sed -i -e 's|archisosearchuuid=%ARCHISO_UUID%|archisosearchuuid=%ARCHISO_UUID% nacre.mode=flash|g' -e 's|img_loop="${iso_path}"|img_loop="${iso_path}" nacre.mode=flash|g' "$f"
   fi
 done
 
