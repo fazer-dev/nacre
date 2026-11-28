@@ -25,7 +25,14 @@ fn paper(c: &mut Canvas, r: Rect, accent: [u8; 4], tag: &str) {
 
 /// The icon of an entry, filling `r`.
 pub(crate) fn icon(c: &mut Canvas, r: Rect, e: &Entry) {
-    if e.is_dir {
+    // an icon the user chose for this item
+    if let Some(choice) = glass_ui::glyphs::chosen(&e.path.display().to_string()) {
+        if e.is_dir {
+            glass_ui::glyphs::folder(c, r, &choice);
+        } else {
+            glass_ui::glyphs::tile(c, r.inset(r.w * 0.05), &choice);
+        }
+    } else if e.is_dir {
         c.fill_rrect(Rect::new(r.x + r.w * 0.05, r.y + r.h * 0.12, r.w * 0.42, r.h * 0.3), r.w * 0.08, FOLDER_TAB);
         c.fill_rrect(Rect::new(r.x + r.w * 0.05, r.y + r.h * 0.24, r.w * 0.9, r.h * 0.64), r.w * 0.12, FOLDER);
     } else {

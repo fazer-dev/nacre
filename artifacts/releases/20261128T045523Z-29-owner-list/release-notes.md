@@ -33,3 +33,9 @@ Environment: Arch Linux; pictures are app test renders or headless compositor fr
 - Checks: audio analysis test; scenario with a stand-in player on a private bus and generated noise; one-second capture
   check on this machine (bytes counted only). Screenshot media/134-media-widgets.png (noise input).
 - Not tested: a real player application; covers given as web addresses are not shown.
+
+## Shortcut widgets and icons
+- Shortcut widget for an application or web address with its own, or one of 60 built-in icons in 9 colours; name;
+  card or bare. Files: *Change icon…* for folders and files (kept through renames and moves). Launcher and taskbar:
+  *Change icon…* for applications.
+- Checks: shortcut scenario, Files icon test, icon drawing and storage tests. Screenshots shortcuts/*.png (test renders).

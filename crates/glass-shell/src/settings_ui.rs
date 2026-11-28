@@ -115,6 +115,9 @@ impl Desktop {
         if self.tasks_wheel(lines) {
             return true;
         }
+        if self.shortcut_wheel(lines) {
+            return true;
+        }
         if self.notes_wheel(lines) {
             return true;
         }
@@ -2459,7 +2462,7 @@ impl Desktop {
     /// A dialog is in front (cropper, add a picture, fonts, screen share, password prompt): what lies underneath must not
     /// hover or take clicks and keys. Returns what to hand back to the dialog.
     pub(super) fn hold_input_for_dialog(&mut self) -> Option<(f32, f32, bool, bool)> {
-        if self.crop_ui.is_none() && self.add_ui.is_none() && self.font_ui.is_none() && self.share_ask.is_none() && self.polkit_dialog.is_none() && self.bt_ui.prompts.is_empty() {
+        if self.crop_ui.is_none() && self.add_ui.is_none() && self.shortcut_dialog.is_none() && self.font_ui.is_none() && self.share_ask.is_none() && self.polkit_dialog.is_none() && self.bt_ui.prompts.is_empty() {
             return None;
         }
         let u = &mut self.ui;

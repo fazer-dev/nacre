@@ -4,6 +4,8 @@ use dialogs::Dialog;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cmd {
+    /// Give the selected items one of Glass's icons.
+    ChangeIcon,
     Open,
     /// With this application, once.
     OpenWith(String),
@@ -368,6 +370,12 @@ impl Files {
                     });
                 }
             },
+            Cmd::ChangeIcon => {
+                if let Some(first) = sel.first() {
+                    let current = glass_ui::glyphs::chosen(&first.path.display().to_string());
+                    self.dialog = Some(Dialog::Icon { folder: first.is_dir, paths: sel.iter().map(|e| e.path.clone()).collect(), current });
+                }
+            }
             Cmd::Properties => {
                 let targets: Vec<Entry> = if sel.is_empty() { model::entry(self.b().dir.clone(), name(&self.b().dir)).into_iter().collect() } else { sel };
                 if !targets.is_empty() {

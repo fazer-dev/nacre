@@ -44,3 +44,7 @@ digits grow with it.
 shown when the player gives a file on this computer. The *Visualizer* draws what the computer is playing (the output,
 never a microphone) with `parec` or `pw-record`; right-click it for **Style** (Bars, Mirrored bars, Wave, Ring) and
 **Hide card**. Both stop working in the background while hidden, covered or locked. Media keys control the player.
+
+## Shortcut
+Opens an application or a web address. Adding one asks which; right-click → **Edit shortcut…** to change it. The
+icon is the application's own (a globe for addresses) or one of Glass's icons in a colour.

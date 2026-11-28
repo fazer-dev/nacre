@@ -5,6 +5,7 @@
 //! rectangle it is given and reports clicks by returning a [`WidgetAction`]. See docs/WIDGETS.md.
 use super::*;
 use crate::media;
+use super::shortcuts;
 use chrono::{DateTime, Datelike, Local, Timelike};
 
 /// What a widget can ask the shell to do when it is clicked.
@@ -127,6 +128,10 @@ pub trait Widget {
     fn wants_sound(&self) -> bool {
         false
     }
+    /// A shortcut (the desktop draws it, with the application's icon).
+    fn shortcut(&self) -> Option<&shortcuts::Shortcut> {
+        None
+    }
     /// Needs CPU/memory statistics.
     fn wants_stats(&self) -> bool {
         false
@@ -166,6 +171,7 @@ impl Registry {
         r.register("note", || Box::new(NoteWidget { id: 0 }));
         r.register("dayclock", || Box::new(DayClockWidget { font: String::new(), card: true }));
         r.register("media", || Box::new(MediaWidget));
+        r.register("shortcut", || Box::new(shortcuts::ShortcutWidget { s: Default::default(), card: true }));
         r.register("visualizer", || Box::new(VisualizerWidget { style: 0, card: true }));
         r
     }
@@ -420,6 +426,10 @@ impl Desktop {
         let (width, height) = preset(w.sizes()[0]);
         self.widgets.items.push(Placed { kind: kind.into(), col, row, width, height, w });
         self.widgets_save();
+        // a new shortcut points nowhere yet: ask where to
+        if kind == "shortcut" {
+            self.edit_shortcut(self.widgets.items.len() - 1, true);
+        }
         true
     }
     pub fn remove_widget(&mut self, i: usize) {
@@ -607,6 +617,7 @@ impl Desktop {
         let grab = self.widgets.grab;
         let mut items = std::mem::take(&mut self.widgets.items);
         let mut notes = vec![];
+        let mut shortcuts_at = vec![];
         for (i, p) in items.iter_mut().enumerate() {
             let (fits, mut r) = rects[i];
             if !fits {
@@ -650,10 +661,18 @@ impl Desktop {
                 c.stroke_rrect(r.inset(0.5), t.rad(18.0), 2.0, t.accent);
             }
             c.end_layer();
+            if p.w.shortcut().is_some() {
+                shortcuts_at.push((i, r));
+            }
         }
         self.widgets.items = items;
         for id in notes {
             self.draw_note(c, id);
+        }
+        for (i, r) in shortcuts_at {
+            c.begin_layer(r.inset(-8.0), 1.0);
+            self.draw_shortcut(c, i, r, live && !editing);
+            c.end_layer();
         }
         if let Some(a) = action {
             self.widget_action(a);
@@ -788,15 +807,16 @@ impl Desktop {
     }
     pub fn widget_gallery_rect(&self) -> Rect {
         let wb = self.work_bounds();
-        let h = (56.0 + self.widgets.registry.kinds().len() as f32 * 64.0 + 82.0).min(wb.h - 28.0);
+        let h = (56.0 + self.widgets.registry.kinds().len() as f32 * 64.0 + 82.0).min(wb.h - 20.0);
         Rect::new(wb.x + 14.0, wb.y + (wb.h - h) / 2.0, 320.0, h)
     }
 
     fn draw_widget_gallery(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
         let kinds = self.widgets.registry.kinds();
-        let row_h = 64.0;
         let r = self.widget_gallery_rect();
+        // short screens get shorter rows rather than ones outside the card
+        let row_h = ((r.h - 138.0) / kinds.len().max(1) as f32).clamp(36.0, 64.0);
         c.soft_shadow(r, 22.0, 22.0, 0.7);
         c.glass(r, t.rad(22.0), &t);
         c.text(r.x + 20.0, r.y + 36.0, "Widgets", 18.0, true, t.text);
@@ -805,15 +825,20 @@ impl Desktop {
             let Some(w) = self.widgets.registry.create(kind) else { continue };
             let row = Rect::new(r.x + 12.0, y, r.w - 24.0, row_h - 6.0);
             c.fill_rrect(row, 12.0, t.wash(14));
-            c.text(row.x + 14.0, row.y + 24.0, w.title(), 14.0, true, t.text);
+            let tall = row_h >= 54.0;
+            c.text(row.x + 14.0, if tall { row.y + 24.0 } else { row.y + row.h / 2.0 + 5.0 }, w.title(), 14.0, true, t.text);
             let about = c.ellipsize(w.about(), 12.0, false, row.w - if w.card_choice() { 184.0 } else { 100.0 });
-            c.text(row.x + 14.0, row.y + 43.0, &about, 12.0, false, t.text_dim);
-            let add = Rect::new(row.right() - 70.0, row.y + (row.h - 30.0) / 2.0, 58.0, 30.0);
+            if tall {
+                c.text(row.x + 14.0, row.y + 43.0, &about, 12.0, false, t.text_dim);
+            }
+            let bh = (row.h - 6.0).min(30.0);
+            let add = Rect::new(row.right() - 70.0, row.y + (row.h - bh) / 2.0, 58.0, bh);
+            self.reg_crop(&format!("gallery add:{kind}"), add);
             if self.ui.button(c, &t, 9500 + k as u32, add, "Add", false) {
                 self.add_widget(kind);
             }
             if w.card_choice() {
-                let bare = Rect::new(add.x - 84.0, add.y, 78.0, 30.0);
+                let bare = Rect::new(add.x - 84.0, add.y, 78.0, bh);
                 self.reg_crop(&format!("gallery bare:{kind}"), bare);
                 if self.ui.button(c, &t, 9550 + k as u32, bare, "No card", false) && self.add_widget(kind) {
                     self.toggle_widget_card(self.widgets.items.len() - 1);

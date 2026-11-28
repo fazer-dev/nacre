@@ -134,6 +134,8 @@ pub enum Dialog {
     Conflict { job: Job, source: PathBuf, target: PathBuf, all: bool },
     Password { archive: PathBuf, dest: PathBuf, field: TextField, wrong: bool },
     Props(Box<Properties>),
+    /// Choosing an icon for these items (`folder`: the preview is a folder).
+    Icon { paths: Vec<PathBuf>, folder: bool, current: Option<String> },
 }
 
 fn name_of(p: &Path) -> String {
@@ -226,6 +228,7 @@ impl Files {
                     // Enter on a conflict keeps both: nothing is lost by accident
                     Some(Dialog::Conflict { .. }) => "Keep both",
                     Some(Dialog::Confirm { .. }) => "Yes",
+                    Some(Dialog::Icon { .. }) => "Done",
                     Some(Dialog::Props(_)) => return,
                     None => return,
                 };
@@ -305,6 +308,22 @@ impl Files {
                 _ => self.dialog = Some(Dialog::Password { archive, dest, field, wrong }),
             },
             Dialog::Props(p) => self.props_button(p, label),
+            Dialog::Icon { paths, folder, current } => match label {
+                "Cancel" => {}
+                "Done" => {
+                    for p in &paths {
+                        if let Err(e) = glass_ui::glyphs::choose(&p.display().to_string(), current.as_deref()) {
+                            self.status = Some(format!("The icon could not be saved: {e}"));
+                            break;
+                        }
+                    }
+                }
+                "Default" => self.dialog = Some(Dialog::Icon { paths, folder, current: None }),
+                other => {
+                    let current = glass_ui::glyphs::picked(current.as_deref(), other).or(current);
+                    self.dialog = Some(Dialog::Icon { paths, folder, current });
+                }
+            },
         }
     }
     fn confirmed(&mut self, action: ConfirmAction) {
@@ -398,6 +417,7 @@ impl Files {
             Dialog::Conflict { .. } => (480.0, 232.0),
             Dialog::Password { .. } => (420.0, 188.0),
             Dialog::Props(_) => (520.0, 580.0),
+            Dialog::Icon { .. } => (520.0, 470.0),
         };
         let (cw, ch): (f32, f32) = (f32::min(cw, w - 16.0), f32::min(ch, h - 16.0));
         let r = Rect::new((w - cw) / 2.0, (h - ch) / 2.0, cw, ch);
@@ -482,6 +502,27 @@ impl Files {
                 buttons = vec![("Unpack".into(), "OK".into(), true), ("Cancel".into(), "Cancel".into(), false)];
             }
             Dialog::Props(p) => buttons = self.draw_props(c, r, p),
+            Dialog::Icon { paths, folder, current } => {
+                let what = match paths.as_slice() {
+                    [p] => name_of(p),
+                    many => crate::ops::count(many.len()),
+                };
+                title(c, &format!("Icon for {what}"));
+                let preview = Rect::new(r.right() - 76.0, r.y + 12.0, 52.0, 52.0);
+                match current {
+                    Some(i) if *folder => glass_ui::glyphs::folder(c, preview, i),
+                    Some(i) => glass_ui::glyphs::tile(c, preview, i),
+                    None => {
+                        c.text(preview.x - 4.0, r.y + 44.0, "Default", 12.0, false, t.text_dim);
+                    }
+                }
+                let area = Rect::new(x, r.y + 72.0, inner, (r.h - 72.0 - 60.0).max(40.0));
+                let (hits, _) = glass_ui::glyphs::picker(c, &t, area, current.as_deref(), (self.mx, self.my));
+                for (name, rect) in hits {
+                    self.hits.push((format!("dialog:{name}"), rect));
+                }
+                buttons = vec![("Done".into(), "Done".into(), true), ("Cancel".into(), "Cancel".into(), false), ("Default".into(), "Default".into(), false)];
+            }
         }
         let mut bx = r.right() - 20.0;
         for (label, hit, primary) in &buttons {

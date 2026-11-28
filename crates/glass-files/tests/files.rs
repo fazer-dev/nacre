@@ -1209,3 +1209,34 @@ fn the_side_buttons_go_through_the_folders_visited() {
     a.side_button(false);
     assert!(a.dialog.is_none() && a.b().dir == sub, "back closes the dialog first");
 }
+
+#[test]
+fn folders_and_files_take_chosen_icons_that_follow_renames() {
+    let fx = fixture("icons");
+    let (mut a, _) = app(&fx.root);
+    draw(&mut a);
+    let start = a.b().dir.clone();
+    let folder = start.join("icon-folder");
+    std::fs::create_dir_all(&folder).unwrap();
+    a.reveal(std::slice::from_ref(&folder));
+    draw(&mut a);
+    a.run(Cmd::ChangeIcon);
+    draw(&mut a);
+    a.dialog_button("icon:music");
+    a.dialog_button("color:pink");
+    draw(&mut a);
+    shot(&mut a, "files-change-icon.png");
+    a.dialog_button("Done");
+    assert!(a.dialog.is_none());
+    assert_eq!(glass_ui::glyphs::chosen(&folder.display().to_string()).as_deref(), Some("music:pink"));
+    draw(&mut a);
+    shot(&mut a, "files-custom-icon.png");
+    let renamed = glass_files::ops::rename(&folder, "songs").unwrap();
+    assert_eq!(glass_ui::glyphs::chosen(&renamed.display().to_string()).as_deref(), Some("music:pink"));
+    a.run(Cmd::Refresh);
+    a.reveal(std::slice::from_ref(&renamed));
+    a.run(Cmd::ChangeIcon);
+    a.dialog_button("Default");
+    a.dialog_button("Done");
+    assert_eq!(glass_ui::glyphs::chosen(&renamed.display().to_string()), None);
+}

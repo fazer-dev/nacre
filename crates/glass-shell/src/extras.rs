@@ -538,6 +538,9 @@ impl Desktop {
         if p.w.card_choice() {
             items.push((if p.w.bare() { "Show card".into() } else { "Hide card".into() }, CtxAct::WidgetCard(i)));
         }
+        if p.w.shortcut().is_some() {
+            items.insert(0, ("Edit shortcut…".into(), CtxAct::EditShortcut(i)));
+        }
         if p.w.font_choice().is_some() {
             items.push(("Font…".into(), CtxAct::WidgetFont(i)));
         }

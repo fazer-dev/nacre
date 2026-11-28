@@ -7,14 +7,19 @@
 - [x] Widgets stop drawing/updating when covered or behind maximized/fullscreen windows (stay if seen through glass)
 - [x] Time-and-day clock widget, chosen font, with or without a card
 - [x] Media controls widget and music visualizer widgets (several styles)
-- [ ] App and web-address shortcut widgets with choosable icons
-- [ ] More built-in icons for folders and apps, usable in Files
+- [x] App and web-address shortcut widgets with choosable icons
+- [x] More built-in icons for folders and apps, usable in Files
 - [ ] Screen blanking and laptop behaviour
 - [ ] Keyboard shortcut settings (every system shortcut)
 - [ ] Language support (fallback fonts, shaping, input methods) and emoji picker
 - [ ] Updates manager in Settings
 - [ ] Software app: installed packages, Arch repositories, AUR; Flatpak store
 - [ ] Printers: settings page and print dialog with preview and the usual options
+Added while the round was running (owner):
+- [ ] Sound effects for interactions (bubbly, clean, satisfying), switchable
+- [ ] Sliders with a moving wavy line while adjusted (switchable); wavy electric window border for chosen apps only
+- [ ] A Glass version of github.com/lukpednoi/Anserin/tree/main/src/quickshell/claude (check licence first)
+- Always update the installed local copy after changes
 Then: full test run, evidence, install, report.
 
 ## Current (2026-11-27, after round 28)

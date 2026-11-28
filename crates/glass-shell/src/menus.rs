@@ -24,6 +24,8 @@ pub enum CtxAct {
     WidgetSize(usize, usize),
     WidgetCard(usize),
     WidgetFont(usize),
+    EditShortcut(usize),
+    AppIcon(String),
     WidgetStyle(usize, usize),
     /// Start a desktop-entry action ("New Window", ...).
     Launch(Vec<String>),
@@ -141,6 +143,7 @@ impl Desktop {
                         if self.has_two_graphics_cards() {
                             items.push(("Run on the other graphics card".into(), CtxAct::Launch(crate::graphics::on_other_card(&crate::apps::launch_argv(&self.installed[idx])))));
                         }
+                        items.push(("Change icon…".into(), CtxAct::AppIcon(self.installed[idx].id.clone())));
                         items.push(self.pin_item(idx));
                         self.open_ctx(items, Rect::new(anchor.x, anchor.y - 12.0, anchor.w, anchor.h));
                         if let Some(m) = self.ctx.as_mut() {
@@ -184,6 +187,7 @@ impl Desktop {
                 DockSlot::Pinned(p) => {
                     // the app's own actions first (New Window, ...), then pin/unpin
                     items.extend(self.installed[*p].actions.iter().map(|a| (a.name.clone(), CtxAct::Launch(a.argv.clone()))));
+                    items.push(("Change icon…".into(), CtxAct::AppIcon(self.installed[*p].id.clone())));
                     items.push(self.pin_item(*p));
                     self.windows_of(*p)
                 }
@@ -247,6 +251,8 @@ impl Desktop {
             CtxAct::WidgetSize(i, s) => self.set_widget_size(i, s),
             CtxAct::WidgetCard(i) => self.toggle_widget_card(i),
             CtxAct::WidgetFont(i) => self.open_widget_font_picker(i),
+            CtxAct::EditShortcut(i) => self.edit_shortcut(i, false),
+            CtxAct::AppIcon(id) => self.choose_app_icon(&id),
             CtxAct::WidgetStyle(i, k) => self.set_widget_style(i, k),
             CtxAct::Launch(argv) => self.events.push(ShellEvent::Launch { argv }),
             CtxAct::Page(p) => self.open_settings_page(p),

@@ -63,3 +63,8 @@ command line of `7z`/`bsdtar`, so other programs running as you could read them 
 cargo test -p glass-files --test files --no-run
 dbus-run-session -- glass-session --headless --seconds 10 --spawn <that test binary> --exact system_clipboard_round_trip --ignored
 ```
+
+## Icons
+Right-click a folder or file → **Change icon…**: 60 icons in 9 colours, or *Default*. Choices are kept in
+`~/.config/glass-desktop/icons.json` and follow renames and moves made in Files. Applications: right-click one in the
+launcher or taskbar → **Change icon…**.

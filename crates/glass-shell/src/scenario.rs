@@ -2438,6 +2438,87 @@ mod focused {
     }
 
     #[test]
+    fn shortcut_widgets_and_chosen_icons() {
+        let _turn = serial();
+        let mut h = fresh("shortcuts");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let s = &mut h;
+        s.d.windows.clear();
+        s.d.widgets.items.clear();
+        s.d.widgets.persist = true;
+        s.d.settings.widgets_show = true;
+        let app = |id: &str, name: &str| crate::apps::DesktopApp { id: id.into(), name: name.into(), argv: vec![name.to_lowercase()], browser: id == "web.desktop", ..Default::default() };
+        s.d.installed = vec![app("paint.desktop", "Paint"), app("web.desktop", "Browser"), app("chess.desktop", "Chess")];
+        let click = |s: &mut Harness, name: &str| {
+            let r = s.d.crop_rect_of(name).unwrap_or_else(|| panic!("no {name}"));
+            s.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
+            s.settle();
+        };
+        s.d.toggle_widget_edit();
+        s.settle();
+        click(s, "gallery add:shortcut");
+        s.check("adding a shortcut asks what it opens", s.d.shortcut_dialog.is_some() && s.d.widgets.items.len() == 1 && s.d.input_captured(), "dialog".into());
+        for ch in "che".chars() {
+            s.d.key_text(&ch.to_string());
+        }
+        s.settle();
+        s.shot(shots_dir.as_deref(), "135-shortcut-dialog.png");
+        click(s, "shortcut app:chess.desktop");
+        click(s, "shortcut icon:rocket");
+        click(s, "shortcut color:purple");
+        click(s, "shortcut done");
+        let cfg = s.d.widgets.items[0].w.config();
+        s.check("the shortcut keeps its app and icon", s.d.shortcut_dialog.is_none() && cfg.contains("target=chess.desktop") && cfg.contains("icon=rocket:purple"), cfg.clone());
+        // giving up on a new one removes it
+        click(s, "gallery add:shortcut");
+        s.d.key_escape();
+        s.settle();
+        s.check("giving up on a new shortcut removes it", s.d.widgets.items.len() == 1 && s.d.shortcut_dialog.is_none(), format!("{}", s.d.widgets.items.len()));
+        // a web address
+        click(s, "gallery add:shortcut");
+        click(s, "shortcut tab:Web address");
+        for ch in "not an address".chars() {
+            s.d.key_text(&ch.to_string());
+        }
+        s.d.key_enter();
+        s.settle();
+        s.check("a wrong address is refused", s.d.shortcut_dialog.as_ref().is_some_and(|d| d.error.is_some()), "refused".into());
+        for _ in 0..30 {
+            s.d.key_backspace();
+        }
+        for ch in "example.org/news".chars() {
+            s.d.key_text(&ch.to_string());
+        }
+        s.d.key_enter();
+        s.settle();
+        s.check("a web shortcut is made", s.d.widgets.items.len() == 2 && s.d.widgets.items[1].w.config().contains("target=https://example.org/news"), s.d.widgets.items[1].w.config());
+        s.d.toggle_widget_edit();
+        s.settle();
+        // clicking them starts the app / opens the page in the browser
+        for (i, want) in [(0, "chess"), (1, "https://example.org/news")] {
+            s.d.events.clear();
+            let r = s.d.widget_rect(i);
+            s.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
+            s.settle();
+            s.check("a click opens it", s.d.events.iter().any(|e| matches!(e, ShellEvent::Launch { argv } if argv.iter().any(|a| a == want))), format!("{:?}", s.d.events));
+        }
+        // an application's own icon can be replaced everywhere
+        s.d.choose_app_icon("paint.desktop");
+        s.settle();
+        click(s, "shortcut icon:palette");
+        click(s, "shortcut color:pink");
+        click(s, "shortcut done");
+        let icon = s.d.installed_icon(0);
+        s.check("the chosen app icon is used", glass_ui::glyphs::chosen("app:paint.desktop").as_deref() == Some("palette:pink") && icon.is_some(), "icon".into());
+        s.mv(300.0, 600.0);
+        s.settle();
+        s.shot(shots_dir.as_deref(), "136-shortcut-widgets.png");
+        let again = crate::desktop::widgets::WidgetLayer::load();
+        s.check("shortcuts survive a restart", again.items.len() == 2 && again.items[0].w.config() == cfg, format!("{}", again.items.len()));
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
     fn media_controls_and_visualizers() {
         let _turn = serial();
         let bus = PrivateBus::start();

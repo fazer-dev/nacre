@@ -155,6 +155,7 @@ pub fn rename(path: &Path, new_name: &str) -> Result<PathBuf, String> {
         return Err(format!("\"{new_name}\" already exists here"));
     }
     std::fs::rename(path, &to).map_err(|e| format!("Could not rename: {}", describe(&e)))?;
+    glass_ui::glyphs::moved(path, &to);
     Ok(to)
 }
 pub fn new_folder(dir: &Path, name: &str) -> Result<PathBuf, String> {
@@ -540,6 +541,10 @@ fn transfer(sources: &[PathBuf], dest: &Path, moving: bool, obs: &mut dyn Observ
             created.push(target);
         }
     }
+    // chosen icons go with what was moved
+    for (from, to) in &moved {
+        glass_ui::glyphs::moved(from, to);
+    }
     (if moving { Done::Moved(moved) } else { Done::Created(created) }, run.report)
 }
 
@@ -585,7 +590,9 @@ pub fn undo(done: &Done, obs: &mut dyn Observer) -> Result<String, String> {
                 if exists(from) {
                     return Err(format!("Something else is now called {}", name_of(from)));
                 }
-                if std::fs::rename(to, from).is_err() {
+                if std::fs::rename(to, from).is_ok() {
+                    glass_ui::glyphs::moved(to, from);
+                } else {
                     let dir = from.parent().ok_or("no parent")?;
                     let (_, report) = move_to(std::slice::from_ref(to), dir, obs);
                     if let Some(e) = report.errors.first() {

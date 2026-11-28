@@ -55,6 +55,8 @@ mod graphics_ui;
 mod nav;
 #[path = "media_ui.rs"]
 mod media_ui;
+#[path = "shortcuts_ui.rs"]
+pub mod shortcuts;
 #[path = "occlusion.rs"]
 pub mod occlusion;
 #[path = "lock.rs"]
@@ -283,6 +285,8 @@ pub struct Desktop {
     fitted_gaps: (f32, f32, f32),
     /// Which pages each of the desktop's windows has shown (the mouse's back and forward buttons).
     page_history: std::collections::HashMap<u32, nav::PageHistory>,
+    /// Setting up a shortcut, or choosing an application's icon.
+    pub shortcut_dialog: Option<shortcuts::ShortcutDialog>,
     /// Music players (real sessions start it when first needed), what they play, and the sound for visualizers.
     pub media: Option<media::Media>,
     pub media_enabled: bool,
@@ -569,6 +573,7 @@ impl Desktop {
             widgets: WidgetLayer::new(),
             notes: Default::default(),
             graphics: None,
+            shortcut_dialog: None,
             media: None,
             media_enabled: false,
             player: None,
@@ -780,6 +785,9 @@ impl Desktop {
         if self.add_ui.is_some() {
             return self.add_key_text(s);
         }
+        if self.shortcut_dialog.is_some() {
+            return self.shortcut_key_text(s);
+        }
         if self.share_ask.is_some() {
             return;
         }
@@ -805,6 +813,9 @@ impl Desktop {
         if self.add_ui.is_some() {
             return self.add_key_backspace();
         }
+        if self.shortcut_dialog.is_some() {
+            return self.shortcut_key(glass_ui::edit::Key::Backspace);
+        }
         if self.font_ui.is_some() {
             return self.font_key_backspace();
         }
@@ -813,6 +824,9 @@ impl Desktop {
     pub fn key_tab(&mut self) {
         if self.input_captured() || self.kiosk {
             return;
+        }
+        if self.shortcut_dialog.is_some() {
+            return self.shortcut_key(glass_ui::edit::Key::Tab);
         }
         self.ui.tab = true;
     }
@@ -828,6 +842,9 @@ impl Desktop {
         }
         if self.add_ui.is_some() {
             return self.add_submit_path();
+        }
+        if self.shortcut_dialog.is_some() {
+            return self.shortcut_key(glass_ui::edit::Key::Enter);
         }
         if self.share_ask.is_some() || self.font_ui.is_some() {
             return;
@@ -859,6 +876,9 @@ impl Desktop {
         if self.add_ui.is_some() {
             self.add_ui = None;
             return;
+        }
+        if self.shortcut_dialog.is_some() {
+            return self.close_shortcut_dialog();
         }
         if self.dropdown.take().is_some() {
             return;
@@ -974,11 +994,17 @@ impl Desktop {
         if self.input_captured() || self.kiosk {
             return;
         }
+        if self.shortcut_dialog.is_some() {
+            return self.shortcut_key(glass_ui::edit::Key::Left);
+        }
         self.ui.nav_left = true;
     }
     pub fn key_right(&mut self) {
         if self.input_captured() || self.kiosk {
             return;
+        }
+        if self.shortcut_dialog.is_some() {
+            return self.shortcut_key(glass_ui::edit::Key::Right);
         }
         self.ui.nav_right = true;
     }
@@ -986,11 +1012,17 @@ impl Desktop {
         if self.input_captured() || self.kiosk {
             return;
         }
+        if self.shortcut_dialog.is_some() {
+            return self.shortcut_key(glass_ui::edit::Key::Home);
+        }
         self.ui.nav_home = true;
     }
     pub fn key_end(&mut self) {
         if self.input_captured() || self.kiosk {
             return;
+        }
+        if self.shortcut_dialog.is_some() {
+            return self.shortcut_key(glass_ui::edit::Key::End);
         }
         self.ui.nav_end = true;
     }
@@ -1061,6 +1093,18 @@ impl Desktop {
         }
     }
     pub fn installed_icon(&mut self, idx: usize) -> Option<std::sync::Arc<Pixmap>> {
+        // an icon chosen by the user comes first
+        if let Some(choice) = glass_ui::glyphs::chosen(&format!("app:{}", self.installed.get(idx)?.id)) {
+            let key = format!("glyph:{choice}");
+            if let Some(hit) = self.icon_cache.get(&key) {
+                return hit.clone();
+            }
+            let mut c = Canvas::new(128, 128);
+            glass_ui::glyphs::tile(&mut c, Rect::new(0.0, 0.0, 128.0, 128.0), &choice);
+            let pm = Some(std::sync::Arc::new(c.pm));
+            self.icon_cache.insert(key, pm.clone());
+            return pm;
+        }
         // Glass's own apps always use Glass's icons, whatever the system icon theme has under those names
         if self.installed.get(idx)?.id.starts_with("glass-") {
             return None;
@@ -2361,6 +2405,9 @@ impl Desktop {
         }
         if self.font_ui.is_some() {
             self.in_full_layer(c, Desktop::draw_font_picker);
+        }
+        if self.shortcut_dialog.is_some() {
+            self.in_full_layer(c, Desktop::draw_shortcut_dialog);
         }
         self.draw_share_indicator(c);
         if self.share_ask.is_some() {

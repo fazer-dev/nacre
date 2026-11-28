@@ -159,6 +159,7 @@ impl Files {
         }
         items.extend([item("Copy path", Cmd::CopyPath, "Ctrl+Shift+C"), unless(searching, item("Duplicate", Cmd::Duplicate, "")), unless(searching, item("Make link", Cmd::MakeLink, ""))]);
         items.push(sep());
+        items.push(item("Change icon…", Cmd::ChangeIcon, ""));
         items.extend([item(if many { "Rename all…" } else { "Rename" }, Cmd::Rename, "F2"), item("Move to Trash", Cmd::Delete, "Del"), item("Delete for good", Cmd::DeleteForever, "Shift+Del"), sep(), item("Properties", Cmd::Properties, "Alt+Enter")]);
         self.show_menu(items, x, y);
     }
