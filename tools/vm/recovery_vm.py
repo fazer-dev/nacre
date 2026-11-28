@@ -84,6 +84,8 @@ class Machine:
             "-append", f"root=/dev/vda rw init=/usr/bin/fakeinit quiet loglevel=3 console=tty0 {extra}",
             "-drive", f"file={work}/root.img,if=virtio,format=raw",
             "-vga", "none", "-device", "virtio-vga,xres=1280,yres=800", "-display", "none",
+            # a keyboard on USB, which turns up late, as well as the built-in kind
+            "-device", "qemu-xhci", "-device", "usb-kbd",
             "-serial", "file:" + self.serial, "-monitor", f"unix:{self.mon},server,nowait"])
         for _ in range(100):
             if os.path.exists(self.mon):

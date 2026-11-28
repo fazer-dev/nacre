@@ -8,9 +8,16 @@ signs in to the desktop, and holding Esc opens recovery.
 --flash expects an image built with `--type flash`. The image must have been built with --serial. Evidence (screenshots,
 serial logs, results.json) goes to --out.
 """
-import argparse, json, os, shutil, socket, subprocess, sys, tempfile, threading, time
+import argparse, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
 
 KEYS = {" ": "spc", "-": "minus", ".": "dot", "_": ("shift", "minus"), "/": "slash"}
+
+
+def plain(text):
+    """What a terminal would show: without the escape sequences the shell writes around its output."""
+    text = re.sub(r"\x1b\][^\x07\x1b]*(\x07|\x1b\\)", "", text)
+    text = re.sub(r"\x1bP.*?\x1b\\", "", text)
+    return re.sub(r"\x1b[\[(][0-9;?]*[ -/]*[@-~]", "", text).replace("\r", "")
 
 
 class Qmp:
@@ -287,7 +294,7 @@ class Test:
         self.s.send(cmd + "\n")
         time.sleep(wait)
         with self.s.lock:
-            return self.s.buf[m:]
+            return plain(self.s.buf[m:])
 
     def installed(self):
         a = self.args
@@ -305,10 +312,10 @@ class Test:
         time.sleep(1.5)
         self.s.send(a.password + "\n")
         time.sleep(4)
-        o = self.run("pgrep -a 'sddm|sddm-greeter' | head -5; echo END-1")
-        self.ok("the login screen is running", "sddm" in o.split("END-1")[0] + o, o.strip()[-300:])
+        o = self.run("pgrep -af sddm-greeter | head -3; echo END-1")
+        self.ok("the login screen is showing", "--socket" in o, o.strip()[-300:])
         o = self.run("systemctl is-active NetworkManager ufw apparmor; id -un; test -e /var/lib/nacre/first-boot || echo NO-FLAG; echo END-2")
-        self.ok("services, firewall and account are as chosen", o.count("\nactive") >= 3 and a.user in o and "NO-FLAG" in o, o.strip()[-400:])
+        self.ok("services, firewall and account are as chosen", o.split().count("active") >= 3 and a.user in o and "NO-FLAG" in o, o.strip()[-400:])
         o = self.run("echo " + a.password + " | sudo -S ufw status 2>/dev/null; cat /proc/cmdline; echo END-3", 6)
         self.ok("the firewall is on", "Status: active" in o, o.strip()[-400:])
         if a.encrypt:
@@ -373,10 +380,17 @@ def main():
     ap.add_argument("--user", default="tester")
     ap.add_argument("--password", default="glass-test")
     ap.add_argument("--passphrase", default="ocean pearl")
+    ap.add_argument("--resume", help="work folder of an earlier run (--keep): start from its disk, without installing")
     args = ap.parse_args()
     t = Test(args)
     try:
-        if args.stage == "live":
+        if args.resume:
+            for name in ["disk.qcow2", "vars.fd"]:
+                shutil.copy(os.path.join(args.resume, name), os.path.join(t.work, name))
+            if not args.flash or t.first_start():
+                t.installed()
+                t.recovery()
+        elif args.stage == "live":
             t.boot("medium", True)
             up = t.s.wait("installer window opened", 420) >= 0
             t.ok("the medium boots and opens the installer", up, "" if up else t.s.tail())
@@ -392,4 +406,5 @@ def main():
     sys.exit(code)
 
 
-main()
+if __name__ == "__main__":
+    main()

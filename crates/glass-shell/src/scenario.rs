@@ -6341,3 +6341,85 @@ mod focused {
     }
 }
 
+
+#[cfg(test)]
+mod layout_audit {
+    use super::*;
+
+    /// Nothing written lies over other writing, and nothing runs off the screen: every Settings page (top to bottom)
+    /// and the desktop's pop-ups, on small, usual and large screens.
+    #[test]
+    fn nothing_written_overlaps_or_runs_off() {
+        let dir = std::env::temp_dir().join(format!("nacre-audit-{}", std::process::id()));
+        // SAFETY: shell tests that read the settings folder run one at a time
+        unsafe { std::env::set_var("GLASS_CONFIG_DIR", &dir) };
+        let shots = std::env::var_os("GLASS_SHOTS").map(std::path::PathBuf::from);
+        let mut faults: Vec<String> = vec![];
+        for (w, h) in [(1280u32, 800u32), (1024, 640), (1920, 1080)] {
+            let mut d = Desktop::new(w, h, Settings { reduced_motion: true, ..Default::default() });
+            let mut c = Canvas::new(w, h);
+            let mut n = 0;
+            let mut look = |d: &mut Desktop, c: &mut Canvas, what: &str, faults: &mut Vec<String>| {
+                for _ in 0..4 {
+                    c.clear();
+                    d.frame(400.0, c);
+                }
+                c.start_audit();
+                c.clear();
+                d.frame(16.0, c);
+                // GLASS_AUDIT_ALL keeps a picture of everything looked at, for looking over by eye
+                if let Some(s) = shots.as_ref().filter(|_| std::env::var_os("GLASS_AUDIT_ALL").is_some() && w == 1280) {
+                    let _ = std::fs::create_dir_all(s);
+                    let _ = c.pm.save_png(s.join(format!("all-{:03}-{}.png", { n += 1; n }, what.replace([' ', '/', '&'], "-"))));
+                }
+                for f in c.text_faults() {
+                    let line = format!("{w}x{h} {what}: {f}");
+                    if let Some(s) = &shots {
+                        let _ = std::fs::create_dir_all(s);
+                        let _ = c.pm.save_png(s.join(format!("fault-{w}x{h}-{}.png", what.replace([' ', '/', '&'], "-"))));
+                    }
+                    faults.push(line);
+                }
+            };
+            look(&mut d, &mut c, "desktop", &mut faults);
+            for page in 0..N_PAGES {
+                d.open_settings_page(page);
+                let title = crate::desktop::page_title(page);
+                for step in 0..6 {
+                    look(&mut d, &mut c, &format!("settings {title} {step}"), &mut faults);
+                    let Some(win) = d.windows.last().map(|x| x.rect) else { break };
+                    d.pointer_move(win.x + win.w * 0.7, win.y + win.h * 0.6);
+                    if !d.wheel(9.0) {
+                        break;
+                    }
+                }
+            }
+            d.windows.clear();
+            d.toggle_launcher();
+            look(&mut d, &mut c, "launcher", &mut faults);
+            d.toggle_launcher();
+            d.toggle_quick_settings();
+            look(&mut d, &mut c, "quick settings", &mut faults);
+            d.toggle_quick_settings();
+            d.toggle_calendar();
+            d.notify("Backup finished", "12 files copied to the external drive with a long explanation that has to be shortened.");
+            look(&mut d, &mut c, "calendar and notification", &mut faults);
+            d.toggle_calendar();
+            d.toggle_spotlight();
+            d.key_text("set");
+            look(&mut d, &mut c, "spotlight", &mut faults);
+            d.key_escape();
+            d.key_escape();
+            d.toggle_emoji();
+            look(&mut d, &mut c, "emoji", &mut faults);
+            d.key_escape();
+            d.pointer_move(w as f32 / 2.0, h as f32 / 2.0);
+            d.pointer_button_right(true);
+            d.pointer_button_right(false);
+            look(&mut d, &mut c, "desktop menu", &mut faults);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+        faults.dedup();
+        assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults.join("\n"));
+    }
+}

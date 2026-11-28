@@ -713,9 +713,11 @@ pub fn plan(cfg: &Config, packages: &[String], root: &str) -> Vec<Step> {
     boot.push(chroot("grub-mkconfig", &["-o", "/boot/grub/grub.cfg"]));
     steps.push(Step { title: "Installing the boot loader".into(), ops: boot });
 
-    let mut end = vec![run("sync", &[]), run("umount", &["-R", root])];
+    // the key helper that pacstrap started inside the new system would keep it busy
+    let release = format!("gpgconf --homedir {root}/etc/pacman.d/gnupg --kill all 2>/dev/null; sync; for i in 1 2 3 4 5; do umount -R {root} && exit 0; sleep 2; done; umount -R -l {root}");
+    let mut end = vec![run("sh", &["-c", &release])];
     if cfg.encrypt {
-        end.push(run("cryptsetup", &["close", MAPPED]));
+        end.push(run("cryptsetup", &["close", "--deferred", MAPPED]));
     }
     steps.push(Step { title: "Finishing".into(), ops: end });
     steps

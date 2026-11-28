@@ -167,6 +167,8 @@ pub struct Canvas {
     /// Shape clip for the innermost clip rect (text clips use the integer rect directly).
     mask: Option<Mask>,
     pub fonts: Fonts,
+    /// For the layout check (`GLASS_TEXT_AUDIT=report.txt`): where text is showing, on the screen.
+    audit: Option<Vec<(Rect, String)>>,
     glyphs: HashMap<(char, u32, Face), (fontdue::Metrics, Vec<u8>)>,
     /// Shaped lines, for text that needs other fonts.
     lines: HashMap<(String, u32, Face), std::rc::Rc<Line>>,
@@ -212,7 +214,7 @@ fn paint_color(c: Rgba) -> Paint<'static> {
 
 impl Canvas {
     pub fn new(w: u32, h: u32) -> Canvas {
-        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], cur: None, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), lines: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0, icon_tint: None, icon_style: 0, pool: vec![] }
+        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], cur: None, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), lines: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0, icon_tint: None, icon_style: 0, pool: vec![], audit: std::env::var_os("GLASS_TEXT_AUDIT").map(|_| vec![]) }
     }
     pub fn width(&self) -> f32 {
         self.pm.width() as f32
@@ -223,6 +225,82 @@ impl Canvas {
     /// Make the whole picture see-through.
     pub fn clear(&mut self) {
         self.pm.fill(Color::TRANSPARENT);
+        if let Some(a) = self.audit.as_mut() {
+            a.clear();
+        }
+    }
+    /// A control (a button, a field) that begins in the middle of writing already there runs over it.
+    fn audit_control(&mut self, r: Rect) {
+        let k = self.scale;
+        // only the part inside the clip is painted (rows scrolled under a header are not over it)
+        let r = match self.clip.last() {
+            Some(&(a, b, c, d, _)) => Rect::new(r.x.max(a as f32), r.y.max(b as f32), (r.right().min(c as f32) - r.x.max(a as f32)).max(0.0), (r.bottom().min(d as f32) - r.y.max(b as f32)).max(0.0)),
+            None => r,
+        };
+        if let Some(a) = self.audit.as_mut() {
+            if !(14.0 * k..=64.0 * k).contains(&r.h) || r.w < 40.0 * k {
+                return;
+            }
+            for (t, s) in a.iter_mut() {
+                let across = (r.bottom().min(t.bottom()) - r.y.max(t.y)).max(0.0) > t.h * 0.5;
+                if across && r.x > t.x + 4.0 && r.x < t.right() - 4.0 && r.right() > t.right() - 1.0 && !s.starts_with('\u{2}') {
+                    s.insert(0, '\u{2}');
+                }
+            }
+        }
+    }
+    /// Something solid was painted: text under it is no longer showing.
+    fn audit_cover(&mut self, r: Rect) {
+        if let Some(a) = self.audit.as_mut() {
+            a.retain(|(t, _)| !r.contains(t.x + t.w / 2.0, t.y + t.h / 2.0));
+        }
+    }
+    fn audit_text(&mut self, x: f32, y: f32, s: &str, size: f32, width: f32, alpha: u8) {
+        let (ox, oy) = self.origin;
+        let (w, h) = (self.pm.width() as f32, self.pm.height() as f32);
+        let clip = self.clip.last().map(|&(a, b, c2, d, _)| (a as f32, b as f32, c2 as f32, d as f32));
+        let Some(a) = self.audit.as_mut() else { return };
+        if alpha < 90 || s.trim().is_empty() {
+            return;
+        }
+        // indentation made of spaces shows nothing
+        let indent = (s.len() - s.trim_start_matches(' ').len()) as f32 * size * 0.26;
+        let r = Rect::new(x + ox + indent, y + oy - size * 0.72, (width - indent).max(0.0), size * 0.92);
+        let (x0, y0, x1, y1) = clip.unwrap_or((0.0, 0.0, w, h));
+        let seen = Rect::new(r.x.max(x0), r.y.max(y0), (r.right().min(x1) - r.x.max(x0)).max(0.0), (r.bottom().min(y1) - r.y.max(y0)).max(0.0));
+        if seen.w < 1.0 || seen.h < size * 0.5 {
+            return;
+        }
+        // running off the picture itself (not just scrolled out of a list) is a layout fault
+        let cut = clip.is_none() && (r.right() > w + 2.0 || r.x < -2.0);
+        a.push((seen, if cut { format!("\u{1}{s}") } else { s.to_string() }));
+    }
+    /// Keep track of text from now on, for [`Canvas::text_faults`].
+    pub fn start_audit(&mut self) {
+        self.audit = Some(vec![]);
+    }
+    /// Pairs of texts lying over each other, and texts cut off at the picture's edge.
+    pub fn text_faults(&self) -> Vec<String> {
+        let Some(a) = &self.audit else { return vec![] };
+        let mut out = vec![];
+        for (i, (r, s)) in a.iter().enumerate() {
+            if let Some(s) = s.strip_prefix('\u{1}') {
+                out.push(format!("cut off: {s:?} at {:.0},{:.0}", r.x, r.y));
+            }
+            if let Some(s) = s.strip_prefix('\u{2}') {
+                out.push(format!("runs under a control: {s:?} at {:.0},{:.0}", r.x, r.y));
+            }
+            for (q, t) in &a[i + 1..] {
+                let w = (r.right().min(q.right()) - r.x.max(q.x)).max(0.0);
+                let h = (r.bottom().min(q.bottom()) - r.y.max(q.y)).max(0.0);
+                // the same words drawn twice in one place (a shadow, a bolder pass) are one text
+                let twice = s == t && (r.x - q.x).abs() < 3.0 && (r.y - q.y).abs() < 3.0;
+                if w > 2.0 && h > 3.0 && w * h > 0.12 * (r.w * r.h).min(q.w * q.h) && !twice {
+                    out.push(format!("overlap: {s:?} and {t:?} at {:.0},{:.0}", r.x.max(q.x), r.y.max(q.y)));
+                }
+            }
+        }
+        out
     }
     pub fn resize(&mut self, w: u32, h: u32) {
         if w > 0 && h > 0 && (w != self.pm.width() || h != self.pm.height()) {
@@ -350,6 +428,12 @@ impl Canvas {
     }
 
     fn fill_rrect_p(&mut self, r: Rect, rad: f32, c: Rgba) {
+        if c[3] >= 8 {
+            self.audit_control(r);
+        }
+        if c[3] >= 100 {
+            self.audit_cover(r);
+        }
         self.pm.fill_path(&rrect_path(r, rad), &paint_color(c), FillRule::Winding, self.xf(), self.mask.as_ref());
     }
     fn stroke_rrect_p(&mut self, r: Rect, rad: f32, w: f32, c: Rgba) {
@@ -460,6 +544,7 @@ impl Canvas {
     }
     /// Nacre with an optional tint override (the top bar uses a lighter tint).
     fn glass_with_p(&mut self, r: Rect, rad: f32, t: &Tokens, tint: Option<Rgba>) {
+        self.audit_cover(r);
         if self.recording {
             // a glass surface starts a fresh layer: everything drawn after it sits on top of it
             let (bounds, alpha, scale, anchor) = match &self.cur {
@@ -973,6 +1058,7 @@ impl Canvas {
                     Item::Picture { x: gx, y: gy, pm } => self.blit_picture((x + gx).round() as i32, (y + gy).round() as i32, pm, c[3], clip),
                 }
             }
+            self.audit_text(x, y, s, size, line.width, c[3]);
             return line.width;
         }
         let mut pen = x;
@@ -994,9 +1080,20 @@ impl Canvas {
             pen += m.advance_width;
             self.glyphs.insert(key, (m, bmp));
         }
+        self.audit_text(x, y, s, size, pen - x, c[3]);
         pen - x
     }
     pub fn save_png(&self, path: &std::path::Path) -> Result<(), String> {
+        if let Some(report) = std::env::var_os("GLASS_TEXT_AUDIT") {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let lines: String = self.text_faults().into_iter().map(|f| format!("{name}: {f}\n")).collect();
+            if !lines.is_empty() {
+                use std::io::Write;
+                if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(report) {
+                    let _ = file.write_all(lines.as_bytes());
+                }
+            }
+        }
         self.pm.save_png(path).map_err(|e| e.to_string())
     }
 }
@@ -1308,6 +1405,43 @@ impl Canvas {
     pub fn text(&mut self, x: f32, y: f32, s: &str, size: f32, medium: bool, c: Rgba) -> f32 {
         let k = self.scale;
         self.text_p(x * k, y * k, s, size * k, medium, c) / k
+    }
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+    #[test]
+    fn overlapping_and_cut_off_writing_is_reported() {
+        let mut c = Canvas::new(300, 120);
+        c.start_audit();
+        c.text(10.0, 30.0, "First line", 14.0, false, [255; 4]);
+        c.text(10.0, 60.0, "Second line", 14.0, false, [255; 4]);
+        c.text(10.0, 30.0, "First line", 14.0, false, [255; 4]);
+        assert!(c.text_faults().is_empty(), "apart, or the same words twice: {:?}", c.text_faults());
+        c.text(40.0, 62.0, "On top", 14.0, false, [255; 4]);
+        c.text(260.0, 100.0, "Runs off the edge", 14.0, false, [255; 4]);
+        let f = c.text_faults();
+        assert!(f.len() == 2 && f.iter().any(|x| x.starts_with("overlap: \"Second line\" and \"On top\"")) && f.iter().any(|x| x.starts_with("cut off")), "{f:?}");
+        // something solid painted over hides what was there; a faint wash does not
+        c.fill_rrect(Rect::new(0.0, 40.0, 300.0, 40.0), 6.0, [0, 0, 0, 30]);
+        assert_eq!(c.text_faults().len(), 2);
+        c.fill_rrect(Rect::new(0.0, 40.0, 300.0, 40.0), 6.0, [0, 0, 0, 255]);
+        assert_eq!(c.text_faults().len(), 1);
+        // text scrolled out of a clipped list is not showing
+        c.clear();
+        c.push_clip(Rect::new(0.0, 0.0, 100.0, 40.0));
+        c.text(10.0, 90.0, "Scrolled away", 14.0, false, [255; 4]);
+        c.text(10.0, 20.0, "A long line that the list clips", 14.0, false, [255; 4]);
+        c.pop_clip();
+        assert!(c.text_faults().is_empty(), "{:?}", c.text_faults());
+        // a button starting in the middle of a sentence is reported; one beside it is not
+        c.clear();
+        let w = c.text(10.0, 30.0, "A sentence that is rather long", 12.0, false, [255; 4]);
+        c.fill_rrect(Rect::new(w + 20.0, 16.0, 60.0, 24.0), 8.0, [255, 255, 255, 40]);
+        assert!(c.text_faults().is_empty());
+        c.fill_rrect(Rect::new(w / 2.0, 16.0, 200.0, 24.0), 8.0, [255, 255, 255, 40]);
+        assert!(c.text_faults().iter().any(|f| f.starts_with("runs under a control")), "{:?}", c.text_faults());
     }
 }
 

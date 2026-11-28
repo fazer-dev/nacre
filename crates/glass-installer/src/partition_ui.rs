@@ -396,6 +396,7 @@ mod tests {
         click(&mut e, &mut c, "role:efi");
         assert_eq!((e.roles.system.as_deref(), e.roles.efi.as_deref()), (Some("/dev/nvme0n1p2"), Some("/dev/nvme0n1p1")));
         if let Ok(dir) = std::env::var("GLASS_SHOTS") {
+            c.clear();
             e.draw(&mut c, Rect::new(10.0, 10.0, 580.0, 420.0), &Tokens::from_settings(&glass_ui::Settings::default()), (-1.0, -1.0));
             std::fs::create_dir_all(&dir).unwrap();
             c.save_png(&std::path::Path::new(&dir).join("partition-editor.png")).unwrap();

@@ -10,3 +10,4 @@ node_modules/
 artifacts/releases/
 target/
 crates/*/artifacts/
+__pycache__/

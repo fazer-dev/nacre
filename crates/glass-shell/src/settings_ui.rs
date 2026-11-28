@@ -304,6 +304,10 @@ impl Desktop {
     }
     /// Start a row of `h` height; returns its rect and draws the separator and the label/sub text.
     pub(super) fn row_begin(&mut self, c: &mut Canvas, label: &str, sub: &str, h: f32) -> Rect {
+        self.row_beside(c, label, sub, h, 0.0)
+    }
+    /// The same for a row with a control `taken` wide at its right: the writing stops short of it.
+    pub(super) fn row_beside(&mut self, c: &mut Canvas, label: &str, sub: &str, h: f32, taken: f32) -> Rect {
         let t = self.tokens.clone();
         let r = Rect::new(self.sp.x, self.sp.ry, self.sp.w, h);
         if !self.sp.first {
@@ -311,20 +315,28 @@ impl Desktop {
         }
         self.sp.first = false;
         self.sp.ry += h;
+        let room = (r.w - 32.0 - if taken > 0.0 { taken + 12.0 } else { 0.0 }).max(40.0);
+        let label = c.ellipsize(label, 15.0, false, room);
         if sub.is_empty() {
-            c.text(r.x + 16.0, r.y + h / 2.0 + 5.0, label, 15.0, false, t.text);
+            c.text(r.x + 16.0, r.y + h / 2.0 + 5.0, &label, 15.0, false, t.text);
         } else {
-            c.text(r.x + 16.0, r.y + h / 2.0 - 3.0, label, 15.0, false, t.text);
-            c.text(r.x + 16.0, r.y + h / 2.0 + 14.0, sub, 12.0, false, t.text_dim);
+            let sub = c.ellipsize(sub, 12.0, false, room);
+            c.text(r.x + 16.0, r.y + h / 2.0 - 3.0, &label, 15.0, false, t.text);
+            c.text(r.x + 16.0, r.y + h / 2.0 + 14.0, &sub, 12.0, false, t.text_dim);
         }
         r
+    }
+    /// How wide a control can be (`usual`, but no narrower than `least`) while leaving its row's description whole.
+    fn control_width(&self, c: &mut Canvas, sub: &str, usual: f32, least: f32) -> f32 {
+        let free = self.sp.w - 32.0 - 12.0 - c.text_width(sub, 12.0, false);
+        free.min(usual).max(least.min(usual))
     }
     pub(super) fn visible(&self, r: Rect) -> bool {
         r.bottom() > self.sp.view.y - 4.0 && r.y < self.sp.view.bottom() + 4.0
     }
     pub(super) fn row_toggle(&mut self, c: &mut Canvas, label: &str, sub: &str, value: bool) -> bool {
         let t = self.tokens.clone();
-        let r = self.row_begin(c, label, sub, row_h());
+        let r = self.row_beside(c, label, sub, row_h(), 44.0);
         let id = self.nid();
         let tg = Rect::new(r.right() - 16.0 - 44.0, r.y + (r.h - 26.0) / 2.0, 44.0, 26.0);
         self.reg(label, tg);
@@ -332,21 +344,38 @@ impl Desktop {
     }
     pub(super) fn row_slider(&mut self, c: &mut Canvas, label: &str, sub: &str, value: f32, min: f32, max: f32) -> f32 {
         let t = self.tokens.clone();
-        let r = self.row_begin(c, label, sub, row_h());
+        // a slider gives way to its description in a narrow window
+        let sw = self.control_width(c, sub, 220.0, 120.0);
+        let r = self.row_beside(c, label, sub, row_h(), sw);
         let id = self.nid();
-        let sl = Rect::new(r.right() - 16.0 - 220.0, r.y + (r.h - 10.0) / 2.0, 220.0, 10.0);
+        let sl = Rect::new(r.right() - 16.0 - sw, r.y + (r.h - 10.0) / 2.0, sw, 10.0);
         self.reg(label, sl);
         self.ui.slider(c, &t, id, sl, value, min, max)
     }
     fn row_segmented(&mut self, c: &mut Canvas, label: &str, sub: &str, opts: &[&str], sel: usize) -> Option<usize> {
         let t = self.tokens.clone();
-        let r = self.row_begin(c, label, sub, row_h());
-        let bw = if opts.len() > 4 { 84.0 } else if opts.len() > 3 { 76.0 } else { 78.0 };
-        let total = opts.len() as f32 * bw + (opts.len() as f32 - 1.0) * 6.0;
+        // every choice gets room around its word; all shrink together if the row cannot hold them
+        let base = if opts.len() > 4 { 84.0 } else if opts.len() > 3 { 76.0 } else { 78.0 };
+        let mut widths: Vec<f32> = opts.iter().map(|o| (c.text_width(o, 14.0, true) + 22.0).max(base)).collect();
+        let gaps = (opts.len() as f32 - 1.0) * 6.0;
+        let most = (self.sp.w - 32.0 - 12.0 - 150.0).max(120.0);
+        let wanted: f32 = widths.iter().sum::<f32>() + gaps;
+        if wanted > most {
+            // first give up the spare room, then shrink evenly
+            let tight: Vec<f32> = opts.iter().map(|o| c.text_width(o, 14.0, true) + 14.0).collect();
+            let need: f32 = tight.iter().sum::<f32>() + gaps;
+            let k = ((most - gaps) / (need - gaps).max(1.0)).min(1.0);
+            widths = if need <= most { tight.iter().map(|w| w + (most - need) / opts.len() as f32).collect() } else { tight.iter().map(|w| w * k).collect() };
+        }
+        let total: f32 = widths.iter().sum::<f32>() + gaps;
+        let r = self.row_beside(c, label, sub, row_h(), total);
         let mut out = None;
+        let mut at = r.right() - 16.0 - total;
         for (k, name) in opts.iter().enumerate() {
             let id = self.nid();
-            let b = Rect::new(r.right() - 16.0 - total + k as f32 * (bw + 6.0), r.y + (r.h - 30.0) / 2.0, bw, 30.0);
+            let bw = widths[k];
+            let b = Rect::new(at, r.y + (r.h - 30.0) / 2.0, bw, 30.0);
+            at += bw + 6.0;
             self.reg(&format!("{label}:{name}"), b);
             if self.ui.button(c, &t, id, b, name, sel == k) {
                 out = Some(k);
@@ -356,19 +385,20 @@ impl Desktop {
     }
     pub(super) fn row_button(&mut self, c: &mut Canvas, label: &str, sub: &str, btn: &str, primary: bool) -> bool {
         let t = self.tokens.clone();
-        let r = self.row_begin(c, label, sub, row_h());
+        let bw = (c.text_width(btn, 14.0, true) + 24.0).max(120.0);
+        let r = self.row_beside(c, label, sub, row_h(), bw);
         let id = self.nid();
-        let b = Rect::new(r.right() - 16.0 - 120.0, r.y + (r.h - 30.0) / 2.0, 120.0, 30.0);
+        let b = Rect::new(r.right() - 16.0 - bw, r.y + (r.h - 30.0) / 2.0, bw, 30.0);
         self.reg(label, b);
         self.ui.button(c, &t, id, b, btn, primary)
     }
     pub(super) fn row_info(&mut self, c: &mut Canvas, label: &str, value: &str) {
         let t = self.tokens.clone();
-        let r = self.row_begin(c, label, "", row_h() - 6.0);
-        self.reg(label, r);
-        let mut v = value.to_string();
-        while c.text_width(&v, 14.0, false) > r.w * 0.6 && v.pop().is_some() {}
+        let most = (self.sp.w * 0.6).min((self.sp.w - 44.0 - c.text_width(label, 15.0, false)).max(self.sp.w * 0.35));
+        let v = c.ellipsize(value, 14.0, false, most);
         let w = c.text_width(&v, 14.0, false);
+        let r = self.row_beside(c, label, "", row_h() - 6.0, w);
+        self.reg(label, r);
         c.text(r.right() - 16.0 - w, r.y + r.h / 2.0 + 5.0, &v, 14.0, false, t.text_dim);
     }
     fn list_row(&mut self, c: &mut Canvas, label: &str, selected: bool, h: f32) -> Option<Rect> {
@@ -2561,10 +2591,10 @@ impl Desktop {
     /// A row whose value is chosen from a drop-down list. Returns the new index when one is picked.
     pub(super) fn row_dropdown(&mut self, c: &mut Canvas, label: &str, sub: &str, options: Vec<String>, selected: usize) -> Option<usize> {
         let t = self.tokens.clone();
-        let r = self.row_begin(c, label, sub, row_h());
+        let bw = self.control_width(c, sub, 220.0f32.min(self.sp.w * 0.55), 130.0);
+        let r = self.row_beside(c, label, sub, row_h(), bw);
         let id = self.nid();
         self.ui.ids.push(id);
-        let bw = 220.0f32.min(r.w * 0.55);
         let b = Rect::new(r.right() - 16.0 - bw, r.y + (r.h - 30.0) / 2.0, bw, 30.0);
         self.reg(label, b);
         let hov = self.ui.hover(b);

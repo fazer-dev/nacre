@@ -120,6 +120,10 @@ impl Input {
             self.devices.insert(p, d);
         }
     }
+    /// How many input devices there are.
+    pub fn count(&self) -> usize {
+        self.devices.len()
+    }
     pub fn has_keyboard(&self) -> bool {
         self.devices.values().any(|d| d.keyboard)
     }

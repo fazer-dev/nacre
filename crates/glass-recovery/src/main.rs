@@ -27,14 +27,24 @@ fn held() -> bool {
         return true;
     }
     let mut input = input::Input::new("");
-    // keyboards on USB can take a moment longer than everything else
-    let end = Instant::now() + Duration::from_millis(500);
-    while !input.has_keyboard() && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(40));
-        input.scan();
-    }
     input.set_grab(false);
-    input.escape_held(Duration::from_millis(120))
+    // Keyboards on USB turn up after everything else, even on computers that also have another kind. Look until no new
+    // device has appeared for a moment.
+    let start = Instant::now();
+    let (mut count, mut since) = (input.count(), Instant::now());
+    loop {
+        if input.escape_held(Duration::from_millis(40)) {
+            return true;
+        }
+        input.scan();
+        if input.count() != count {
+            (count, since) = (input.count(), Instant::now());
+        }
+        let no_keyboard_yet = !input.has_keyboard() && start.elapsed() < Duration::from_millis(700);
+        if (!no_keyboard_yet && since.elapsed() >= Duration::from_millis(250)) || start.elapsed() >= Duration::from_millis(1300) {
+            return false;
+        }
+    }
 }
 
 /// An Arch shell inside the installed system (or the start-up image's own shell when there is none), on the console.

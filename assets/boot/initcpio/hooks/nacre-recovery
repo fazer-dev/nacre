@@ -1,7 +1,7 @@
 #!/usr/bin/ash
 # Holding Esc while Nacre starts opens the recovery screens. Otherwise this costs only a look at the keyboard.
 run_hook() {
-    modprobe -a -q evdev 2>/dev/null
+    modprobe -a -q evdev usbhid hid_generic 2>/dev/null
     udevadm settle --timeout=3 2>/dev/null
     glass-recovery --held || return 0
     udevadm settle --timeout=8 2>/dev/null
