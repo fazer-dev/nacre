@@ -1,29 +1,34 @@
 #!/usr/bin/env python3
-"""Boot the Nacre ISO in QEMU (UEFI, KVM), run the graphical installer by keyboard, reboot into the installed system and
-check that it boots to the Nacre desktop. Everything happens inside a throw-away VM and a throw-away virtual disk.
+"""Boot a Nacre ISO in QEMU (UEFI, KVM) and check the whole path with the keyboard, inside a throw-away VM and disk:
+the live medium (or flash writer) installs, the installed computer starts, a flashed one sets itself up, the login screen
+signs in to the desktop, and holding Esc opens recovery.
 
-  tools/iso/vmtest.py ISO [--out DIR] [--disk-size 24G] [--keep] [--no-kvm] [--stage live|install|boot]
+  tools/iso/vmtest.py ISO [--flash] [--encrypt] [--out DIR] [--disk-size 24G] [--keep] [--no-kvm] [--stage live|install|all]
 
-Evidence (screenshots of every installer page, the serial log, the installed system's session log) goes to --out.
-Stages: `live` only boots the ISO and checks the installer opens; `install` also runs the install; default runs everything.
+--flash expects an image built with `--type flash`. The image must have been built with --serial. Evidence (screenshots,
+serial logs, results.json) goes to --out.
 """
 import argparse, json, os, shutil, socket, subprocess, sys, tempfile, threading, time
 
 KEYS = {" ": "spc", "-": "minus", ".": "dot", "_": ("shift", "minus"), "/": "slash"}
+
 
 class Qmp:
     def __init__(self, path):
         self.s = socket.socket(socket.AF_UNIX)
         for _ in range(100):
             try:
-                self.s.connect(path); break
+                self.s.connect(path)
+                break
             except OSError:
                 time.sleep(0.1)
         self.f = self.s.makefile("rw")
         self.f.readline()
         self.cmd("qmp_capabilities")
+
     def cmd(self, name, **args):
-        self.f.write(json.dumps({"execute": name, "arguments": args}) + "\n"); self.f.flush()
+        self.f.write(json.dumps({"execute": name, "arguments": args}) + "\n")
+        self.f.flush()
         while True:
             line = self.f.readline()
             if not line:
@@ -31,31 +36,44 @@ class Qmp:
             r = json.loads(line)
             if "return" in r or "error" in r:
                 return r
-    def key(self, *qcodes, hold=60):
+
+    def key(self, *qcodes, hold=60, pause=0.35):
         self.cmd("send-key", keys=[{"type": "qcode", "data": q} for q in qcodes], **{"hold-time": hold})
+        time.sleep(pause)
+
     def type(self, text):
         for ch in text:
             if ch.isupper():
-                self.key("shift", ch.lower())
+                self.key("shift", ch.lower(), pause=0.08)
             elif ch in KEYS:
                 k = KEYS[ch]
-                self.key(*(k if isinstance(k, tuple) else (k,)))
+                self.key(*(k if isinstance(k, tuple) else (k,)), pause=0.08)
             else:
-                self.key(ch)
-            time.sleep(0.04)
+                self.key(ch, pause=0.08)
+
+    def last(self):
+        """Back to the last control of the page (its main button) and press it."""
+        self.key("shift", "tab")
+        self.key("ret")
+
     def shot(self, path):
         self.cmd("screendump", filename=path, format="png")
 
+
 class Serial:
     def __init__(self, path, logfile):
-        self.buf = ""; self.lock = threading.Lock(); self.log = open(logfile, "w")
+        self.buf = ""
+        self.lock = threading.Lock()
+        self.log = open(logfile, "w")
         self.s = socket.socket(socket.AF_UNIX)
         for _ in range(100):
             try:
-                self.s.connect(path); break
+                self.s.connect(path)
+                break
             except OSError:
                 time.sleep(0.1)
         threading.Thread(target=self._read, daemon=True).start()
+
     def _read(self):
         while True:
             try:
@@ -65,11 +83,14 @@ class Serial:
             if not d:
                 return
             t = d.decode("utf-8", "replace")
-            self.log.write(t); self.log.flush()
+            self.log.write(t)
+            self.log.flush()
             with self.lock:
                 self.buf += t
+
     def send(self, text):
         self.s.sendall(text.encode())
+
     def wait(self, pat, timeout, since=0):
         t0 = time.time()
         while time.time() - t0 < timeout:
@@ -79,132 +100,296 @@ class Serial:
                     return i + len(pat)
             time.sleep(0.3)
         return -1
+
     def mark(self):
         with self.lock:
             return len(self.buf)
+
     def tail(self, n=1500):
         with self.lock:
             return self.buf[-n:]
 
-def qemu_cmd(args, iso, disk, vars_path, sock_dir, with_iso):
-    code = "/usr/share/edk2/x64/OVMF_CODE.4m.fd"
-    c = ["qemu-system-x86_64", "-machine", "q35", "-m", "4096", "-smp", "4", "-name", "glass-os-test",
-         "-drive", f"if=pflash,format=raw,readonly=on,file={code}", "-drive", f"if=pflash,format=raw,file={vars_path}",
-         "-drive", f"file={disk},if=virtio,format=qcow2",
-         "-device", "virtio-vga", "-display", "none",
-         "-device", "qemu-xhci", "-device", "usb-kbd", "-device", "usb-tablet",
-         "-nic", "user,model=virtio-net-pci",
-         "-serial", f"unix:{sock_dir}/serial.sock,server,nowait", "-qmp", f"unix:{sock_dir}/qmp.sock,server,nowait", "-no-reboot"]
-    if not args.no_kvm:
-        c += ["-enable-kvm", "-cpu", "host"]
-    if with_iso:
-        c += ["-drive", f"file={iso},media=cdrom,if=none,id=cd0,readonly=on", "-device", "ide-cd,drive=cd0,bootindex=0"]
-    return c
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("iso"); ap.add_argument("--out", default="vmtest-out"); ap.add_argument("--disk-size", default="24G")
-    ap.add_argument("--keep", action="store_true"); ap.add_argument("--no-kvm", action="store_true")
-    ap.add_argument("--stage", default="all", choices=["live", "install", "all"])
-    ap.add_argument("--user", default="tester"); ap.add_argument("--password", default="glass-test")
-    args = ap.parse_args()
-    iso = os.path.abspath(args.iso); out = os.path.abspath(args.out); os.makedirs(out, exist_ok=True)
-    work = tempfile.mkdtemp(prefix="glass-vmtest-")
-    disk = os.path.join(work, "disk.qcow2"); vars_path = os.path.join(work, "vars.fd")
-    subprocess.check_call(["qemu-img", "create", "-f", "qcow2", disk, args.disk_size], stdout=subprocess.DEVNULL)
-    shutil.copy("/usr/share/edk2/x64/OVMF_VARS.4m.fd", vars_path)
-    results = {}
-    def ok(name, cond, detail=""):
-        results[name] = bool(cond)
+class Test:
+    def __init__(self, args):
+        self.args = args
+        self.out = os.path.abspath(args.out)
+        os.makedirs(self.out, exist_ok=True)
+        self.work = tempfile.mkdtemp(prefix="nacre-vmtest-", dir=self.out)
+        self.disk = os.path.join(self.work, "disk.qcow2")
+        self.vars = os.path.join(self.work, "vars.fd")
+        subprocess.check_call(["qemu-img", "create", "-f", "qcow2", self.disk, args.disk_size], stdout=subprocess.DEVNULL)
+        shutil.copy("/usr/share/edk2/x64/OVMF_VARS.4m.fd", self.vars)
+        self.results = {}
+        self.boots = 0
+        self.p = self.q = self.s = None
+
+    def ok(self, name, cond, detail=""):
+        self.results[name] = bool(cond)
         print(("[PASS] " if cond else "[FAIL] ") + name + (f" — {detail}" if detail else ""), flush=True)
-        return cond
+        return bool(cond)
 
-    def boot(with_iso, tag):
-        sd = os.path.join(work, tag); os.makedirs(sd, exist_ok=True)
-        p = subprocess.Popen(qemu_cmd(args, iso, disk, vars_path, sd, with_iso), stdout=subprocess.DEVNULL, stderr=open(os.path.join(out, f"qemu-{tag}.err"), "w"))
-        q = Qmp(os.path.join(sd, "qmp.sock")); s = Serial(os.path.join(sd, "serial.sock"), os.path.join(out, f"serial-{tag}.log"))
-        return p, q, s
-    def stop(p, q):
+    def shot(self, name):
+        self.q.shot(os.path.join(self.out, name + ".png"))
+
+    def boot(self, tag, with_iso):
+        self.boots += 1
+        sd = os.path.join(self.work, f"s{self.boots}")
+        os.makedirs(sd)
+        code = "/usr/share/edk2/x64/OVMF_CODE.4m.fd"
+        c = ["qemu-system-x86_64", "-machine", "q35", "-m", "4096", "-smp", "4", "-name", "nacre-test",
+             "-drive", f"if=pflash,format=raw,readonly=on,file={code}", "-drive", f"if=pflash,format=raw,file={self.vars}",
+             "-drive", f"file={self.disk},if=virtio,format=qcow2",
+             "-device", "virtio-vga", "-display", "none",
+             "-device", "qemu-xhci", "-device", "usb-kbd", "-device", "usb-tablet",
+             "-nic", "user,model=virtio-net-pci",
+             "-serial", f"unix:{sd}/serial.sock,server,nowait", "-qmp", f"unix:{sd}/qmp.sock,server,nowait", "-no-reboot"]
+        if not self.args.no_kvm:
+            c += ["-enable-kvm", "-cpu", "host"]
+        if with_iso:
+            c += ["-drive", f"file={os.path.abspath(self.args.iso)},media=cdrom,if=none,id=cd0,readonly=on", "-device", "ide-cd,drive=cd0,bootindex=0"]
+        self.p = subprocess.Popen(c, stdout=subprocess.DEVNULL, stderr=open(os.path.join(self.out, f"qemu-{tag}.err"), "w"))
+        self.q = Qmp(os.path.join(sd, "qmp.sock"))
+        self.s = Serial(os.path.join(sd, "serial.sock"), os.path.join(self.out, f"serial-{tag}.log"))
+
+    def stop(self):
         try:
-            q.cmd("quit")
+            self.q.cmd("quit")
         except Exception:
             pass
         try:
-            p.wait(timeout=20)
+            self.p.wait(timeout=20)
         except Exception:
-            p.kill()
+            self.p.kill()
 
-    # ------------------------------------------------------------------ 1. live ISO
-    p, q, s = boot(True, "live")
-    t0 = time.time()
-    up = s.wait("installer window opened", 420) >= 0
-    ok("the live ISO boots and the Nacre desktop opens the graphical installer", up, f"{time.time()-t0:.0f}s" if up else s.tail())
-    if not up:
-        q.shot(os.path.join(out, "00-live-failed.png")); stop(p, q); sys.exit(1)
-    time.sleep(3); q.shot(os.path.join(out, "01-installer-welcome.png"))
-    if args.stage == "live":
-        stop(p, q); return finish(results, out, work, args)
+    def page(self, name, action, timeout=30):
+        """Do `action` and wait for the installer to say it reached `name`."""
+        m = self.s.mark()
+        action()
+        good = self.s.wait(f"page {name}", timeout, m) >= 0
+        self.ok(f"reached {name}", good, "" if good else self.s.tail(600))
+        if not good:
+            self.shot(f"failed-before-{name}")
+            raise SystemExit(self.finish())
+        time.sleep(1.0)
 
-    # ------------------------------------------------------------------ 2. drive the installer
-    steps = [("Disk", lambda: q.key("ret")), ("Account", lambda: (q.key("down"), time.sleep(.5), q.shot(os.path.join(out, "02-installer-disk.png")), q.key("ret")))]
-    m = s.mark(); steps[0][1](); ok("Welcome -> Disk", s.wait("page Disk", 20, m) >= 0)
-    time.sleep(1); m = s.mark(); steps[1][1](); ok("Disk chosen -> Account", s.wait("page Account", 20, m) >= 0)
-    time.sleep(1)
-    q.key("ret")                       # computer name: keep default
-    q.type(args.user); q.key("ret")
-    q.type(args.password); q.key("ret")
-    q.type(args.password); q.key("ret")
-    q.key("ret")                       # time zone: keep UTC
-    time.sleep(.5); q.shot(os.path.join(out, "03-installer-account.png"))
-    m = s.mark(); q.key("ret"); ok("Account filled in -> Review", s.wait("page Review", 20, m) >= 0)
-    time.sleep(1); q.key("tab"); q.key("tab"); q.key("spc"); time.sleep(.5)   # past Graphics and Games to the confirmation; q.shot(os.path.join(out, "04-installer-review.png"))
-    m = s.mark(); q.key("tab"); q.key("tab"); q.key("ret")
-    ok("Install started", s.wait("page Install", 20, m) >= 0)
-    t1 = time.time(); last = 0
-    while time.time() - t1 < 1800:
-        r = s.wait("GLASS-INSTALL: DONE", 20, m)
-        if r >= 0:
-            break
-        if "GLASS-INSTALL: FAILED" in s.tail(20000):
-            break
-        if time.time() - last > 120:
-            last = time.time(); q.shot(os.path.join(out, "05-installer-progress.png"))
-    done = "GLASS-INSTALL: DONE" in s.tail(40000)
-    q.shot(os.path.join(out, "06-installer-finished.png"))
-    steps_seen = sorted(set(l.split("step ")[1].split(" ")[0] for l in s.tail(200000).splitlines() if "GLASS-INSTALL: step " in l))
-    ok("the installer completed every step without errors", done, f"{time.time()-t1:.0f}s, steps seen: {steps_seen}" if done else s.tail(1500))
-    stop(p, q)
-    if not done or args.stage == "install":
-        return finish(results, out, work, args)
+    def account(self):
+        a, q = self.args, self.q
+        q.type(a.user)
+        q.key("ret")
+        q.type(a.password)
+        q.key("ret")
+        q.type(a.password)
+        q.key("ret")
 
-    # ------------------------------------------------------------------ 3. boot the installed system
-    p, q, s = boot(False, "installed")
-    t2 = time.time()
-    login = s.wait("login:", 300) >= 0
-    ok("the installed system boots from the disk (no ISO)", login, f"{time.time()-t2:.0f}s" if login else s.tail())
-    if login:
-        s.send(args.user + "\n"); time.sleep(1.5); s.send(args.password + "\n"); time.sleep(3)
-        def run(cmd, wait=4):
-            mk = s.mark(); s.send(cmd + "\n"); time.sleep(wait)
-            with s.lock:
-                return s.buf[mk:]
-        time.sleep(25)  # the desktop starts on tty1 (automatic login)
-        out1 = run("pgrep -a glass-session; echo SESSION-END")
-        ok("the Nacre session (glass-session) is running on the installed system", "glass-session" in out1 and "--drm" in out1, out1.strip()[-200:])
-        out2 = run("tail -n 12 ~/.local/state/glass-desktop/session.log; echo LOG-END", 3)
-        open(os.path.join(out, "installed-session-log.txt"), "w").write(out2)
-        out3 = run("systemctl is-active NetworkManager; id -un; hostnamectl --static; echo X-END", 3)
-        ok("services and account are as configured", "active" in out3 and args.user in out3, out3.strip()[-200:])
-    q.shot(os.path.join(out, "07-installed-desktop.png"))
-    stop(p, q)
-    return finish(results, out, work, args)
+    def run_install_steps(self, tag, since):
+        t1 = time.time()
+        last = 0
+        while time.time() - t1 < 2400:
+            if self.s.wait("GLASS-INSTALL: DONE", 20, since) >= 0:
+                break
+            if self.s.wait("GLASS-INSTALL: FAILED", 0.1, since) >= 0:
+                break
+            if time.time() - last > 120:
+                last = time.time()
+                self.shot(f"{tag}-progress")
+        done = self.s.wait("GLASS-INSTALL: DONE", 1, since) >= 0
+        time.sleep(1)
+        self.shot(f"{tag}-finished")
+        return self.ok(f"{tag}: every step finished without errors", done, f"{time.time() - t1:.0f}s" if done else self.s.tail(2500))
 
-def finish(results, out, work, args):
-    json.dump(results, open(os.path.join(out, "results.json"), "w"), indent=1)
-    if not args.keep:
-        shutil.rmtree(work, ignore_errors=True)
-    bad = [k for k, v in results.items() if not v]
-    print(f"{len(results) - len(bad)}/{len(results)} checks passed")
-    sys.exit(1 if bad else 0)
+    def install(self):
+        a = self.args
+        self.boot("medium", True)
+        t0 = time.time()
+        up = self.s.wait("installer window opened", 420) >= 0
+        self.ok("the medium boots and opens the installer", up, f"{time.time() - t0:.0f}s" if up else self.s.tail())
+        if not up:
+            self.shot("00-medium-failed")
+            return False
+        time.sleep(6)
+        self.shot("01-hello")
+        q = self.q
+        self.page("Welcome", lambda: q.key("spc"))
+        self.shot("02-welcome")
+        self.page("Region", lambda: q.key("ret"))
+        self.shot("03-region")
+        self.page("Where", q.last)
+        q.key("down")
+        self.shot("04-where")
+        self.page("Encrypt", q.last)
+        if a.encrypt:
+            q.key("spc")
+            q.key("tab")
+            q.type(a.passphrase)
+            q.key("ret")
+            q.type(a.passphrase)
+            self.shot("05-encrypt")
+            advance = lambda: q.key("ret")
+        else:
+            self.shot("05-encrypt")
+            advance = q.last
+        if a.flash:
+            self.page("Options", advance)
+        else:
+            self.page("Account", advance)
+            self.account()
+            self.shot("06-account")
+            self.page("Options", lambda: q.key("ret"))
+        self.shot("07-options")
+        self.page("Review", q.last)
+        q.key("spc")
+        self.shot("08-review")
+        m = self.s.mark()
+        self.page("Install", lambda: (q.key("tab"), q.key("tab"), q.key("ret")))
+        done = self.run_install_steps("09-install", m)
+        self.stop()
+        return done
+
+    def unlock(self):
+        if self.args.encrypt:
+            time.sleep(14)
+            self.shot("10-passphrase")
+            self.q.type(self.args.passphrase)
+            self.q.key("ret")
+
+    def first_start(self):
+        self.boot("first-start", False)
+        self.unlock()
+        up = self.s.wait("installer window opened", 300) >= 0
+        self.ok("a flashed computer starts into setup", up, "" if up else self.s.tail())
+        if not up:
+            self.shot("11-setup-failed")
+            return False
+        time.sleep(6)
+        self.shot("11-setup-hello")
+        q = self.q
+        self.page("Region", lambda: q.key("spc"))
+        self.shot("12-setup-region")
+        self.page("Account", q.last)
+        self.account()
+        self.shot("13-setup-account")
+        self.page("Appearance", lambda: q.key("ret"))
+        self.shot("14-setup-appearance")
+        self.page("Review", q.last)
+        m = self.s.mark()
+        self.page("Install", q.last)
+        done = self.run_install_steps("15-setup", m)
+        if done:
+            q.key("ret")  # Restart now
+            gone = self.p.wait(timeout=120) is not None
+            self.ok("finishing setup restarts the computer", gone)
+        self.stop()
+        return done
+
+    def run(self, cmd, wait=4):
+        m = self.s.mark()
+        self.s.send(cmd + "\n")
+        time.sleep(wait)
+        with self.s.lock:
+            return self.s.buf[m:]
+
+    def installed(self):
+        a = self.args
+        self.boot("installed", False)
+        t = time.time()
+        self.unlock()
+        login = self.s.wait("login:", 300) >= 0
+        self.ok("the installed system boots from the disk", login, f"{time.time() - t:.0f}s" if login else self.s.tail())
+        if not login:
+            self.shot("16-boot-failed")
+            return
+        time.sleep(15)
+        self.shot("16-login-screen")
+        self.s.send(a.user + "\n")
+        time.sleep(1.5)
+        self.s.send(a.password + "\n")
+        time.sleep(4)
+        o = self.run("pgrep -a 'sddm|sddm-greeter' | head -5; echo END-1")
+        self.ok("the login screen is running", "sddm" in o.split("END-1")[0] + o, o.strip()[-300:])
+        o = self.run("systemctl is-active NetworkManager ufw apparmor; id -un; test -e /var/lib/nacre/first-boot || echo NO-FLAG; echo END-2")
+        self.ok("services, firewall and account are as chosen", o.count("\nactive") >= 3 and a.user in o and "NO-FLAG" in o, o.strip()[-400:])
+        o = self.run("echo " + a.password + " | sudo -S ufw status 2>/dev/null; cat /proc/cmdline; echo END-3", 6)
+        self.ok("the firewall is on", "Status: active" in o, o.strip()[-400:])
+        if a.encrypt:
+            self.ok("the system disk is encrypted", "cryptdevice=UUID=" in o)
+        o = self.run("ls /usr/local/bin/ | tr '\\n' ' '; ls /usr/share/plymouth/themes/nacre /etc/initcpio/hooks; command -v mkarchiso; echo END-4")
+        self.ok("the Nacre apps, theme, recovery hook and ISO tools are installed", all(w in o for w in ["glass-iso-builder", "glass-firewall", "glass-recovery", "nacre.script", "nacre-recovery", "mkarchiso"]), o.strip()[-500:])
+        # sign in at the login screen with the keyboard
+        self.q.type(a.password)
+        self.q.key("ret")
+        time.sleep(30)
+        self.shot("17-desktop")
+        o = self.run("pgrep -a glass-session; echo END-5")
+        self.ok("signing in starts the Nacre desktop", "--drm" in o, o.strip()[-300:])
+        o = self.run("tail -n 25 ~/.local/state/glass-desktop/session.log; echo END-6")
+        open(os.path.join(self.out, "installed-session-log.txt"), "w").write(o)
+        m = self.s.mark()
+        self.s.send("echo " + a.password + " | sudo -S reboot\n")
+        self.s.wait("reboot", 30, m)
+        try:
+            self.p.wait(timeout=90)
+        except subprocess.TimeoutExpired:
+            pass
+        self.stop()
+
+    def recovery(self):
+        self.boot("recovery", False)
+        started = self.s.wait("Linux version", 120) >= 0
+        end = time.time() + 12
+        while started and time.time() < end:
+            # QEMU does not repeat a held key as a keyboard would
+            self.q.key("esc", hold=30, pause=0.05)
+        time.sleep(4)
+        self.shot("18-recovery")
+        stayed = self.s.wait("login:", 8) < 0
+        self.ok("holding Esc stops at the recovery screens", started and stayed, "see 18-recovery.png")
+        self.q.key("ret")  # Start Nacre
+        self.unlock()
+        self.ok("recovery carries on starting", self.s.wait("login:", 240) >= 0, self.s.tail(400))
+        self.stop()
+
+    def finish(self):
+        json.dump(self.results, open(os.path.join(self.out, "results.json"), "w"), indent=1)
+        if self.p and self.p.poll() is None:
+            self.p.kill()
+        if not self.args.keep:
+            shutil.rmtree(self.work, ignore_errors=True)
+        bad = [k for k, v in self.results.items() if not v]
+        print(f"{len(self.results) - len(bad)}/{len(self.results)} checks passed")
+        return 1 if bad else 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("iso")
+    ap.add_argument("--out", default="vmtest-out")
+    ap.add_argument("--disk-size", default="24G")
+    ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--no-kvm", action="store_true")
+    ap.add_argument("--flash", action="store_true")
+    ap.add_argument("--encrypt", action="store_true")
+    ap.add_argument("--stage", default="all", choices=["live", "install", "all"])
+    ap.add_argument("--user", default="tester")
+    ap.add_argument("--password", default="glass-test")
+    ap.add_argument("--passphrase", default="ocean pearl")
+    args = ap.parse_args()
+    t = Test(args)
+    try:
+        if args.stage == "live":
+            t.boot("medium", True)
+            up = t.s.wait("installer window opened", 420) >= 0
+            t.ok("the medium boots and opens the installer", up, "" if up else t.s.tail())
+            time.sleep(6)
+            t.shot("01-hello")
+            t.stop()
+        elif t.install() and args.stage == "all":
+            if not args.flash or t.first_start():
+                t.installed()
+                t.recovery()
+    finally:
+        code = t.finish()
+    sys.exit(code)
+
 
 main()

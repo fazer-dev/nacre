@@ -73,7 +73,8 @@ if [ "$(id -u)" -ne 0 ]; then
     AS_ROOT=sudo
   fi
 fi
-[ "$CLEAN" -eq 1 ] && { $AS_ROOT rm -rf "$WORK"; }
+# a clean build keeps the downloaded packages: they are checked against the repositories anyway
+if [ "$CLEAN" -eq 1 ] && [ -d "$WORK" ]; then $AS_ROOT find "$WORK" -mindepth 1 -maxdepth 1 ! -name pkgcache -exec rm -rf {} +; fi
 mkdir -p "$WORK" "$OUT"
 rm -rf "$PROFILE"; cp -r "$BASELINE" "$PROFILE"
 AIR="$PROFILE/airootfs"

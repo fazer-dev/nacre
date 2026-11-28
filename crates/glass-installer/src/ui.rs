@@ -359,6 +359,10 @@ impl Installer {
             }
             plan(&cfg, &target_packages(), "/mnt")
         };
+        if !self.dry_run && !is_root() {
+            self.error = "This needs administrator rights: run \"sudo glass-installer\"".into();
+            return;
+        }
         let root = if self.mode == Mode::Setup { "" } else { "/mnt" };
         self.log.clear();
         self.step = (0, steps.len(), String::new());

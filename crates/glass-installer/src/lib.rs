@@ -405,6 +405,12 @@ pub fn package_list(text: &str) -> Vec<String> {
     text.lines().map(|l| l.split('#').next().unwrap_or("").trim()).filter(|l| !l.is_empty()).map(String::from).collect()
 }
 
+/// Is this process the administrator?
+pub fn is_root() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata("/proc/self").is_ok_and(|m| m.uid() == 0)
+}
+
 /// The list a medium was made with (its maker may have added or removed apps), else the built-in one.
 pub fn target_packages() -> Vec<String> {
     let file = std::env::var("NACRE_PACKAGES").unwrap_or_else(|_| "/usr/share/glass-installer/packages-target.txt".into());

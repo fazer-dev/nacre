@@ -123,6 +123,20 @@ impl ApplicationHandler for App {
     }
 }
 
+/// Start again as the administrator, keeping what is needed to reach the screen, if that works without asking.
+fn elevate(args: &[String]) {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let quiet = |c: &mut Command| c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+    let Ok(exe) = std::env::current_exe() else { return };
+    if !quiet(Command::new("sudo").args(["-n", "true"])) {
+        return;
+    }
+    let keep = "--preserve-env=WAYLAND_DISPLAY,XDG_RUNTIME_DIR,DISPLAY,HOME,NACRE_PRESET,LANG";
+    let e = Command::new("sudo").args(["-n", keep, "--"]).arg(exe).args(args).exec();
+    eprintln!("glass-installer: could not become the administrator: {e}");
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |f: &str| args.iter().any(|a| a == f);
@@ -179,6 +193,10 @@ fn main() {
     }
     let cmdline = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
     let mode = if flag("--setup") { Mode::Setup } else if flag("--flash") || cmdline.contains("nacre.mode=flash") { Mode::Flash } else { Mode::Live };
+    // changing disks needs the administrator: the live medium lets its user become that without a password
+    if !flag("--dry-run") && !is_root() {
+        elevate(&args);
+    }
     let preset = Preset::load(std::path::Path::new(&std::env::var("NACRE_PRESET").unwrap_or_else(|_| PRESET_FILE.into())));
     glass_ui::sound::enable_output();
     let el = EventLoop::new().expect("event loop (needs a Wayland or X11 display)");
