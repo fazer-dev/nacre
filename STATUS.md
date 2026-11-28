@@ -61,6 +61,10 @@ Installing and booting ("installation and boot menus WAY more clean")
 - [x] 15 Flathub icons, pictures and descriptions in Software
 - [x] Added during the round (owner): Cloud Sync, a weekly Google Drive / folder sync (real Google Drive untested; real rclone checked on local folders)
 
+## Round 33 (2026-11-28) — owner: self-improvement from inside the Claude app
+- [x] Claude Studio "Improve Nacre" and Feedback "Fix with Claude": saves the build, runs Claude Code on the source,
+      tests/commits/installs, restore a saved build (tested with a stand-in; no real session run)
+
 ## Round 31 (2026-11-28) — owner: a power menu in the status area; a black-and-white loading logo
 - [x] Power button in the status area (not an app on the bar): lock, log out, sleep, hibernate, restart, firmware, shut down
 - [x] Loading screens: the logo in plain white with nothing behind it (boot, recovery, install progress)

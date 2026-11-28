@@ -42,3 +42,6 @@
 
 ## Round 32
 - [20261128T193556Z-32-feedback-and-sync](artifacts/releases/20261128T193556Z-32-feedback-and-sync/release-notes.md) — the Feedback list: taskbar, displays, icons, sound, Sound Studio, file picker, clipboard, notifications, dragging effects, VLC, Flathub; and Cloud Sync
+
+## Round 33
+- [20261128T233647Z-33-improve-nacre](artifacts/releases/20261128T233647Z-33-improve-nacre/release-notes.md) — Claude Studio can improve Nacre itself
