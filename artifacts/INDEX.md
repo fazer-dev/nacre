@@ -36,3 +36,6 @@
 - [20261127T180334Z-28-feedback](artifacts/releases/20261127T180334Z-28-feedback/release-notes.md) — drag between windows, mouse side buttons, sticky notes as widgets, local-only calendar
 - [20261128T045523Z-29-owner-list](artifacts/releases/20261128T045523Z-29-owner-list/release-notes.md) — the owner's list: notes typing, feedback app, window gaps, paused hidden widgets, clock, media and visualizer widgets, shortcut widgets and icons, screen blanking, shortcut settings, languages and emoji, Software app and updates, printing, sounds, wavy sliders and electric border, Claude Studio
 - [20261128T081926Z-30-owner-next-list](artifacts/releases/20261128T081926Z-30-owner-next-list/release-notes.md) — round 30: taskbar, wallpapers, Spotlight, the Nacre name, boot loading screen and recovery, hello setup, installer with LUKS, flash writer, ISO Creator, firewall, Sound Studio, external drives, night light, layout audit; verified in virtual machines
+
+## Round 31
+- [20261128T142348Z-31-power-menu-logo](artifacts/releases/20261128T142348Z-31-power-menu-logo/release-notes.md) — power menu in the taskbar status area; plain white logo on the loading screens

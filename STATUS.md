@@ -43,12 +43,15 @@ Installing and booting ("installation and boot menus WAY more clean")
 - [x] External drives: question on connect, notifications, standing choice, open, unmount, eject
 - [x] Image carries current Arch packages, apps, custom packages and files; checked in virtual machines
 
+## Round 31 (2026-11-28) — owner: a power menu in the status area; a black-and-white loading logo
+- [x] Power button in the status area (not an app on the bar): lock, log out, sleep, hibernate, restart, firmware, shut down
+- [x] Loading screens: the logo in plain white with nothing behind it (boot, recovery, install progress)
+
 ## Current (2026-11-28)
-Round 30 is built, verified in virtual machines and installed to ~/.local. Full run 388 passed, 9 ignored, 1 muted-run
-failure that passes alone; scripts pass. See artifacts/releases/*-30-*/release-notes.md for what was and was not tested.
-Images: build/iso/release/ (live and flash, boot-checked; SHA256SUMS beside them). A later fix (leaving fullscreen; the
-live installer's window) was checked with the fullscreen tests, the installer tests and the live image. The project is
-now in maintenance.
+Round 31 is built, tested (shell 97 passed, 2 ignored; compositor 48 passed, 1 ignored; recovery VM checks pass),
+installed to ~/.local, and in the rebuilt images in build/iso/release/ (live and flash, boot-checked to the installer;
+SHA256SUMS beside them). Real power actions are untested (only the command asked for is checked). Round 30 before it:
+see artifacts/releases/*-30-*/release-notes.md. The project is in maintenance.
 
 Needs the owner:
 - Reopen the Nacre window to run the new build.
