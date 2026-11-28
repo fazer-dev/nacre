@@ -2386,6 +2386,59 @@ mod focused {
     }
 
     #[test]
+    fn the_time_and_day_widget_with_a_font_and_no_card() {
+        let _turn = serial();
+        let mut h = fresh("dayclock");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let s = &mut h;
+        s.d.windows.clear();
+        s.d.widgets.items.clear();
+        s.d.widgets.persist = true;
+        s.d.settings.widgets_show = true;
+        s.d.toggle_widget_edit();
+        s.settle();
+        let bare = s.d.crop_rect_of("gallery bare:dayclock").expect("the gallery offers it without a card");
+        s.click(bare.x + bare.w / 2.0, bare.y + bare.h / 2.0);
+        s.settle();
+        s.check("added without a card", s.d.widgets.items.len() == 1 && s.d.widgets.items[0].w.bare(), format!("{}", s.d.widgets.items.len()));
+        s.d.toggle_widget_edit();
+        s.settle();
+        // its menu: font and card
+        let r = s.d.widget_rect(0);
+        s.mv(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        s.d.pointer_button_right(true);
+        s.frame();
+        s.settle();
+        let item = |s: &Harness, name: &str| s.d.ctx.as_ref().and_then(|m| m.items.iter().position(|i| i.0 == name));
+        s.check("the menu offers a card and a font", item(s, "Show card").is_some() && item(s, "Font…").is_some(), format!("{:?}", s.d.ctx.as_ref().map(|m| m.items.iter().map(|i| i.0.clone()).collect::<Vec<_>>())));
+        let (x, y) = center(s.d.ctx_item_rect(item(s, "Font…").unwrap()).unwrap());
+        s.click(x, y);
+        s.settle();
+        s.check("the font picker opens for the widget", s.d.font_ui.as_ref().is_some_and(|f| f.widget == Some(0)), "picker".into());
+        let pick = s.d.installed_fonts().into_iter().map(|f| f.name).find(|n| n.contains("Serif")).or_else(|| s.d.installed_fonts().first().map(|f| f.name.clone())).expect("an installed font");
+        for ch in pick.chars() {
+            s.d.key_text(&ch.to_string());
+        }
+        s.settle();
+        let row = s.d.crop_rect_of(&format!("font row:{pick}")).expect("the font's row");
+        s.click(row.x + 20.0, row.y + row.h / 2.0);
+        s.settle();
+        let system = s.d.settings.font_family.clone();
+        s.check("the widget uses it, the desktop does not", s.d.widgets.items[0].w.font_choice().as_deref() == Some(pick.as_str()) && system.is_empty(), format!("{pick} / {system}"));
+        s.d.key_escape();
+        s.settle();
+        s.mv(1200.0, 700.0);
+        s.shot(shots_dir.as_deref(), "132-clock-bare.png");
+        s.d.toggle_widget_card(0);
+        s.settle();
+        s.shot(shots_dir.as_deref(), "133-clock-card.png");
+        // the choices survive a restart, spaces and all
+        let again = crate::desktop::widgets::WidgetLayer::load();
+        s.check("saved with the layout", again.items.len() == 1 && again.items[0].w.font_choice().as_deref() == Some(pick.as_str()) && !again.items[0].w.bare(), std::fs::read_to_string(crate::desktop::widgets::WidgetLayer::path()).unwrap_or_default());
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
     fn widgets_behind_solid_windows_are_not_drawn() {
         let _turn = serial();
         let mut h = fresh("occlusion");

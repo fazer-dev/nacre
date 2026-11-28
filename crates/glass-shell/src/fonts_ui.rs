@@ -14,6 +14,8 @@ pub struct FontPicker {
     /// 0 = installed on this computer, 1 = Google Fonts
     pub tab: usize,
     pub scroll: usize,
+    /// Choosing for one widget instead of the whole desktop.
+    pub widget: Option<usize>,
 }
 const ROW: f32 = 32.0;
 
@@ -74,7 +76,14 @@ impl Desktop {
     }
     pub fn open_font_picker(&mut self) {
         self.fonts_cache = None;
-        self.font_ui = Some(FontPicker { query: String::new(), tab: 0, scroll: 0 });
+        self.font_ui = Some(FontPicker { query: String::new(), tab: 0, scroll: 0, widget: None });
+    }
+    /// The same picker, choosing the font of widget `i`.
+    pub fn open_widget_font_picker(&mut self, i: usize) {
+        self.open_font_picker();
+        if let Some(p) = self.font_ui.as_mut() {
+            p.widget = Some(i);
+        }
     }
     pub(super) fn font_key_text(&mut self, s: &str) {
         if let Some(p) = self.font_ui.as_mut() {
@@ -102,7 +111,11 @@ impl Desktop {
     }
     pub(super) fn draw_font_picker(&mut self, c: &mut Canvas) {
         let Some(pk) = self.font_ui.as_ref() else { return };
-        let (query, tab, mut scroll) = (pk.query.clone(), pk.tab, pk.scroll);
+        let (query, tab, mut scroll, widget) = (pk.query.clone(), pk.tab, pk.scroll, pk.widget);
+        let used = match widget {
+            Some(i) => self.widgets.items.get(i).and_then(|p| p.w.font_choice()).unwrap_or_default(),
+            None => self.settings.font_family.clone(),
+        };
         let t = self.tokens.clone();
         let installed = self.installed_fonts();
         let q = query.to_ascii_lowercase();
@@ -124,7 +137,7 @@ impl Desktop {
         let card = Rect::new(p.x + (p.w - cw) / 2.0, p.y + (p.h - chh) / 2.0, cw, chh);
         c.soft_shadow(card, 22.0, 28.0, 0.8);
         c.glass(card, t.rad(22.0), &t);
-        c.text(card.x + 26.0, card.y + 38.0, "Choose a font", 19.0, true, t.text);
+        c.text(card.x + 26.0, card.y + 38.0, if widget.is_some() { "Choose the widget's font" } else { "Choose a font" }, 19.0, true, t.text);
         let mut new_tab = tab;
         for (i, label) in ["On this computer", "Google Fonts"].iter().enumerate() {
             let bw = c.text_width(label, 12.5, true) + 26.0;
@@ -154,7 +167,7 @@ impl Desktop {
         let mut install: Option<String> = None;
         for (i, (name, have)) in rows.iter().enumerate().skip(scroll).take(vis) {
             let r = Rect::new(card.x + 20.0, list_top + (i - scroll) as f32 * ROW, card.w - 40.0, ROW - 2.0);
-            let cur = *name == self.settings.font_family;
+            let cur = *name == used;
             let hov = r.contains(self.ui.mx, self.ui.my);
             if cur {
                 c.fill_rrect(r, 8.0, [t.accent[0], t.accent[1], t.accent[2], 70]);
@@ -200,7 +213,7 @@ impl Desktop {
             let m = c.ellipsize(&m, 12.5, false, card.w - 52.0 - 110.0);
             c.text(card.x + 26.0, card.bottom() - 30.0, &m, 12.5, false, if self.font_msg.is_some() { t.danger } else { t.text_dim });
         }
-        c.text(card.x + 26.0, card.bottom() - 54.0, if tab == 1 { "Google Fonts are downloaded once and kept on this computer." } else { "Pick one to use it everywhere in Glass right away." }, 12.0, false, t.text_dim);
+        c.text(card.x + 26.0, card.bottom() - 54.0, if tab == 1 { "Google Fonts are downloaded once and kept on this computer." } else { if widget.is_some() { "Pick one to use it for this widget." } else { "Pick one to use it everywhere in Glass right away." } }, 12.0, false, t.text_dim);
         let done = Rect::new(card.right() - 26.0 - 90.0, card.bottom() - 44.0, 90.0, 34.0);
         self.reg_crop("font done", done);
         let close = self.ui.button(c, &t, 9871 + 5, done, "Done", true);
@@ -212,10 +225,19 @@ impl Desktop {
             }
         }
         if let Some(n) = install {
-            self.install_font(&n, true);
+            // for a widget the font is only fetched; choosing it is the next click
+            self.install_font(&n, widget.is_none());
         }
         if let Some(n) = chosen {
-            self.use_font(&n);
+            match widget {
+                Some(i) => {
+                    if let Some(p) = self.widgets.items.get_mut(i) {
+                        p.w.set_config(&format!("font={n}"));
+                        self.widgets_save();
+                    }
+                }
+                None => self.use_font(&n),
+            }
         }
         if close {
             self.font_ui = None;

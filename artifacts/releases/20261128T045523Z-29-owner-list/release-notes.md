@@ -20,3 +20,8 @@ Environment: Arch Linux; pictures are app test renders or headless compositor fr
   entirely covered (it used to pause for any maximized or split window). Glass windows keep them visible.
 - Checks: occlusion unit test, widget scenario, GPU-layer test, session tests for solid/see-through detection.
 - Not measured: GPU use on the owner's machine.
+
+## Time and day widget
+- Large digits and the date, any installed or Google font, with or without a card (chosen when adding or from its menu).
+- Fixed: the font picker's "On this computer" list showed only downloaded fonts (system fonts were dropped).
+- Checks: clock scenario, font picker scenario, layout saving. Screenshots clock/*.png (test renders).

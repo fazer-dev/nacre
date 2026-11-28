@@ -90,10 +90,42 @@ pub trait Widget {
     fn note(&self) -> Option<u64> {
         None
     }
+    /// What was chosen for this particular widget, kept with the layout.
+    fn config(&self) -> String {
+        String::new()
+    }
+    fn set_config(&mut self, _config: &str) {}
+    /// Drawn straight on the wallpaper, without a card.
+    fn bare(&self) -> bool {
+        false
+    }
+    /// Can be shown with or without a card.
+    fn card_choice(&self) -> bool {
+        false
+    }
+    /// The font it draws with can be chosen.
+    fn font_choice(&self) -> Option<String> {
+        None
+    }
     /// Needs CPU/memory statistics.
     fn wants_stats(&self) -> bool {
         false
     }
+}
+
+/// A widget's choices as one word (the layout file separates words by spaces).
+fn encode(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"=;:/.,_-".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+fn decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let (mut out, mut i) = (vec![], 0);
+    while i < b.len() {
+        let hex = (b[i] == b'%' && i + 2 < b.len()).then(|| std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok())).flatten();
+        out.push(hex.unwrap_or(b[i]));
+        i += if hex.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// How much to enlarge text and shapes for a content area of this size, relative to one `base` units big.
@@ -112,6 +144,7 @@ impl Registry {
         r.register("system", || Box::new(SystemWidget));
         r.register("notifications", || Box::new(NotificationsWidget));
         r.register("note", || Box::new(NoteWidget { id: 0 }));
+        r.register("dayclock", || Box::new(DayClockWidget { font: String::new(), card: true }));
         r
     }
     pub fn register(&mut self, kind: &'static str, f: Factory) {
@@ -210,18 +243,19 @@ impl WidgetLayer {
     fn parse(&mut self, text: &str) {
         for line in text.lines() {
             let p: Vec<&str> = line.split_whitespace().collect();
-            // sticky notes carry their number: "note col row width height id"
-            let note = if p.first() == Some(&"note") { p.get(5).and_then(|v| v.parse::<u64>().ok()) } else { None };
-            if p.len() != 4 && p.len() != 5 && note.is_none() {
+            // "kind col row width height [choices]"; older layouts: "kind col row size-number"
+            if !(4..=6).contains(&p.len()) {
                 continue;
             }
-            if p[0] == "note" && note.is_none() {
+            let choices = p.get(5).map(|v| decode(v));
+            // a sticky note without its number is nothing
+            if p[0] == "note" && choices.as_ref().and_then(|c| c.parse::<u64>().ok()).is_none() {
                 continue;
             }
             let (Ok(col), Ok(row)) = (p[1].parse::<i32>(), p[2].parse::<i32>()) else { continue };
             let Some(mut w) = self.registry.create(p[0]) else { continue };
-            if let Some(id) = note {
-                w = Box::new(NoteWidget { id });
+            if let Some(c) = &choices {
+                w.set_config(c);
             }
             // "kind col row width height"; older layouts: "kind col row size-number"
             let (width, height) = if p.len() == 4 {
@@ -239,7 +273,8 @@ impl WidgetLayer {
         }
     }
     pub fn save(&self) {
-        let text: String = self.items.iter().map(|i| format!("{} {} {} {:.0} {:.0}{}\n", i.kind, i.col, i.row, i.width, i.height, i.w.note().map_or(String::new(), |id| format!(" {id}")))).collect();
+        let choices = |i: &Placed| Some(i.w.config()).filter(|c| !c.is_empty()).map_or(String::new(), |c| format!(" {}", encode(&c)));
+        let text: String = self.items.iter().map(|i| format!("{} {} {} {:.0} {:.0}{}\n", i.kind, i.col, i.row, i.width, i.height, choices(i))).collect();
         let p = Self::path();
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
@@ -377,6 +412,13 @@ impl Desktop {
             self.widgets.grab = None;
             self.widgets_save();
         }
+    }
+    /// Show a widget with or without its card.
+    pub fn toggle_widget_card(&mut self, i: usize) {
+        let Some(p) = self.widgets.items.get_mut(i).filter(|p| p.w.card_choice()) else { return };
+        let to = if p.w.bare() { "card=1" } else { "card=0" };
+        p.w.set_config(to);
+        self.widgets_save();
     }
     pub fn set_widget_size(&mut self, i: usize, size: usize) {
         let (cols, rows) = self.widget_grid();
@@ -551,8 +593,10 @@ impl Desktop {
             }
             // its own layer: the GPU renderer shows only what is drawn into layers
             c.begin_layer(r.inset(-34.0), 1.0);
-            c.soft_shadow(r, 18.0, 18.0, 0.5);
-            c.glass(r, t.rad(18.0), &t);
+            if !p.w.bare() {
+                c.soft_shadow(r, 18.0, 18.0, 0.5);
+                c.glass(r, t.rad(18.0), &t);
+            }
             let content = r.inset(14.0);
             let cx = WidgetCtx {
                 t: &self.tokens,
@@ -729,11 +773,18 @@ impl Desktop {
             let row = Rect::new(r.x + 12.0, y, r.w - 24.0, row_h - 6.0);
             c.fill_rrect(row, 12.0, t.wash(14));
             c.text(row.x + 14.0, row.y + 24.0, w.title(), 14.0, true, t.text);
-            let about = c.ellipsize(w.about(), 12.0, false, row.w - 100.0);
+            let about = c.ellipsize(w.about(), 12.0, false, row.w - if w.card_choice() { 184.0 } else { 100.0 });
             c.text(row.x + 14.0, row.y + 43.0, &about, 12.0, false, t.text_dim);
             let add = Rect::new(row.right() - 70.0, row.y + (row.h - 30.0) / 2.0, 58.0, 30.0);
             if self.ui.button(c, &t, 9500 + k as u32, add, "Add", false) {
                 self.add_widget(kind);
+            }
+            if w.card_choice() {
+                let bare = Rect::new(add.x - 84.0, add.y, 78.0, 30.0);
+                self.reg_crop(&format!("gallery bare:{kind}"), bare);
+                if self.ui.button(c, &t, 9550 + k as u32, bare, "No card", false) && self.add_widget(kind) {
+                    self.toggle_widget_card(self.widgets.items.len() - 1);
+                }
             }
             y += row_h;
         }
@@ -786,8 +837,88 @@ impl Widget for NoteWidget {
     fn note(&self) -> Option<u64> {
         Some(self.id)
     }
+    fn config(&self) -> String {
+        self.id.to_string()
+    }
+    fn set_config(&mut self, c: &str) {
+        self.id = c.parse().unwrap_or(0);
+    }
     fn draw(&mut self, _c: &mut Canvas, _r: Rect, _size: usize, _cx: &WidgetCtx) -> Option<WidgetAction> {
         None
+    }
+}
+
+/// A large time with the day under it, in a font of your choice, with or without a card.
+pub struct DayClockWidget {
+    pub font: String,
+    pub card: bool,
+}
+impl Widget for DayClockWidget {
+    fn kind(&self) -> &'static str {
+        "dayclock"
+    }
+    fn title(&self) -> &'static str {
+        "Time and day"
+    }
+    fn about(&self) -> &'static str {
+        "Large digits and the date, in any font"
+    }
+    fn sizes(&self) -> &'static [(u8, u8)] {
+        &[(4, 2), (3, 2), (6, 3), (8, 3)]
+    }
+    fn min_size(&self) -> (f32, f32) {
+        (188.0, 100.0)
+    }
+    fn config(&self) -> String {
+        format!("card={};font={}", u8::from(self.card), self.font)
+    }
+    fn set_config(&mut self, c: &str) {
+        for part in c.split(';') {
+            match part.split_once('=') {
+                Some(("card", v)) => self.card = v != "0",
+                Some(("font", v)) => self.font = v.chars().take(80).collect(),
+                _ => {}
+            }
+        }
+    }
+    fn bare(&self) -> bool {
+        !self.card
+    }
+    fn card_choice(&self) -> bool {
+        true
+    }
+    fn font_choice(&self) -> Option<String> {
+        Some(self.font.clone())
+    }
+    fn draw(&mut self, c: &mut Canvas, r: Rect, _size: usize, cx: &WidgetCtx) -> Option<WidgetAction> {
+        let face = c.custom_face(&self.font);
+        let time = time_text(cx.now, cx.h24);
+        let day = date_text(cx.now);
+        // the time takes most of the height, and never more than the width allows
+        let mut size = r.h * 0.66;
+        let wide = c.text_width_face(&time, size, face);
+        if wide > r.w {
+            size *= r.w / wide;
+        }
+        let mut small = (size * 0.24).clamp(13.0, 40.0);
+        let day_wide = c.text_width_face(&day, small, face);
+        if day_wide > r.w {
+            small *= r.w / day_wide;
+        }
+        let block = size * 0.78 + small * 1.5;
+        let top = r.y + (r.h - block) / 2.0;
+        let (ink, dim) = if self.card { (cx.t.text, cx.t.text_dim) } else { ([255, 255, 255, 250], [255, 255, 255, 225]) };
+        for (text, s, base, col) in [(&time, size, top + size * 0.76, ink), (&day, small, top + block - small * 0.22, dim)] {
+            let x = r.x + (r.w - c.text_width_face(text, s, face)) / 2.0;
+            if !self.card {
+                // a soft dark edge keeps it readable on any picture
+                for (dx, dy, a) in [(0.0, 1.5, 120u8), (1.5, 2.5, 60), (-1.5, 2.5, 60), (0.0, 4.0, 35)] {
+                    c.text_face(x + dx, base + dy, text, s, face, [0, 0, 0, a]);
+                }
+            }
+            c.text_face(x, base, text, s, face, col);
+        }
+        cx.clicked_in(r).then_some(WidgetAction::OpenCalendar)
     }
 }
 

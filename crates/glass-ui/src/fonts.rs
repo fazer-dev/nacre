@@ -88,7 +88,7 @@ pub fn installed() -> Vec<Family> {
         walk(&google_dir(), &mut files, 0);
     }
     files.sort();
-    let mut map: std::collections::BTreeMap<String, Family> = Default::default();
+    // added to what fontconfig listed (a downloaded family replaces a system one of the same name)
     for p in files {
         // variable fonts and icon/symbol fonts are not useful here
         let stem = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();

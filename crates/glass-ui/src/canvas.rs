@@ -16,6 +16,8 @@ pub enum Face {
     /// Every character the same width (code).
     Mono,
     MonoBold,
+    /// An installed family chosen for one thing (see `Canvas::custom_face`).
+    Custom(u8),
 }
 /// The font files of the faces beyond regular and medium (Noto, else DejaVu), loaded when first used.
 const FACE_FILES: [[&str; 2]; 5] = [
@@ -28,6 +30,8 @@ const FACE_FILES: [[&str; 2]; 5] = [
 
 pub struct Fonts {
     faces: [Option<Option<fontdue::Font>>; 5],
+    /// Families chosen for single things, by `Face::Custom` number.
+    custom: Vec<(String, Option<fontdue::Font>)>,
     pub regular: fontdue::Font,
     pub medium: fontdue::Font,
     /// The built-in fonts, used for any character the chosen family does not have (arrows, symbols, other scripts).
@@ -61,7 +65,7 @@ impl Fonts {
         ])
         .unwrap_or_else(|| load_font(&["/usr/share/fonts/TTF/DejaVuSans.ttf"]).unwrap());
         let symbols = load_font(&["/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/dejavu/DejaVuSans.ttf"]);
-        Fonts { faces: Default::default(), fallback: reg.clone(), fallback_medium: med.clone(), regular: reg, medium: med, symbols, family: String::new() }
+        Fonts { faces: Default::default(), custom: vec![], fallback: reg.clone(), fallback_medium: med.clone(), regular: reg, medium: med, symbols, family: String::new() }
     }
     /// Switch to an installed family (empty or unknown = the built-in one). Returns whether the family is in use.
     pub fn use_family(&mut self, name: &str) -> bool {
@@ -746,8 +750,31 @@ impl Canvas {
         }
         self.mask = Some(m);
     }
+    /// A face drawing with an installed family; the interface's own medium face when the family cannot be loaded.
+    pub fn custom_face(&mut self, family: &str) -> Face {
+        if family.is_empty() {
+            return Face::Medium;
+        }
+        if let Some(i) = self.fonts.custom.iter().position(|(n, _)| n == family) {
+            return if self.fonts.custom[i].1.is_some() { Face::Custom(i as u8) } else { Face::Medium };
+        }
+        if self.fonts.custom.len() >= 64 {
+            self.fonts.custom.clear();
+            self.glyphs.clear();
+        }
+        let font = crate::fonts::find(family).and_then(|f| std::fs::read(f.regular).ok()).and_then(|b| fontdue::Font::from_bytes(b, fontdue::FontSettings::default()).ok());
+        self.fonts.custom.push((family.to_string(), font));
+        self.custom_face(family)
+    }
     fn font(&mut self, face: Face, ch: char) -> &fontdue::Font {
+        if let Face::Custom(i) = face {
+            if self.fonts.custom.get(i as usize).and_then(|f| f.1.as_ref()).is_some_and(|f| f.lookup_glyph_index(ch) != 0 || ch == ' ') {
+                return self.fonts.custom[i as usize].1.as_ref().expect("just checked");
+            }
+            return self.font(Face::Medium, ch);
+        }
         let extra = match face {
+            Face::Custom(_) => None,
             Face::Regular | Face::Medium => None,
             Face::Bold => Some(0),
             Face::Italic => Some(1),

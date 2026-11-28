@@ -530,6 +530,12 @@ impl Desktop {
                 }
             }
         }
+        if p.w.card_choice() {
+            items.push((if p.w.bare() { "Show card".into() } else { "Hide card".into() }, CtxAct::WidgetCard(i)));
+        }
+        if p.w.font_choice().is_some() {
+            items.push(("Font…".into(), CtxAct::WidgetFont(i)));
+        }
         match p.w.note() {
             // a note's own actions come first
             Some(id) => {

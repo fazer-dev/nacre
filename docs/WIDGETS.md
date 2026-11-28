@@ -33,3 +33,8 @@ registry.register("weather", || Box::new(Weather));
 A widget completely behind solid windows is neither drawn nor updated, and an animated wallpaper pauses when no part
 of the desktop shows. See-through (glass) windows, gaps around windows and the widget editor keep them visible.
 Fullscreen applications hide them as before. Glass's own applications count as glass unless solid surfaces are chosen.
+
+## Time and day
+*Add* puts it on a card; *No card* draws it straight on the wallpaper. Right-click it for **Font…** (installed
+families, or Google Fonts after downloading), **Show card / Hide card** and sizes. Resize it like any widget; the
+digits grow with it.
