@@ -21,7 +21,8 @@ Both use the same installer (`glass-installer`; the kernel option `nacre.mode=fl
 with LUKS, and both detect drivers for the computer they install on.
 
 ## Building
-`tools/iso/build-iso.sh --help` lists the options the app passes. Packages come fresh from the Arch repositories at
+`tools/iso/build-iso.sh --help` lists the options the app passes. `glass-iso-builder --stage DIR` prepares a build of the saved choices and prints the command, for
+building without the window. Packages come fresh from the Arch repositories at
 every build. With archiso 87 or newer and a line for your user in `/etc/subuid`, images are built without root;
 otherwise the app asks for the administrator password (given to `sudo`, never stored).
 
