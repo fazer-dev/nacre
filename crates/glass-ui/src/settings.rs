@@ -100,6 +100,15 @@ pub struct Settings {
     pub win_gap_split: f32,
     /// Maximized and split windows have square corners.
     pub win_square_snapped: bool,
+    /// Idle times in minutes (0: never), on mains and on battery: until the screen turns off, and until sleep.
+    pub screen_off_min: u32,
+    pub sleep_min: u32,
+    pub battery_screen_off_min: u32,
+    pub battery_sleep_min: u32,
+    pub dim_before_off: bool,
+    pub lock_on_screen_off: bool,
+    /// Closing a laptop's lid: 0 sleep, 1 screen off, 2 nothing.
+    pub lid_close: u8,
     /// Window button size (px), title text size (px) and shadow strength (0 = none, 1 = normal).
     pub win_button_size: f32,
     pub win_title_size: f32,
@@ -261,6 +270,13 @@ impl Default for Settings {
             win_gap_bar: 6.0,
             win_gap_split: 8.0,
             win_square_snapped: false,
+            screen_off_min: 10,
+            sleep_min: 0,
+            battery_screen_off_min: 5,
+            battery_sleep_min: 15,
+            dim_before_off: true,
+            lock_on_screen_off: false,
+            lid_close: 0,
             win_button_size: 24.0,
             win_title_size: 15.0,
             win_shadow: 1.0,
@@ -423,6 +439,10 @@ impl Settings {
             self.wallpaper_crops.clear();
         }
         self.autolock_min = self.autolock_min.min(240);
+        for m in [&mut self.screen_off_min, &mut self.sleep_min, &mut self.battery_screen_off_min, &mut self.battery_sleep_min] {
+            *m = (*m).min(600);
+        }
+        self.lid_close = self.lid_close.min(2);
         self.lock_style = self.lock_style.min(2);
         self.lock_clock_scale = fix(self.lock_clock_scale, 0.6, 1.5, d.lock_clock_scale);
         self.lock_blur = fix(self.lock_blur, 0.0, 40.0, d.lock_blur);

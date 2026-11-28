@@ -1401,6 +1401,9 @@ impl Compositor {
         let (x, y) = self.desktop.to_logical(x, y);
         let (x, y) = self.desktop.confine_pointer(x, y);
         if (x, y) != self.last_ptr {
+            if self.desktop.wake() {
+                self.dirty = true;
+            }
             // with the pointer on its own plane, moving inside an app's window changes nothing the shell draws
             if self.desktop.dragging_files || !(self.hw_cursor && self.desktop.pointer_only_moves_in_client(self.last_ptr, (x, y))) {
                 self.dirty = true;
@@ -1477,6 +1480,10 @@ impl Compositor {
     }
     pub fn pointer_button(&mut self, down: bool) {
         self.dirty = true;
+        // the click that wakes a dark screen does nothing else
+        if down && self.desktop.wake() {
+            return;
+        }
         self.desktop.note_activity();
         if self.desktop.input_captured() {
             self.desktop.pointer_button(down);
@@ -1605,6 +1612,9 @@ impl Compositor {
     /// Right button: shell pop-ups (taskbar / launcher menus) first; otherwise the client under the pointer gets BTN_RIGHT.
     pub fn pointer_button_right(&mut self, down: bool) {
         self.dirty = true;
+        if down && self.desktop.wake() {
+            return;
+        }
         let over_client = self.desktop.external_under(self.last_ptr.0, self.last_ptr.1).is_some();
         if !over_client {
             self.desktop.pointer_button_right(down);

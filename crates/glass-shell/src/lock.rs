@@ -104,7 +104,7 @@ impl Desktop {
     }
     /// Any key, click or movement: the idle timer starts over.
     pub fn note_activity(&mut self) {
-        self.idle_ms = 0.0;
+        self.wake();
         // "require password after N seconds": inside that window any key or click unlocks (never in the first moments,
         // so the keys that started the lock do not undo it)
         let grace = self.settings.lock_grace_s as f32 * 1000.0;
@@ -119,7 +119,7 @@ impl Desktop {
         let moved = (self.ui.mx, self.ui.my) != self.idle_ptr;
         self.idle_ptr = (self.ui.mx, self.ui.my);
         if moved || self.ui.clicked || self.ui.down || !self.ui.typed.is_empty() || self.ui.activate || self.ui.tab {
-            self.idle_ms = 0.0;
+            self.wake();
         } else {
             // real time between frames counts (an idle desktop draws only once a second)
             self.idle_ms += dt_ms.max(self.idle_tick.elapsed().as_secs_f32() * 1000.0);

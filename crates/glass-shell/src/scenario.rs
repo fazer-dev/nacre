@@ -2438,6 +2438,86 @@ mod focused {
     }
 
     #[test]
+    fn an_idle_computer_dims_darkens_locks_and_sleeps() {
+        use crate::desktop::power::{Screen, LID_SCREEN_OFF};
+        let _turn = serial();
+        let mut h = fresh("power");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let s = &mut h;
+        let log = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        s.d.attach_services(crate::services::Services::start(Box::new(crate::services::FakeBackend::new(log.clone()))));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        s.d.poll_services();
+        s.d.windows.clear();
+        s.d.settings.screen_off_min = 5;
+        s.d.settings.sleep_min = 20;
+        s.d.settings.battery_screen_off_min = 1;
+        s.d.settings.battery_sleep_min = 2;
+        let slept = |log: &std::sync::Mutex<Vec<crate::services::Cmd>>| {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            log.lock().unwrap().iter().filter(|c| matches!(c, crate::services::Cmd::Power(crate::services::PowerAction::Suspend))).count()
+        };
+        let idle = |s: &mut Harness, minutes: f32| {
+            s.d.idle_ms = minutes * 60_000.0;
+            s.frame();
+        };
+        // a window on another desktop leaves power alone
+        idle(s, 60.0);
+        s.check("not managed (in a window): nothing happens", s.d.power.screen == Screen::On && slept(&log) == 0, "on".into());
+        s.d.power.managed = true;
+        s.d.wake();
+        // the sample machine is on battery
+        s.check("the sample machine runs on battery", s.d.on_battery() && s.d.idle_times() == (1, 2), format!("{:?}", s.d.sys.battery));
+        idle(s, 0.5);
+        s.check("not yet", s.d.power.screen == Screen::On, format!("{:?}", s.d.power.screen));
+        idle(s, 0.8);
+        s.check("dimmed shortly before", s.d.power.screen == Screen::Dimmed, format!("{:?}", s.d.power.screen));
+        s.shot(shots_dir.as_deref(), "137-dimmed.png");
+        idle(s, 1.1);
+        s.check("then dark", s.d.screen_off() && !s.d.locked, format!("{:?}", s.d.power.screen));
+        let p = s.c.pm.pixel(640, 400).unwrap();
+        s.check("the picture is black", (p.red(), p.green(), p.blue()) == (0, 0, 0), format!("{p:?}"));
+        idle(s, 2.1);
+        s.check("and the computer sleeps, once", slept(&log) == 1, format!("{}", slept(&log)));
+        idle(s, 2.2);
+        s.check("not asked again", slept(&log) == 1, "once".into());
+        let first = s.d.wake();
+        let again = s.d.wake();
+        s.check("a key or click wakes it and is used up", first && !again && !s.d.screen_off(), "awake".into());
+        // busy (a video): the screen stays on
+        s.d.idle_inhibit = true;
+        idle(s, 30.0);
+        s.check("a video keeps the screen on", s.d.power.screen == Screen::On && slept(&log) == 1, "on".into());
+        s.d.idle_inhibit = false;
+        s.d.wake();
+        // locking with the screen
+        s.d.settings.lock_on_screen_off = true;
+        s.d.settings.battery_sleep_min = 0;
+        idle(s, 1.1);
+        s.check("it can lock as the screen goes off", s.d.screen_off() && s.d.locked, "locked".into());
+        s.d.wake();
+        s.d.locked = false;
+        // the lid
+        s.d.settings.lid_close = LID_SCREEN_OFF;
+        s.d.set_lid(true);
+        s.frame();
+        s.check("closing the lid darkens the screen", s.d.screen_off(), "dark".into());
+        s.d.wake();
+        s.frame();
+        s.check("and it stays dark while closed", s.d.screen_off(), "dark".into());
+        s.d.set_lid(false);
+        s.frame();
+        s.check("opening it wakes", !s.d.screen_off(), "awake".into());
+        s.d.locked = false;
+        s.d.open_app(AppKind::Settings);
+        s.d.windows.last_mut().unwrap().page = P_POWER;
+        s.settle();
+        s.check("the Power page has the times", s.d.srect("Turn off the screen").is_some(), "rows".into());
+        s.shot(shots_dir.as_deref(), "138-power-settings.png");
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
     fn shortcut_widgets_and_chosen_icons() {
         let _turn = serial();
         let mut h = fresh("shortcuts");
@@ -4538,7 +4618,7 @@ mod focused {
         let shots: Option<&Path> = shots_dir.as_deref();
         let s = &mut h;
         let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        s.d.attach_services(Services::start(Box::new(FakeBackend::new(log.clone()))));
+        s.d.attach_services(crate::services::Services::start(Box::new(crate::services::FakeBackend::new(log.clone()))));
         svc_wait(s, 0);
         // controllers: a fixture instead of the real machine's
         let js = std::env::temp_dir().join(format!("glass-js-{}", std::process::id()));

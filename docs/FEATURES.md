@@ -15,7 +15,7 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 1.6 | Autostart apps | K W | ✅ | XDG autostart (user + /etc/xdg; Hidden / OnlyShowIn / TryExec / X-GNOME-Autostart-enabled honoured, user file overrides system one); started once when a session begins |
 | 1.7 | Multi-monitor | K M W | ⬜ | one output today |
 | 1.8 | HiDPI / fractional scaling | K M W | ✅ | automatic scale from the panel's pixel density (EDID size) or resolution, 25% steps; Settings > Displays: Automatic (+ adjust 70–150%) or Manual 75–300%; layout stays ≥960 units wide; outputs advertise the integer scale, HiDPI-aware apps render 1:1, other apps are enlarged; pointer/cursor scale. Fractional per-app rendering (wp-fractional-scale) not yet |
-| 1.9 | Suspend/idle management, screen blanking | K M W | 🟡 | idle-inhibit tracked; no blanking yet |
+| 1.9 | Suspend/idle management, screen blanking | K M W | 🟡 | dim, DPMS off, lock, sleep, battery/mains times, lid (docs/POWER.md); untested on real hardware |
 
 ## 2. Windows
 | # | Feature | Src | Status | Note |

@@ -5,7 +5,7 @@
 //!
 //! One graphics card drives the screens (the primary one); screens wired to a second card are not used.
 use crate::gl::GpuState;
-use crate::kms::{chrono_stamp, cursor_extent, cursor_key, draw_cursor, preferred_mode, Input, KmsOpts};
+use crate::kms::{chrono_stamp, cursor_extent, cursor_key, draw_cursor, preferred_mode, Input, KmsOpts, set_dpms};
 use crate::{Compositor, CursorView, OutputDesc};
 use glass_ui::display::{DisplayInfo, Mode as UiMode};
 use glass_ui::Rect;
@@ -96,6 +96,8 @@ struct Runner {
     active: bool,
     quit: bool,
     hotplug: Option<Instant>,
+    /// The screens are powered off.
+    dark: bool,
     scene_id: Id,
     scene_damage: DamageBag<i32, BufferCoord>,
     pointers: std::collections::HashMap<u32, Pointer>,
@@ -426,7 +428,7 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
     libinput.udev_assign_seat(&seat).map_err(|_| "libinput: cannot assign the seat")?;
     let input = LibinputInputBackend::new(libinput.clone());
     let active = session.is_active();
-    let mut r = Runner { comp, device, gbm, render_node, screens: vec![], session, libinput, keys: Input::default(), active, quit: false, hotplug: None, scene_id: Id::new(), scene_damage: DamageBag::default(), pointers: Default::default(), outputs_sent: vec![], stats: (0, 0, Duration::ZERO, None) };
+    let mut r = Runner { comp, device, gbm, render_node, screens: vec![], session, libinput, keys: Input::default(), active, quit: false, hotplug: None, dark: false, scene_id: Id::new(), scene_damage: DamageBag::default(), pointers: Default::default(), outputs_sent: vec![], stats: (0, 0, Duration::ZERO, None) };
     r.scan(opts.mode);
     if r.screens.is_empty() {
         return Err("no connected display with a usable controller was found".into());
@@ -512,6 +514,31 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
         r.apply_modes();
         r.sync_layout();
         want_screenshot |= r.comp.take_screenshot_request();
+        let off = r.comp.desktop.screen_off();
+        if off != r.dark {
+            for s in r.screens.iter_mut() {
+                set_dpms(&r.device, s.connector, !off);
+                if !off {
+                    // set the screen up afresh: its state changed behind the renderer's back
+                    if let Err(e) = s.scanout.reset_state() {
+                        eprintln!("kms: {}: {e}", s.name);
+                    }
+                    (s.dirty, s.pending) = (true, false);
+                }
+            }
+            r.dark = off;
+            r.comp.mark_dirty();
+        }
+        if off {
+            // nothing is drawn; the desktop's clocks go on, so it can put the computer to sleep
+            if since_draw >= 200.0 {
+                since_draw = 0.0;
+                let _ = r.comp.render_scene(50.0);
+                drop(r.comp.take_layers());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            continue;
+        }
         // only while someone is actually watching (reading the picture back costs time)
         let sharing = r.comp.desktop.screen_wanted();
         // draw the desktop when no frame is queued on at least one screen (so it is never more than one frame ahead)

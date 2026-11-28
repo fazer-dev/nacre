@@ -8,7 +8,7 @@
 use crate::Compositor;
 use smithay::{
     backend::{
-        input::{AbsolutePositionEvent, Axis, ButtonState, InputEvent, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent},
+        input::{AbsolutePositionEvent, Axis, ButtonState, InputEvent, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent, Switch, SwitchState, SwitchToggleEvent},
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         session::{libseat::LibSeatSession, Event as SessionEvent, Session},
         udev::{all_gpus, primary_gpu, UdevBackend, UdevEvent},
@@ -127,6 +127,12 @@ impl Input {
             }
             InputEvent::PointerMotion { event } => comp.pointer_motion_relative(event.delta_x(), event.delta_y()),
             InputEvent::PointerMotionAbsolute { event } => comp.pointer_move(event.x_transformed(w as i32) as f32, event.y_transformed(h as i32) as f32),
+            InputEvent::SwitchToggle { event } => {
+                if SwitchToggleEvent::switch(&event) == Some(Switch::Lid) {
+                    comp.desktop.set_lid(SwitchToggleEvent::state(&event) == SwitchState::On);
+                    comp.mark_dirty();
+                }
+            }
             InputEvent::PointerButton { event } => {
                 let down = event.state() == ButtonState::Pressed;
                 if std::env::var("GLASS_DEBUG_INPUT").is_ok() {
@@ -159,6 +165,8 @@ struct Runner {
     card: Card,
     crtc: crtc::Handle,
     conn: connector::Handle,
+    /// The screen is powered off.
+    dark: bool,
     mode: Mode,
     bufs: [Buf; 2],
     front: usize,
@@ -318,6 +326,17 @@ impl Runner {
         if !self.active {
             return;
         }
+        let off = self.comp.desktop.screen_off();
+        if off != self.dark && !self.flip_pending {
+            set_dpms(&self.card, self.conn, !off);
+            self.dark = off;
+            self.comp.mark_dirty();
+        }
+        if self.dark {
+            // the desktop's clocks go on (sleep is timed from here); nothing is sent to the screen
+            self.comp.render_frame(std::mem::take(dt).min(50.0));
+            return;
+        }
         if !self.flip_pending {
             if let Some(f) = self.queued.take() {
                 self.show(f);
@@ -453,6 +472,19 @@ impl Runner {
         let size = self.size;
         if self.keys.handle(&mut self.comp, &mut self.session, ev, size) {
             self.quit = true;
+        }
+    }
+}
+
+/// Power a screen on or off (the connector's DPMS property).
+pub(crate) fn set_dpms<D: smithay::reexports::drm::control::Device>(device: &D, connector: connector::Handle, on: bool) {
+    let Ok(props) = device.get_properties(connector) else { return };
+    let (handles, _) = props.as_props_and_values();
+    for &h in handles {
+        if device.get_property(h).is_ok_and(|p| p.name().to_bytes() == b"DPMS") {
+            if let Err(e) = device.set_property(connector, h, if on { 0 } else { 3 }) {
+                eprintln!("kms: cannot turn the screen {}: {e}", if on { "on" } else { "off" });
+            }
         }
     }
 }
@@ -638,7 +670,7 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
     libinput.udev_assign_seat(&seat).map_err(|_| "libinput: cannot assign the seat")?;
     let backend = LibinputInputBackend::new(libinput.clone());
     let drm_fd = card.0.try_clone().map_err(|e| format!("dup drm fd: {e}"))?;
-    let mut runner = Runner { comp, card, crtc, conn, mode, bufs, front: 0, flip_pending: false, active: session.is_active(), modeset_done: false, session, libinput, keys: Input::default(), quit: false, last_frame: vec![], size: (mw, mh), preferred, hotplug: None, cursor: None, stats: Stats::default(), queued: None };
+    let mut runner = Runner { dark: false, comp, card, crtc, conn, mode, bufs, front: 0, flip_pending: false, active: session.is_active(), modeset_done: false, session, libinput, keys: Input::default(), quit: false, last_frame: vec![], size: (mw, mh), preferred, hotplug: None, cursor: None, stats: Stats::default(), queued: None };
     if std::env::var("GLASS_NO_HW_CURSOR").is_err() {
         match runner.card.create_dumb_buffer((CURSOR_SIZE, CURSOR_SIZE), DrmFourcc::Argb8888, 32) {
             Ok(buf) => runner.cursor = Some(HwCursor { buf, key: None, hot: (0, 0), at: (i32::MIN, 0), active: false }),

@@ -251,6 +251,8 @@ fn main() {
                 Err(e) => eprintln!("notifications: {e}"),
             }
         }
+        // this session runs the screen: it may dim it, turn it off and put the computer to sleep
+        comp.desktop.power.managed = !o.kiosk;
         let opts = glass_compositor::kms::KmsOpts { seconds: o.seconds, screenshot: o.screenshot.clone(), spawn: o.spawn.clone(), mode: o.mode, exit_with_child: o.kiosk };
         // the GPU display session; the CPU one (software rendering into dumb buffers) when the GPU cannot be used
         let prepared = if o.gfx == GfxChoice::Cpu {

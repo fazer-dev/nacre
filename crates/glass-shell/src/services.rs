@@ -371,7 +371,7 @@ impl Backend for SystemBackend {
                 let p = e.path();
                 if std::fs::read_to_string(p.join("type")).map(|t| t.trim() == "Battery").unwrap_or(false) {
                     let cap = std::fs::read_to_string(p.join("capacity")).ok().and_then(|c| c.trim().parse::<u8>().ok());
-                    let charging = std::fs::read_to_string(p.join("status")).map(|t| matches!(t.trim(), "Charging" | "Full")).unwrap_or(false);
+                    let charging = std::fs::read_to_string(p.join("status")).map(|t| matches!(t.trim(), "Charging" | "Full" | "Not charging")).unwrap_or(false);
                     if let Some(c) = cap {
                         s.battery = Some((c, charging));
                         break;

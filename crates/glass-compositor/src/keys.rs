@@ -213,6 +213,10 @@ impl Compositor {
         self.dirty = true;
         let Some(kbd) = self.state.seat.get_keyboard() else { return };
         let t = self.state.time_ms();
+        // the key that wakes a dark screen does nothing else
+        if pressed && self.desktop.wake() {
+            return;
+        }
         self.desktop.note_activity();
         let ctx = Ctx { pressed, goes_to_client: self.keyboard_goes_to_client() && self.desktop.dock_focus.is_none(), logo: self.logo_down, locked: self.desktop.input_captured(), kiosk: self.desktop.kiosk, editing: self.desktop.note_wants_keys() };
         if host.is_some_and(|h| h.repeat) && ctx.goes_to_client {

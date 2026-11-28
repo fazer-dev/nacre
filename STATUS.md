@@ -9,7 +9,7 @@
 - [x] Media controls widget and music visualizer widgets (several styles)
 - [x] App and web-address shortcut widgets with choosable icons
 - [x] More built-in icons for folders and apps, usable in Files
-- [ ] Screen blanking and laptop behaviour
+- [x] Screen blanking and laptop behaviour (tests only; no real laptop or DPMS check)
 - [ ] Keyboard shortcut settings (every system shortcut)
 - [ ] Language support (fallback fonts, shaping, input methods) and emoji picker
 - [ ] Updates manager in Settings

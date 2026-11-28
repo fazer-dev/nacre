@@ -2083,3 +2083,41 @@ fn notes_take_typing_in_a_nested_session() {
     log_line("[PASS] nested: Super+S, typing, Enter, Backspace and Esc reach the sticky note");
     let _ = std::fs::remove_dir_all(&cfg);
 }
+
+/// A dark screen: the key or click that wakes it reaches no application.
+#[test]
+fn the_key_that_wakes_a_dark_screen_goes_nowhere() {
+    let mut c = setup("wake");
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let mut cl = Client::spawn(Command::new(bin), &c.socket_name);
+    assert!(run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some())), "no buffer; {:?}", cl.lines);
+    frames(&mut c, 10);
+    let r = ext_rect(&c);
+    c.pointer_move(r.x + 50.0, r.y + title_h() + 50.0);
+    frames(&mut c, 3);
+    c.desktop.power.managed = true;
+    c.desktop.turn_screen_off();
+    frames(&mut c, 3);
+    assert!(c.desktop.screen_off());
+    assert_eq!(px(&c, 640, 400), [0, 0, 0, 255], "the screen is black");
+    cl.drain();
+    let before = cl.lines.len();
+    c.key_event(30, true); // A
+    c.key_event(30, false);
+    frames(&mut c, 3);
+    assert!(!c.desktop.screen_off(), "a key wakes it");
+    cl.drain();
+    assert!(!cl.lines[before..].iter().any(|l| l.starts_with("KEY 30 1") || l.starts_with("KEY 30 pressed")), "{:?}", &cl.lines[before..]);
+    c.desktop.turn_screen_off();
+    frames(&mut c, 3);
+    c.pointer_button(true);
+    c.pointer_button(false);
+    frames(&mut c, 3);
+    cl.drain();
+    assert!(!c.desktop.screen_off() && !cl.lines[before..].iter().any(|l| l.starts_with("BUTTON 272 1") || l.starts_with("BUTTON 272 pressed")), "{:?}", &cl.lines[before..]);
+    // afterwards input goes through as usual
+    c.key_event(30, true);
+    c.key_event(30, false);
+    assert!(run_until(&mut c, 5, |_| cl.has("KEY 30 ")), "{:?}", cl.lines);
+    log_line("[PASS] the waking key and click are used up; the next ones reach the application");
+}

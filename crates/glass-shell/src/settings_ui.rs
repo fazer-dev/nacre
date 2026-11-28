@@ -659,6 +659,7 @@ impl Desktop {
             }
             None => self.row_info(c, "Screen brightness", "No built-in backlight"),
         }
+        self.idle_settings(c);
         self.caption(c, "Session");
         self.card(c, row_h() * 4.0);
         let actions = [("Lock", None, "Lock"), ("Sleep", Some(PowerAction::Suspend), "Sleep"), ("Restart", Some(PowerAction::Reboot), "Restart"), ("Shut down", Some(PowerAction::PowerOff), "Shut Down")];
@@ -690,6 +691,47 @@ impl Desktop {
         self.error_line(c);
     }
 
+
+    /// When an idle computer dims, turns the screen off and sleeps, and what the lid does.
+    fn idle_settings(&mut self, c: &mut Canvas) {
+        use crate::desktop::power::{minutes_label, LID_NAMES, MINUTES};
+        let options = || MINUTES.iter().map(|m| minutes_label(*m)).collect::<Vec<_>>();
+        let at = |m: u32| MINUTES.iter().position(|x| *x == m).unwrap_or(0);
+        if !self.power.managed {
+            self.caption(c, "When idle (used when Glass runs the screen itself, not in a window)");
+        } else {
+            self.caption(c, if self.on_battery() { "When idle on mains power" } else { "When idle on mains power (in use now)" });
+        }
+        self.card(c, row_h() * 2.0);
+        let v = self.settings.screen_off_min;
+        if let Some(k) = self.row_dropdown(c, "Turn off the screen", "On mains power", options(), at(v)) {
+            self.settings.screen_off_min = MINUTES[k];
+        }
+        let v = self.settings.sleep_min;
+        if let Some(k) = self.row_dropdown(c, "Put the computer to sleep", "On mains power", options(), at(v)) {
+            self.settings.sleep_min = MINUTES[k];
+        }
+        self.caption(c, if self.on_battery() { "When idle on battery (in use now)" } else { "When idle on battery" });
+        self.card(c, row_h() * 2.0);
+        let v = self.settings.battery_screen_off_min;
+        if let Some(k) = self.row_dropdown(c, "Turn off the screen on battery", "Laptops", options(), at(v)) {
+            self.settings.battery_screen_off_min = MINUTES[k];
+        }
+        let v = self.settings.battery_sleep_min;
+        if let Some(k) = self.row_dropdown(c, "Sleep on battery", "Laptops", options(), at(v)) {
+            self.settings.battery_sleep_min = MINUTES[k];
+        }
+        self.caption(c, "Screen and lid");
+        self.card(c, row_h() * 3.0);
+        let v = self.settings.dim_before_off;
+        self.settings.dim_before_off = self.row_toggle(c, "Dim before turning off", "Twenty seconds' notice", v);
+        let v = self.settings.lock_on_screen_off;
+        self.settings.lock_on_screen_off = self.row_toggle(c, "Lock when the screen turns off", "Needs your password to come back", v);
+        let v = self.settings.lid_close as usize;
+        if let Some(k) = self.row_segmented(c, "Closing the lid", "Ignored with a second screen attached", &LID_NAMES, v.min(2)) {
+            self.settings.lid_close = k as u8;
+        }
+    }
 
     /// The links to a page's sub-pages (like macOS: icon, name, what is in it, a chevron).
     pub(super) fn page_links(&mut self, c: &mut Canvas, win: usize, page: usize) {

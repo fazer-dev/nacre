@@ -39,3 +39,10 @@ Environment: Arch Linux; pictures are app test renders or headless compositor fr
   card or bare. Files: *Change icon…* for folders and files (kept through renames and moves). Launcher and taskbar:
   *Change icon…* for applications.
 - Checks: shortcut scenario, Files icon test, icon drawing and storage tests. Screenshots shortcuts/*.png (test renders).
+
+## Screen blanking and laptop power
+- In a session that runs the screen itself: dim, screen off (DPMS), optional lock, and sleep after idle times set
+  separately for mains and battery; lid: sleep, screen off or nothing; videos keep the screen on; the waking key or
+  click does nothing else. A Glass window on another desktop leaves power to that desktop.
+- Checks: power scenario with the stand-in services; session test of waking input. Screenshots power/*.png.
+- NOT tested: real screens being powered off (DPMS), real sleep, a real lid or laptop; this machine is a desktop.

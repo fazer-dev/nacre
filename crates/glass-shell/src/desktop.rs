@@ -55,6 +55,8 @@ mod graphics_ui;
 mod nav;
 #[path = "media_ui.rs"]
 mod media_ui;
+#[path = "power.rs"]
+pub mod power;
 #[path = "shortcuts_ui.rs"]
 pub mod shortcuts;
 #[path = "occlusion.rs"]
@@ -285,6 +287,8 @@ pub struct Desktop {
     fitted_gaps: (f32, f32, f32),
     /// Which pages each of the desktop's windows has shown (the mouse's back and forward buttons).
     page_history: std::collections::HashMap<u32, nav::PageHistory>,
+    /// Dimming, screen off, sleep and the lid.
+    pub power: power::Power,
     /// Setting up a shortcut, or choosing an application's icon.
     pub shortcut_dialog: Option<shortcuts::ShortcutDialog>,
     /// Music players (real sessions start it when first needed), what they play, and the sound for visualizers.
@@ -573,6 +577,7 @@ impl Desktop {
             widgets: WidgetLayer::new(),
             notes: Default::default(),
             graphics: None,
+            power: Default::default(),
             shortcut_dialog: None,
             media: None,
             media_enabled: false,
@@ -2089,6 +2094,8 @@ impl Desktop {
         self.ensure_desks();
         let fs_now = self.fullscreen_top().is_some();
         self.idle_lock(dt_ms, fs_now);
+        self.idle_power(fs_now || self.idle_inhibit);
+        self.follow_lid_setting();
         let mut hide_anim = self.update_autohide(dt_ms, instant);
         c.text_scale = [0.9, 1.0, 1.15][self.settings.text_scale.min(2)];
         for t in self.toasts.iter_mut() {
@@ -2193,6 +2200,18 @@ impl Desktop {
         if self.tick_animated(fs.is_some()) {
             animating = true;
         }
+        if self.screen_off() {
+            // the screen is dark: nothing to draw, nothing to listen to
+            self.ui.ids.clear();
+            c.begin_layer(Rect::new(0.0, 0.0, self.w, self.h), 1.0);
+            c.fill_rrect(Rect::new(0.0, 0.0, self.w, self.h), 0.0, [0, 0, 0, 255]);
+            c.end_layer();
+            self.direct_ok = false;
+            self.media_wanted = (false, false);
+            self.tick_media();
+            self.ui.end_frame();
+            return false;
+        }
         if self.locked {
             // locked: the wallpaper and the lock screen, nothing else
             self.ui.ids.clear();
@@ -2203,6 +2222,7 @@ impl Desktop {
             self.peek = Default::default();
             self.media_wanted = (false, false);
             self.tick_media();
+            self.draw_dim(c);
             self.ui.end_frame();
             return a;
         }
@@ -2415,6 +2435,7 @@ impl Desktop {
         }
         self.draw_lock_warning(c);
         self.draw_drag_badge(c);
+        self.draw_dim(c);
         self.check_battery();
         // game mode: no pop-ups over a fullscreen window (they wait in the notification centre)
         if fs.is_none() && !self.kiosk {
