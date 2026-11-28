@@ -2438,6 +2438,69 @@ mod focused {
     }
 
     #[test]
+    fn the_desktop_can_be_heard() {
+        use glass_ui::sound::{self, Sfx};
+        let _turn = serial();
+        let mut h = fresh("sounds");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let s = &mut h;
+        s.d.windows.clear();
+        s.d.greet = true;
+        s.settle();
+        sound::start_log();
+        let heard = |s: &mut Harness, what: &dyn Fn(&mut Harness)| {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            sound::take_log();
+            what(s);
+            s.frame();
+            s.settle();
+            sound::take_log()
+        };
+        let mut check = |s: &mut Harness, name: &str, want: Sfx, what: &dyn Fn(&mut Harness)| {
+            let got = heard(s, what);
+            s.check(name, got.contains(&want), format!("{got:?}"));
+        };
+        check(s, "the start menu opens", Sfx::LauncherOpen, &|s| s.d.toggle_launcher());
+        check(s, "and closes", Sfx::LauncherClose, &|s| s.d.toggle_launcher());
+        check(s, "a window opens", Sfx::WindowOpen, &|s| s.d.open_app(AppKind::Notes));
+        check(s, "maximized", Sfx::Maximize, &|s| s.d.run_action("maximize"));
+        check(s, "back", Sfx::Unmaximize, &|s| s.d.run_action("maximize"));
+        check(s, "snapped", Sfx::Snap, &|s| s.d.run_action("snap-left"));
+        check(s, "minimized", Sfx::Minimize, &|s| s.d.run_action("minimize"));
+        check(s, "restored", Sfx::Restore, &|s| {
+            let id = s.d.windows.last().unwrap().id;
+            s.d.windows.iter_mut().find(|w| w.id == id).unwrap().minimized = false;
+        });
+        check(s, "closed", Sfx::WindowClose, &|s| s.d.run_action("close"));
+        check(s, "another desktop", Sfx::Desktop, &|s| s.d.run_action("desktop-next"));
+        check(s, "quick settings", Sfx::MenuOpen, &|s| s.d.run_action("quick-settings"));
+        check(s, "closed again", Sfx::MenuClose, &|s| s.d.run_action("quick-settings"));
+        check(s, "a notification", Sfx::Notify, &|s| {
+            s.d.notify("Hello", "world");
+        });
+        check(s, "an emoji", Sfx::Pop, &|s| s.d.choose_emoji("🎉", false));
+        // the settings: a switch clicks, and everything can be silenced
+        s.d.windows.clear();
+        s.d.open_settings_page(P_SOUND);
+        s.settle();
+        s.shot(shots_dir.as_deref(), "158-sound-settings.png");
+        let toggle = s.d.srect("Hover sounds").expect("the hover switch");
+        let got = heard(s, &|s| s.click(toggle.x + toggle.w / 2.0, toggle.y + toggle.h / 2.0));
+        s.check("a switch turned on says so, with no second tap", got.contains(&Sfx::ToggleOn) && !got.contains(&Sfx::Tap) && s.d.settings.sound_hover, format!("{got:?}"));
+        let off = s.d.srect("Interface sounds").expect("the main switch");
+        s.click(off.x + off.w / 2.0, off.y + off.h / 2.0);
+        s.settle();
+        let got = heard(s, &|s| s.d.toggle_launcher());
+        s.check("switched off, nothing is played", !s.d.settings.sounds && got.is_empty(), format!("{got:?}"));
+        check(s, "locking is silent too", Sfx::Lock, &|s| {
+            s.d.toggle_launcher();
+            s.d.settings.sounds = true;
+            s.d.lock_now();
+        });
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
     fn the_printers_page_manages_printers() {
         let _turn = serial();
         let mut h = fresh("printers");

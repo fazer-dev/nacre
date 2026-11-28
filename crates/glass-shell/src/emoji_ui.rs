@@ -53,6 +53,7 @@ impl Desktop {
     }
     /// Put an emoji where the user is typing (`keep`: leave the picker open for another).
     pub fn choose_emoji(&mut self, e: &str, keep: bool) {
+        glass_ui::sound::cue(glass_ui::sound::Sfx::Pop);
         let mut used = recent();
         used.retain(|u| u != e);
         used.insert(0, e.to_string());

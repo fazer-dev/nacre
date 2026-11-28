@@ -25,6 +25,7 @@ pub mod glyphs;
 pub mod shortcuts;
 pub mod intl;
 pub mod emoji;
+pub mod sound;
 
 /// The Glass program `name` beside the running one (the same build), else whatever the PATH finds.
 pub fn beside_program(name: &str) -> String {

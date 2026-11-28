@@ -168,6 +168,7 @@ impl<P: Program> Host<P> {
                         }
                     }
                     Request::Copy(text) => {
+                        glass_ui::sound::cue(glass_ui::sound::Sfx::Copy);
                         if let Err(e) = clipboard::copy(&text) {
                             eprintln!("{}: {e}", self.program.app_id());
                         }
@@ -185,6 +186,7 @@ impl<P: Program> Host<P> {
             let s = Settings::load();
             if force || s != self.settings {
                 self.settings = s;
+                glass_ui::sound::configure(glass_ui::sound::Wanted::from(&self.settings));
                 self.program.theme(&self.settings);
                 self.redraw();
             }
@@ -197,6 +199,7 @@ impl<P: Program> Host<P> {
         self.canvas.resize(size.width, size.height);
         self.canvas.set_scale(self.scale());
         self.program.render(&mut self.canvas);
+        glass_ui::sound::flush();
         if let Some(s) = self.surface.as_mut() {
             s.resize(w, h).ok();
             if let Ok(mut buf) = s.buffer_mut() {
@@ -269,7 +272,12 @@ impl<P: Program> ApplicationHandler for Host<P> {
                 };
                 let (x, y) = self.pointer;
                 match state {
-                    ElementState::Pressed => self.program.press(button, x, y, self.mods),
+                    ElementState::Pressed => {
+                        if button == Button::Left {
+                            glass_ui::sound::cue(glass_ui::sound::Sfx::Tap);
+                        }
+                        self.program.press(button, x, y, self.mods)
+                    }
                     ElementState::Released => self.program.release(button, x, y),
                 }
             }
@@ -295,6 +303,7 @@ impl<P: Program> ApplicationHandler for Host<P> {
             _ => return,
         }
         self.serve(el);
+        glass_ui::sound::flush();
         self.redraw();
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
@@ -313,6 +322,7 @@ impl<P: Program> ApplicationHandler for Host<P> {
             self.redraw();
         }
         self.serve(el);
+        glass_ui::sound::flush();
         el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + next.min(Duration::from_millis(1000))));
     }
 }
@@ -320,6 +330,7 @@ impl<P: Program> ApplicationHandler for Host<P> {
 /// Open a window for the program and run until it closes.
 pub fn run(mut program: impl Program) -> Result<(), String> {
     let settings = Settings::load();
+    glass_ui::sound::enable_output();
     program.theme(&settings);
     let el = EventLoop::new().map_err(|e| format!("cannot open a window (needs a Wayland or X11 display): {e}"))?;
     let (w, h) = program.initial_size();

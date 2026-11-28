@@ -110,6 +110,11 @@ pub struct Settings {
     /// Closing a laptop's lid: 0 sleep, 1 screen off, 2 nothing.
     pub lid_close: u8,
     /// Look for updates once a day (off until asked), and when that last happened (seconds since 1970).
+    /// Interface sounds: on, how loud (0 to 1), and the two quieter kinds.
+    pub sounds: bool,
+    pub sound_volume: f32,
+    pub sound_hover: bool,
+    pub sound_typing: bool,
     pub updates_daily: bool,
     pub updates_checked: u64,
     /// System shortcuts the user changed (see `shortcuts`).
@@ -282,6 +287,10 @@ impl Default for Settings {
             dim_before_off: true,
             lock_on_screen_off: false,
             lid_close: 0,
+            sounds: true,
+            sound_volume: 0.6,
+            sound_hover: false,
+            sound_typing: false,
             updates_daily: false,
             updates_checked: 0,
             shortcuts: Default::default(),
@@ -451,6 +460,7 @@ impl Settings {
             *m = (*m).min(600);
         }
         self.lid_close = self.lid_close.min(2);
+        self.sound_volume = if self.sound_volume.is_finite() { self.sound_volume.clamp(0.0, 1.0) } else { 0.6 };
         crate::shortcuts::tidy(&mut self.shortcuts);
         for v in self.shortcuts.values_mut() {
             v.retain(|k| crate::shortcuts::Combo::parse(k).is_some_and(|c| c.allowed()));

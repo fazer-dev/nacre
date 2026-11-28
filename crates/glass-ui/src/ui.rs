@@ -63,7 +63,11 @@ impl Ui {
         let w = c.text_width(label, 14.0, true);
         c.text(r.x + (r.w - w) / 2.0, r.y + r.h / 2.0 + 5.0, label, 14.0, true, tc);
         self.focus_ring(c, id, r, t);
-        (hov && self.clicked) || (self.focus == Some(id) && self.activate)
+        let pressed = (hov && self.clicked) || (self.focus == Some(id) && self.activate);
+        if pressed {
+            crate::sound::cue(crate::sound::Sfx::Tap);
+        }
+        pressed
     }
 
     /// Returns the new value.
@@ -74,6 +78,7 @@ impl Ui {
         let mut v = value;
         if (self.hover(hit) && self.clicked) || (self.focus == Some(id) && self.activate) {
             v = !v;
+            crate::sound::cue(if v { crate::sound::Sfx::ToggleOn } else { crate::sound::Sfx::ToggleOff });
         }
         c.fill_rrect(track, 13.0, if v { t.accent } else { t.wash(60) });
         let kx = if v { track.x + 20.0 } else { track.x + 2.0 };
@@ -105,6 +110,10 @@ impl Ui {
             if self.typed.contains('-') {
                 v = (v - step).max(min);
             }
+        }
+        // a tick for each noticeable step while it moves
+        if (v - value).abs() > (max - min) * 0.004 {
+            crate::sound::cue(crate::sound::Sfx::Slide);
         }
         let f = ((v - min) / (max - min)).clamp(0.0, 1.0);
         let cy = r.y + r.h / 2.0;

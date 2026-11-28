@@ -16,7 +16,7 @@
 - [x] Software app: installed packages, Arch repositories, AUR; Flatpak store (real install/remove untested)
 - [x] Printers: settings page and print dialog with preview and the usual options (real printer untested)
 Added while the round was running (owner):
-- [ ] Sound effects for interactions (bubbly, clean, satisfying), switchable
+- [x] Sound effects for interactions (bubbly, clean, satisfying), switchable (not yet judged by ear)
 - [ ] Sliders with a moving wavy line while adjusted (switchable); wavy electric window border for chosen apps only
 - [ ] A Glass version of github.com/lukpednoi/Anserin/tree/main/src/quickshell/claude (check licence first)
 - Always update the installed local copy after changes

@@ -16,7 +16,7 @@ struct Client {
 }
 impl Client {
     fn spawn(mut cmd: Command, socket: &str) -> Client {
-        cmd.env("WAYLAND_DISPLAY", socket).env_remove("DISPLAY").stdout(Stdio::piped()).stderr(Stdio::inherit());
+        cmd.env("WAYLAND_DISPLAY", socket).env("GLASS_SOUNDS", "off").env_remove("DISPLAY").stdout(Stdio::piped()).stderr(Stdio::inherit());
         let mut child = cmd.spawn().expect("spawn client");
         let out = child.stdout.take().unwrap();
         let (tx, rx) = channel();

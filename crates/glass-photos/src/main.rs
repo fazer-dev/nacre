@@ -52,7 +52,9 @@ impl ApplicationHandler for App {
                 let (Some(w), Some(h)) = (std::num::NonZeroU32::new(size.width), std::num::NonZeroU32::new(size.height)) else { return };
                 if self.last_theme.elapsed().as_millis() > 800 {
                     self.last_theme = Instant::now();
-                    self.photos.tokens = Tokens::from_settings(&Settings::load());
+                    let s = Settings::load();
+                    glass_ui::sound::configure(glass_ui::sound::Wanted::from(&s));
+                    self.photos.tokens = Tokens::from_settings(&s);
                 }
                 let now = Instant::now();
                 let dt = (now - self.last).as_secs_f32() * 1000.0;
@@ -83,6 +85,7 @@ impl ApplicationHandler for App {
             WindowEvent::MouseInput { state: ElementState::Pressed, button: button @ (MouseButton::Back | MouseButton::Forward), .. } => self.photos.side_button(button == MouseButton::Forward),
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                 if state == ElementState::Pressed {
+                    glass_ui::sound::cue(glass_ui::sound::Sfx::Tap);
                     let (x, y) = (self.photos.mx, self.photos.my);
                     self.photos.click(x, y, self.started.elapsed().as_secs_f64() * 1000.0);
                 } else {
@@ -116,6 +119,7 @@ impl ApplicationHandler for App {
             }
             _ => {}
         }
+        glass_ui::sound::flush();
         for r in std::mem::take(&mut self.photos.requests) {
             match r {
                 Request::Close => el.exit(),
@@ -157,6 +161,8 @@ fn main() {
         println!("{}", include_str!("main.rs").lines().take(7).map(|l| l.trim_start_matches("//! ").trim_start_matches("//!")).collect::<Vec<_>>().join("\n"));
         return;
     }
+    glass_ui::sound::enable_output();
+    glass_ui::sound::configure(glass_ui::sound::Wanted::from(&Settings::load()));
     let tokens = Tokens::from_settings(&Settings::load());
     let file = args.iter().find(|a| !a.starts_with("--")).map(|a| glass_ui::mime::path_of(a));
     let home = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()));

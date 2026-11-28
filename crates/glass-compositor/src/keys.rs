@@ -198,6 +198,10 @@ impl Compositor {
             let plain = h.raw_latin_sym_or_raw_current_sym().unwrap_or_else(|| h.modified_sym());
             decide(&ctx, mods, h.modified_sym(), plain)
         });
+        // the typing sound (when wanted): letters, Enter and Backspace, in any application
+        if pressed && !self.desktop.locked && ((0x20..0xfd00).contains(&seen_sym) || seen_sym >= 0x0100_0000 || seen_sym == 0xff0d || seen_sym == 0xff08) {
+            glass_ui::sound::play(glass_ui::sound::Sfx::Key);
+        }
         let is_logo = matches!(seen_sym, ks::KEY_Super_L | ks::KEY_Super_R);
         let is_alt = matches!(seen_sym, ks::KEY_Alt_L | ks::KEY_Alt_R);
         // modifier bookkeeping: tap Super = launcher; releasing Alt commits the Alt+Tab choice

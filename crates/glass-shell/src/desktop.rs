@@ -51,6 +51,8 @@ mod desktops;
 pub mod notes;
 #[path = "graphics_ui.rs"]
 mod graphics_ui;
+#[path = "sounds_ui.rs"]
+mod sounds_ui;
 #[path = "printers_ui.rs"]
 pub mod printers_ui;
 #[path = "updates_ui.rs"]
@@ -309,6 +311,10 @@ pub struct Desktop {
     pub media_enabled: bool,
     pub updates: updates_ui::UpdatesState,
     pub printers: printers_ui::PrintersState,
+    /// What the last frame sounded like, whether to greet with the startup sound, and the sample Settings plays next.
+    heard: Option<sounds_ui::Heard>,
+    pub greet: bool,
+    sample: usize,
     pub player: Option<media::Player>,
     pub audio: Option<media::Audio>,
     pub levels: media::Levels,
@@ -600,6 +606,9 @@ impl Desktop {
             media_enabled: false,
             updates: Default::default(),
             printers: Default::default(),
+            heard: None,
+            greet: false,
+            sample: 0,
             player: None,
             audio: None,
             levels: Default::default(),
@@ -2058,6 +2067,12 @@ impl Desktop {
     // ---- frame ----
     /// Process pending input, advance animation by dt_ms, and draw. Returns true while animating.
     pub fn frame(&mut self, dt_ms: f32, c: &mut Canvas) -> bool {
+        let tapped = self.press_is_heard();
+        let animating = self.draw_frame(dt_ms, c);
+        self.sound_frame(tapped);
+        animating
+    }
+    fn draw_frame(&mut self, dt_ms: f32, c: &mut Canvas) -> bool {
         self.poll_font_job();
         self.poll_screencast();
         self.poll_tasks();

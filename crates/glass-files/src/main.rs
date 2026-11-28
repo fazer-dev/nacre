@@ -92,11 +92,13 @@ impl ApplicationHandler for App {
                     self.last_theme = Instant::now();
                     let s = Settings::load();
                     self.files.tokens = Tokens::from_settings(&s);
+                    glass_ui::sound::configure(glass_ui::sound::Wanted::from(&s));
                     self.files.browser = s.default_browser;
                 }
                 self.canvas.resize(size.width, size.height);
                 self.files.resize(size.width as f32, size.height as f32);
                 self.files.render(&mut self.canvas);
+                glass_ui::sound::flush();
                 if std::mem::take(&mut self.files.redraw) {
                     win.request_redraw();
                 }
@@ -133,7 +135,10 @@ impl ApplicationHandler for App {
             WindowEvent::MouseInput { state, button, .. } => {
                 let (x, y) = (self.files.mx, self.files.my);
                 match (button, state) {
-                    (MouseButton::Left, ElementState::Pressed) => self.files.press(x, y, self.started.elapsed().as_secs_f64() * 1000.0, self.mods),
+                    (MouseButton::Left, ElementState::Pressed) => {
+                        glass_ui::sound::cue(glass_ui::sound::Sfx::Tap);
+                        self.files.press(x, y, self.started.elapsed().as_secs_f64() * 1000.0, self.mods)
+                    }
                     (MouseButton::Left, ElementState::Released) => self.files.release(x, y, self.mods),
                     (MouseButton::Right, ElementState::Pressed) => self.files.right_click(x, y),
                     // middle click: open a folder in a new tab, close a tab
@@ -208,6 +213,7 @@ impl ApplicationHandler for App {
             self.redraw();
         }
         let (changed, next) = self.files.tick();
+        glass_ui::sound::flush();
         if changed {
             self.redraw();
         }
@@ -236,6 +242,8 @@ fn main() {
     // with --select the named folders are items to show, not places to open
     let dirs = if args.iter().any(|a| a == "--select") { vec![] } else { dirs };
     let first = dirs.first().cloned().or_else(|| files_named.first().and_then(|f| f.parent().map(|p| p.to_path_buf()))).unwrap_or_else(home_dir);
+    glass_ui::sound::enable_output();
+    glass_ui::sound::configure(glass_ui::sound::Wanted::from(&Settings::load()));
     let tokens = Tokens::from_settings(&Settings::load());
     let opener: Box<dyn FnMut(&std::path::Path) -> Result<(), String>> = Box::new(|p| {
         let prog = std::env::var("GLASS_FILES_OPENER").unwrap_or_else(|_| "xdg-open".into());

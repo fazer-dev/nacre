@@ -327,7 +327,7 @@ impl Desktop {
         self.reg(label, tg);
         self.ui.toggle(c, &t, id, tg, value)
     }
-    fn row_slider(&mut self, c: &mut Canvas, label: &str, sub: &str, value: f32, min: f32, max: f32) -> f32 {
+    pub(super) fn row_slider(&mut self, c: &mut Canvas, label: &str, sub: &str, value: f32, min: f32, max: f32) -> f32 {
         let t = self.tokens.clone();
         let r = self.row_begin(c, label, sub, row_h());
         let id = self.nid();
@@ -617,6 +617,7 @@ impl Desktop {
     }
 
     pub(super) fn page_sound(&mut self, c: &mut Canvas) {
+        self.sound_settings(c);
         let s = self.sys.clone();
         let Some((v, muted)) = s.volume else {
             self.card(c, row_h());

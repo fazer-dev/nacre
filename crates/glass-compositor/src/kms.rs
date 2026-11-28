@@ -667,6 +667,7 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
     libinput.udev_assign_seat(&seat).map_err(|_| "libinput: cannot assign the seat")?;
     let backend = LibinputInputBackend::new(libinput.clone());
     let drm_fd = card.0.try_clone().map_err(|e| format!("dup drm fd: {e}"))?;
+    comp.be_heard();
     let mut runner = Runner { dark: false, comp, card, crtc, conn, mode, bufs, front: 0, flip_pending: false, active: session.is_active(), modeset_done: false, session, libinput, keys: Input::default(), quit: false, last_frame: vec![], size: (mw, mh), preferred, hotplug: None, cursor: None, stats: Stats::default(), queued: None };
     if std::env::var("GLASS_NO_HW_CURSOR").is_err() {
         match runner.card.create_dumb_buffer((CURSOR_SIZE, CURSOR_SIZE), DrmFourcc::Argb8888, 32) {

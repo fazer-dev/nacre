@@ -300,6 +300,7 @@ impl App {
                         j.lines.drain(..extra);
                     }
                     Progress::Done(r) => {
+                        glass_ui::sound::cue(if r.is_ok() { glass_ui::sound::Sfx::Success } else { glass_ui::sound::Sfx::Error });
                         j.done = Some(r);
                         finished = true;
                     }

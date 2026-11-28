@@ -200,6 +200,7 @@ impl Files {
                 let f = clip::Files { paths: paths.clone(), cut: cmd == Cmd::Cut };
                 match self.clipboard.set(&f) {
                     Ok(()) => {
+                        glass_ui::sound::cue(glass_ui::sound::Sfx::Copy);
                         self.status = Some(format!("{} {}", if f.cut { "Cut" } else { "Copied" }, ops::count(f.paths.len())));
                         self.clip = Some(f);
                     }
@@ -551,6 +552,14 @@ impl Files {
                 ops::Done::Trashed(v) => v.len(),
                 ops::Done::Nothing => 0,
             };
+            {
+                use glass_ui::sound::{Sfx, cue};
+                if !report.errors.is_empty() {
+                    cue(Sfx::Error);
+                } else if !report.cancelled {
+                    cue(if matches!(done, ops::Done::Trashed(_)) || j.job.title.starts_with("Deleting") { Sfx::Trash } else if j.started.elapsed().as_secs() >= 2 { Sfx::Success } else { Sfx::Drop });
+                }
+            }
             let show: Vec<PathBuf> = if j.dest.as_ref() == Some(&self.b().dir) && self.b().kind == Kind::Folder { results } else { vec![] };
             self.finish_change(if j.undoable { done } else { ops::Done::Nothing }, &show);
             self.status = Some(if let Some(first) = report.errors.first() {

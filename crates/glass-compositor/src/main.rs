@@ -345,6 +345,7 @@ fn main() {
     }
     let el = EventLoop::new().expect("event loop (needs a Wayland/X11 display; use --headless otherwise)");
     el.set_control_flow(ControlFlow::Poll);
+    comp.be_heard();
     let child = spawn_client(&comp, &o.spawn);
     let mut app = App { comp, window: None, gfx: None, last: Instant::now(), held: Default::default(), started: Instant::now(), opts: o, shot_n: 0, child, locked: false, cursor_applied: glass_compositor::CursorView::Default(None) };
     // the display going away (the session ending) is a normal way to finish, not a crash

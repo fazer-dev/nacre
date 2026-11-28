@@ -291,6 +291,7 @@ impl App {
                     self.pages.insert(key, r);
                 }
                 Msg::Done(r) => {
+                    glass_ui::sound::cue(if r.is_ok() { glass_ui::sound::Sfx::Success } else { glass_ui::sound::Sfx::Error });
                     self.busy = false;
                     self.message = Some(match r {
                         Ok(m) => (m, true),

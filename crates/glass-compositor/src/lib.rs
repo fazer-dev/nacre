@@ -1394,6 +1394,14 @@ impl Compositor {
         }
         let _ = self.display.flush_clients();
     }
+    /// A session someone is sitting at (in a window or on the screen): its sounds are played, starting with the
+    /// greeting. Headless test sessions stay silent.
+    pub fn be_heard(&mut self) {
+        if self.desktop.media_enabled {
+            glass_ui::sound::enable_output();
+            self.desktop.greet = true;
+        }
+    }
     /// Type text into the focused application: a keymap holding just those characters is put in place, the keys are
     /// pressed, and the user's keymap comes back. Works with every program that takes a keyboard.
     pub fn type_text(&mut self, text: &str) {
