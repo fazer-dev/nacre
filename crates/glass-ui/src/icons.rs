@@ -20,6 +20,7 @@ pub enum Icon {
     Software,
     Printer,
     Studio,
+    Shield,
 }
 
 /// The icon of one of Glass's own applications, by desktop id or window app id.
@@ -36,6 +37,7 @@ pub fn for_app(id: &str) -> Option<Icon> {
         "glass-software" => Some(Icon::Software),
         "glass-print" => Some(Icon::Printer),
         "glass-claude" => Some(Icon::Studio),
+        "glass-firewall" => Some(Icon::Shield),
         _ => None,
     }
 }
@@ -147,10 +149,16 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
         Icon::Software => ([112, 168, 255, 255], [86, 70, 210, 255]),
         Icon::Printer => ([150, 170, 185, 255], [64, 82, 104, 255]),
         Icon::Studio => ([244, 160, 118, 255], [176, 84, 56, 255]),
+        Icon::Shield => ([255, 150, 110, 255], [204, 64, 62, 255]),
     };
     let (white, detail) = icon_tile(c, r, r.w * 0.26, top, bot);
     let (cx, cy, u) = (r.x + r.w / 2.0, r.y + r.h / 2.0, r.w);
     match icon {
+        Icon::Shield => {
+            let at = |x: f32, y: f32| (cx + x * u, cy + y * u);
+            c.fill_poly(&[at(0.0, -0.3), at(0.25, -0.2), at(0.23, 0.07), at(0.14, 0.2), at(0.0, 0.3), at(-0.14, 0.2), at(-0.23, 0.07), at(-0.25, -0.2)], white);
+            c.polyline(&[at(-0.1, 0.0), at(-0.025, 0.08), at(0.11, -0.08)], u * 0.065, detail);
+        }
         Icon::Launcher => {
             for i in 0..3 {
                 for j in 0..3 {

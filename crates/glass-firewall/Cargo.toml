@@ -1,0 +1,13 @@
+[package]
+name = "glass-firewall"
+version = "0.1.0"
+edition = "2024"
+description = "Firewall: Nacre's front end to ufw, and the state of the other protections"
+
+[[bin]]
+name = "glass-firewall"
+path = "src/main.rs"
+
+[dependencies]
+glass-ui = { version = "0.1.0", path = "../glass-ui" }
+glass-app = { version = "0.1.0", path = "../glass-app" }
