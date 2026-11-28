@@ -427,6 +427,9 @@ pub fn offline_packages(base: &[String]) -> Vec<String> {
     v
 }
 
+/// A sed script that takes the "Loading Linux ..." messages out of GRUB's menu script.
+pub const SILENCE_GRUB: &str = "/echo[[:space:]]*'\\$(echo \"\\$message\" | grub_quote)'/d";
+
 /// The name the opened encrypted system gets.
 pub const MAPPED: &str = "nacre-root";
 
@@ -696,8 +699,8 @@ pub fn plan(cfg: &Config, packages: &[String], root: &str) -> Vec<Step> {
         boot.push(chroot("sh", &["-c", &format!("sed -i \"s|^#\\?GRUB_CMDLINE_LINUX=.*|GRUB_CMDLINE_LINUX=\\\"cryptdevice=UUID=$(blkid -s UUID -o value {}):{MAPPED} root=/dev/mapper/{MAPPED}\\\"|\" /etc/default/grub", layout.root)]));
     }
     boot.push(chroot("mkinitcpio", &["-P"]));
-    // GRUB says nothing while it loads
-    boot.push(chroot("sed", &["-i", "/^\\s*echo\\s*'/d;/^\\s*echo\\s*\"\\$(echo/d", "/etc/grub.d/10_linux"]));
+    // GRUB says nothing while it loads: only its two "Loading ..." lines go (other echo lines build the menu)
+    boot.push(chroot("sed", &["-i", SILENCE_GRUB, "/etc/grub.d/10_linux"]));
     if uefi {
         let esp = if layout.efi.is_some() { "--efi-directory=/efi" } else { "--efi-directory=/boot" };
         boot.push(chroot("grub-install", &["--target=x86_64-efi", esp, "--bootloader-id=Nacre"]));
@@ -1226,6 +1229,22 @@ mod tests {
             assert!(all.iter().any(|p| p == want), "{want} missing from {all:?}");
         }
         assert!(all.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    /// On a copy of this machine's real GRUB script (when there is one): the messages go and it still parses.
+    #[test]
+    fn silencing_grub_leaves_its_menu_script_whole() {
+        let sample = "  message=x\n  sed \"s/^/$i/\" << EOF\n\techo\t'$(echo \"$message\" | grub_quote)'\n\tlinux\t/vmlinuz\nEOF\n      echo \"menuentry 'x' {\"\n  echo '}'\necho \"$title_correction_code\"\n".to_string();
+        for text in [Some(sample), std::fs::read_to_string("/etc/grub.d/10_linux").ok()].into_iter().flatten() {
+            let file = std::env::temp_dir().join(format!("nacre-10_linux-{}-{}", std::process::id(), text.len()));
+            std::fs::write(&file, &text).unwrap();
+            assert!(std::process::Command::new("sed").args(["-i", SILENCE_GRUB]).arg(&file).status().unwrap().success());
+            let after = std::fs::read_to_string(&file).unwrap();
+            let gone: Vec<&str> = text.lines().filter(|l| !after.lines().any(|a| a == *l)).collect();
+            assert!(!gone.is_empty() && gone.iter().all(|l| l.contains("$message")), "{gone:?}");
+            assert!(std::process::Command::new("sh").arg("-n").arg(&file).status().unwrap().success(), "still a shell script");
+            std::fs::remove_file(file).unwrap();
+        }
     }
 
     #[test]
