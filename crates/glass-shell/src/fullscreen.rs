@@ -338,6 +338,7 @@ impl Desktop {
                 if let Some(e) = self.externals.get_mut(&id) {
                     e.configured = size;
                     e.auto_fs = false;
+                    e.left_fs = true;
                 }
                 self.events.push(ShellEvent::Fullscreen { id, on: false, w: size.0, h: size.1 });
             }
@@ -386,6 +387,13 @@ impl Desktop {
         let (sw, sh) = (screen.w as u32, screen.h as u32);
         // exactly the output size (a big window that merely does not fit the screen is not a game)
         let full = bw == sw && bh == sh;
+        // frames drawn before the app heard that fullscreen ended are still screen-sized
+        if let Some(e) = self.externals.get_mut(&id) {
+            if full && e.left_fs {
+                return;
+            }
+            e.left_fs &= full;
+        }
         let was_auto = self.externals.get(&id).map(|e| e.auto_fs).unwrap_or(false);
         if full && self.windows[i].fs_restore.is_none() {
             if let Some(e) = self.externals.get_mut(&id) {

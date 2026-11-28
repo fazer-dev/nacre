@@ -145,8 +145,8 @@ class Test:
         sd = os.path.join(self.work, f"s{self.boots}")
         os.makedirs(sd)
         code = "/usr/share/edk2/x64/OVMF_CODE.4m.fd"
-        c = ["qemu-system-x86_64", "-machine", "q35", "-m", "4096", "-smp", "4", "-name", "nacre-test",
-             "-drive", f"if=pflash,format=raw,readonly=on,file={code}", "-drive", f"if=pflash,format=raw,file={self.vars}",
+        firmware = [] if self.args.bios else ["-drive", f"if=pflash,format=raw,readonly=on,file={code}", "-drive", f"if=pflash,format=raw,file={self.vars}"]
+        c = ["qemu-system-x86_64", "-machine", "q35", "-m", "4096", "-smp", "4", "-name", "nacre-test", *firmware,
              "-drive", f"file={self.disk},if=virtio,format=qcow2",
              "-device", "virtio-vga", "-display", "none",
              "-device", "qemu-xhci", "-device", "usb-kbd", "-device", "usb-tablet",
@@ -394,6 +394,7 @@ def main():
     ap.add_argument("--password", default="glass-test")
     ap.add_argument("--passphrase", default="ocean pearl")
     ap.add_argument("--resume", help="work folder of an earlier run (--keep): start from its disk, without installing")
+    ap.add_argument("--bios", action="store_true", help="start the machine the old way (BIOS) instead of UEFI")
     ap.add_argument("--offline", action="store_true", help="give the machine no network: the image must carry everything")
     ap.add_argument("--check", action="append", default=[], metavar="COMMAND::TEXT", help="run on the installed system and expect TEXT")
     args = ap.parse_args()
@@ -411,6 +412,13 @@ def main():
             t.ok("the medium boots and opens the installer", up, "" if up else t.s.tail())
             time.sleep(6)
             t.shot("01-hello")
+            if up:
+                t.page("Welcome", lambda: t.q.key("spc"))
+                time.sleep(2)
+                t.shot("02-welcome")
+                # the installer's window still has the keyboard
+                t.page("Region", lambda: t.q.key("ret"))
+                t.shot("03-region")
             t.stop()
         elif t.install() and args.stage == "all":
             if not args.flash or t.first_start():

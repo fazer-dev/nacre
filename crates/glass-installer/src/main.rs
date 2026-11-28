@@ -38,15 +38,25 @@ impl App {
             w.request_redraw();
         }
     }
-    /// The welcome (and everything in a session of its own) fills the screen.
-    fn follow_page(&mut self) {
+    /// The welcome (and everything in a session of its own) fills the screen. On the live desktop the installer then
+    /// becomes an ordinary window: a new one, so that it gets its own size and place.
+    fn follow_page(&mut self, el: &ActiveEventLoop) {
         let want = self.inst.mode != Mode::Live || self.inst.page == Page::Hello;
-        if want != self.fullscreen {
-            self.fullscreen = want;
-            if let Some(w) = &self.window {
-                w.set_fullscreen(want.then_some(Fullscreen::Borderless(None)));
-            }
+        if self.window.is_some() && want != self.fullscreen {
+            (self.surface, self.window) = (None, None);
         }
+        if self.window.is_none() {
+            self.open(el, want);
+        }
+    }
+    fn open(&mut self, el: &ActiveEventLoop, fullscreen: bool) {
+        let attrs = Window::default_attributes().with_title("Install Nacre").with_inner_size(LogicalSize::new(940.0, 660.0)).with_decorations(false).with_name("glass-installer", "glass-installer").with_fullscreen(fullscreen.then_some(Fullscreen::Borderless(None)));
+        let win = Arc::new(el.create_window(attrs).expect("create window"));
+        let ctx = softbuffer::Context::new(win.clone()).expect("softbuffer context");
+        self.surface = Some(softbuffer::Surface::new(&ctx, win.clone()).expect("softbuffer surface"));
+        win.request_redraw();
+        self.window = Some(win);
+        self.fullscreen = fullscreen;
     }
 }
 
@@ -55,16 +65,14 @@ impl ApplicationHandler for App {
         if self.window.is_some() {
             return;
         }
-        let attrs = Window::default_attributes().with_title("Install Nacre").with_inner_size(LogicalSize::new(940.0, 660.0)).with_decorations(false).with_name("glass-installer", "glass-installer");
-        let win = Arc::new(el.create_window(attrs).expect("create window"));
-        let ctx = softbuffer::Context::new(win.clone()).expect("softbuffer context");
-        self.surface = Some(softbuffer::Surface::new(&ctx, win.clone()).expect("softbuffer surface"));
-        win.request_redraw();
-        self.window = Some(win);
-        self.follow_page();
+        self.follow_page(el);
         self.inst.note("installer window opened");
     }
-    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
+    fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, ev: WindowEvent) {
+        // what still arrives for a window that was replaced is not for us
+        if self.window.as_ref().is_some_and(|w| w.id() != id) {
+            return;
+        }
         match ev {
             // a first start cannot be closed away
             WindowEvent::CloseRequested if self.inst.mode == Mode::Live => el.exit(),
@@ -107,7 +115,7 @@ impl ApplicationHandler for App {
             }
             _ => {}
         }
-        self.follow_page();
+        self.follow_page(el);
         self.redraw();
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {

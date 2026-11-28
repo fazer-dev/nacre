@@ -6272,6 +6272,18 @@ mod focused {
         s.check("the pointer goes to the game there and to the shell elsewhere", s.d.external_under(1800.0, 700.0).map(|p| p.0) == Some(id) && s.d.external_under(300.0, 300.0).is_none(), format!("{:?}", s.d.external_under(1800.0, 700.0)));
         s.d.set_external_fullscreen(id, false);
         s.settle();
+        // a frame drawn before the app heard it left fullscreen must not put it straight back
+        let at = s.d.screen_of(s.d.windows.last().unwrap().rect);
+        let frame = |s: &mut Harness, w: u32, h: u32| {
+            s.d.update_external(id, w, h, vec![255; (w * h * 4) as usize]);
+            s.settle();
+        };
+        frame(s, at.w as u32, at.h as u32);
+        s.check("a late full-size frame does not bring fullscreen back", s.d.windows.last().unwrap().fs_restore.is_none(), format!("{:?}", s.d.windows.last().unwrap().rect));
+        frame(s, 640, 400);
+        frame(s, at.w as u32, at.h as u32);
+        s.check("after a smaller frame, a screen-sized one is borderless fullscreen again", s.d.windows.last().unwrap().fs_restore.is_some(), format!("{:?}", s.d.windows.last().unwrap().rect));
+        frame(s, 640, 400);
         // a game that picks the main screen is moved there
         s.d.events.clear();
         s.d.set_external_fullscreen_on(id, "DP-1");
