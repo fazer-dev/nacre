@@ -561,7 +561,9 @@ pub fn plan(cfg: &Config, packages: &[String], root: &str) -> Vec<Step> {
     }
     pac.extend(["-K".to_string(), root.to_string()]);
     pac.extend(packages_for(cfg, packages));
-    steps.push(Step { title: "Installing Arch Linux (this takes a few minutes)".into(), ops: vec![Op::Run { prog: "pacstrap".into(), args: pac, chroot: false, stdin: None, stdout_append: None }] });
+    // the medium makes its package keys as it starts: wait until they are there
+    let keys = run("sh", &["-c", "systemctl start nacre-pacman-init.service || { pacman-key --init && pacman-key --populate; }"]);
+    steps.push(Step { title: "Installing Arch Linux (this takes a few minutes)".into(), ops: vec![keys, Op::Run { prog: "pacstrap".into(), args: pac, chroot: false, stdin: None, stdout_append: None }] });
 
     steps.push(Step {
         title: "Writing the file system table".into(),

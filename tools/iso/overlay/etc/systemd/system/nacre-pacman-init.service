@@ -1,0 +1,12 @@
+# Package signatures are checked while installing: the medium makes its own keyring at every start.
+[Unit]
+Description=Package signing keys for installing
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/pacman-key --init
+ExecStart=/usr/bin/pacman-key --populate
+
+[Install]
+WantedBy=multi-user.target

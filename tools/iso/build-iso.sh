@@ -160,6 +160,7 @@ mkdir -p "$AIR/etc/systemd/system/multi-user.target.wants" "$AIR/etc/systemd/sys
 ln -sf /usr/lib/systemd/system/NetworkManager.service "$AIR/etc/systemd/system/multi-user.target.wants/NetworkManager.service"
 ln -sf /usr/lib/systemd/system/systemd-timesyncd.service "$AIR/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service" 2>/dev/null || true
 rm -f "$AIR/etc/systemd/network/20-ethernet.network"   # NetworkManager manages the network
+ln -sf /etc/systemd/system/nacre-pacman-init.service "$AIR/etc/systemd/system/multi-user.target.wants/nacre-pacman-init.service"
 
 # --- the Nacre desktop
 install -Dm755 "$SRC/glass-session"   "$AIR/usr/local/bin/glass-session"
