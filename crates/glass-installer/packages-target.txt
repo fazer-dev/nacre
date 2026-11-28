@@ -61,3 +61,10 @@ ghostscript
 # the Software app: Flatpak applications, and checking for updates
 flatpak
 fakeroot
+# a silent start with the logo
+plymouth
+# the firewall and protections
+ufw
+apparmor
+arch-audit
+cryptsetup

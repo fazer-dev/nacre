@@ -137,7 +137,7 @@ impl Installer {
     }
     fn config(&self) -> Option<Config> {
         let disk = self.disks.get(self.disk_sel?)?.path.clone();
-        Some(Config { disk, hostname: self.fields[0].clone(), username: self.fields[1].clone(), password: self.fields[2].clone(), timezone: self.fields[4].clone(), locale: self.fields[5].clone(), autologin: self.autologin, firmware: self.firmware, serial_console: std::fs::read_to_string("/proc/cmdline").map(|c| c.contains("console=ttyS0")).unwrap_or(false), login_screen: self.login_screen, graphics: self.graphics.resolve(&self.cards), gaming: self.gaming })
+        Some(Config { disk, hostname: self.fields[0].clone(), username: self.fields[1].clone(), password: self.fields[2].clone(), timezone: self.fields[4].clone(), locale: self.fields[5].clone(), autologin: self.autologin, firmware: self.firmware, serial_console: std::fs::read_to_string("/proc/cmdline").map(|c| c.contains("console=ttyS0")).unwrap_or(false), login_screen: self.login_screen, graphics: self.graphics.resolve(&self.cards), gaming: self.gaming, ..Default::default() })
     }
     fn goto(&mut self, p: Page) {
         self.page = p;
@@ -748,7 +748,7 @@ fn main() {
                 Some("hybrid") => glass_installer::Graphics::Hybrid,
                 Some("basic") => glass_installer::Graphics::Basic,
                 _ => glass_installer::Graphics::Auto.resolve(&glass_installer::Graphics::cards(std::path::Path::new("/sys"))),
-            }, gaming: flag("--gaming") };
+            }, gaming: flag("--gaming"), encrypt: flag("--encrypt"), passphrase: "********".into(), setup_later: flag("--setup-later"), hardware: glass_installer::hardware::Hardware::detect(std::path::Path::new("/sys")), ..Default::default() };
         print!("{}", describe(&plan(&cfg, &package_list(DEFAULT_PACKAGES), "/mnt")));
         return;
     }

@@ -3,6 +3,8 @@
 //!
 //! The plan is data (`Vec<Step>` of `Op`s): it can be printed (`--plan`), unit-tested, and run. Passwords only ever travel
 //! as stdin of `chpasswd`; they are never part of a title, a log line or a printed plan.
+pub mod hardware;
+
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -45,6 +47,78 @@ pub struct Config {
     /// Also install Steam, 32-bit graphics libraries and GameMode, and the settings games want.
     #[serde(default)]
     pub gaming: bool,
+    /// Where on the machine the system goes.
+    #[serde(default)]
+    pub target: Target,
+    /// Encrypt the system partition (LUKS); the passphrase is asked at every start.
+    #[serde(default)]
+    pub encrypt: bool,
+    #[serde(default, skip_serializing)]
+    pub passphrase: String,
+    /// Do not make an account now: the first start shows the welcome and setup screens (flashing mode).
+    #[serde(default)]
+    pub setup_later: bool,
+    /// A firewall that refuses unasked-for connections, with the other protections.
+    #[serde(default = "yes")]
+    pub firewall: bool,
+    /// Add the drivers and firmware this computer's hardware calls for.
+    #[serde(default = "yes")]
+    pub drivers: bool,
+    #[serde(default)]
+    pub hardware: hardware::Hardware,
+    /// More packages the user (or the image's maker) wants.
+    #[serde(default)]
+    pub extra_packages: Vec<String>,
+    /// Install from the packages carried on the medium (its pacman configuration file), without a network.
+    #[serde(default)]
+    pub offline_config: Option<String>,
+    /// The image maker's own files: `<dir>/root` is copied over the new system, `<dir>/skel` into every new home.
+    #[serde(default)]
+    pub preset_dir: Option<String>,
+    /// Flatpak applications installed at the first start with a network.
+    #[serde(default)]
+    pub flatpaks: Vec<String>,
+}
+
+/// Where the system goes.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Target {
+    /// Erase `Config::disk` and use all of it.
+    #[default]
+    Erase,
+    /// Use partitions that exist (see the partition editor). `root` is formatted; `efi` (UEFI) keeps its files unless
+    /// `format_efi`; `boot` is an optional separate start-up partition, formatted.
+    Partitions { root: String, efi: Option<String>, boot: Option<String>, format_efi: bool },
+}
+
+impl Default for Config {
+    fn default() -> Config {
+        Config { disk: String::new(), hostname: "nacre".into(), username: String::new(), password: String::new(), timezone: "UTC".into(), locale: "en_US.UTF-8".into(), autologin: false, firmware: Firmware::Uefi, serial_console: false, login_screen: true, graphics: Graphics::Auto, gaming: false, target: Target::Erase, encrypt: false, passphrase: String::new(), setup_later: false, firewall: true, drivers: true, hardware: Default::default(), extra_packages: vec![], offline_config: None, preset_dir: None, flatpaks: vec![] }
+    }
+}
+
+/// A package name safe to hand to pacman.
+pub fn valid_package(p: &str) -> bool {
+    !p.is_empty() && p.len() < 100 && !p.starts_with('-') && p.chars().all(|c| c.is_ascii_alphanumeric() || "@._+-".contains(c))
+}
+/// A Flatpak application id.
+pub fn valid_flatpak(id: &str) -> bool {
+    id.len() < 200 && id.split('.').count() >= 3 && id.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)))
+}
+pub fn valid_partition(p: &str) -> bool {
+    p.starts_with("/dev/") && p.len() < 40 && !p.contains("..") && p[5..].chars().all(|c| c.is_ascii_alphanumeric() || "-_/".contains(c))
+}
+pub fn valid_passphrase(p: &str, confirm: &str) -> Result<(), &'static str> {
+    if p.chars().count() < 6 {
+        return Err("The encryption passphrase must have at least 6 characters");
+    }
+    if p.contains(['\n', '\r']) {
+        return Err("The passphrase cannot contain a line break");
+    }
+    if p != confirm {
+        return Err("The two passphrases do not match");
+    }
+    Ok(())
 }
 
 /// The kind of graphics hardware to set up.
@@ -193,8 +267,34 @@ pub fn valid_locale(l: &str) -> Result<(), &'static str> {
 impl Config {
     pub fn validate(&self) -> Result<(), String> {
         valid_hostname(&self.hostname).map_err(String::from)?;
-        valid_username(&self.username).map_err(String::from)?;
-        valid_password(&self.password, &self.password).map_err(String::from)?;
+        if !self.setup_later {
+            valid_username(&self.username).map_err(String::from)?;
+            valid_password(&self.password, &self.password).map_err(String::from)?;
+        }
+        if self.encrypt {
+            valid_passphrase(&self.passphrase, &self.passphrase).map_err(String::from)?;
+        }
+        if let Target::Partitions { root, efi, boot, .. } = &self.target {
+            let all: Vec<&String> = [Some(root), efi.as_ref(), boot.as_ref()].into_iter().flatten().collect();
+            if all.iter().any(|p| !valid_partition(p)) {
+                return Err("Pick partitions".into());
+            }
+            if all.iter().enumerate().any(|(i, p)| all[i + 1..].contains(p)) {
+                return Err("Each partition can be used for one thing only".into());
+            }
+            if self.firmware == Firmware::Uefi && efi.is_none() {
+                return Err("This computer starts with UEFI: choose its EFI partition".into());
+            }
+            if self.encrypt && self.firmware == Firmware::Bios && boot.is_none() {
+                return Err("Encryption needs a separate, unencrypted boot partition".into());
+            }
+        }
+        if let Some(bad) = self.extra_packages.iter().find(|p| !valid_package(p)) {
+            return Err(format!("\"{bad}\" is not a package name"));
+        }
+        if let Some(bad) = self.flatpaks.iter().find(|p| !valid_flatpak(p)) {
+            return Err(format!("\"{bad}\" is not a Flatpak application id"));
+        }
         valid_timezone(&self.timezone).map_err(String::from)?;
         valid_locale(&self.locale).map_err(String::from)?;
         if !self.disk.starts_with("/dev/") || self.disk.contains("..") || self.disk.len() > 40 {
@@ -291,42 +391,140 @@ pub fn package_list(text: &str) -> Vec<String> {
     text.lines().map(|l| l.split('#').next().unwrap_or("").trim()).filter(|l| !l.is_empty()).map(String::from).collect()
 }
 
+/// The name the opened encrypted system gets.
+pub const MAPPED: &str = "nacre-root";
+
+/// The partitions a plan uses.
+struct Layout {
+    root: String,
+    /// Mounted at /boot.
+    boot: Option<String>,
+    /// Mounted at /efi when /boot is elsewhere.
+    efi: Option<String>,
+}
+
+/// Packages for a configuration: the list, graphics, hardware, security and the extras.
+pub fn packages_for(cfg: &Config, base: &[String]) -> Vec<String> {
+    let graphics = if cfg.graphics == Graphics::Auto { Graphics::Basic } else { cfg.graphics };
+    let mut v: Vec<String> = base.to_vec();
+    let mut add = |p: &str| {
+        if !v.iter().any(|x| x == p) {
+            v.push(p.to_string());
+        }
+    };
+    graphics.packages().iter().for_each(|p| add(p));
+    if cfg.drivers {
+        cfg.hardware.packages().iter().for_each(|p| add(p.0));
+    }
+    if cfg.firewall {
+        SECURITY_PACKAGES.iter().for_each(|p| add(p));
+    }
+    if cfg.encrypt {
+        add("cryptsetup");
+    }
+    cfg.extra_packages.iter().filter(|p| valid_package(p)).for_each(|p| add(p));
+    v
+}
+pub const SECURITY_PACKAGES: [&str; 3] = ["ufw", "apparmor", "arch-audit"];
+
+/// Kernel and network settings that harden without getting in the way.
+const HARDENING: &str = "# Nacre's protections\nkernel.kptr_restrict = 2\nkernel.dmesg_restrict = 1\nkernel.unprivileged_bpf_disabled = 1\nnet.core.bpf_jit_harden = 2\nnet.ipv4.conf.all.rp_filter = 1\nnet.ipv4.conf.default.rp_filter = 1\nnet.ipv4.conf.all.accept_redirects = 0\nnet.ipv6.conf.all.accept_redirects = 0\nnet.ipv4.conf.all.send_redirects = 0\nnet.ipv4.tcp_syncookies = 1\nfs.protected_fifos = 2\nfs.protected_regular = 2\n";
+
+/// Runs once, on the first start with a network, and then removes itself.
+fn flatpak_unit(ids: &[String]) -> String {
+    format!("[Unit]\nDescription=Install the chosen Flatpak applications\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo\nExecStart=/usr/bin/flatpak install --system --noninteractive -y flathub {}\nExecStartPost=/usr/bin/systemctl disable nacre-flatpaks.service\nRestart=on-failure\nRestartSec=60\n\n[Install]\nWantedBy=multi-user.target\n", ids.join(" "))
+}
+
 /// Everything the installer does, in order. `root` is where the new system is mounted (normally /mnt).
 pub fn plan(cfg: &Config, packages: &[String], root: &str) -> Vec<Step> {
     let disk = cfg.disk.as_str();
-    let (p1, p2) = (partition(disk, 1), partition(disk, 2));
     let uefi = cfg.firmware == Firmware::Uefi;
     let mut steps = vec![];
+    let quiet_unmount = format!("umount -R {root} 2>/dev/null; cryptsetup close {MAPPED} 2>/dev/null; true");
 
-    let mut part = vec![run("umount", &["-R", root]), run("sgdisk", &["--zap-all", disk])];
-    if uefi {
-        part.push(run("sgdisk", &["-n1:0:+512M", "-t1:ef00", "-c1:ESP", "-n2:0:0", "-t2:8300", "-c2:glass-root", disk]));
+    // ---- partitions
+    let layout = match &cfg.target {
+        Target::Erase => {
+            let mut part = vec![run("sh", &["-c", &quiet_unmount]), run("wipefs", &["--all", disk]), run("sgdisk", &["--zap-all", disk])];
+            let layout = if uefi {
+                part.push(run("sgdisk", &["-n1:0:+1G", "-t1:ef00", "-c1:ESP", "-n2:0:0", "-t2:8300", "-c2:nacre-root", disk]));
+                Layout { root: partition(disk, 2), boot: Some(partition(disk, 1)), efi: None }
+            } else if cfg.encrypt {
+                // the start-up files cannot be inside the encrypted part
+                part.push(run("sgdisk", &["-n1:0:+1M", "-t1:ef02", "-c1:bios-boot", "-n2:0:+1G", "-t2:8300", "-c2:nacre-boot", "-n3:0:0", "-t3:8309", "-c3:nacre-root", disk]));
+                Layout { root: partition(disk, 3), boot: Some(partition(disk, 2)), efi: None }
+            } else {
+                part.push(run("sgdisk", &["-n1:0:+1M", "-t1:ef02", "-c1:bios-boot", "-n2:0:0", "-t2:8300", "-c2:nacre-root", disk]));
+                Layout { root: partition(disk, 2), boot: None, efi: None }
+            };
+            part.push(run("partprobe", &[disk]));
+            part.push(run("udevadm", &["settle"]));
+            steps.push(Step { title: "Partitioning the disk".into(), ops: part });
+            layout
+        }
+        Target::Partitions { root: r, efi, boot, .. } => {
+            steps.push(Step { title: "Preparing the partitions".into(), ops: vec![run("sh", &["-c", &quiet_unmount])] });
+            match (efi, boot) {
+                // a separate boot partition: the EFI partition (if any) goes beside it
+                (e, Some(b)) => Layout { root: r.clone(), boot: Some(b.clone()), efi: e.clone().filter(|_| uefi) },
+                (Some(e), None) if uefi => {
+                    // an EFI partition shared with another system is often too small for kernels: then they stay on
+                    // the system partition (not possible when that is encrypted)
+                    if cfg.encrypt { Layout { root: r.clone(), boot: Some(e.clone()), efi: None } } else { Layout { root: r.clone(), boot: None, efi: Some(e.clone()) } }
+                }
+                _ => Layout { root: r.clone(), boot: None, efi: None },
+            }
+        }
+    };
+
+    // ---- encryption
+    let system = if cfg.encrypt {
+        let secret = |args: &[&str]| Op::Run { prog: "cryptsetup".into(), args: args.iter().map(|s| s.to_string()).collect(), chroot: false, stdin: Some(cfg.passphrase.clone()), stdout_append: None };
+        steps.push(Step {
+            title: "Encrypting the system".into(),
+            ops: vec![secret(&["luksFormat", "--type", "luks2", "--batch-mode", "--key-file=-", &layout.root]), secret(&["open", "--key-file=-", &layout.root, MAPPED])],
+        });
+        format!("/dev/mapper/{MAPPED}")
     } else {
-        part.push(run("sgdisk", &["-n1:0:+1M", "-t1:ef02", "-c1:bios-boot", "-n2:0:0", "-t2:8300", "-c2:glass-root", disk]));
-    }
-    part.push(run("partprobe", &[disk]));
-    part.push(run("udevadm", &["settle"]));
-    steps.push(Step { title: "Partitioning the disk".into(), ops: part });
+        layout.root.clone()
+    };
 
+    // ---- file systems
     let mut fmt = vec![];
+    let format_efi = matches!(cfg.target, Target::Erase) || matches!(cfg.target, Target::Partitions { format_efi: true, .. });
     if uefi {
-        fmt.push(run("mkfs.fat", &["-F32", "-n", "ESP", &p1]));
+        let esp = layout.efi.clone().or_else(|| layout.boot.clone().filter(|b| matches!(&cfg.target, Target::Erase) || matches!(&cfg.target, Target::Partitions { efi: Some(e), .. } if e == b)));
+        if let Some(esp) = esp.filter(|_| format_efi) {
+            fmt.push(run("mkfs.fat", &["-F32", "-n", "ESP", &esp]));
+        }
     }
-    fmt.push(run("mkfs.ext4", &["-F", "-L", "glass-root", &p2]));
+    if let Some(b) = &layout.boot {
+        let is_esp = uefi && (matches!(cfg.target, Target::Erase) || matches!(&cfg.target, Target::Partitions { efi: Some(e), .. } if e == b));
+        if !is_esp {
+            fmt.push(run("mkfs.ext4", &["-F", "-L", "nacre-boot", b]));
+        }
+    }
+    fmt.push(run("mkfs.ext4", &["-F", "-L", "nacre-root", &system]));
     steps.push(Step { title: "Creating file systems".into(), ops: fmt });
 
-    let mut mount = vec![run("mount", &[&p2, root])];
-    if uefi {
-        mount.push(run("mkdir", &["-p", &format!("{root}/boot")]));
-        mount.push(run("mount", &[&p1, &format!("{root}/boot")]));
+    let mut mount = vec![run("mount", &[&system, root])];
+    if let Some(b) = &layout.boot {
+        mount.push(run("mount", &["--mkdir", b, &format!("{root}/boot")]));
+    }
+    if let Some(e) = &layout.efi {
+        mount.push(run("mount", &["--mkdir", e, &format!("{root}/efi")]));
     }
     steps.push(Step { title: "Mounting".into(), ops: mount });
 
+    // ---- packages
     // plan() is given a resolved choice; an unresolved one means nothing special
     let graphics = if cfg.graphics == Graphics::Auto { Graphics::Basic } else { cfg.graphics };
-    let mut pac = vec!["-K".to_string(), root.to_string()];
-    pac.extend(packages.iter().cloned());
-    pac.extend(graphics.packages().into_iter().map(String::from).filter(|p| !packages.contains(p)));
+    let mut pac = vec![];
+    if let Some(conf) = &cfg.offline_config {
+        pac.extend(["-C".to_string(), conf.clone()]);
+    }
+    pac.extend(["-K".to_string(), root.to_string()]);
+    pac.extend(packages_for(cfg, packages));
     steps.push(Step { title: "Installing Arch Linux (this takes a few minutes)".into(), ops: vec![Op::Run { prog: "pacstrap".into(), args: pac, chroot: false, stdin: None, stdout_append: None }] });
 
     steps.push(Step {
@@ -334,15 +532,26 @@ pub fn plan(cfg: &Config, packages: &[String], root: &str) -> Vec<Step> {
         ops: vec![Op::Run { prog: "genfstab".into(), args: vec!["-U".into(), root.into()], chroot: false, stdin: None, stdout_append: Some(format!("{root}/etc/fstab")) }],
     });
 
-    steps.push(Step {
-        title: "Installing the Nacre desktop".into(),
-        ops: vec![
-            run("sh", &["-c", &format!("tar -C / -cf - -T /usr/share/glass-installer/glass-files.txt | tar -C {root} -xf -")]),
-            chroot("sh", &["-c", "mkdir -p /usr/share/wayland-sessions && test -x /usr/local/bin/glass-start && test -x /usr/local/bin/glass-session"]),
-        ],
-    });
+    // ---- the desktop, and the image maker's own files
+    let mut desktop = vec![
+        run("sh", &["-c", &format!("tar -C / -cf - -T /usr/share/glass-installer/glass-files.txt | tar -C {root} -xf -")]),
+        chroot("sh", &["-c", "mkdir -p /usr/share/wayland-sessions && test -x /usr/local/bin/glass-start && test -x /usr/local/bin/glass-session"]),
+    ];
+    if let Some(preset) = cfg.preset_dir.as_ref().filter(|p| p.chars().all(|c| c.is_ascii_alphanumeric() || "/-_.".contains(c)) && !p.contains("..")) {
+        desktop.push(run("sh", &["-c", &format!("if [ -d {preset}/root ]; then cp -a --no-preserve=ownership {preset}/root/. {root}/; fi")]));
+        desktop.push(run("sh", &["-c", &format!("if [ -d {preset}/skel ]; then mkdir -p {root}/etc/skel && cp -a --no-preserve=ownership {preset}/skel/. {root}/etc/skel/; fi")]));
+    }
+    steps.push(Step { title: "Installing the Nacre desktop".into(), ops: desktop });
 
+    // ---- configuration
     let u = cfg.username.as_str();
+    let mut services = vec!["NetworkManager", "systemd-timesyncd", "cups.socket", "bluetooth"];
+    if cfg.firewall {
+        services.extend(["ufw", "apparmor"]);
+    }
+    if cfg.drivers {
+        services.extend(cfg.hardware.services());
+    }
     let mut conf = vec![
         chroot("ln", &["-sf", &format!("/usr/share/zoneinfo/{}", cfg.timezone), "/etc/localtime"]),
         chroot("hwclock", &["--systohc"]),
@@ -351,15 +560,29 @@ pub fn plan(cfg: &Config, packages: &[String], root: &str) -> Vec<Step> {
         Op::Write { path: "/etc/locale.conf".into(), content: format!("LANG={}\n", cfg.locale), mode: 0o644 },
         Op::Write { path: "/etc/hostname".into(), content: format!("{}\n", cfg.hostname), mode: 0o644 },
         Op::Write { path: "/etc/hosts".into(), content: format!("127.0.0.1 localhost\n::1 localhost\n127.0.1.1 {0}.localdomain {0}\n", cfg.hostname), mode: 0o644 },
-        chroot("useradd", &["-m", "-G", "wheel,video,input,audio", "-s", "/bin/bash", u]),
-        Op::Run { prog: "chpasswd".into(), args: vec![], chroot: true, stdin: Some(format!("{}:{}\n", u, cfg.password)), stdout_append: None },
         chroot("passwd", &["-l", "root"]),
         Op::Write { path: "/etc/sudoers.d/10-wheel".into(), content: "%wheel ALL=(ALL:ALL) ALL\n".into(), mode: 0o440 },
-        chroot("systemctl", &["enable", "NetworkManager", "systemd-timesyncd", "cups.socket"]),
     ];
-    if cfg.login_screen {
-        // the graphical login screen: SDDM with the Nacre theme; picking the Nacre session (or logging in automatically) starts the desktop
-        conf.push(Op::Write { path: "/etc/sddm.conf.d/10-glass.conf".into(), content: sddm_conf(u, cfg.autologin), mode: 0o644 });
+    if cfg.firewall {
+        // refuse what was not asked for, allow what goes out; switched on from the first start
+        conf.push(chroot("sed", &["-i", "s/^ENABLED=.*/ENABLED=yes/", "/etc/ufw/ufw.conf"]));
+        conf.push(Op::Write { path: "/etc/sysctl.d/60-nacre-hardening.conf".into(), content: HARDENING.into(), mode: 0o644 });
+    }
+    if !cfg.flatpaks.is_empty() {
+        let ids: Vec<String> = cfg.flatpaks.iter().filter(|f| valid_flatpak(f)).cloned().collect();
+        conf.push(Op::Write { path: "/etc/systemd/system/nacre-flatpaks.service".into(), content: flatpak_unit(&ids), mode: 0o644 });
+        services.push("nacre-flatpaks");
+    }
+    if !cfg.setup_later {
+        conf.push(chroot("useradd", &["-m", "-G", "wheel,video,input,audio", "-s", "/bin/bash", u]));
+        conf.push(Op::Run { prog: "chpasswd".into(), args: vec![], chroot: true, stdin: Some(format!("{}:{}\n", u, cfg.password)), stdout_append: None });
+    }
+    let mut args = vec!["enable"];
+    args.extend(services);
+    conf.push(chroot("systemctl", &args));
+    if cfg.login_screen || cfg.setup_later {
+        // the graphical login screen: SDDM with the Nacre theme
+        conf.push(Op::Write { path: "/etc/sddm.conf.d/10-glass.conf".into(), content: sddm_conf(u, cfg.autologin && !cfg.setup_later), mode: 0o644 });
         conf.push(chroot("systemctl", &["enable", "sddm"]));
     } else {
         // no login manager: logging in on the first console starts the desktop
@@ -369,57 +592,82 @@ pub fn plan(cfg: &Config, packages: &[String], root: &str) -> Vec<Step> {
             mode: 0o644,
         });
         conf.push(chroot("chown", &[&format!("{u}:{u}"), &format!("/home/{u}/.bash_profile")]));
+        if cfg.autologin {
+            conf.push(Op::Write {
+                path: "/etc/systemd/system/getty@tty1.service.d/autologin.conf".into(),
+                content: format!("[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin {u} --noclear %I $TERM\n"),
+                mode: 0o644,
+            });
+        }
     }
-    if cfg.autologin && !cfg.login_screen {
-        conf.push(Op::Write {
-            path: "/etc/systemd/system/getty@tty1.service.d/autologin.conf".into(),
-            content: format!("[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin {u} --noclear %I $TERM\n"),
-            mode: 0o644,
-        });
+    if cfg.setup_later {
+        // the first start runs the welcome and setup instead of the login screen
+        conf.push(Op::Write { path: "/var/lib/nacre/first-boot".into(), content: "\n".into(), mode: 0o644 });
+        conf.push(chroot("systemctl", &["enable", "nacre-setup"]));
     }
-    steps.push(Step { title: "Configuring the system and creating your account".into(), ops: conf });
+    steps.push(Step { title: if cfg.setup_later { "Configuring the system" } else { "Configuring the system and creating your account" }.into(), ops: conf });
 
     if cfg.gaming {
         let mut args = vec!["-Syu".to_string(), "--noconfirm".into(), "--needed".into()];
         args.extend(graphics.gaming_packages().into_iter().map(String::from));
-        steps.push(Step {
-            title: "Setting up for games (Steam and 32-bit libraries)".into(),
-            ops: vec![
-                // 32-bit packages live in the multilib repository
-                chroot("sed", &["-i", "/^#\\[multilib\\]/,/^#Include/s/^#//", "/etc/pacman.conf"]),
-                Op::Run { prog: "pacman".into(), args, chroot: true, stdin: None, stdout_append: None },
-                Op::Write { path: "/etc/sysctl.d/80-glass-games.conf".into(), content: "vm.max_map_count = 1048576\n".into(), mode: 0o644 },
-                Op::Write { path: "/etc/modules-load.d/ntsync.conf".into(), content: "ntsync\n".into(), mode: 0o644 },
-                chroot("usermod", &["-aG", "gamemode", u]),
-            ],
-        });
+        let mut ops = vec![
+            // 32-bit packages live in the multilib repository
+            chroot("sed", &["-i", "/^#\\[multilib\\]/,/^#Include/s/^#//", "/etc/pacman.conf"]),
+            Op::Run { prog: "pacman".into(), args, chroot: true, stdin: None, stdout_append: None },
+            Op::Write { path: "/etc/sysctl.d/80-glass-games.conf".into(), content: "vm.max_map_count = 1048576\n".into(), mode: 0o644 },
+            Op::Write { path: "/etc/modules-load.d/ntsync.conf".into(), content: "ntsync\n".into(), mode: 0o644 },
+        ];
+        if !cfg.setup_later {
+            ops.push(chroot("usermod", &["-aG", "gamemode", u]));
+        }
+        steps.push(Step { title: "Setting up for games (Steam and 32-bit libraries)".into(), ops });
     }
 
+    // ---- starting up: a silent start with the logo, recovery on Esc, and the boot loader
     let mut boot = vec![];
-    let mut options = vec![];
+    // the recovery check comes after the keyboard and disks are ready, and before anything is unlocked or mounted
+    let hooks = format!("HOOKS=(base udev plymouth autodetect microcode modconf kms keyboard keymap consolefont block nacre-recovery{} filesystems fsck)\n", if cfg.encrypt { " encrypt" } else { "" });
+    boot.push(Op::Write { path: "/etc/mkinitcpio.conf.d/nacre.conf".into(), content: hooks, mode: 0o644 });
+    boot.push(Op::Write { path: "/etc/plymouth/plymouthd.conf".into(), content: "[Daemon]\nTheme=nacre\nShowDelay=0\nDeviceTimeout=8\n".into(), mode: 0o644 });
+    let mut options = vec!["quiet", "splash", "loglevel=3", "rd.udev.log_level=3", "vt.global_cursor_default=0"];
     if cfg.serial_console {
-        options.push("loglevel=4 console=tty0 console=ttyS0,115200");
-    } else if graphics.nvidia() {
-        options.push("loglevel=3 quiet");
+        options = vec!["splash", "loglevel=4", "console=tty0", "console=ttyS0,115200"];
+    }
+    if cfg.firewall {
+        options.push("lsm=landlock,lockdown,yama,integrity,apparmor,bpf");
     }
     if graphics.nvidia() {
         options.push("nvidia_drm.modeset=1");
     }
-    if !options.is_empty() {
-        let line = format!("s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"{}\"|", options.join(" "));
-        boot.push(chroot("sed", &["-i", &line, "/etc/default/grub"]));
+    let set = |key: &str, value: &str| chroot("sed", &["-i", &format!("s|^#\\?{key}=.*|{key}={value}|"), "/etc/default/grub"]);
+    boot.push(set("GRUB_CMDLINE_LINUX_DEFAULT", &format!("\"{}\"", options.join(" "))));
+    boot.push(set("GRUB_TIMEOUT", "0"));
+    boot.push(set("GRUB_TIMEOUT_STYLE", "hidden"));
+    boot.push(set("GRUB_GFXPAYLOAD_LINUX", "keep"));
+    if cfg.encrypt {
+        // the partition is named by its identifier, read when this runs
+        boot.push(chroot("sh", &["-c", &format!("sed -i \"s|^#\\?GRUB_CMDLINE_LINUX=.*|GRUB_CMDLINE_LINUX=\\\"cryptdevice=UUID=$(blkid -s UUID -o value {}):{MAPPED} root=/dev/mapper/{MAPPED}\\\"|\" /etc/default/grub", layout.root)]));
     }
-    boot.extend(if uefi {
-        vec![
-            chroot("grub-install", &["--target=x86_64-efi", "--efi-directory=/boot", "--bootloader-id=Nacre", "--removable"]),
-            chroot("grub-mkconfig", &["-o", "/boot/grub/grub.cfg"]),
-        ]
+    boot.push(chroot("mkinitcpio", &["-P"]));
+    // GRUB says nothing while it loads
+    boot.push(chroot("sed", &["-i", "/^\\s*echo\\s*'/d;/^\\s*echo\\s*\"\\$(echo/d", "/etc/grub.d/10_linux"]));
+    if uefi {
+        let esp = if layout.efi.is_some() { "--efi-directory=/efi" } else { "--efi-directory=/boot" };
+        boot.push(chroot("grub-install", &["--target=x86_64-efi", esp, "--bootloader-id=Nacre"]));
+        // also where firmware looks when it has forgotten its entries, unless another system's loader is there
+        let at = if layout.efi.is_some() { "/efi" } else { "/boot" };
+        boot.push(chroot("sh", &["-c", &format!("test -e {at}/EFI/BOOT/BOOTX64.EFI || install -D {at}/EFI/Nacre/grubx64.efi {at}/EFI/BOOT/BOOTX64.EFI")]));
     } else {
-        vec![chroot("grub-install", &["--target=i386-pc", disk]), chroot("grub-mkconfig", &["-o", "/boot/grub/grub.cfg"])]
-    });
+        boot.push(chroot("grub-install", &["--target=i386-pc", disk]));
+    }
+    boot.push(chroot("grub-mkconfig", &["-o", "/boot/grub/grub.cfg"]));
     steps.push(Step { title: "Installing the boot loader".into(), ops: boot });
 
-    steps.push(Step { title: "Finishing".into(), ops: vec![run("sync", &[]), run("umount", &["-R", root])] });
+    let mut end = vec![run("sync", &[]), run("umount", &["-R", root])];
+    if cfg.encrypt {
+        end.push(run("cryptsetup", &["close", MAPPED]));
+    }
+    steps.push(Step { title: "Finishing".into(), ops: end });
     steps
 }
 
@@ -456,10 +704,6 @@ pub fn execute(steps: &[Step], root: &str, mut emit: impl FnMut(Event)) -> Resul
         emit(Event::Step { index: i + 1, total, title: st.title.clone() });
         for op in &st.ops {
             if let Err(e) = exec_op(op, root, &mut emit) {
-                // an unmount of something that is not mounted is not a failure
-                if matches!(op, Op::Run { prog, args, .. } if prog == "umount" && args.first().map(|a| a == "-R").unwrap_or(false) && i == 0) {
-                    continue;
-                }
                 emit(Event::Failed(e.clone()));
                 return Err(e);
             }
@@ -547,7 +791,12 @@ mod tests {
     use super::*;
 
     fn cfg(disk: &str, fw: Firmware) -> Config {
-        Config { disk: disk.into(), hostname: "glass-pc".into(), username: "sam".into(), password: "s3cret!".into(), timezone: "Europe/Berlin".into(), locale: "en_US.UTF-8".into(), autologin: true, firmware: fw, serial_console: false, login_screen: true, graphics: Graphics::Basic, gaming: false }
+        Config { disk: disk.into(), hostname: "glass-pc".into(), username: "sam".into(), password: "s3cret!".into(), timezone: "Europe/Berlin".into(), autologin: true, firmware: fw, graphics: Graphics::Basic, ..Default::default() }
+    }
+
+    /// What a plan writes into a file of the new system.
+    fn written(steps: &[Step], path: &str) -> String {
+        steps.iter().flat_map(|s| &s.ops).filter_map(|o| match o { Op::Write { path: p, content, .. } if p == path => Some(content.clone()), _ => None }).collect()
     }
 
     #[test]
@@ -576,10 +825,11 @@ mod tests {
         c.graphics = Amd;
         c.gaming = false;
         let text = describe(&plan(&c, &packages, "/mnt"));
-        assert!(!text.contains("nvidia") && !text.contains("multilib") && !text.contains("GRUB_CMDLINE"), "{text}");
+        assert!(!text.contains("nvidia") && !text.contains("multilib"), "{text}");
         // an older configuration file still loads, with automatic graphics
         let old: Config = serde_json::from_str(r#"{"disk":"/dev/vda","hostname":"a","username":"b","password":"c","timezone":"UTC","locale":"en_US.UTF-8","autologin":false,"firmware":"Uefi"}"#).unwrap();
-        assert_eq!((old.graphics, old.gaming), (Auto, false));
+        assert_eq!((old.graphics, old.gaming, old.encrypt, old.firewall, old.drivers), (Auto, false, false, true, true));
+        assert_eq!(old.target, Target::Erase);
     }
 
     #[test]
@@ -643,8 +893,17 @@ mod tests {
         assert_eq!(titles.len(), 9, "{titles:?}");
         assert!(titles[0].starts_with("Partitioning") && titles[3].starts_with("Installing Arch") && titles[7].contains("boot loader") && titles[8] == "Finishing");
         let text = describe(&p);
-        assert!(text.contains("sgdisk -n1:0:+512M -t1:ef00") && text.contains("mkfs.fat -F32 -n ESP /dev/vda1") && text.contains("mkfs.ext4 -F -L glass-root /dev/vda2"));
-        assert!(text.contains("mount /dev/vda1 /mnt/boot") && text.contains("grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=Nacre --removable"));
+        assert!(text.contains("sgdisk -n1:0:+1G -t1:ef00") && text.contains("mkfs.fat -F32 -n ESP /dev/vda1") && text.contains("mkfs.ext4 -F -L nacre-root /dev/vda2"));
+        assert!(text.contains("mount --mkdir /dev/vda1 /mnt/boot") && text.contains("grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=Nacre"));
+        assert!(!text.contains("cryptsetup luksFormat") && !text.contains(" encrypt "), "no encryption unless asked");
+        // a silent start, the recovery hook, and protections on by default
+        let hooks = written(&p, "/etc/mkinitcpio.conf.d/nacre.conf");
+        assert!(hooks.contains("udev plymouth") && hooks.contains("block nacre-recovery filesystems") && !hooks.contains("encrypt"), "{hooks}");
+        for want in ["GRUB_TIMEOUT=0", "GRUB_TIMEOUT_STYLE=hidden", "quiet splash", "mkinitcpio -P", "ENABLED=yes", "systemctl enable NetworkManager systemd-timesyncd cups.socket bluetooth ufw apparmor", "lsm=landlock"] {
+            assert!(text.contains(want), "{want}\n{text}");
+        }
+        let with = packages_for(&cfg("/dev/vda", Firmware::Uefi), &pk);
+        assert!(["ufw", "apparmor", "arch-audit", "plymouth"].iter().all(|p| with.iter().any(|x| x == p)), "{with:?}");
         assert!(text.contains("genfstab -U /mnt") && text.contains(">> /mnt/etc/fstab"));
         assert!(text.contains("useradd -m -G wheel,video,input,audio -s /bin/bash sam"));
         assert!(text.contains("/etc/sddm.conf.d/10-glass.conf") && text.contains("systemctl enable sddm"), "the graphical login screen is the default");
@@ -676,6 +935,88 @@ mod tests {
     }
 
     #[test]
+    fn encryption_keeps_the_start_files_outside_and_the_passphrase_secret() {
+        let mut c = cfg("/dev/vda", Firmware::Uefi);
+        (c.encrypt, c.passphrase) = (true, "correct horse battery".into());
+        assert!(c.validate().is_ok());
+        let p = plan(&c, &["base".into()], "/mnt");
+        let text = describe(&p);
+        assert!(!text.contains("correct horse"), "the passphrase is never printed");
+        let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("{s}\n{text}"));
+        assert!(at("cryptsetup luksFormat --type luks2 --batch-mode --key-file=- /dev/vda2") < at("cryptsetup open --key-file=- /dev/vda2 nacre-root"));
+        assert!(at("cryptsetup open") < at("mkfs.ext4 -F -L nacre-root /dev/mapper/nacre-root"));
+        assert!(written(&p, "/etc/mkinitcpio.conf.d/nacre.conf").contains("block nacre-recovery encrypt filesystems"));
+        at("cryptdevice=UUID=$(blkid -s UUID -o value /dev/vda2):nacre-root");
+        at("cryptsetup close nacre-root");
+        assert!(p.iter().flat_map(|s| &s.ops).filter(|o| matches!(o, Op::Run { stdin: Some(s), .. } if s == "correct horse battery")).count() == 2, "both get it on their input, exactly as typed");
+        // BIOS: a boot partition of its own
+        let mut b = Config { firmware: Firmware::Bios, ..c.clone() };
+        let text = describe(&plan(&b, &[], "/mnt"));
+        assert!(text.contains("-c2:nacre-boot") && text.contains("mkfs.ext4 -F -L nacre-boot /dev/vda2") && text.contains("cryptsetup open --key-file=- /dev/vda3") && text.contains("mount --mkdir /dev/vda2 /mnt/boot"), "{text}");
+        b.passphrase = "short".into();
+        assert!(b.validate().is_err());
+        assert!(valid_passphrase("abcdef", "abcdef").is_ok() && valid_passphrase("abcdef", "abcdeg").is_err() && valid_passphrase("ab\ncdef", "ab\ncdef").is_err());
+    }
+
+    #[test]
+    fn chosen_partitions_are_used_and_others_left_alone() {
+        let mut c = cfg("/dev/nvme0n1", Firmware::Uefi);
+        // beside another system: its EFI partition is kept, kernels stay on our own partition
+        c.target = Target::Partitions { root: "/dev/nvme0n1p5".into(), efi: Some("/dev/nvme0n1p1".into()), boot: None, format_efi: false };
+        assert!(c.validate().is_ok());
+        let text = describe(&plan(&c, &[], "/mnt"));
+        assert!(!text.contains("sgdisk") && !text.contains("wipefs") && !text.contains("mkfs.fat"), "nothing else is touched\n{text}");
+        assert!(text.contains("mkfs.ext4 -F -L nacre-root /dev/nvme0n1p5") && text.contains("mount --mkdir /dev/nvme0n1p1 /mnt/efi") && text.contains("--efi-directory=/efi"), "{text}");
+        assert!(text.contains("test -e /efi/EFI/BOOT/BOOTX64.EFI ||"), "another system's fallback loader is not replaced");
+        // a separate boot partition, and a fresh EFI partition when asked
+        c.target = Target::Partitions { root: "/dev/sda3".into(), efi: Some("/dev/sda1".into()), boot: Some("/dev/sda2".into()), format_efi: true };
+        let text = describe(&plan(&c, &[], "/mnt"));
+        assert!(text.contains("mkfs.fat -F32 -n ESP /dev/sda1") && text.contains("mkfs.ext4 -F -L nacre-boot /dev/sda2") && text.contains("mount --mkdir /dev/sda2 /mnt/boot") && text.contains("mount --mkdir /dev/sda1 /mnt/efi"), "{text}");
+        // encrypted beside another system: the EFI partition holds the start files, unformatted
+        c.target = Target::Partitions { root: "/dev/sda3".into(), efi: Some("/dev/sda1".into()), boot: None, format_efi: false };
+        (c.encrypt, c.passphrase) = (true, "a passphrase".into());
+        let text = describe(&plan(&c, &[], "/mnt"));
+        assert!(!text.contains("mkfs.fat") && !text.contains("nacre-boot /dev/sda1") && text.contains("mount --mkdir /dev/sda1 /mnt/boot"), "{text}");
+        // refusals
+        for (t, fw, enc) in [
+            (Target::Partitions { root: "/dev/sda1".into(), efi: Some("/dev/sda1".into()), boot: None, format_efi: false }, Firmware::Uefi, false),
+            (Target::Partitions { root: "/dev/sda1".into(), efi: None, boot: None, format_efi: false }, Firmware::Uefi, false),
+            (Target::Partitions { root: "/dev/sda1".into(), efi: None, boot: None, format_efi: false }, Firmware::Bios, true),
+            (Target::Partitions { root: "sda1; rm -rf /".into(), efi: None, boot: None, format_efi: false }, Firmware::Bios, false),
+        ] {
+            let c = Config { target: t, firmware: fw, encrypt: enc, passphrase: "a passphrase".into(), ..cfg("/dev/sda", fw) };
+            assert!(c.validate().is_err(), "{:?}", c.target);
+        }
+    }
+
+    #[test]
+    fn flashing_leaves_setup_for_the_first_start_and_media_work_offline() {
+        let mut c = cfg("/dev/vda", Firmware::Uefi);
+        c.setup_later = true;
+        (c.username, c.password) = (String::new(), String::new());
+        c.offline_config = Some("/usr/share/nacre/pacman-offline.conf".into());
+        c.preset_dir = Some("/usr/share/nacre/preset".into());
+        c.extra_packages = vec!["htop".into(), "-bad".into()];
+        c.flatpaks = vec!["org.example.Paint".into()];
+        assert!(c.validate().is_err(), "a bad package name is refused");
+        c.extra_packages = vec!["htop".into()];
+        assert!(c.validate().is_ok(), "{:?}", c.validate());
+        let text = describe(&plan(&c, &["base".into()], "/mnt"));
+        assert!(!text.contains("useradd") && !text.contains("chpasswd") && !text.contains("[Autologin]"), "{text}");
+        for want in ["write /var/lib/nacre/first-boot", "systemctl enable nacre-setup", "systemctl enable sddm", "pacstrap -C /usr/share/nacre/pacman-offline.conf -K /mnt base", "htop", "preset/root/. /mnt/", "preset/skel/. /mnt/etc/skel/", "nacre-flatpaks"] {
+            assert!(text.contains(want), "{want}\n{text}");
+        }
+        assert!(valid_flatpak("org.gimp.GIMP") && !valid_flatpak("gimp") && !valid_flatpak("a.b.c;d"));
+        // preset folders with odd names are ignored rather than put into a shell
+        c.preset_dir = Some("/tmp/$(id)".into());
+        assert!(!describe(&plan(&c, &[], "/mnt")).contains("$(id)"));
+        // without the firewall
+        c.firewall = false;
+        let text = describe(&plan(&c, &[], "/mnt"));
+        assert!(!text.contains("ufw") && !text.contains("apparmor"));
+    }
+
+    #[test]
     fn serial_console_is_added_only_when_asked() {
         let mut c = cfg("/dev/vda", Firmware::Uefi);
         assert!(!describe(&plan(&c, &[], "/mnt")).contains("ttyS0"));
@@ -691,7 +1032,7 @@ mod tests {
         let p = plan(&cfg("/dev/nvme0n1", Firmware::Bios), &["base".into()], "/mnt");
         let text = describe(&p);
         assert!(text.contains("-t1:ef02") && !text.contains("mkfs.fat"), "{text}");
-        assert!(text.contains("mkfs.ext4 -F -L glass-root /dev/nvme0n1p2"));
+        assert!(text.contains("mkfs.ext4 -F -L nacre-root /dev/nvme0n1p2"));
         assert!(text.contains("grub-install --target=i386-pc /dev/nvme0n1"));
         assert!(!text.contains("--efi-directory"));
     }
