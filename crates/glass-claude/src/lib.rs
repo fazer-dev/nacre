@@ -4,5 +4,6 @@
 pub mod app;
 pub mod data;
 pub mod hooks;
+pub mod improve;
 pub mod term;
 pub use app::App;

@@ -119,6 +119,7 @@ impl App {
         let id = |p: &str| name.strip_prefix(p).and_then(|v| v.parse::<u64>().ok());
         match name {
             "add" => return self.submit(),
+            "claude" => self.requests.push(Request::Spawn(vec![glass_ui::beside_program("glass-claude"), "--improve".into(), "feedback".into()])),
             "cancel" => {
                 self.editing = None;
                 self.input.set("");
@@ -183,7 +184,11 @@ impl App {
         let pad = 18.0;
         let width = (w - 2.0 * pad).max(10.0);
         c.text(pad, 30.0, "Feedback", 20.0, true, t.text);
-        let hint = format!("Say \"{COMMAND}\" to Claude to have the open items fixed.");
+        // the open items can be handed straight to Claude Code, in Claude Studio
+        if self.items.iter().any(|i| i.status == Status::Open) {
+            self.button(c, "claude", Rect::new(pad + width - 130.0, 12.0, 130.0, 30.0), "Fix with Claude", 1);
+        }
+        let hint = format!("Press Fix with Claude, or say \"{COMMAND}\" to Claude, to have the open items fixed.");
         let hint = c.ellipsize(&hint, 12.5, false, width);
         c.text(pad, 52.0, &hint, 12.5, false, t.text_dim);
         let box_h = (h * 0.22).clamp(64.0, 150.0);

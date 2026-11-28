@@ -23,8 +23,9 @@ check "desktop entry points at the installed binary" grep -qx "Exec=$P/bin/glass
 check "docs installed" test -f "$P/share/doc/glass-desktop/UX.md"
 # the programs and files, plus every shipped wallpaper
 KITN=$(( $(cd "$(dirname "$0")/.." && find tools/iso tools/glass-start tools/glass-useradd packaging assets -type f ! -path '*/__pycache__/*' ! -path 'assets/wallpapers/*' | wc -l) + 3 ))
-N=$((43 + KITN + $(find "$(dirname "$0")/../assets/wallpapers" -name '*.jpg' | wc -l)))
+N=$((44 + KITN + $(find "$(dirname "$0")/../assets/wallpapers" -name '*.jpg' | wc -l)))
 check "manifest lists $N files" test "$(grep -c '^F ' "$P/share/glass-desktop/install-manifest.txt")" -eq "$N"
+check "the source folder is noted for Claude Studio" grep -qx "$(cd "$(dirname "$0")/.." && pwd)" "$P/share/glass-desktop/source-path"
 check "session starter installed and executable" test -x "$P/bin/glass-start"
 check "session entry template points at the installed starter" grep -qx "Exec=$P/bin/glass-start" "$P/share/wayland-sessions/glass.desktop"
 check "Files has its own desktop entry pointing at its binary" grep -qx "Exec=$P/bin/glass-files %U" "$P/share/applications/glass-files.desktop"

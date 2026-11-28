@@ -2,6 +2,8 @@
 //! limits and tasks on the right.
 use crate::data::{self, Live, Session, State};
 use crate::hooks;
+use crate::improve::{self, Freedom};
+use glass_ui::picker::{self, Picking};
 use crate::term::{BACKGROUND, Terminal};
 use glass_app::{Button, Program, Request};
 use glass_ui::edit::{Key, Mods, Outcome};
@@ -29,18 +31,34 @@ pub enum Pane {
     Commands,
     Sessions,
     Settings,
+    /// Work on the desktop itself.
+    Improve,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Focus {
     Terminal,
     Filter,
     Folder,
+    /// The words saying what to improve.
+    Wish,
 }
 /// Something that ends the running session, waiting for a yes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Confirm {
     Close,
     Start(Vec<String>, PathBuf),
+    /// Put back a saved build.
+    Restore(PathBuf),
+}
+
+/// What an improvement session started from.
+pub struct Improving {
+    head: Option<String>,
+    installed: Option<SystemTime>,
+    /// Changes committed since it began, and whether a new build was installed.
+    pub commits: Vec<String>,
+    pub new_build: bool,
+    looked: Instant,
 }
 
 pub struct App {
@@ -81,6 +99,17 @@ pub struct App {
     term_area: Rect,
     hits: Vec<(String, Rect)>,
     requests: Vec<Request>,
+    /// Improve Nacre: what to change, how freely, where the source is, and the build's whereabouts.
+    pub wish: Field,
+    pub freedom: Freedom,
+    pub source: Option<PathBuf>,
+    pub prefix: PathBuf,
+    pub improving: Option<Improving>,
+    pub feedback_open: usize,
+    pub notice: Option<String>,
+    choosing: Option<Picking>,
+    /// The file picker (tests use a stand-in).
+    pub picker: PathBuf,
 }
 
 fn on_path(program: &str) -> bool {
@@ -130,13 +159,14 @@ impl App {
         let saved: serde_json::Value = std::fs::read_to_string(prefs_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let pinned = saved["pinned"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_else(|| ["/compact", "/plan", "/context", "/usage"].map(String::from).to_vec());
         let folder = folder.or_else(|| saved["folder"].as_str().map(PathBuf::from)).filter(|f| f.is_dir()).unwrap_or_else(home);
-        let mut app = App { command, program, run, folder, term: None, error: None, live: Live::default(), polled: Instant::now(), pane: Pane::Files, tabs: vec![], tab: None, sessions: None, listing: None, commands: vec![], memory: vec![], pinned, signed_in: None, auth: None, confirm: None, closing: false, filter: Field::new("", false), folder_field: Field::new("", false), focus: Focus::Terminal, models_open: false, pending: None, active: Instant::now(), diff_scroll: 0.0, side_scroll: 0.0, right_scroll: 0.0, selecting: false, last_click: None, mouse: (-1.0, -1.0), term_area: Rect::new(0.0, 0.0, 0.0, 0.0), hits: vec![], requests: vec![] };
+        let mut app = App { command, program, run, folder, term: None, error: None, live: Live::default(), polled: Instant::now(), pane: Pane::Files, tabs: vec![], tab: None, sessions: None, listing: None, commands: vec![], memory: vec![], pinned, signed_in: None, auth: None, confirm: None, closing: false, filter: Field::new("", false), folder_field: Field::new("", false), focus: Focus::Terminal, models_open: false, pending: None, active: Instant::now(), diff_scroll: 0.0, side_scroll: 0.0, right_scroll: 0.0, selecting: false, last_click: None, mouse: (-1.0, -1.0), term_area: Rect::new(0.0, 0.0, 0.0, 0.0), hits: vec![], requests: vec![], wish: Field::new("", true), freedom: Freedom::from_word(saved["freedom"].as_str().unwrap_or("")), source: None, prefix: improve::prefix(&home()), improving: None, feedback_open: 0, notice: None, choosing: None, picker: picker::program() };
+        app.source = improve::find_source(saved["source"].as_str().map(Path::new), &app.prefix, &home());
         app.look();
         app.check_sign_in();
         app
     }
     fn save(&self) {
-        let v = serde_json::json!({"pinned": self.pinned, "folder": self.folder.display().to_string()});
+        let v = serde_json::json!({"pinned": self.pinned, "folder": self.folder.display().to_string(), "freedom": self.freedom.word(), "source": self.source.as_ref().map(|s| s.display().to_string())});
         let file = prefs_file();
         if let Some(d) = file.parent() {
             let _ = std::fs::create_dir_all(d);
@@ -218,6 +248,77 @@ impl App {
             self.start(args);
         }
     }
+    /// The Feedback program installed beside this one.
+    fn feedback_program(&self) -> PathBuf {
+        self.prefix.join("bin/glass-feedback")
+    }
+    /// Show the Improve pane, reading what it shows.
+    pub fn show_improve(&mut self) {
+        self.pane = Pane::Improve;
+        self.side_scroll = 0.0;
+        let book = glass_ui::settings::config_dir().join("feedback.json");
+        let v: serde_json::Value = std::fs::read_to_string(book).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        self.feedback_open = v.as_array().or_else(|| v["items"].as_array()).map_or(0, |a| a.iter().filter(|i| i["status"].as_str() == Some("Open")).count());
+    }
+    /// Start working on the desktop: the working build is saved first, then Claude Code opens in the source.
+    pub fn improve(&mut self, task: improve::Task) {
+        self.show_improve();
+        let Some(source) = self.source.clone() else {
+            self.notice = Some("Choose the folder holding Nacre's source first.".into());
+            return;
+        };
+        if matches!(&task, improve::Task::Change(w) if w.trim().is_empty()) {
+            self.notice = Some("Write what you would like changed, then press the button.".into());
+            self.focus = Focus::Wish;
+            return;
+        }
+        if self.running() && self.live.state == State::Working {
+            self.notice = Some("A session is still working. Let it finish, or close it with New session.".into());
+            return;
+        }
+        if !on_path(&self.command) {
+            return self.start(vec![]);
+        }
+        // without a saved build there is no way back, so nothing starts
+        let stamp = chrono::Local::now().format("%Y-%m-%d_%H%M%S").to_string();
+        if let Err(e) = improve::save_build(&self.prefix, &stamp) {
+            self.notice = Some(e);
+            return;
+        }
+        let args = improve::arguments(&task, self.freedom, &self.feedback_program());
+        self.improving = Some(Improving { head: improve::head(&source), installed: improve::installed_at(&self.prefix), commits: vec![], new_build: false, looked: Instant::now() });
+        self.folder = source;
+        self.look();
+        self.save();
+        self.start(args);
+        if matches!(task, improve::Task::Change(_)) {
+            self.wish.set("");
+        }
+        self.notice = Some("Working. The build you have now was saved first.".into());
+    }
+    /// Notice new commits and a new build while an improvement runs.
+    fn watch_improvement(&mut self) -> bool {
+        let (Some(i), Some(source)) = (self.improving.as_mut(), self.source.as_ref()) else { return false };
+        if i.looked.elapsed() < Duration::from_secs(3) {
+            return false;
+        }
+        i.looked = Instant::now();
+        let commits = i.head.as_deref().map(|h| improve::commits_since(source, h)).unwrap_or_default();
+        let new_build = improve::installed_at(&self.prefix) != i.installed;
+        let changed = commits != i.commits || new_build != i.new_build;
+        if new_build && !i.new_build {
+            sound::cue(Sfx::Success);
+        }
+        (i.commits, i.new_build) = (commits, new_build);
+        changed
+    }
+    fn choose_source(&mut self) {
+        let r = picker::Request { mode: picker::Mode::Folder, title: "Where is Nacre's source?".into(), accept: "Choose".into(), dir: self.source.clone().or_else(|| Some(home())), ..Default::default() };
+        match Picking::start_with(&self.picker, &r) {
+            Ok(p) => self.choosing = Some(p),
+            Err(e) => self.notice = Some(e),
+        }
+    }
     /// Type a command into the session: the words, then Enter a moment later (unless it wants more words).
     pub fn command(&mut self, command: &str) {
         let more = data::wants_words(command);
@@ -275,6 +376,20 @@ impl App {
             self.auth = None;
             changed = true;
         }
+        if let Some(answer) = self.choosing.as_mut().and_then(Picking::poll) {
+            self.choosing = None;
+            changed = true;
+            if let Some(p) = answer.and_then(|a| a.paths().into_iter().next()) {
+                if improve::is_source(&p) {
+                    self.source = Some(p);
+                    self.notice = None;
+                    self.save();
+                } else {
+                    self.notice = Some("That folder does not hold Nacre's source (no tools/install.sh and crates there).".into());
+                }
+            }
+        }
+        changed |= self.watch_improvement();
         changed
     }
 
@@ -335,6 +450,13 @@ impl App {
                 c.polyline(&[(x - 8.0, y - 6.0), (x - 2.0, y), (x - 8.0, y + 6.0)], 1.8, color);
                 c.line(x + 1.0, y + 6.0, x + 8.0, y + 6.0, 1.8, color);
             }
+            Pane::Improve => {
+                // a spark: something made better
+                for (dx, dy, s) in [(-1.5f32, 1.0f32, 8.5f32), (5.5, -5.5, 4.0)] {
+                    let (x, y) = (x + dx, y + dy);
+                    c.fill_poly(&[(x, y - s), (x + s * 0.26, y - s * 0.26), (x + s, y), (x + s * 0.26, y + s * 0.26), (x, y + s), (x - s * 0.26, y + s * 0.26), (x - s, y), (x - s * 0.26, y - s * 0.26)], color);
+                }
+            }
             Pane::Sessions => {
                 c.stroke_rrect(Rect::new(x - 8.0, y - 8.0, 16.0, 16.0), 8.0, 1.6, color);
                 c.polyline(&[(x, y - 5.0), (x, y), (x + 4.0, y + 2.0)], 1.5, color);
@@ -358,7 +480,7 @@ impl App {
         // icons, a pane when there is room, the terminal, and the figures when there is room
         let left = if w >= 700.0 { 250.0 } else { 0.0 };
         let right = if w >= 1020.0 { 266.0 } else { 0.0 };
-        for (i, pane) in [Pane::Files, Pane::Commands, Pane::Sessions, Pane::Settings].into_iter().enumerate() {
+        for (i, pane) in [Pane::Files, Pane::Commands, Pane::Sessions, Pane::Settings, Pane::Improve].into_iter().enumerate() {
             let r = Rect::new(8.0, top + i as f32 * 44.0, 38.0, 38.0);
             let on = self.pane == pane && left > 0.0;
             c.fill_rrect(r, 10.0, if on { [224, 128, 92, 55] } else if self.hover(r) { [255, 244, 232, 24] } else { [0, 0, 0, 0] });
@@ -470,6 +592,7 @@ impl App {
                     y += 6.0;
                 }
             }
+            Pane::Improve => self.draw_improve(c, x, &mut y, w),
             Pane::Sessions => {
                 Self::heading(c, x, &mut y, "Recent sessions");
                 match self.sessions.clone() {
@@ -524,6 +647,73 @@ impl App {
             }
         }
         self.side_scroll = self.side_scroll.min((y + self.side_scroll - area.bottom() + 8.0).max(0.0));
+    }
+    fn draw_improve(&mut self, c: &mut Canvas, x: f32, y: &mut f32, w: f32) {
+        Self::heading(c, x, y, "Improve Nacre");
+        let Some(source) = self.source.clone() else {
+            Self::para(c, x, y, w, "Claude Code changes the desktop from its source folder, which was not found on this computer.", TEXT);
+            self.button(c, "source", Rect::new(x, *y, w, 30.0), "Choose the source folder…", true);
+            *y += 40.0;
+            if let Some(n) = self.notice.clone() {
+                Self::para(c, x, y, w, &n, ORANGE);
+            }
+            return;
+        };
+        if let Some(i) = self.improving.as_ref() {
+            let (commits, new_build) = (i.commits.clone(), i.new_build);
+            if new_build {
+                Self::para(c, x, y, w, "A new build is installed. Close and reopen Nacre to use it.", GREEN);
+            }
+            if !commits.is_empty() {
+                Self::para(c, x, y, w, &format!("{} change{} committed:", commits.len(), if commits.len() == 1 { "" } else { "s" }), TEXT);
+                for line in commits.iter().take(6) {
+                    Self::para(c, x, y, w, &format!("• {line}"), DIM);
+                }
+            }
+        }
+        let field = Rect::new(x, *y, w, 92.0);
+        let t = Tokens::from_settings(&Settings::default());
+        self.wish.draw(c, &t, field, "What should change?", self.focus == Focus::Wish);
+        self.hits.push(("field:wish".into(), field));
+        *y += 100.0;
+        self.button(c, "improve:change", Rect::new(x, *y, w, 32.0), "Make this change", true);
+        *y += 38.0;
+        let feedback = match self.feedback_open {
+            0 => "Fix my Feedback list".to_string(),
+            n => format!("Fix my Feedback list ({n} open)"),
+        };
+        self.button(c, "improve:feedback", Rect::new(x, *y, w, 30.0), &feedback, false);
+        *y += 36.0;
+        self.button(c, "improve:look", Rect::new(x, *y, w, 30.0), "Find something to improve", false);
+        *y += 44.0;
+        Self::heading(c, x, y, "How freely");
+        let bw = (w - 8.0) / 3.0;
+        for (k, (f, name, _)) in Freedom::ALL.iter().enumerate() {
+            self.button(c, &format!("freedom:{}", f.word()), Rect::new(x + k as f32 * (bw + 4.0), *y, bw, 28.0), name, self.freedom == *f);
+        }
+        *y += 36.0;
+        let about = Freedom::ALL.iter().find(|f| f.0 == self.freedom).map_or("", |f| f.2);
+        Self::para(c, x, y, w, about, DIM);
+        if let Some(n) = self.notice.clone() {
+            Self::para(c, x, y, w, &n, ORANGE);
+        }
+        Self::heading(c, x, y, "Saved builds");
+        let saved = improve::saved(&self.prefix);
+        if saved.is_empty() {
+            Self::para(c, x, y, w, "Your working build is saved before each change, to go back to.", DIM);
+        }
+        for s in &saved {
+            self.row(c, &format!("restore:{}", s.folder.display()), Rect::new(x, *y, w, 38.0), &s.when, "Click to go back to this build", false);
+            *y += 40.0;
+        }
+        if let Some(s) = saved.first() {
+            Self::para(c, x, y, w, &format!("If Nacre will not start, run from another desktop or a console:\nsh {}/restore.sh", short(&s.folder)), DIM);
+        }
+        *y += 4.0;
+        Self::heading(c, x, y, "Source");
+        Self::para(c, x, y, w, &short(&source), TEXT);
+        self.button(c, "source", Rect::new(x, *y, w, 28.0), "Change folder…", false);
+        *y += 36.0;
     }
     fn draw_center(&mut self, c: &mut Canvas, area: Rect) {
         // tabs
@@ -725,12 +915,16 @@ impl App {
         let r = Rect::new((w - 420.0f32.min(w - 24.0)) / 2.0, (h - 150.0) / 2.0, 420.0f32.min(w - 24.0), 150.0);
         c.fill_rrect(r, 14.0, [38, 32, 29, 255]);
         c.stroke_rrect(r.inset(0.5), 14.0, 1.0, [224, 128, 92, 160]);
-        c.text(r.x + 20.0, r.y + 34.0, "Claude is still working", 16.0, true, TEXT);
+        let (head, what, yes, no) = match &self.confirm {
+            Some(Confirm::Restore(_)) => ("Go back to the saved build?", "The installed programs are replaced by the saved ones. The source and your settings stay as they are.", "Go back", "Cancel"),
+            Some(Confirm::Close) => ("Claude is still working", "Closing the window stops the session.", "Stop it", "Keep going"),
+            _ => ("Claude is still working", "Starting another session stops this one.", "Stop it", "Keep going"),
+        };
+        c.text(r.x + 20.0, r.y + 34.0, head, 16.0, true, TEXT);
         let mut y = r.y + 48.0;
-        let what = if self.confirm == Some(Confirm::Close) { "Closing the window stops the session." } else { "Starting another session stops this one." };
         Self::para(c, r.x + 20.0, &mut y, r.w - 40.0, what, DIM);
-        self.button(c, "yes", Rect::new(r.right() - 110.0, r.bottom() - 46.0, 90.0, 30.0), "Stop it", true);
-        self.button(c, "no", Rect::new(r.right() - 220.0, r.bottom() - 46.0, 100.0, 30.0), "Keep going", false);
+        self.button(c, "yes", Rect::new(r.right() - 110.0, r.bottom() - 46.0, 90.0, 30.0), yes, true);
+        self.button(c, "no", Rect::new(r.right() - 220.0, r.bottom() - 46.0, 100.0, 30.0), no, false);
     }
     fn answer(&mut self, yes: bool) {
         let Some(c) = self.confirm.take() else { return };
@@ -741,6 +935,16 @@ impl App {
             Confirm::Close => {
                 self.closing = true;
                 self.requests.push(Request::Quit);
+            }
+            Confirm::Restore(saved) => {
+                self.notice = Some(match improve::restore(&saved) {
+                    Ok(()) => "Back to the saved build. Close and reopen Nacre to use it.".into(),
+                    Err(e) => e,
+                });
+                if let Some(i) = self.improving.as_mut() {
+                    i.new_build = false;
+                    i.installed = improve::installed_at(&self.prefix);
+                }
             }
             Confirm::Start(args, folder) => {
                 self.folder = folder;
@@ -761,6 +965,7 @@ impl App {
                     "Commands" => Pane::Commands,
                     "Sessions" => Pane::Sessions,
                     "Settings" => Pane::Settings,
+                    "Improve" => Pane::Improve,
                     _ => Pane::Files,
                 };
                 self.side_scroll = 0.0;
@@ -769,6 +974,7 @@ impl App {
                     Pane::Sessions => self.list_sessions(),
                     Pane::Commands | Pane::Files => self.look(),
                     Pane::Settings => self.check_sign_in(),
+                    Pane::Improve => self.show_improve(),
                 }
             }
             "tab" => self.tab = (rest != "terminal").then(|| PathBuf::from(rest)),
@@ -817,7 +1023,31 @@ impl App {
                     self.tab = None;
                 }
             }
-            "field" => self.focus = if rest == "filter" { Focus::Filter } else { Focus::Folder },
+            "field" => {
+                self.focus = match rest {
+                    "filter" => Focus::Filter,
+                    "wish" => Focus::Wish,
+                    _ => Focus::Folder,
+                }
+            }
+            "improve" => self.improve(match rest {
+                "feedback" => improve::Task::Feedback,
+                "look" => improve::Task::Look,
+                _ => improve::Task::Change(self.wish.text().to_string()),
+            }),
+            "freedom" => {
+                self.freedom = Freedom::from_word(rest);
+                self.save();
+            }
+            "source" => self.choose_source(),
+            "restore" => {
+                // never while a session may be building
+                if self.running() && self.live.state == State::Working {
+                    self.notice = Some("Wait for the session to finish (or stop it) before going back.".into());
+                } else {
+                    self.confirm = Some(Confirm::Restore(PathBuf::from(rest)));
+                }
+            }
             _ => {}
         }
     }
@@ -899,6 +1129,19 @@ impl Program for App {
             }
             return;
         }
+        if self.focus == Focus::Wish {
+            match key {
+                Key::Escape => self.focus = Focus::Terminal,
+                // Enter sends; Shift+Enter starts another line
+                Key::Enter if !mods.shift => self.press_on("improve:change"),
+                _ => match self.wish.key(key, mods) {
+                    Outcome::Copy(t, _) => self.requests.push(Request::Copy(t)),
+                    Outcome::Paste => self.requests.push(Request::Paste),
+                    _ => {}
+                },
+            }
+            return;
+        }
         if matches!(self.focus, Focus::Filter | Focus::Folder) {
             match key {
                 Key::Escape => self.focus = Focus::Terminal,
@@ -949,6 +1192,7 @@ impl Program for App {
         match self.focus {
             Focus::Filter => self.filter.paste(&text),
             Focus::Folder => self.folder_field.paste(&text),
+            Focus::Wish => self.wish.paste(&text),
             Focus::Terminal => {
                 if let Some(t) = self.term.as_ref().filter(|t| t.exited.is_none()) {
                     t.paste(&text);

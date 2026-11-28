@@ -233,3 +233,133 @@ fn reports_are_read_with_care() {
     assert_eq!((s.session.unwrap().used, s.context.unwrap().0), (100.0, 50.0));
     assert_eq!((glass_claude::app::until(1000, 940), glass_claude::app::until(8000, 0), glass_claude::app::until(0, 10)), ("in 1m".into(), "in 2h 13m".into(), "now".into()));
 }
+
+/// A stand-in that only records what it was started with, then waits.
+const RECORDER: &str = r##"#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+if args[:2] == ["auth", "status"]:
+    print(json.dumps({"loggedIn": True})); sys.exit(0)
+json.dump({"args": args, "cwd": os.getcwd()}, open(os.environ["RECORD"], "w"))
+print("improving"); sys.stdout.flush()
+for line in sys.stdin:
+    if line.strip() == "exit":
+        break
+"##;
+
+#[test]
+fn improving_the_desktop_saves_the_build_tells_claude_how_and_can_go_back() {
+    use glass_claude::improve::{self, Freedom, Task};
+    let d = std::env::temp_dir().join(format!("nacre improve's {}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let (source, prefix, config, run) = (d.join("source"), d.join("prefix"), d.join("config"), d.join("run"));
+    for p in [source.join("crates/glass-shell"), source.join("tools"), prefix.join("bin"), prefix.join("share/glass-desktop"), config.clone(), run.clone()] {
+        std::fs::create_dir_all(p).unwrap();
+    }
+    std::fs::write(source.join("Cargo.toml"), "[workspace]\n").unwrap();
+    std::fs::write(source.join("tools/install.sh"), "").unwrap();
+    // an installed copy, with something of someone else's beside it
+    let programs = [prefix.join("bin/glass-session"), prefix.join("bin/glass-feedback")];
+    for p in &programs {
+        std::fs::write(p, "working build").unwrap();
+    }
+    std::fs::write(prefix.join("bin/unrelated"), "not ours").unwrap();
+    let manifest: String = programs.iter().map(|p| format!("F {}\n", p.display())).collect();
+    std::fs::write(prefix.join("share/glass-desktop/install-manifest.txt"), manifest).unwrap();
+    std::fs::write(prefix.join("share/glass-desktop/source-path"), format!("{}\n", source.display())).unwrap();
+    std::fs::write(config.join("feedback.json"), r#"[{"id":1,"text":"a","created":0,"status":"Open","reply":""},{"id":2,"text":"b","created":0,"status":"Done","reply":""}]"#).unwrap();
+    let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&source).args(["-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false"]).args(args).stdout(std::process::Stdio::null()).status().unwrap().success());
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "start"]);
+    let record = d.join("record.json");
+    let fake = d.join("claude-recorder");
+    std::fs::write(&fake, RECORDER).unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // SAFETY: the tests in this file that set the environment run one after the other
+    unsafe {
+        std::env::set_var("GLASS_CONFIG_DIR", &config);
+        std::env::set_var("CLAUDE_CONFIG_DIR", d.join("claude"));
+        std::env::set_var("GLASS_PREFIX", &prefix);
+        std::env::set_var("RECORD", &record);
+        std::env::set_var("GLASS_SOUNDS", "off");
+    }
+    assert_eq!(improve::find_source(None, &prefix, &d), Some(source.clone()));
+    let program = PathBuf::from(env!("CARGO_BIN_EXE_glass-claude"));
+    let a = App::new(fake.display().to_string(), program, run, Some(d.clone()));
+    let mut t = T { a, c: Canvas::new(1240, 740), d: d.clone() };
+    t.click("pane:Improve");
+    assert!(t.a.source == Some(source.clone()) && t.a.feedback_open == 1 && t.a.freedom == Freedom::Own);
+    // nothing to say: nothing starts, nothing is saved
+    t.click("improve:change");
+    assert!(t.a.term.is_none() && improve::saved(&prefix).is_empty() && t.a.notice.as_deref().is_some_and(|n| n.contains("Write what")));
+    t.click("field:wish");
+    for ch in "-rf make the clock bigger".chars() {
+        t.a.key(Key::Char(ch), Mods::default());
+    }
+    t.shot("improve-1-ask.png");
+    t.a.key(Key::Enter, Mods::default());
+    t.screen("improving");
+    let said: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    let args: Vec<&str> = said["args"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    assert_eq!(said["cwd"].as_str().map(PathBuf::from), Some(source.canonicalize().unwrap()));
+    let after = |flag: &str| args.iter().position(|a| *a == flag).and_then(|i| args.get(i + 1)).copied();
+    let request = args.iter().find(|a| a.contains("make the clock bigger")).expect("the words");
+    assert!(!request.starts_with('-'), "words never look like an option");
+    assert!(after("--permission-mode") == Some("acceptEdits") && after("--model") == Some("sonnet") && after("--append-system-prompt").is_some_and(|r| r.contains("Do not use sudo") && r.contains("tools/install.sh")), "{args:?}");
+    let allowed = after("--allowedTools").expect("allowed list");
+    assert!(allowed.contains("Bash(cargo test:*)") && allowed.contains("Bash(bash tools/install.sh:*)") && !allowed.contains("sudo") && !allowed.contains("Bash(*") && !args.iter().any(|a| a.contains("dangerously")), "{allowed}");
+    assert_eq!(args[args.len() - 2], "--allowedTools", "the list of any length comes last");
+    // the working build was saved first, only our programs
+    let saved = improve::saved(&prefix);
+    assert_eq!(saved.len(), 1);
+    assert!(saved[0].folder.join("bin/glass-session").is_file() && !saved[0].folder.join("bin/unrelated").exists());
+    // meanwhile the session commits and installs; the window notices
+    git(&["commit", "-q", "--allow-empty", "-m", "Make the clock bigger"]);
+    std::thread::sleep(Duration::from_millis(50));
+    std::fs::write(&programs[0], "a broken build!").unwrap();
+    t.wait("the changes", |a| a.improving.as_ref().is_some_and(|i| i.new_build && i.commits == ["Make the clock bigger"]));
+    t.shot("improve-2-done.png");
+    t.typed("exit");
+    t.wait("the end", |a| a.term.as_ref().is_some_and(|x| x.exited.is_some()));
+    // going back asks first, then restores; also by the script alone, and by the program
+    let entry = format!("restore:{}", saved[0].folder.display());
+    t.click(&entry);
+    assert!(matches!(t.a.confirm, Some(Confirm::Restore(_))));
+    t.click("no");
+    assert_eq!(std::fs::read_to_string(&programs[0]).unwrap(), "a broken build!");
+    t.click(&entry);
+    t.click("yes");
+    assert_eq!(std::fs::read_to_string(&programs[0]).unwrap(), "working build", "{:?}", t.a.notice);
+    std::fs::write(&programs[0], "broken again").unwrap();
+    assert!(std::process::Command::new("sh").arg(saved[0].folder.join("restore.sh")).stdout(std::process::Stdio::null()).status().unwrap().success());
+    assert_eq!(std::fs::read_to_string(&programs[0]).unwrap(), "working build");
+    std::fs::write(&programs[0], "and again").unwrap();
+    assert!(std::process::Command::new(env!("CARGO_BIN_EXE_glass-claude")).arg("--restore").stdout(std::process::Stdio::null()).status().unwrap().success());
+    assert_eq!(std::fs::read_to_string(&programs[0]).unwrap(), "working build");
+    assert_eq!(std::fs::read_to_string(prefix.join("bin/unrelated")).unwrap(), "not ours");
+    // an unchanged build is not saved twice; old ones are pruned
+    for k in 0..5 {
+        std::fs::write(&programs[0], format!("build {k}")).unwrap();
+        improve::save_build(&prefix, &format!("2030-01-0{}_000000", k + 1)).unwrap();
+    }
+    improve::save_build(&prefix, "2031-01-01_000000").unwrap();
+    let kept = improve::saved(&prefix);
+    assert!(kept.len() == improve::KEEP && kept[0].when == "2030-01-05 00:00:00", "{kept:?}");
+    // the other ways of starting
+    t.click("freedom:plan");
+    t.click("improve:feedback");
+    t.screen("improving");
+    let said = std::fs::read_to_string(&record).unwrap();
+    assert!(said.contains("Feedback app") && said.contains("\"plan\"") && !said.contains("--allowedTools"), "{said}");
+    t.typed("exit");
+    let args = improve::arguments(&Task::Look, Freedom::Ask, &prefix.join("bin/glass-feedback"));
+    assert!(args.windows(2).any(|w| w == ["--permission-mode", "manual"]) && !args.contains(&"--allowedTools".to_string()));
+    // everything fits a smaller window too
+    for (w, h) in [(760u32, 520u32), (1240, 740)] {
+        let mut c = Canvas::new(w, h);
+        c.start_audit();
+        t.a.render(&mut c);
+        assert!(c.text_faults().is_empty(), "{w}x{h}: {:?}", c.text_faults());
+    }
+    let _ = std::fs::remove_dir_all(&t.d);
+}

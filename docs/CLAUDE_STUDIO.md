@@ -10,6 +10,35 @@ from that project (which is AGPL-3.0) or from Anthropic is included. It is not m
   into the session), recent sessions (resume), working folder and account.
 - **Right:** model and effort, context used, plan limits, its task list.
 
+## Improve Nacre
+
+The spark in the left rail (or **Fix with Claude** in the Feedback app, or `glass-claude --improve …`) has Claude Code
+change the desktop itself:
+
+1. Write what should change and press **Make this change** (Enter), or **Fix my Feedback list**, or **Find something to
+   improve**.
+2. The installed programs are saved first. Then your `claude` opens in the terminal, in Nacre's source folder, told to
+   follow the project's rules: work in small steps, test, never use sudo or change the host, commit locally, never
+   publish, and install only a build that passed. It uses Sonnet unless you pick another model.
+3. The panel lists the changes it commits and says when a new build is installed: close and reopen Nacre to use it.
+
+**How freely** it works:
+
+| Choice | Meaning |
+|---|---|
+| On its own (default) | File edits in the source and the listed commands (`cargo build/test/check/clippy`, `git status/diff/log/show/add/commit`, `tools/install.sh`, `tools/test_install.sh`, the Feedback command, `ls`, `rg`, `grep`) go ahead without asking; anything else still asks in the terminal. Building and testing run the code in the folder, including what Claude just wrote. |
+| Ask me | Claude Code's usual questions. |
+| Plan first | It proposes a plan and waits for your yes. |
+
+Permission checks are never switched off.
+
+**Going back:** the last three saved builds are listed; clicking one puts it back. If Nacre will not start, from another
+desktop or a console run `sh ~/.local/share/glass-desktop/snapshots/<time>/restore.sh` (or `glass-claude --restore`).
+Restoring changes the installed programs only; the source and its history stay.
+
+It needs Claude Code installed and signed in, and the source folder on this computer (found from where the copy was
+installed; installed images do not carry the source).
+
 **How it knows:** the session is started with `--settings` pointing at a temporary file that adds hooks and a status
 line reporting to the window (in a private folder removed on exit). Your own settings files are not changed; inside
 this window your own status line is replaced.

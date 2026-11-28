@@ -1190,6 +1190,7 @@ name = "glass-claude"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
+ "chrono",
  "glass-app",
  "glass-ui",
  "serde_json",
