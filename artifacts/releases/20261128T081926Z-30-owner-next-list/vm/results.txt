@@ -1,0 +1,77 @@
+offline live image, no network: 22/22
+  PASS the medium boots and opens the installer
+  PASS reached Welcome
+  PASS reached Region
+  PASS reached Where
+  PASS reached Encrypt
+  PASS reached Account
+  PASS reached Options
+  PASS reached Review
+  PASS reached Install
+  PASS 09-install: every step finished without errors
+  PASS the installed system boots from the disk
+  PASS the login screen is showing
+  PASS services, firewall and account are as chosen
+  PASS the firewall is on
+  PASS the Nacre apps, theme, recovery hook and ISO tools are installed
+  PASS pacman -Qq htop fastfetch shows htop
+  PASS pacman -Qq vlc || echo NO-VLC shows NO-VLC
+  PASS cat Documents/welcome.txt shows hello-from-the-maker
+  PASS timedatectl show -p Timezone --value; hostname shows Asia/Tokyo
+  PASS signing in starts the Nacre desktop
+  PASS holding Esc stops at the recovery screens
+  PASS recovery carries on starting
+flash image with encryption: 22/23
+  PASS the medium boots and opens the installer
+  PASS reached Welcome
+  PASS reached Region
+  PASS reached Where
+  PASS reached Encrypt
+  PASS reached Options
+  PASS reached Review
+  PASS reached Install
+  PASS 09-install: every step finished without errors
+  PASS a flashed computer starts into setup
+  PASS reached Account
+  PASS reached Appearance
+  PASS 15-setup: every step finished without errors
+  PASS finishing setup restarts the computer
+  PASS the installed system boots from the disk
+  PASS the login screen is showing
+  PASS services, firewall and account are as chosen
+  PASS the firewall is on
+  PASS the system disk is encrypted
+  PASS the Nacre apps, theme, recovery hook and ISO tools are installed
+  PASS signing in starts the Nacre desktop
+  FAIL holding Esc stops at the recovery screens
+  PASS recovery carries on starting
+flash disk, sign-in and recovery rerun: 9/9
+  PASS the installed system boots from the disk
+  PASS the login screen is showing
+  PASS services, firewall and account are as chosen
+  PASS the firewall is on
+  PASS the system disk is encrypted
+  PASS the Nacre apps, theme, recovery hook and ISO tools are installed
+  PASS signing in starts the Nacre desktop
+  PASS holding Esc stops at the recovery screens
+  PASS recovery carries on starting
+offline live image on a BIOS machine, encrypted: 19/19
+  PASS the medium boots and opens the installer
+  PASS reached Welcome
+  PASS reached Region
+  PASS reached Where
+  PASS reached Encrypt
+  PASS reached Account
+  PASS reached Options
+  PASS reached Review
+  PASS reached Install
+  PASS 09-install: every step finished without errors
+  PASS the installed system boots from the disk
+  PASS the login screen is showing
+  PASS services, firewall and account are as chosen
+  PASS the firewall is on
+  PASS the system disk is encrypted
+  PASS the Nacre apps, theme, recovery hook and ISO tools are installed
+  PASS signing in starts the Nacre desktop
+  PASS holding Esc stops at the recovery screens
+  PASS recovery carries on starting

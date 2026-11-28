@@ -27,31 +27,32 @@ Desktop
 - [x] As many good-looking generated wallpapers as practical; one in the style of an OS release becomes the default
 - [x] Taskbar fully under the user's control: Settings and Notes can be unpinned (and everything else arranged)
 - [x] Spotlight search, very fast: apps, files and the other things macOS Spotlight finds
-- [ ] Sound pack creator (opened only from Settings) with pack export and import; each sound can be switched off
-- [ ] More display settings, including refresh rate (check what exists first)
-- [ ] Check every screen's padding and margins; nothing overlapping, out of place or contradicting
+- [x] Sound Studio (opened only from Settings) with pack export and import; each sound can be switched off
+- [x] More display settings: night light, remembered resolution and refresh rate with keep-or-revert
+- [x] Spacing and overlap check on every screen (automatic check added; faults found were fixed)
 - [x] A creative new name (Nacre) and an original logo (nautilus)
 Installing and booting ("installation and boot menus WAY more clean")
-- [ ] ISO creator (installed by default) with many settings: bundled apps and packages, custom packages, default
-      settings for the install, a folder of files to copy over, etc.
-- [ ] Two kinds of image: live ISO with installer, or a Windows-style flashing image (choose partitions, write the system
-      without setting it up; first boot shows the hello screen and setup only, no live desktop; restarts to login)
-- [ ] Boot: Apple-like loader or silent zero-delay start; holding Esc opens recovery: a clean branded partition editor
-      (GParted-like), Arch text rescue shell, erase data/users/passwords, continue normally
-- [ ] Logo with a small loading bar on recovery and every other system loading screen
-- [ ] Setup opens with "hello" written stroke by stroke in many languages, rainbow, in an Apple-like script, on a fitting
-      background; a bottom hint "press any key to begin startup" cycles in the same language
-- [ ] LUKS encryption choice in both installers
-- [ ] A firewall app (ufw underneath); security packages installed and configured by the installer and/or first-boot setup
-- [ ] Installers and flasher detect hardware and fetch the right drivers, so nothing is missing out of the box
-- [ ] External drives: pop-ups and notifications, ask before mounting, auto-mount setting, open and eject
-- [ ] The image carries updated Arch, the default apps, required third-party apps, custom packages and files; login
-      screen, account management and everything else verified from the ISO
+- [x] ISO Creator (installed by default): apps, packages, AUR, package files, Flatpaks, install defaults, files
+- [x] Live installer or flash writer; flashed computers set up at first start, then the login screen
+- [x] Silent zero-delay start; holding Esc opens recovery (partition editor, password reset, erase, terminal, continue)
+- [x] Mark with a small loading bar on loading screens and recovery
+- [x] "hello" written stroke by stroke in 15 languages with the cycling hint
+- [x] LUKS encryption choice in both installers
+- [x] Firewall app (ufw); security packages installed and configured by the installer and first start
+- [x] Hardware detected and drivers added by the installers
+- [x] External drives: question on connect, notifications, standing choice, open, unmount, eject
+- [x] Image carries current Arch packages, apps, custom packages and files; checked in virtual machines
 
 ## Current (2026-11-28)
-Round 29 is finished, verified, installed to ~/.local: full run 328 passed + 12 re-run after a test-setup fix = 340,
-one real failure found and fixed; install/recovery scripts pass. Evidence: the *-29-* directory under artifacts/releases/.
-Round 30 is in progress (list above).
+Round 30 is built, verified in virtual machines and installed to ~/.local. Full run 388 passed, 9 ignored, 1 muted-run
+failure that passes alone; scripts pass. See artifacts/releases/*-30-*/release-notes.md for what was and was not tested.
+Images: build/iso/release/ (live and flash, boot-checked; SHA256SUMS beside them). A later fix (leaving fullscreen; the
+live installer's window) was checked with the fullscreen tests, the installer tests and the live image. The project is
+now in maintenance.
+
+Needs the owner:
+- Reopen the Nacre window to run the new build.
+- Try an image on a real computer (turn Secure Boot off); nothing has run on physical hardware yet.
 
 ## Before that (2026-11-27, after round 28)
 Done and installed to ~/.local: Files drag and drop between windows and applications; mouse back/forward buttons;
@@ -60,10 +61,6 @@ and editor, code editor, Files sort/Trash confirmation/Properties, Settings → 
 long-uptime fixes. Evidence: the *-27-* and *-28-* directories under artifacts/releases/.
 Verification: full run 295 passed, 0 failed, 7 ignored; install and recovery scripts pass.
 
-Needs the owner:
-- Reopen the Glass window to run the new build.
-- ISO rebuild (administrator): `sudo tools/iso/build-iso.sh --out "$PWD/build/iso/next" --owner "$(id -u):$(id -g)"`,
-  then boot it in a VM (add `--serial` for tools/iso/vmtest.py). Not done for rounds 27-28.
 Untested: physical-screen and physical-mouse use of the new work; drag and drop with non-Glass applications (and none
 between the Glass window and the host desktop); real install with the graphics choices; AMD/Intel/hybrid hardware;
 THE FINALS. Known: CJK text draws as boxes.
