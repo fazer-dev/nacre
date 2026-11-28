@@ -70,6 +70,21 @@ pub fn kind_of(path: &Path) -> Option<Kind> {
     }
 }
 
+/// The generated wallpapers (see `art`) as library entries: grouped by family, named by palette.
+pub fn generated() -> Vec<Entry> {
+    crate::art::catalog().into_iter().map(|(id, family, palette)| Entry { path: PathBuf::from(&id), name: format!("{family}, {palette}"), group: family.to_string(), id, kind: Kind::Still, builtin: true }).collect()
+}
+/// The pictures from the folders plus the generated ones (the user's own pictures stay last).
+pub fn all(dirs: &[PathBuf]) -> Vec<Entry> {
+    let mut v = scan(dirs);
+    let at = v.iter().position(|e| e.group == "Mine").unwrap_or(v.len());
+    v.splice(at..at, generated());
+    v
+}
+fn art_id(path: &Path) -> Option<&str> {
+    path.to_str().filter(|s| crate::art::exists(s))
+}
+
 /// Everything in `dirs` (later directories win when two have the same id), sorted by group then file name.
 pub fn scan(dirs: &[PathBuf]) -> Vec<Entry> {
     let mut out: Vec<Entry> = vec![];
@@ -127,6 +142,10 @@ pub fn groups(entries: &[Entry]) -> Vec<String> {
 /// Decode a picture. JPEG and PNG are read directly (JPEG can be decoded at a reduced size: `max_side` is a hint for
 /// how many pixels are wanted on the long side, 0 = full); anything else goes through ffmpeg (also the first frame of a video).
 pub fn load(path: &Path, max_side: u32) -> Option<Pixmap> {
+    if let Some(id) = art_id(path) {
+        let w = if max_side == 0 { 3840 } else { max_side.min(3840) };
+        return crate::art::render(id, w, (w * 9 / 16).max(1));
+    }
     let ext = path.extension()?.to_string_lossy().to_lowercase();
     let data = std::fs::read(path).ok()?;
     if data.len() > 256 * 1024 * 1024 {
@@ -168,6 +187,10 @@ pub fn via_ffmpeg(path: &Path) -> Option<Pixmap> {
 
 /// A cover-fitted thumbnail (`tw` x `th`), cached on disk so a big library opens fast.
 pub fn thumbnail(path: &Path, tw: u32, th: u32) -> Option<Pixmap> {
+    // generated ones are quicker to draw than to read back
+    if let Some(id) = art_id(path) {
+        return crate::art::render(id, tw, th);
+    }
     let cache = crate::settings::cache_dir().join("wallpaper-thumbs");
     let meta = std::fs::metadata(path).ok()?;
     let stamp = meta.modified().ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);

@@ -63,7 +63,9 @@ pub fn find_pictures(dirs: &[PathBuf], limit: usize) -> Vec<PathBuf> {
 impl Desktop {
     pub(super) fn ensure_library(&mut self) {
         if !self.library_ready {
-            self.library = library::scan(&library::dirs());
+            // tests that name their own folders get exactly those
+            let dirs = library::dirs();
+            self.library = if std::env::var_os("GLASS_WALLPAPER_DIRS").is_some() { library::scan(&dirs) } else { library::all(&dirs) };
             self.library_ready = true;
         }
     }
@@ -74,7 +76,8 @@ impl Desktop {
     }
     pub fn library_entry(&mut self, id: &str) -> Option<Entry> {
         self.ensure_library();
-        self.library.iter().find(|e| e.id == id).cloned()
+        let found = self.library.iter().find(|e| e.id == id).cloned();
+        found.or_else(|| library::generated().into_iter().find(|e| e.id == id))
     }
     /// The decoded picture behind a library entry (first frame for a video), kept so a resize does not decode it again.
     fn wp_source(&mut self, e: &Entry) -> Option<Arc<Pixmap>> {
@@ -94,6 +97,12 @@ impl Desktop {
     /// The wallpaper image for the chosen library picture on a `w` x `h` screen (the built-in picture if it is not in the library).
     pub(super) fn wallpaper_picture(&mut self, w: u32, h: u32) -> Pixmap {
         let id = self.settings.wallpaper_id.clone();
+        // a generated one is drawn for exactly this screen (unless the user cropped it)
+        if !self.settings.wallpaper_crops.contains_key(&id) {
+            if let Some(pm) = glass_ui::art::render(&id, w, h) {
+                return pm;
+            }
+        }
         if !id.is_empty() {
             if let Some(e) = self.library_entry(&id) {
                 if let Some(src) = self.wp_source(&e) {
@@ -148,7 +157,9 @@ impl Desktop {
             self.anim = Player::start(&e.path, w, h, crop, fps).map(|player| Anim { player, id: e.id.clone(), size: (w, h), crop, fps });
         }
         // paused only when no part of the desktop shows (it stays alive behind glass windows and in gaps)
-        let covered = fullscreen || occlusion::covered(self.work_bounds(), &self.opaque_rects());
+        // slivers at the screen's edges (rounded corners, thin gaps around a maximized window) are not worth decoding for
+        let sliver = (self.tokens.radius_window * 0.3).ceil() + self.settings.win_gap_edge.max(self.settings.win_gap_bar).min(8.0) + 1.0;
+        let covered = fullscreen || occlusion::covered(self.work_bounds().inset(sliver), &self.opaque_rects());
         let on_battery = self.settings.wallpaper_pause_battery && matches!(self.sys.battery, Some((_, false)));
         let Some(a) = self.anim.as_mut() else { return false };
         // hidden behind windows, locked, or on battery: no decoding

@@ -91,6 +91,8 @@ pub struct Settings {
     pub wallpaper_pic: usize,
     /// The chosen wallpaper in the library ("colors/08-blue.jpg"); empty = the built-in picture `wallpaper_pic`.
     pub wallpaper_id: String,
+    /// 1 once the release wallpaper has been offered to an older installation.
+    pub look_version: u8,
     /// Crops the user set, by wallpaper id (no entry = automatic).
     pub wallpaper_crops: std::collections::BTreeMap<String, crate::wallpaper::Crop>,
     /// Frames per second of an animated wallpaper, and whether it pauses on battery.
@@ -285,9 +287,10 @@ impl Default for Settings {
             theme: 1,
             dark_style: 0,
             light_style: 0,
-            wallpaper: 0,
+            wallpaper: 3,
             wallpaper_pic: 8,
-            wallpaper_id: String::new(),
+            wallpaper_id: crate::art::RELEASE.into(),
+            look_version: 1,
             wallpaper_crops: Default::default(),
             wallpaper_fps: 24,
             font_family: String::new(),
@@ -517,7 +520,6 @@ impl Settings {
         self.title_height = fix(self.title_height, 24.0, 64.0, d.title_height);
         self.dark_style = self.dark_style.min(3);
         self.light_style = self.light_style.min(3);
-        self.wallpaper = self.wallpaper.min(2);
         self.win_radius = fix(self.win_radius, 0.0, 32.0, d.win_radius);
         self.bar_radius = fix(self.bar_radius, 0.0, 32.0, d.bar_radius);
         self.win_border = fix(self.win_border, 0.0, 1.0, d.win_border);
@@ -620,6 +622,11 @@ impl Settings {
                     s.dock_pins.splice(0..0, ["glass:settings".to_string(), "glass:notes".to_string()]);
                 }
                 s.dock_version = 1;
+                // an installation still on the old default look moves to the release picture, once
+                if serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|v| v.get("look_version").is_none()) && s.wallpaper == 0 && s.wallpaper_id.is_empty() {
+                    (s.wallpaper, s.wallpaper_id) = (3, crate::art::RELEASE.into());
+                }
+                s.look_version = 1;
                 s.sanitize();
                 Loaded { settings: s, notice: None }
             }
@@ -664,6 +671,11 @@ mod tests {
         std::fs::write(dir.join("settings.json"), r#"{"dock_pins":["glass-files.desktop","firefox.desktop"]}"#).unwrap();
         let s = Settings::load_checked_in(&dir).settings;
         assert_eq!(s.dock_pins, ["glass:settings", "glass:notes", "glass-files.desktop", "firefox.desktop"]);
+        // the old default look moves to the release wallpaper, a chosen one is kept
+        assert_eq!((s.wallpaper, s.wallpaper_id.as_str()), (3, crate::art::RELEASE));
+        std::fs::write(dir.join("old.json"), "").unwrap();
+        std::fs::write(dir.join("settings.json"), r#"{"wallpaper":2,"dock_pins":["glass-files.desktop","firefox.desktop"]}"#).unwrap();
+        assert_eq!(Settings::load_checked_in(&dir).settings.wallpaper, 2);
         // after the user unpins them they stay gone
         let mut s = s;
         s.dock_pins.retain(|p| p != "glass:settings" && p != "glass:notes");
@@ -682,7 +694,7 @@ mod tests {
     #[test]
     fn roundtrip_and_partial() {
         let d = tmpdir("rt");
-        let s = Settings { opaque: true, accent: 2, blur: 10.0, ..Default::default() };
+        let s = Settings { opaque: true, accent: 2, blur: 10.0, wallpaper: 3, wallpaper_id: "colors/00-red.jpg".into(), ..Default::default() };
         s.save_in(&d).unwrap();
         assert_eq!(Settings::load_checked_in(&d).settings, s);
         // an older file missing newer fields keeps the stored ones and defaults the rest

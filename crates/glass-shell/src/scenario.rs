@@ -5268,14 +5268,16 @@ mod focused {
             std::thread::sleep(std::time::Duration::from_millis(60));
         }
         s.check("an animated wallpaper plays: the wallpaper itself changes from red to blue over time", saw_red && saw_blue && s.d.animated_wallpaper_running(), format!("red {saw_red} blue {saw_blue}"));
-        // paused behind a maximized window, and while locked
+        // seen through a glass window it keeps playing; behind a solid maximized one it pauses; and while locked
         s.d.open_app(AppKind::Notes);
         s.settle();
-        let i = s.d.windows.len() - 1;
-        s.d.windows[i].restore = Some(s.d.windows[i].rect);
-        s.frame();
-        s.check("it stops decoding behind a maximized window", !s.d.animated_wallpaper_running(), "paused".into());
-        s.d.windows[i].restore = None;
+        s.d.key_toggle_maximize();
+        s.settle();
+        s.check("behind a maximized glass window it keeps playing (it shows through)", s.d.animated_wallpaper_running(), "playing".into());
+        s.d.settings.opaque = true;
+        s.settle();
+        s.check("it stops decoding behind a solid maximized window", !s.d.animated_wallpaper_running(), "paused".into());
+        s.d.settings.opaque = false;
         s.d.windows.clear();
         s.frame();
         s.check("and resumes when the desktop is visible again", s.d.animated_wallpaper_running(), "playing".into());

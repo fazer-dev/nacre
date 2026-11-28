@@ -2330,23 +2330,31 @@ impl Desktop {
         let t = self.tokens.clone();
         let groups = glass_ui::library::groups(&self.library);
         let all = self.library.clone();
-        // ---- group chips
-        let card = self.card(c, 52.0);
-        let mut x = card.x + 12.0;
+        // ---- group chips (as many rows as they need)
         let mut names: Vec<String> = vec!["All".into()];
         names.extend(groups.iter().cloned());
         if self.wp_group >= names.len() {
             self.wp_group = 0;
         }
+        let widths: Vec<f32> = names.iter().map(|n| c.text_width(n, 12.5, true) + 26.0).collect();
+        let mut places = vec![];
+        let (mut x, mut row) = (12.0, 0);
+        for bw in &widths {
+            if x + bw > self.sp.w - 12.0 && x > 12.0 {
+                (x, row) = (12.0, row + 1);
+            }
+            places.push((x, row));
+            x += bw + 6.0;
+        }
+        let card = self.card(c, (row + 1) as f32 * 38.0 + 14.0);
         for (i, name) in names.iter().enumerate() {
-            let bw = c.text_width(name, 12.5, true) + 26.0;
-            let b = Rect::new(x, card.y + 10.0, bw, 32.0);
+            let (bw, (x, row)) = (widths[i], places[i]);
+            let b = Rect::new(card.x + x, card.y + 10.0 + row as f32 * 38.0, bw, 32.0);
             let id = self.nid();
             self.reg(&format!("wp group:{name}"), b);
             if self.ui.button(c, &t, id, b, name, i == self.wp_group) {
                 self.wp_group = i;
             }
-            x += bw + 6.0;
         }
         let shown: Vec<&glass_ui::library::Entry> = all.iter().filter(|e| self.wp_group == 0 || e.group == names[self.wp_group]).collect();
         // ---- thumbnails
