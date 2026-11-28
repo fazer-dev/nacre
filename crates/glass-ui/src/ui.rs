@@ -20,6 +20,9 @@ pub struct Ui {
     pub nav_home: bool,
     pub nav_end: bool,
     pub activate: bool, // Enter/Space
+    /// Sliders show a moving wave while they are adjusted; which one does, how strongly, and since when.
+    pub waves: bool,
+    wave: Option<(u32, f32, std::time::Instant)>,
     /// Widget id currently being dragged (slider).
     pub active: Option<u32>,
     /// Focusable widget ids registered during the current window draw (for Tab order).
@@ -43,6 +46,33 @@ impl Ui {
         self.nav_home = false;
         self.nav_end = false;
         self.activate = false;
+    }
+
+    /// A wave is moving: keep drawing frames.
+    pub fn waving(&self) -> bool {
+        // one not drawn for a moment belongs to something that has been closed
+        self.wave.is_some_and(|w| w.2.elapsed() < std::time::Duration::from_millis(300))
+    }
+    /// How strong the wave of slider `id` is, `adjusting` saying whether it is being moved now.
+    fn wave_of(&mut self, id: u32, adjusting: bool) -> f32 {
+        if !self.waves {
+            self.wave = None;
+            return 0.0;
+        }
+        let now = std::time::Instant::now();
+        let (mut amp, dt) = match self.wave {
+            Some((at, amp, then)) if at == id => (amp, now.duration_since(then).as_secs_f32().min(0.05)),
+            // another slider's wave is not taken over unless this one is being moved
+            _ if !adjusting => return 0.0,
+            _ => (0.25, 0.0),
+        };
+        amp = if adjusting { (amp + dt * 8.0).min(1.0) } else { amp - dt * 2.4 };
+        if amp <= 0.0 {
+            self.wave = None;
+            return 0.0;
+        }
+        self.wave = Some((id, amp, now));
+        amp
     }
 
     fn focus_ring(&self, c: &mut Canvas, id: u32, r: Rect, t: &Tokens) {
@@ -118,8 +148,15 @@ impl Ui {
         let f = ((v - min) / (max - min)).clamp(0.0, 1.0);
         let cy = r.y + r.h / 2.0;
         c.fill_rrect(Rect::new(r.x, cy - 3.0, r.w, 6.0), 3.0, t.wash(55));
-        c.fill_rrect(Rect::new(r.x, cy - 3.0, r.w * f, 6.0), 3.0, t.accent);
-        c.fill_circle(r.x + r.w * f, cy, 9.0, [255, 255, 255, 255]);
+        // dragged, or stepped with the keyboard just now
+        let adjusting = self.active == Some(id) || (v - value).abs() > f32::EPSILON;
+        let amp = self.wave_of(id, adjusting);
+        if amp > 0.0 {
+            crate::effects::wave(c, r.x, r.x + r.w * f, cy, amp, crate::effects::clock(), t.accent);
+        } else {
+            c.fill_rrect(Rect::new(r.x, cy - 3.0, r.w * f, 6.0), 3.0, t.accent);
+        }
+        c.fill_circle(r.x + r.w * f, cy, 9.0 + 1.5 * amp, [255, 255, 255, 255]);
         self.focus_ring(c, id, Rect::new(r.x - 9.0, cy - 9.0, r.w + 18.0, 18.0), t);
         v
     }

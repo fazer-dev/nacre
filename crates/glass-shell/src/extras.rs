@@ -587,6 +587,12 @@ impl Desktop {
                 items.push((format!("Move to Desktop {}", d + 1), CtxAct::MoveToDesktop(wid, d)));
             }
         }
+        if let Some(i) = self.windows.iter().position(|w| w.id == wid) {
+            if self.window_app_key(i).is_some() {
+                let on = self.has_electric(i);
+                items.push((if on { "Electric border: off" } else { "Electric border: on" }.to_string(), CtxAct::Electric(wid, !on)));
+            }
+        }
         items.push(("Close".to_string(), CtxAct::Close(wid)));
         self.open_ctx_at(items, x, y);
     }

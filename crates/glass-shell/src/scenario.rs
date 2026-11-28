@@ -2438,6 +2438,84 @@ mod focused {
     }
 
     #[test]
+    fn sliders_wave_and_chosen_apps_get_an_electric_border() {
+        let _turn = serial();
+        let mut h = fresh("waves");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let s = &mut h;
+        s.d.settings.reduced_motion = false;
+        s.d.windows.clear();
+        s.d.open_settings_page(P_SOUND);
+        s.settle();
+        let frames = |s: &mut Harness, n: usize| {
+            for _ in 0..n {
+                s.frame();
+                std::thread::sleep(std::time::Duration::from_millis(16));
+            }
+        };
+        frames(s, 4);
+        let sl = s.d.srect("Sound effect volume").expect("the volume slider");
+        let strip = Rect::new(sl.x, sl.y - 8.0, sl.w * 0.4, sl.h + 16.0);
+        let pixels = |s: &Harness| {
+            let mut v = vec![];
+            for y in strip.y as u32..strip.bottom() as u32 {
+                for x in strip.x as u32..strip.right() as u32 {
+                    v.push(s.c.pm.pixel(x, y).map(|p| (p.red(), p.green(), p.blue())));
+                }
+            }
+            v
+        };
+        let still = pixels(s);
+        s.d.pointer_move(sl.x + sl.w * 0.6, sl.y + sl.h / 2.0);
+        s.d.pointer_button(true);
+        frames(s, 12);
+        let one = pixels(s);
+        let waving = s.d.ui.waving();
+        frames(s, 5);
+        let two = pixels(s);
+        s.check("a wave runs along the slider while it is held", waving && one != still && one != two, format!("{waving}"));
+        s.shot(shots_dir.as_deref(), "159-wavy-slider.png");
+        s.d.pointer_button(false);
+        frames(s, 45);
+        s.check("and settles after it is let go", !s.d.ui.waving(), "still".into());
+        s.d.settings.slider_waves = false;
+        s.d.pointer_button(true);
+        frames(s, 8);
+        s.check("it can be turned off", !s.d.ui.waving(), "off".into());
+        s.d.pointer_button(false);
+        s.frame();
+        // the border: off for everyone until an app is chosen, from its title bar's menu
+        s.d.windows.clear();
+        s.d.open_app(AppKind::Notes);
+        s.d.add_external(7, "Editor");
+        s.d.externals.get_mut(&7).unwrap().app_id = "org.example.editor".into();
+        s.d.open_settings_page(P_WINDOWS);
+        frames(s, 30);
+        let i = s.d.windows.iter().position(|w| w.app == AppKind::External(7)).unwrap();
+        s.check("no window has it by itself", !(0..s.d.windows.len()).any(|i| s.d.has_electric(i)), "none".into());
+        s.d.set_electric("org.example.editor", true);
+        frames(s, 20);
+        s.check("only the chosen app's windows have it", s.d.has_electric(i) && (0..s.d.windows.len()).filter(|&i| s.d.has_electric(i)).count() == 1, "one".into());
+        let moving = s.frame();
+        s.check("and it keeps moving", moving, "animating".into());
+        s.shot(shots_dir.as_deref(), "160-electric-border.png");
+        let list = s.d.srect("org.example.editor").or_else(|| s.d.srect("Editor"));
+        s.check("Settings → Windows lists it with a switch", list.is_some(), format!("{list:?}"));
+        s.d.set_electric("org.example.editor", false);
+        frames(s, 3);
+        s.check("off again", !s.d.has_electric(i), "off".into());
+        // in graphics-card mode the border is part of what is handed over, in thin strips
+        s.d.set_electric("org.example.editor", true);
+        s.c.recording = true;
+        s.frame();
+        let strips = s.c.layers.iter().filter(|l| l.pm.height() < 60 || l.pm.width() < 60).count();
+        s.check("four strips reach the graphics card", strips >= 4, format!("{strips}"));
+        s.c.recording = false;
+        s.c.layers.clear();
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
     fn the_desktop_can_be_heard() {
         use glass_ui::sound::{self, Sfx};
         let _turn = serial();

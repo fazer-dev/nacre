@@ -53,6 +53,8 @@ pub mod notes;
 mod graphics_ui;
 #[path = "sounds_ui.rs"]
 mod sounds_ui;
+#[path = "electric_ui.rs"]
+pub mod electric_ui;
 #[path = "printers_ui.rs"]
 pub mod printers_ui;
 #[path = "updates_ui.rs"]
@@ -2068,7 +2070,8 @@ impl Desktop {
     /// Process pending input, advance animation by dt_ms, and draw. Returns true while animating.
     pub fn frame(&mut self, dt_ms: f32, c: &mut Canvas) -> bool {
         let tapped = self.press_is_heard();
-        let animating = self.draw_frame(dt_ms, c);
+        self.ui.waves = self.settings.slider_waves && !self.settings.reduced_motion;
+        let animating = self.draw_frame(dt_ms, c) || self.ui.waving();
         self.sound_frame(tapped);
         animating
     }
@@ -2384,6 +2387,7 @@ impl Desktop {
             if let Some(snap) = snapshot {
                 blend_back(c, &snap, self.windows[i].rect, eu);
             }
+            animating |= self.draw_electric(c, i);
             if is_top && self.ui.tab {
                 let ids = self.ui.ids.clone();
                 if !ids.is_empty() {

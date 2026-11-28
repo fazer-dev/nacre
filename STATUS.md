@@ -17,10 +17,31 @@
 - [x] Printers: settings page and print dialog with preview and the usual options (real printer untested)
 Added while the round was running (owner):
 - [x] Sound effects for interactions (bubbly, clean, satisfying), switchable (not yet judged by ear)
-- [ ] Sliders with a moving wavy line while adjusted (switchable); wavy electric window border for chosen apps only
+- [x] Sliders with a moving wavy line while adjusted (switchable); wavy electric window border for chosen apps only
 - [ ] A Glass version of github.com/lukpednoi/Anserin/tree/main/src/quickshell/claude (check licence first)
 - Always update the installed local copy after changes
 Then: full test run, evidence, install, report.
+
+## Round 30 — the owner's next list (added 2026-11-28; after round 29's items). "The last big round: after it, maintenance."
+Desktop
+- [ ] As many good-looking generated wallpapers as practical; one in the style of an OS release becomes the default
+- [ ] Taskbar fully under the user's control: Settings and Notes can be unpinned (and everything else arranged)
+- [ ] Spotlight search, very fast: apps, files and the other things macOS Spotlight finds
+- [ ] Check every screen's padding and margins; nothing overlapping, out of place or contradicting
+- [ ] A creative new name for the whole project and an original logo
+Installing and booting ("installation and boot menus WAY more clean")
+- [ ] ISO creator (installed by default) with many settings: bundled apps and packages, custom packages, default
+      settings for the install, a folder of files to copy over, etc.
+- [ ] Two kinds of image: live ISO with installer, or a Windows-style flashing image (choose partitions, write the system
+      without setting it up; first boot shows the hello screen and setup only, no live desktop; restarts to login)
+- [ ] Boot: Apple-like loader or silent zero-delay start; holding Esc opens recovery: a clean branded partition editor
+      (GParted-like), Arch text rescue shell, erase data/users/passwords, continue normally
+- [ ] Logo with a small loading bar on recovery and every other system loading screen
+- [ ] Setup opens with "hello" written stroke by stroke in many languages, rainbow, in an Apple-like script, on a fitting
+      background; a bottom hint "press any key to begin startup" cycles in the same language
+- [ ] LUKS encryption choice in both installers
+- [ ] The image carries updated Arch, the default apps, required third-party apps, custom packages and files; login
+      screen, account management and everything else verified from the ISO
 
 ## Current (2026-11-27, after round 28)
 Done and installed to ~/.local: Files drag and drop between windows and applications; mouse back/forward buttons;

@@ -110,6 +110,11 @@ pub struct Settings {
     /// Closing a laptop's lid: 0 sleep, 1 screen off, 2 nothing.
     pub lid_close: u8,
     /// Look for updates once a day (off until asked), and when that last happened (seconds since 1970).
+    /// Sliders wave while they are adjusted.
+    pub slider_waves: bool,
+    /// Applications whose windows have the electric border, and its colour (see the Windows page).
+    pub electric_apps: Vec<String>,
+    pub electric_color: u8,
     /// Interface sounds: on, how loud (0 to 1), and the two quieter kinds.
     pub sounds: bool,
     pub sound_volume: f32,
@@ -287,6 +292,9 @@ impl Default for Settings {
             dim_before_off: true,
             lock_on_screen_off: false,
             lid_close: 0,
+            slider_waves: true,
+            electric_apps: vec![],
+            electric_color: 0,
             sounds: true,
             sound_volume: 0.6,
             sound_hover: false,
@@ -460,6 +468,8 @@ impl Settings {
             *m = (*m).min(600);
         }
         self.lid_close = self.lid_close.min(2);
+        self.electric_color = self.electric_color.min(5);
+        self.electric_apps.truncate(200);
         self.sound_volume = if self.sound_volume.is_finite() { self.sound_volume.clamp(0.0, 1.0) } else { 0.6 };
         crate::shortcuts::tidy(&mut self.shortcuts);
         for v in self.shortcuts.values_mut() {

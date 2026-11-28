@@ -1048,7 +1048,7 @@ impl Desktop {
         self.settings.anim_bounce = self.row_slider(c, "Bounciness", &if b < 0.05 { "None".to_string() } else { format!("{:.0}%", b * 100.0) }, b, 0.0, 2.0);
         self.caption(c, "Interactions");
         let h = self.settings.anim_hover.min(3);
-        self.card(c, row_h() * if h == hover::MAGNIFY { 4.0 } else { 3.0 });
+        self.card(c, row_h() * if h == hover::MAGNIFY { 5.0 } else { 4.0 });
         if let Some(i) = self.row_dropdown(c, "Taskbar hover", "What an icon does under the pointer", hover::NAMES.iter().map(|s| s.to_string()).collect(), h) {
             self.settings.anim_hover = i;
         }
@@ -1058,6 +1058,11 @@ impl Desktop {
         }
         let v = self.row_toggle(c, "Press feedback", "Icons dip while pressed", self.settings.anim_press);
         self.settings.anim_press = v;
+        let v = self.row_toggle(c, "Wavy sliders", "A moving wave along a slider while you adjust it", self.settings.slider_waves);
+        if v != self.settings.slider_waves {
+            self.settings.slider_waves = v;
+            self.settings_dirty = true;
+        }
         let v = self.row_toggle(c, "Reduce motion", "Turns all movement off, whatever is chosen here", self.settings.reduced_motion);
         self.settings.reduced_motion = v;
     }
@@ -1173,6 +1178,7 @@ impl Desktop {
         self.settings.win_gap_split = self.row_slider(c, "Gap between split windows", &px(v), v, 0.0, 64.0).round();
         let v = self.settings.win_square_snapped;
         self.settings.win_square_snapped = self.row_toggle(c, "Square corners", "On maximized and split windows", v);
+        self.electric_settings(c);
         self.caption(c, "Title bar");
         self.card(c, row_h() * 4.0);
         let th = self.settings.title_height;

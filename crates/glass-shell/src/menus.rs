@@ -19,6 +19,8 @@ pub enum CtxAct {
     Logout,
     EditWidgets,
     MoveToDesktop(u32, usize),
+    /// Turn the electric border on or off for the application of this window.
+    Electric(u32, bool),
     RemoveWidget(usize),
     AddWidget(&'static str),
     WidgetSize(usize, usize),
@@ -231,6 +233,11 @@ impl Desktop {
                         AppKind::External(eid) => self.events.push(ShellEvent::Close { id: eid }),
                         _ => self.windows[i].closing = true,
                     }
+                }
+            }
+            CtxAct::Electric(wid, on) => {
+                if let Some(key) = self.windows.iter().position(|w| w.id == wid).and_then(|i| self.window_app_key(i)) {
+                    self.set_electric(&key, on);
                 }
             }
             CtxAct::Logout => self.events.push(ShellEvent::Quit),

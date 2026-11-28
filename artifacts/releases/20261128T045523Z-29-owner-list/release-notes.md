@@ -86,3 +86,9 @@ Environment: Arch Linux; pictures are app test renders or headless compositor fr
 - Checks: pack and filtering test, playback command test with a stand-in player, desktop scenario (which sound for
   which action, silence when off). Screenshot sounds/158-sound-settings.png.
 - **Not tested:** listening. Levels and click-free edges were measured; whether they are satisfying is untested.
+
+## Wavy sliders and electric border
+- Sliders wave while adjusted (Settings → Animations → Wavy sliders; off with Reduce motion). An electric border for
+  chosen applications only (title-bar menu, or Settings → Windows with six colours).
+- Checks: effect drawing test, scenario (wave moves, settles, switches off; border only on the chosen app; handed to
+  the GPU renderer as four strips). Screenshots effects/*.png. GPU cost on real hardware not measured.
