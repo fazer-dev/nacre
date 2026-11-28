@@ -2028,3 +2028,55 @@ fn side_buttons_reach_apps_and_the_desktop() {
     assert!(!cl.lines[before..].iter().any(|l| l.starts_with("BUTTON")), "the application behind is not told");
     log_line("[PASS] side buttons reach the application under the pointer and move through Settings");
 }
+
+/// Typing into a sticky note when Glass runs as a window on another desktop (the way the owner runs it).
+#[test]
+fn notes_take_typing_in_a_nested_session() {
+    let cfg = std::env::temp_dir().join(format!("glass-e2e-nestednotes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&cfg);
+    std::fs::create_dir_all(&cfg).unwrap();
+    let mut c = setup("nestednotes");
+    c.resize(1920, 1200);
+    let mut cmd = Command::new(glass_binary("glass-session"));
+    cmd.args(["--cpu", "--socket", &format!("glass-e2e-inner-notes-{}", std::process::id())]);
+    cmd.env("GLASS_CONFIG_DIR", &cfg).env_remove("GLASS_NO_WIDGETS");
+    let _session = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 30, |c| c.desktop.externals.values().any(|e| e.pm.is_some())), "the nested window never appeared");
+    let wait = |c: &mut Compositor, ms: u64| {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_millis(ms) {
+            frames(c, 1);
+        }
+    };
+    wait(&mut c, 3000);
+    assert!(c.keyboard_goes_to_client());
+    let tap = |c: &mut Compositor, mods: &[u32], code: u32| {
+        for m in mods {
+            c.key(*m, true);
+        }
+        c.key(code, true);
+        wait(c, 60);
+        c.key(code, false);
+        for m in mods.iter().rev() {
+            c.key(*m, false);
+        }
+        wait(c, 60);
+    };
+    tap(&mut c, &[125], 31); // Super+S: a new note, ready for typing
+    wait(&mut c, 600);
+    tap(&mut c, &[42], 35); // H
+    tap(&mut c, &[], 23); // i
+    tap(&mut c, &[], 57); // space
+    tap(&mut c, &[], 3); // 2
+    tap(&mut c, &[], 28); // Enter
+    tap(&mut c, &[], 45); // x
+    tap(&mut c, &[], 14); // Backspace
+    tap(&mut c, &[], 21); // y
+    tap(&mut c, &[], 1); // Esc
+    wait(&mut c, 800);
+    save(&c, "nested-note-typed.png");
+    let saved = std::fs::read_to_string(cfg.join("notes.json")).unwrap_or_default();
+    assert!(saved.contains(r#""Hi 2\ny""#), "notes: {saved}");
+    log_line("[PASS] nested: Super+S, typing, Enter, Backspace and Esc reach the sticky note");
+    let _ = std::fs::remove_dir_all(&cfg);
+}

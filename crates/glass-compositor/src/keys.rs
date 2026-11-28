@@ -1,6 +1,6 @@
-//! Keyboard handling for frontends that deliver raw evdev key codes (the KMS session): keymap translation through the
-//! seat's xkb state, the shell's shortcuts (the same ones the nested window handles), and text for the shell's own
-//! text fields. Hosted apps get everything that is not a shell shortcut.
+//! Keyboard handling for every frontend (the display session and the nested window): keymap translation through the
+//! seat's xkb state, the shell's shortcuts, sticky notes, and text for the shell's own fields. Hosted apps get
+//! everything that is not a shell shortcut.
 use super::*;
 use glass_ui::edit::{Key as EditKey, Mods};
 use smithay::input::keyboard::{keysyms as ks, Keysym, ModifiersState};
@@ -179,14 +179,39 @@ fn edit_key(sym: u32, ch: Option<char>) -> Option<EditKey> {
     })
 }
 
+/// What a window on another desktop knows about a key that a raw device does not.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HostKey<'a> {
+    /// The text the host's keyboard layout makes of it (dead keys and compose included).
+    pub text: Option<&'a str>,
+    /// An automatic repeat of a held key. Applications repeat keys themselves and must not get it.
+    pub repeat: bool,
+}
+
 impl Compositor {
     /// A raw key event (Linux evdev code, e.g. KEY_A = 30).
     pub fn key_event(&mut self, evdev: u32, pressed: bool) {
+        self.key_input(evdev, pressed, None);
+    }
+    /// The nested window lost the keyboard: let go of the keys it was holding, without acting on them.
+    pub fn release_keys(&mut self, held: impl IntoIterator<Item = u32>) {
+        self.logo_used = true;
+        for code in held {
+            self.key_input(code, false, None);
+        }
+    }
+    /// A key from a raw device (`host`: none) or from a window on another desktop.
+    pub fn key_input(&mut self, evdev: u32, pressed: bool, host: Option<HostKey>) {
         self.dirty = true;
         let Some(kbd) = self.state.seat.get_keyboard() else { return };
         let t = self.state.time_ms();
         self.desktop.note_activity();
         let ctx = Ctx { pressed, goes_to_client: self.keyboard_goes_to_client() && self.desktop.dock_focus.is_none(), logo: self.logo_down, locked: self.desktop.input_captured(), kiosk: self.desktop.kiosk, editing: self.desktop.note_wants_keys() };
+        if host.is_some_and(|h| h.repeat) && ctx.goes_to_client {
+            return;
+        }
+        // the host's text for this key, if it is something typed
+        let typed = host.and_then(|h| h.text).filter(|t| !t.is_empty() && !t.chars().any(char::is_control));
         let st = if pressed { KeyState::Pressed } else { KeyState::Released };
         let mut seen_sym = 0u32;
         let dec = kbd.input(&mut self.state, Keycode::new(evdev + 8), st, SERIAL_COUNTER.next_serial(), t, |_, mods, h| {
@@ -240,10 +265,14 @@ impl Compositor {
             Dec::TaskManager => d.open_task_manager(0),
             Dec::Nothing => {}
             Dec::Edit { sym, ch, ctrl, shift, alt } => {
+                let ch = typed.filter(|_| !ctrl).and_then(|t| t.chars().next()).or(ch);
                 if let Some(key) = edit_key(sym, ch) {
                     let m = Mods { ctrl, shift, alt };
                     d.note_key(key, m);
-                    d.note_key_hold(key, m);
+                    // a host window sends its own repeats
+                    if host.is_none() {
+                        d.note_key_hold(key, m);
+                    }
                 }
             }
             Dec::Text { sym, ch, ctrl } => match sym {
@@ -261,6 +290,8 @@ impl Compositor {
                 _ => {
                     if ctrl && ch.map(|c| c.eq_ignore_ascii_case(&'s')).unwrap_or(false) {
                         d.key_save();
+                    } else if let Some(t) = typed.filter(|_| !ctrl) {
+                        d.key_text(t);
                     } else if let Some(c) = ch.filter(|c| !c.is_control()) {
                         d.key_text(&c.to_string());
                     }

@@ -1,5 +1,22 @@
 # Status
 
+## Round 29 (started 2026-11-27 night) — the owner's list; tick items as they are finished, committed and installed
+- [x] Typing into desktop notes did not work in the nested window (the way the owner runs Glass)
+- [ ] Feedback app; the owner's command "Feedback MOTHERFUCKER" means: read it and fix the items one by one
+- [ ] Gaps for maximized and split windows (screen edges, taskbar, between windows)
+- [ ] Widgets stop drawing/updating when covered or behind maximized/fullscreen windows (stay if seen through glass)
+- [ ] Time-and-day clock widget, chosen font, with or without a card
+- [ ] Media controls widget and music visualizer widgets (several styles)
+- [ ] App and web-address shortcut widgets with choosable icons
+- [ ] More built-in icons for folders and apps, usable in Files
+- [ ] Screen blanking and laptop behaviour
+- [ ] Keyboard shortcut settings (every system shortcut)
+- [ ] Language support (fallback fonts, shaping, input methods) and emoji picker
+- [ ] Updates manager in Settings
+- [ ] Software app: installed packages, Arch repositories, AUR; Flatpak store
+- [ ] Printers: settings page and print dialog with preview and the usual options
+Then: full test run, evidence, install, report.
+
 ## Current (2026-11-27, after round 28)
 Done and installed to ~/.local: Files drag and drop between windows and applications; mouse back/forward buttons;
 sticky notes as desktop widgets; local-only Calendar. Also in this build: widget menus and free resize, Markdown reader

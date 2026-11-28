@@ -8,6 +8,7 @@
 //! Limits (see docs): wl_shm only (no dmabuf/GL clients), no popups, no clipboard, one output.
 pub mod gl;
 mod keys;
+pub use keys::HostKey;
 pub mod kms;
 pub mod kms_gl;
 mod protocols;

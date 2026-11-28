@@ -17,7 +17,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key, NamedKey, PhysicalKey};
+use winit::keyboard::{Key, NamedKey};
 use winit::platform::scancode::PhysicalKeyExtScancode;
 use winit::window::{Window, WindowId};
 
@@ -344,7 +344,7 @@ fn main() {
     let el = EventLoop::new().expect("event loop (needs a Wayland/X11 display; use --headless otherwise)");
     el.set_control_flow(ControlFlow::Poll);
     let child = spawn_client(&comp, &o.spawn);
-    let mut app = App { comp, window: None, gfx: None, last: Instant::now(), ctrl: false, alt: false, logo: false, logo_used: false, shift: false, started: Instant::now(), opts: o, shot_n: 0, child, locked: false, cursor_applied: glass_compositor::CursorView::Default(None) };
+    let mut app = App { comp, window: None, gfx: None, last: Instant::now(), held: Default::default(), started: Instant::now(), opts: o, shot_n: 0, child, locked: false, cursor_applied: glass_compositor::CursorView::Default(None) };
     // the display going away (the session ending) is a normal way to finish, not a crash
     if let Err(e) = el.run_app(&mut app) {
         eprintln!("glass-session: {e}");
@@ -391,12 +391,8 @@ struct App {
     window: Option<Arc<Window>>,
     gfx: Option<Gfx>,
     last: Instant,
-    ctrl: bool,
-    alt: bool,
-    logo: bool,
-    /// Another key was pressed while Super was held (so releasing Super alone does not open the launcher).
-    logo_used: bool,
-    shift: bool,
+    /// Keys held in the window (released if the host takes the keyboard away).
+    held: std::collections::HashSet<u32>,
     started: Instant,
     opts: Opts,
     shot_n: u32,
@@ -608,25 +604,6 @@ impl ApplicationHandler for App {
                 el.exit()
             }
             WindowEvent::RedrawRequested => self.redraw(el),
-            WindowEvent::ModifiersChanged(m) => {
-                self.ctrl = m.state().control_key();
-                let was_alt = self.alt;
-                self.alt = m.state().alt_key();
-                if was_alt && !self.alt {
-                    self.comp.desktop.switcher_commit(); // Alt released: switch to the chosen window
-                    self.comp.mark_dirty();
-                }
-                let was_logo = self.logo;
-                self.logo = m.state().super_key();
-                if was_logo && !self.logo && !self.logo_used {
-                    self.comp.desktop.toggle_launcher(); // tap Super: launcher
-                    self.comp.mark_dirty();
-                }
-                if self.logo && !was_logo {
-                    self.logo_used = false;
-                }
-                self.shift = m.state().shift_key();
-            }
             WindowEvent::CursorMoved { position, .. } => self.comp.pointer_move(position.x as f32, position.y as f32),
             WindowEvent::MouseWheel { delta, .. } => {
                 let lines = match delta {
@@ -642,110 +619,29 @@ impl ApplicationHandler for App {
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => self.comp.pointer_button(state == ElementState::Pressed),
             WindowEvent::KeyboardInput { event, .. } => {
                 let pressed = event.state == ElementState::Pressed;
-                self.comp.desktop.note_activity();
-                if self.comp.desktop.input_captured() {
-                    // locked: only the password box listens; nothing reaches a client and no shortcut works
-                    if pressed {
-                        let d = &mut self.comp.desktop;
-                        match &event.logical_key {
-                            Key::Named(NamedKey::Enter) => d.key_enter(),
-                            Key::Named(NamedKey::Backspace) => d.key_backspace(),
-                            Key::Named(NamedKey::Escape) => d.key_escape(),
-                            Key::Named(NamedKey::Space) => d.key_text(" "),
-                            Key::Character(c) if !self.ctrl && !self.logo => d.key_text(c.as_str()),
-                            _ => {}
-                        }
+                if pressed && matches!(event.logical_key, Key::Named(NamedKey::F12)) && !self.comp.desktop.input_captured() {
+                    self.shot_n += 1;
+                    let p = PathBuf::from(format!("glass-session-{}.png", self.shot_n));
+                    match &self.gfx {
+                        Some(Gfx::Gpu { renderer, .. }) => println!("screenshot: {} ({:?})", p.display(), save_rgba(&p, renderer.read_fb(), renderer.size())),
+                        _ => println!("screenshot: {} ({:?})", p.display(), self.comp.save_screen_png(&p)),
                     }
                     return;
                 }
-                // shell-level keys are never forwarded
-                if pressed {
-                    if self.logo {
-                        self.logo_used = true;
-                        let d = &mut self.comp.desktop;
-                        let (ctrl, shift) = (self.ctrl, self.shift);
-                        match &event.logical_key {
-                            Key::Named(NamedKey::ArrowLeft) if ctrl => return { d.super_shortcut(if shift { "movedesk-" } else { "desk-" }); },
-                            Key::Named(NamedKey::ArrowRight) if ctrl => return { d.super_shortcut(if shift { "movedesk+" } else { "desk+" }); },
-                            Key::Named(NamedKey::Tab) => return { d.super_shortcut("tab"); },
-                            Key::Named(NamedKey::ArrowLeft) => return d.key_snap_arrow('l'),
-                            Key::Named(NamedKey::ArrowRight) => return d.key_snap_arrow('r'),
-                            Key::Named(NamedKey::ArrowUp) => return d.key_snap_arrow('u'),
-                            Key::Named(NamedKey::ArrowDown) => return d.key_snap_arrow('d'),
-                            Key::Named(NamedKey::Space) => return d.toggle_launcher(),
-                            Key::Character(c) if c.as_str().eq_ignore_ascii_case("f") => return d.key_toggle_fullscreen(),
-                            Key::Character(c) if d.super_shortcut(c.as_str()) => return,
-                            _ => {}
-                        }
+                // everything else goes the same way as in the display session
+                if let Some(code) = event.physical_key.to_scancode() {
+                    if pressed {
+                        self.held.insert(code);
+                    } else {
+                        self.held.remove(&code);
                     }
-                    match &event.logical_key {
-                        Key::Named(NamedKey::AudioVolumeUp) => return self.comp.desktop.key_volume(5),
-                        Key::Named(NamedKey::AudioVolumeDown) => return self.comp.desktop.key_volume(-5),
-                        Key::Named(NamedKey::AudioVolumeMute) => return self.comp.desktop.key_mute(),
-                        Key::Named(NamedKey::BrightnessUp) => return self.comp.desktop.key_brightness(1),
-                        Key::Named(NamedKey::BrightnessDown) => return self.comp.desktop.key_brightness(-1),
-                        Key::Named(NamedKey::F4) if self.alt => {
-                            return self.comp.desktop.key_close_window();
-                        }
-                        Key::Named(NamedKey::Escape) if self.ctrl && self.shift => return self.comp.desktop.open_task_manager(0),
-                        Key::Named(NamedKey::F11) => return self.comp.desktop.key_toggle_fullscreen(),
-                        Key::Named(NamedKey::F1) => return self.comp.desktop.toggle_launcher(),
-                        Key::Named(NamedKey::F10) if self.alt => return self.comp.desktop.key_toggle_maximize(),
-                        Key::Named(NamedKey::F9) if self.alt => return self.comp.desktop.key_minimize_window(),
-                        Key::Named(NamedKey::F2) => return self.comp.desktop.key_dock_focus(),
-                        Key::Named(NamedKey::F4) => return self.comp.desktop.key_quick_settings(),
-                        Key::Named(NamedKey::F3) => return self.comp.desktop.key_cycle_window(),
-                        Key::Named(NamedKey::Tab) if self.alt => return self.comp.desktop.key_switcher(!self.shift),
-                        Key::Character(c) if self.ctrl && c.as_str().eq_ignore_ascii_case("w") => return self.comp.desktop.key_close_window(),
-                        Key::Named(k @ (NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::ArrowUp | NamedKey::ArrowDown)) if self.alt => {
-                            let (dx, dy) = match k {
-                                NamedKey::ArrowLeft => (-24.0, 0.0),
-                                NamedKey::ArrowRight => (24.0, 0.0),
-                                NamedKey::ArrowUp => (0.0, -24.0),
-                                _ => (0.0, 24.0),
-                            };
-                            return if self.shift { self.comp.desktop.key_resize_window(dx, dy) } else { self.comp.desktop.key_move_window(dx, dy) };
-                        }
-                        Key::Named(NamedKey::F12) => {
-                            self.shot_n += 1;
-                            let p = PathBuf::from(format!("glass-session-{}.png", self.shot_n));
-                            match &self.gfx {
-                                Some(Gfx::Gpu { renderer, .. }) => println!("screenshot: {} ({:?})", p.display(), save_rgba(&p, renderer.read_fb(), renderer.size())),
-                                _ => println!("screenshot: {} ({:?})", p.display(), self.comp.save_screen_png(&p)),
-                            }
-                            return;
-                        }
-                        _ => {}
-                    }
+                    self.comp.key_input(code, pressed, Some(glass_compositor::HostKey { text: event.text.as_deref(), repeat: event.repeat }));
                 }
-                if self.comp.keyboard_goes_to_client() && self.comp.desktop.dock_focus.is_none() {
-                    if let (PhysicalKey::Code(_), Some(sc)) = (event.physical_key, event.physical_key.to_scancode()) {
-                        self.comp.key(sc, pressed);
-                    }
-                } else if pressed {
-                    let d = &mut self.comp.desktop;
-                    match &event.logical_key {
-                        Key::Named(NamedKey::Backspace) => d.key_backspace(),
-                        Key::Named(NamedKey::Tab) => d.key_tab(),
-                        Key::Named(NamedKey::Enter) => d.key_enter(),
-                        Key::Named(NamedKey::Escape) => d.key_escape(),
-                        Key::Named(NamedKey::ArrowUp) => d.key_up(),
-                        Key::Named(NamedKey::ArrowDown) => d.key_down(),
-                        Key::Named(NamedKey::ArrowLeft) => d.key_left(),
-                        Key::Named(NamedKey::ArrowRight) => d.key_right(),
-                        Key::Named(NamedKey::Home) => d.key_home(),
-                        Key::Named(NamedKey::End) => d.key_end(),
-                        Key::Character(c) if self.ctrl && c.as_str().eq_ignore_ascii_case("s") => d.key_save(),
-                        Key::Named(NamedKey::Space) => d.key_text(" "),
-                        _ => {
-                            if let Some(t) = &event.text {
-                                if !t.chars().any(|c| c.is_control()) {
-                                    d.key_text(t);
-                                }
-                            }
-                        }
-                    }
-                }
+            }
+            // the host took the keyboard: nothing stays pressed
+            WindowEvent::Focused(false) => {
+                let held = std::mem::take(&mut self.held);
+                self.comp.release_keys(held);
             }
             _ => {}
         }
