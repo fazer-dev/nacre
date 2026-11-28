@@ -1,4 +1,5 @@
 //! Desktop state machine: windows, dock, launcher, top bar. Input-driven, time supplied by caller.
+use crate::media;
 use glass_ui::anim::{lerp, Spring, SPRING_HOVER, SPRING_POP, SPRING_SMOOTH};
 use glass_ui::canvas::Canvas;
 use glass_ui::icons::{app_icon, Icon};
@@ -52,6 +53,8 @@ pub mod notes;
 mod graphics_ui;
 #[path = "nav.rs"]
 mod nav;
+#[path = "media_ui.rs"]
+mod media_ui;
 #[path = "occlusion.rs"]
 pub mod occlusion;
 #[path = "lock.rs"]
@@ -280,6 +283,18 @@ pub struct Desktop {
     fitted_gaps: (f32, f32, f32),
     /// Which pages each of the desktop's windows has shown (the mouse's back and forward buttons).
     page_history: std::collections::HashMap<u32, nav::PageHistory>,
+    /// Music players (real sessions start it when first needed), what they play, and the sound for visualizers.
+    pub media: Option<media::Media>,
+    pub media_enabled: bool,
+    pub player: Option<media::Player>,
+    pub audio: Option<media::Audio>,
+    pub levels: media::Levels,
+    /// (a visible widget shows the player, a visible widget shows the sound)
+    media_wanted: (bool, bool),
+    /// When the sound was last wanted, and when capturing may be tried again after it failed.
+    audio_used: std::time::Instant,
+    audio_retry: std::time::Instant,
+    media_redrawn: std::time::Instant,
     /// Settings → Graphics: what was found (looked up when the page is first shown).
     pub graphics: Option<crate::graphics::Report>,
     /// More than one graphics card (asked once, when a menu first needs to know).
@@ -554,6 +569,15 @@ impl Desktop {
             widgets: WidgetLayer::new(),
             notes: Default::default(),
             graphics: None,
+            media: None,
+            media_enabled: false,
+            player: None,
+            audio: None,
+            levels: Default::default(),
+            media_wanted: (false, false),
+            audio_used: std::time::Instant::now(),
+            audio_retry: std::time::Instant::now(),
+            media_redrawn: std::time::Instant::now(),
             page_history: Default::default(),
             snapped: Default::default(),
             fitted_gaps: (6.0, 6.0, 8.0),
@@ -2133,14 +2157,18 @@ impl Desktop {
             c.end_layer();
             self.dropdown = None;
             self.peek = Default::default();
+            self.media_wanted = (false, false);
+            self.tick_media();
             self.ui.end_frame();
             return a;
         }
+        self.media_wanted = (false, false);
         if fs.is_none() && !self.kiosk {
             self.notes_pointer();
             animating |= self.draw_widgets(c, dt_ms);
             animating |= self.tick_stickies();
         }
+        self.tick_media();
 
         // Keyboard focus belongs to a window: switching the active window clears it.
         let active = self.windows.iter().rev().find(|w| !w.closing && !w.minimized).map(|w| w.id);

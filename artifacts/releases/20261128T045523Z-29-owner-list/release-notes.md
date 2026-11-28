@@ -25,3 +25,11 @@ Environment: Arch Linux; pictures are app test renders or headless compositor fr
 - Large digits and the date, any installed or Google font, with or without a card (chosen when adding or from its menu).
 - Fixed: the font picker's "On this computer" list showed only downloaded fonts (system fonts were dropped).
 - Checks: clock scenario, font picker scenario, layout saving. Screenshots clock/*.png (test renders).
+
+## Media controls and visualizers
+- "Now playing" widget (cover, title, progress, previous / play / next) and a Visualizer widget with bars, mirrored
+  bars, wave and ring styles; the keyboard's media keys work. Players are followed and sound captured only while a
+  widget shows them (not hidden, covered, fullscreen or locked).
+- Checks: audio analysis test; scenario with a stand-in player on a private bus and generated noise; one-second capture
+  check on this machine (bytes counted only). Screenshot media/134-media-widgets.png (noise input).
+- Not tested: a real player application; covers given as web addresses are not shown.

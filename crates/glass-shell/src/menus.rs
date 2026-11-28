@@ -24,6 +24,7 @@ pub enum CtxAct {
     WidgetSize(usize, usize),
     WidgetCard(usize),
     WidgetFont(usize),
+    WidgetStyle(usize, usize),
     /// Start a desktop-entry action ("New Window", ...).
     Launch(Vec<String>),
     /// A new sticky note at this point.
@@ -246,6 +247,7 @@ impl Desktop {
             CtxAct::WidgetSize(i, s) => self.set_widget_size(i, s),
             CtxAct::WidgetCard(i) => self.toggle_widget_card(i),
             CtxAct::WidgetFont(i) => self.open_widget_font_picker(i),
+            CtxAct::WidgetStyle(i, k) => self.set_widget_style(i, k),
             CtxAct::Launch(argv) => self.events.push(ShellEvent::Launch { argv }),
             CtxAct::Page(p) => self.open_settings_page(p),
             CtxAct::OpenApp(k) => self.open_app(k),

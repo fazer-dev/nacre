@@ -982,6 +982,8 @@ impl Compositor {
         if std::env::var("GLASS_NO_WIDGETS").is_err() {
             desktop.load_stickies();
         }
+        // (tests with stand-in services must not reach the machine's players or sound)
+        desktop.media_enabled = std::env::var("GLASS_SERVICES").map_or(true, |v| v != "fake");
         desktop.external_launch = true;
         desktop.refresh_installed();
         // GLASS_SERVICES=fake gives tests/screenshots a deterministic machine (never touches the real one)

@@ -38,3 +38,9 @@ Fullscreen applications hide them as before. Glass's own applications count as g
 *Add* puts it on a card; *No card* draws it straight on the wallpaper. Right-click it for **Font…** (installed
 families, or Google Fonts after downloading), **Show card / Hide card** and sizes. Resize it like any widget; the
 digits grow with it.
+
+## Now playing and Visualizer
+*Now playing* controls the player that is running (any app offering MPRIS: browsers, Spotify, VLC...). Covers are
+shown when the player gives a file on this computer. The *Visualizer* draws what the computer is playing (the output,
+never a microphone) with `parec` or `pw-record`; right-click it for **Style** (Bars, Mirrored bars, Wave, Ring) and
+**Hide card**. Both stop working in the background while hidden, covered or locked. Media keys control the player.

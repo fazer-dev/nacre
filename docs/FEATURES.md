@@ -75,7 +75,7 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 5.4 | Volume/brightness pop-ups and media keys | M W K | ✅ | |
 | 5.5 | Night light / colour temperature | K M W | ⬜ | |
 | 5.6 | Focus modes / schedules | M W | ⬜ | |
-| 5.7 | Media controls (MPRIS) | K M W | ⬜ | |
+| 5.7 | Media controls (MPRIS) | K M W | ✅ | Now playing widget and media keys; Visualizer widget (docs/WIDGETS.md) |
 
 ## 6. Settings
 | # | Feature | Src | Status | Note |

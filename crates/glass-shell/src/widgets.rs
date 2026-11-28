@@ -4,6 +4,7 @@
 //! the glass card, placement, dragging, sizes, the gallery and saving the layout. A widget draws only inside the
 //! rectangle it is given and reports clicks by returning a [`WidgetAction`]. See docs/WIDGETS.md.
 use super::*;
+use crate::media;
 use chrono::{DateTime, Datelike, Local, Timelike};
 
 /// What a widget can ask the shell to do when it is clicked.
@@ -13,6 +14,7 @@ pub enum WidgetAction {
     OpenPage(usize),
     OpenApp(AppKind),
     Launch(Vec<String>),
+    Media(media::Cmd),
 }
 
 /// Read-only view of the world handed to a widget each frame.
@@ -23,6 +25,10 @@ pub struct WidgetCtx<'a> {
     pub sys: &'a SysState,
     pub history: &'a [HistItem],
     pub stats: &'a Stats,
+    /// The music or video player, if one is open.
+    pub player: Option<&'a media::Player>,
+    /// How loud the computer's sound is right now.
+    pub levels: &'a media::Levels,
     /// Pointer in layout units; far off-screen when the widget is not under the pointer.
     pub mouse: (f32, f32),
     pub clicked: bool,
@@ -107,6 +113,20 @@ pub trait Widget {
     fn font_choice(&self) -> Option<String> {
         None
     }
+    /// Looks it can take on, and the one in use.
+    fn styles(&self) -> &'static [&'static str] {
+        &[]
+    }
+    fn style(&self) -> usize {
+        0
+    }
+    /// Needs to know what is playing / how it sounds.
+    fn wants_player(&self) -> bool {
+        false
+    }
+    fn wants_sound(&self) -> bool {
+        false
+    }
     /// Needs CPU/memory statistics.
     fn wants_stats(&self) -> bool {
         false
@@ -145,6 +165,8 @@ impl Registry {
         r.register("notifications", || Box::new(NotificationsWidget));
         r.register("note", || Box::new(NoteWidget { id: 0 }));
         r.register("dayclock", || Box::new(DayClockWidget { font: String::new(), card: true }));
+        r.register("media", || Box::new(MediaWidget));
+        r.register("visualizer", || Box::new(VisualizerWidget { style: 0, card: true }));
         r
     }
     pub fn register(&mut self, kind: &'static str, f: Factory) {
@@ -420,6 +442,12 @@ impl Desktop {
         p.w.set_config(to);
         self.widgets_save();
     }
+    pub fn set_widget_style(&mut self, i: usize, style: usize) {
+        if let Some(p) = self.widgets.items.get_mut(i) {
+            p.w.set_config(&format!("style={style}"));
+            self.widgets_save();
+        }
+    }
     pub fn set_widget_size(&mut self, i: usize, size: usize) {
         let (cols, rows) = self.widget_grid();
         let Some(p) = self.widgets.items.get(i) else { return };
@@ -566,6 +594,8 @@ impl Desktop {
         // statistics once a second, only when a visible widget wants them
         self.widgets.stats_ms += dt_ms;
         let wants = self.widgets.items.iter().zip(&seen).any(|(p, seen)| *seen && p.w.wants_stats());
+        // the player and the sound are only followed while something visible shows them
+        self.media_wanted = (self.widgets.items.iter().zip(&seen).any(|(p, seen)| *seen && p.w.wants_player()), self.widgets.items.iter().zip(&seen).any(|(p, seen)| *seen && p.w.wants_sound()));
         if wants && (self.widgets.stats_ms >= 1000.0 || self.widgets.sampled.is_none_or(|t| t.elapsed().as_millis() >= 1000)) {
             self.widgets.stats_ms = 0.0;
             self.widgets.sampled = Some(std::time::Instant::now());
@@ -605,6 +635,8 @@ impl Desktop {
                 sys: &self.sys,
                 history: &self.history,
                 stats: &self.widgets.stats,
+                player: self.player.as_ref(),
+                levels: &self.levels,
                 mouse: if live && !editing { (self.ui.mx, self.ui.my) } else { (-1000.0, -1000.0) },
                 clicked: live && !editing && self.ui.clicked,
             };
@@ -633,6 +665,7 @@ impl Desktop {
             WidgetAction::OpenPage(p) => self.open_settings_page(p),
             WidgetAction::OpenApp(k) => self.open_app(k),
             WidgetAction::Launch(argv) => self.events.push(ShellEvent::Launch { argv }),
+            WidgetAction::Media(cmd) => self.media_command(cmd),
         }
     }
 
@@ -919,6 +952,199 @@ impl Widget for DayClockWidget {
             c.text_face(x, base, text, s, face, col);
         }
         cx.clicked_in(r).then_some(WidgetAction::OpenCalendar)
+    }
+}
+
+/// What is playing, with play/pause and skip.
+pub struct MediaWidget;
+impl Widget for MediaWidget {
+    fn kind(&self) -> &'static str {
+        "media"
+    }
+    fn title(&self) -> &'static str {
+        "Now playing"
+    }
+    fn about(&self) -> &'static str {
+        "Controls for your music and videos"
+    }
+    fn sizes(&self) -> &'static [(u8, u8)] {
+        &[(4, 2), (3, 2), (6, 2)]
+    }
+    fn min_size(&self) -> (f32, f32) {
+        (210.0, 130.0)
+    }
+    fn wants_player(&self) -> bool {
+        true
+    }
+    fn draw(&mut self, c: &mut Canvas, r: Rect, _size: usize, cx: &WidgetCtx) -> Option<WidgetAction> {
+        let t = cx.t;
+        let Some(p) = cx.player else {
+            let a = "Nothing is playing";
+            let w = c.text_width(a, 14.0, true);
+            c.text(r.x + (r.w - w) / 2.0, r.y + r.h / 2.0 - 4.0, a, 14.0, true, t.text);
+            let b = c.ellipsize("Start a music or video app", 12.0, false, r.w);
+            let w = c.text_width(&b, 12.0, false);
+            c.text(r.x + (r.w - w) / 2.0, r.y + r.h / 2.0 + 16.0, &b, 12.0, false, t.text_dim);
+            return None;
+        };
+        // the cover beside the words, when there is room
+        let side = (r.h).min(r.w * 0.4);
+        let art = Rect::new(r.x, r.y + (r.h - side) / 2.0, side, side);
+        let with_art = r.w >= 250.0;
+        if with_art {
+            c.fill_rrect(art, 10.0, t.wash(24));
+            match &p.art {
+                Some(pm) => {
+                    let k = (art.w / pm.width() as f32).max(art.h / pm.height() as f32);
+                    c.push_clip_rounded(art, 10.0);
+                    c.draw_image_k(art.x + (art.w - pm.width() as f32 * k) / 2.0, art.y + (art.h - pm.height() as f32 * k) / 2.0, pm, k * c.scale(), 0.0);
+                    c.pop_clip();
+                }
+                None => {
+                    // a note
+                    let (x, y, u) = (art.x + art.w / 2.0, art.y + art.h / 2.0, art.w * 0.18);
+                    c.line(x + u * 0.7, y - u * 1.3, x + u * 0.7, y + u * 0.8, u * 0.22, t.text_dim);
+                    c.line(x + u * 0.7, y - u * 1.3, x + u * 1.4, y - u * 0.8, u * 0.22, t.text_dim);
+                    c.fill_circle(x + u * 0.15, y + u * 0.85, u * 0.6, t.text_dim);
+                }
+            }
+        }
+        let x = if with_art { art.right() + 14.0 } else { r.x };
+        let w = r.right() - x;
+        let title = if p.title.is_empty() { p.name.clone() } else { p.title.clone() };
+        let title = c.ellipsize(&title, 15.0, true, w);
+        c.text(x, r.y + 16.0, &title, 15.0, true, t.text);
+        let under = if p.artist.is_empty() { p.name.clone() } else { p.artist.clone() };
+        let under = c.ellipsize(&under, 12.5, false, w);
+        c.text(x, r.y + 35.0, &under, 12.5, false, t.text_dim);
+        if let Some(k) = p.progress() {
+            let bar = Rect::new(x, r.y + 46.0, w, 4.0);
+            c.fill_rrect(bar, 2.0, t.wash(40));
+            c.fill_rrect(Rect::new(bar.x, bar.y, (bar.w * k).max(2.0), bar.h), 2.0, t.accent);
+        }
+        let mut action = None;
+        let cy = r.bottom() - 20.0;
+        let mid = x + w / 2.0;
+        for (cmd, dx, rad, on) in [(media::Cmd::Previous, -52.0, 15.0, p.can_previous), (media::Cmd::PlayPause, 0.0, 19.0, true), (media::Cmd::Next, 52.0, 15.0, p.can_next)] {
+            let b = Rect::new(mid + dx - rad, cy - rad, 2.0 * rad, 2.0 * rad);
+            let hover = on && cx.hover(b);
+            c.fill_circle(mid + dx, cy, rad, if cmd == media::Cmd::PlayPause { t.accent } else { t.wash(if hover { 50 } else { 22 }) });
+            if hover && cmd == media::Cmd::PlayPause {
+                c.stroke_rrect(b, rad, 2.0, t.text);
+            }
+            let ink = if cmd == media::Cmd::PlayPause { t.accent_text } else if on { t.text } else { t.wash(80) };
+            let (bx, u) = (mid + dx, rad * 0.4);
+            match cmd {
+                media::Cmd::PlayPause if p.playing => {
+                    c.fill_rrect(Rect::new(bx - u * 0.9, cy - u, u * 0.6, 2.0 * u), 1.5, ink);
+                    c.fill_rrect(Rect::new(bx + u * 0.3, cy - u, u * 0.6, 2.0 * u), 1.5, ink);
+                }
+                media::Cmd::PlayPause => c.fill_poly(&[(bx - u * 0.7, cy - u), (bx + u, cy), (bx - u * 0.7, cy + u)], ink),
+                _ => {
+                    let d = if cmd == media::Cmd::Next { 1.0 } else { -1.0 };
+                    c.fill_poly(&[(bx - d * u, cy - u), (bx + d * u * 0.55, cy), (bx - d * u, cy + u)], ink);
+                    c.line(bx + d * u * 0.85, cy - u, bx + d * u * 0.85, cy + u, 2.2, ink);
+                }
+            }
+            if on && cx.clicked_in(b) {
+                action = Some(WidgetAction::Media(cmd));
+            }
+        }
+        action
+    }
+}
+
+/// The computer's sound, drawn.
+pub struct VisualizerWidget {
+    pub style: u8,
+    pub card: bool,
+}
+const VISUALS: [&str; 4] = ["Bars", "Mirrored bars", "Wave", "Ring"];
+impl Widget for VisualizerWidget {
+    fn kind(&self) -> &'static str {
+        "visualizer"
+    }
+    fn title(&self) -> &'static str {
+        "Visualizer"
+    }
+    fn about(&self) -> &'static str {
+        "Moves with the music, in four styles"
+    }
+    fn sizes(&self) -> &'static [(u8, u8)] {
+        &[(4, 2), (3, 3), (6, 2), (8, 3)]
+    }
+    fn min_size(&self) -> (f32, f32) {
+        (160.0, 90.0)
+    }
+    fn styles(&self) -> &'static [&'static str] {
+        &VISUALS
+    }
+    fn style(&self) -> usize {
+        self.style as usize
+    }
+    fn config(&self) -> String {
+        format!("style={};card={}", self.style, u8::from(self.card))
+    }
+    fn set_config(&mut self, c: &str) {
+        for part in c.split(';') {
+            match part.split_once('=') {
+                Some(("card", v)) => self.card = v != "0",
+                Some(("style", v)) => self.style = v.parse::<u8>().ok().filter(|s| (*s as usize) < VISUALS.len()).unwrap_or(0),
+                _ => {}
+            }
+        }
+    }
+    fn bare(&self) -> bool {
+        !self.card
+    }
+    fn card_choice(&self) -> bool {
+        true
+    }
+    fn wants_sound(&self) -> bool {
+        true
+    }
+    fn draw(&mut self, c: &mut Canvas, r: Rect, _size: usize, cx: &WidgetCtx) -> Option<WidgetAction> {
+        let l = cx.levels;
+        let a = cx.t.accent;
+        let hi = if self.card { cx.t.text } else { [255, 255, 255, 235] };
+        // from the accent colour (low) towards white (high)
+        let tone = |k: f32| -> [u8; 4] { [0, 1, 2, 3].map(|i| (a[i] as f32 + (hi[i] as f32 - a[i] as f32) * k) as u8) };
+        let n = media::BANDS;
+        match self.style {
+            0 | 1 => {
+                let step = r.w / n as f32;
+                let w = (step * 0.68).max(1.5);
+                for (i, v) in l.bands.iter().enumerate() {
+                    let h = (v * r.h).max(2.5);
+                    let x = r.x + i as f32 * step + (step - w) / 2.0;
+                    let y = if self.style == 0 { r.bottom() - h } else { r.y + (r.h - h) / 2.0 };
+                    c.fill_rrect(Rect::new(x, y, w, h), w / 2.0, tone(i as f32 / n as f32 * 0.7));
+                }
+            }
+            2 => {
+                let mid = r.y + r.h / 2.0;
+                // quiet music still shows
+                let gain = (r.h / 2.0) * (0.8 / l.wave.iter().fold(0.25f32, |m, v| m.max(v.abs())));
+                let points: Vec<(f32, f32)> = l.wave.iter().enumerate().map(|(i, v)| (r.x + r.w * i as f32 / (media::WAVE - 1) as f32, mid - v * gain)).collect();
+                c.polyline(&points, 6.0, [a[0], a[1], a[2], 70]);
+                c.polyline(&points, 2.2, tone(0.35));
+            }
+            _ => {
+                let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+                let outer = r.w.min(r.h) / 2.0;
+                let inner = outer * (0.46 + 0.08 * (l.loud * 3.0).min(1.0));
+                let spokes = n * 2;
+                for i in 0..spokes {
+                    // mirrored so the ring closes without a seam
+                    let band = if i < n { i } else { spokes - 1 - i };
+                    let angle = i as f32 / spokes as f32 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+                    let (s, co) = angle.sin_cos();
+                    let to = inner + 2.0 + l.bands[band] * (outer - inner - 3.0).max(0.0);
+                    c.line(x + co * inner, y + s * inner, x + co * to, y + s * to, (outer * 0.045).max(1.5), tone(band as f32 / n as f32 * 0.7));
+                }
+            }
+        }
+        None
     }
 }
 

@@ -530,6 +530,11 @@ impl Desktop {
                 }
             }
         }
+        for (k, name) in p.w.styles().iter().enumerate() {
+            if k != p.w.style() {
+                items.push((format!("Style: {name}"), CtxAct::WidgetStyle(i, k)));
+            }
+        }
         if p.w.card_choice() {
             items.push((if p.w.bare() { "Show card".into() } else { "Hide card".into() }, CtxAct::WidgetCard(i)));
         }

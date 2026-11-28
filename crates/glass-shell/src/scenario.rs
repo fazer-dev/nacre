@@ -2385,6 +2385,129 @@ mod focused {
         s
     }
 
+    /// A stand-in music player for the media widget.
+    struct FakePlayer {
+        playing: bool,
+        track: usize,
+        calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+    struct FakeRoot;
+    #[zbus::interface(name = "org.mpris.MediaPlayer2")]
+    impl FakeRoot {
+        #[zbus(property)]
+        fn identity(&self) -> String {
+            "Test Player".into()
+        }
+    }
+    #[zbus::interface(name = "org.mpris.MediaPlayer2.Player")]
+    impl FakePlayer {
+        fn play_pause(&mut self) {
+            self.playing = !self.playing;
+            self.calls.lock().unwrap().push("PlayPause".into());
+        }
+        fn next(&mut self) {
+            self.track += 1;
+            self.calls.lock().unwrap().push("Next".into());
+        }
+        fn previous(&mut self) {
+            self.track = self.track.saturating_sub(1);
+            self.calls.lock().unwrap().push("Previous".into());
+        }
+        #[zbus(property)]
+        fn playback_status(&self) -> String {
+            if self.playing { "Playing" } else { "Paused" }.into()
+        }
+        #[zbus(property)]
+        fn metadata(&self) -> std::collections::HashMap<String, zbus::zvariant::OwnedValue> {
+            use zbus::zvariant::Value;
+            let own = |v: Value| v.try_to_owned().unwrap();
+            [("xesam:title", own(Value::from(["Glass Rain", "Second Song", "Third"][self.track.min(2)]))), ("xesam:artist", own(Value::from(vec!["The Panes".to_string()]))), ("mpris:length", own(Value::from(200_000_000i64)))].into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+        }
+        #[zbus(property)]
+        fn position(&self) -> i64 {
+            50_000_000
+        }
+        #[zbus(property)]
+        fn can_go_next(&self) -> bool {
+            true
+        }
+        #[zbus(property)]
+        fn can_go_previous(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn media_controls_and_visualizers() {
+        let _turn = serial();
+        let bus = PrivateBus::start();
+        let mut h = fresh("media");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let s = &mut h;
+        // noise in place of the computer's sound
+        let script = std::env::temp_dir().join(format!("glass-noise-{}.sh", std::process::id()));
+        std::fs::write(&script, "#!/bin/sh\nwhile :; do head -c 2048 /dev/urandom; sleep 0.02; done\n").unwrap();
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        unsafe { std::env::set_var("GLASS_AUDIO_CAPTURE", &script) };
+        let calls: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+        let _player = zbus::blocking::connection::Builder::address(bus.addr.as_str()).unwrap().name("org.mpris.MediaPlayer2.glasstest").unwrap().serve_at("/org/mpris/MediaPlayer2", FakeRoot).unwrap().serve_at("/org/mpris/MediaPlayer2", FakePlayer { playing: true, track: 0, calls: calls.clone() }).unwrap().build().unwrap();
+        s.d.windows.clear();
+        s.d.widgets.items.clear();
+        s.d.settings.widgets_show = true;
+        s.d.media = Some(crate::media::Media::start(Some(&bus.addr)).unwrap());
+        s.d.media_enabled = true;
+        s.d.add_widget("media");
+        for style in 0..4 {
+            s.d.add_widget("visualizer");
+            let i = s.d.widgets.items.len() - 1;
+            s.d.set_widget_style(i, style);
+        }
+        let wait = |s: &mut Harness, until: &dyn Fn(&Harness) -> bool| {
+            let t0 = std::time::Instant::now();
+            while !until(s) && t0.elapsed().as_secs() < 8 {
+                s.frame();
+                s.d.poll_services();
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            until(s)
+        };
+        let ok = wait(s, &|s| s.d.player.as_ref().is_some_and(|p| p.title == "Glass Rain" && p.artist == "The Panes" && p.name == "Test Player" && p.playing));
+        s.check("the widget learns what is playing", ok, format!("{:?}", s.d.player.as_ref().map(|p| (p.title.clone(), p.name.clone()))));
+        let ok = wait(s, &|s| s.d.levels.serial > 3 && s.d.levels.loud > 0.05);
+        s.check("visualizers hear the sound", ok, format!("{} {}", s.d.levels.serial, s.d.levels.loud));
+        s.mv(300.0, 700.0);
+        s.settle();
+        s.shot(shots_dir.as_deref(), "134-media-widgets.png");
+        // the buttons control the player
+        let r = s.d.widget_rect(0).inset(14.0);
+        let art = r.h.min(r.w * 0.4);
+        let mid = r.x + art + 14.0 + (r.w - art - 14.0) / 2.0;
+        s.click(mid, r.bottom() - 20.0);
+        let ok = wait(s, &|s| s.d.player.as_ref().is_some_and(|p| !p.playing));
+        s.check("pause", ok, format!("{:?}", calls.lock().unwrap()));
+        s.click(mid + 52.0, r.bottom() - 20.0);
+        let ok = wait(s, &|s| s.d.player.as_ref().is_some_and(|p| p.title == "Second Song"));
+        s.check("next", ok, format!("{:?}", calls.lock().unwrap()));
+        // the keyboard's media keys
+        s.d.media_command(crate::media::Cmd::Previous);
+        let ok = wait(s, &|s| s.d.player.as_ref().is_some_and(|p| p.title == "Glass Rain"));
+        s.check("the media keys work", ok, format!("{:?}", calls.lock().unwrap()));
+        // hidden widgets stop listening
+        s.d.settings.widgets_show = false;
+        let ok = wait(s, &|s| s.d.audio.is_none());
+        s.check("with the widgets hidden nothing listens to the sound", ok, "stopped".into());
+        s.d.settings.widgets_show = true;
+        let ok = wait(s, &|s| s.d.audio.is_some());
+        s.check("and starts again when they show", ok, "started".into());
+        s.d.locked = true;
+        let ok = wait(s, &|s| s.d.audio.is_none());
+        s.check("a locked screen does not listen", ok, "stopped".into());
+        s.d.locked = false;
+        unsafe { std::env::remove_var("GLASS_AUDIO_CAPTURE") };
+        let _ = std::fs::remove_file(script);
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
     #[test]
     fn the_time_and_day_widget_with_a_font_and_no_card() {
         let _turn = serial();

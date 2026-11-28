@@ -37,6 +37,7 @@ impl Desktop {
             }
         }
         changed |= self.poll_bluetooth();
+        changed |= self.poll_media();
         let (t, d) = crate::desktop::clock_strings(self.settings.clock_24h, self.settings.clock_show_date);
         let clock = format!("{t} {d}");
         if clock != self.clock_text {

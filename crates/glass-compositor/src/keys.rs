@@ -24,6 +24,8 @@ pub enum Dec {
     Volume(i32),
     Mute,
     Brightness(i32),
+    /// Play/pause, next or previous for the music player.
+    Media(glass_shell::media::Cmd),
     Screenshot,
     TaskManager,
     /// Plain key for the shell's own widgets (launcher search, Notes, Tab navigation, ...).
@@ -64,6 +66,9 @@ fn decide(c: &Ctx, mods: &ModifiersState, sym: Keysym) -> FilterResult<Dec> {
             ks::KEY_XF86AudioRaiseVolume => shell(Dec::Volume(5)),
             ks::KEY_XF86AudioLowerVolume => shell(Dec::Volume(-5)),
             ks::KEY_XF86AudioMute => shell(Dec::Mute),
+            ks::KEY_XF86AudioPlay | ks::KEY_XF86AudioPause => shell(Dec::Media(glass_shell::media::Cmd::PlayPause)),
+            ks::KEY_XF86AudioNext => shell(Dec::Media(glass_shell::media::Cmd::Next)),
+            ks::KEY_XF86AudioPrev => shell(Dec::Media(glass_shell::media::Cmd::Previous)),
             ks::KEY_XF86MonBrightnessUp => shell(Dec::Brightness(1)),
             ks::KEY_XF86MonBrightnessDown => shell(Dec::Brightness(-1)),
             _ if is_mod || mods.alt || c.logo => shell(Dec::Nothing),
@@ -97,7 +102,7 @@ fn decide(c: &Ctx, mods: &ModifiersState, sym: Keysym) -> FilterResult<Dec> {
         let shell_key = (ks::KEY_F1..=ks::KEY_F12).contains(&raw)
             || (mods.alt && matches!(raw, ks::KEY_Tab | ks::KEY_ISO_Left_Tab))
             || (mods.ctrl && mods.shift && raw == ks::KEY_Escape)
-            || matches!(raw, ks::KEY_Print | ks::KEY_XF86AudioRaiseVolume | ks::KEY_XF86AudioLowerVolume | ks::KEY_XF86AudioMute | ks::KEY_XF86MonBrightnessUp | ks::KEY_XF86MonBrightnessDown);
+            || matches!(raw, ks::KEY_Print | ks::KEY_XF86AudioPlay | ks::KEY_XF86AudioPause | ks::KEY_XF86AudioNext | ks::KEY_XF86AudioPrev | ks::KEY_XF86AudioRaiseVolume | ks::KEY_XF86AudioLowerVolume | ks::KEY_XF86AudioMute | ks::KEY_XF86MonBrightnessUp | ks::KEY_XF86MonBrightnessDown);
         if !shell_key {
             return shell(Dec::Edit { sym: raw, ch: sym.key_char(), ctrl: mods.ctrl, shift: mods.shift, alt: mods.alt });
         }
@@ -116,6 +121,9 @@ fn decide(c: &Ctx, mods: &ModifiersState, sym: Keysym) -> FilterResult<Dec> {
         ks::KEY_XF86AudioRaiseVolume => return shell(Dec::Volume(5)),
         ks::KEY_XF86AudioLowerVolume => return shell(Dec::Volume(-5)),
         ks::KEY_XF86AudioMute => return shell(Dec::Mute),
+        ks::KEY_XF86AudioPlay | ks::KEY_XF86AudioPause => return shell(Dec::Media(glass_shell::media::Cmd::PlayPause)),
+        ks::KEY_XF86AudioNext => return shell(Dec::Media(glass_shell::media::Cmd::Next)),
+        ks::KEY_XF86AudioPrev => return shell(Dec::Media(glass_shell::media::Cmd::Previous)),
         ks::KEY_XF86MonBrightnessUp => return shell(Dec::Brightness(1)),
         ks::KEY_XF86MonBrightnessDown => return shell(Dec::Brightness(-1)),
         ks::KEY_Print => return shell(Dec::Screenshot),
@@ -260,6 +268,7 @@ impl Compositor {
             }
             Dec::Volume(v) => d.key_volume(v),
             Dec::Mute => d.key_mute(),
+            Dec::Media(cmd) => d.media_command(cmd),
             Dec::Brightness(v) => d.key_brightness(v),
             Dec::Screenshot => self.screenshot_requested = true,
             Dec::TaskManager => d.open_task_manager(0),
