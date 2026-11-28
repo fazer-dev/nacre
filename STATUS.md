@@ -4,7 +4,7 @@
 - [x] Typing into desktop notes did not work in the nested window (the way the owner runs Glass)
 - [x] Feedback app; the owner's command "Feedback MOTHERFUCKER" means: read it and fix the items one by one
 - [x] Gaps for maximized and split windows (screen edges, taskbar, between windows)
-- [ ] Widgets stop drawing/updating when covered or behind maximized/fullscreen windows (stay if seen through glass)
+- [x] Widgets stop drawing/updating when covered or behind maximized/fullscreen windows (stay if seen through glass)
 - [ ] Time-and-day clock widget, chosen font, with or without a card
 - [ ] Media controls widget and music visualizer widgets (several styles)
 - [ ] App and web-address shortcut widgets with choosable icons

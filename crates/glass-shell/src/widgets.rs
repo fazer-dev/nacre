@@ -185,6 +185,8 @@ pub struct WidgetLayer {
     stats_ms: f32,
     sampled: Option<std::time::Instant>,
     pub grab: Option<Grab>,
+    /// How many widgets were drawn in the last frame (the rest were behind solid windows or did not fit).
+    pub shown: usize,
 }
 
 impl WidgetLayer {
@@ -192,7 +194,7 @@ impl WidgetLayer {
         glass_ui::settings::config_dir().join("widgets.txt")
     }
     pub fn new() -> WidgetLayer {
-        WidgetLayer { items: vec![], registry: Registry::builtin(), edit: false, persist: false, stats: Stats::default(), stats_ms: 1000.0, sampled: None, grab: None }
+        WidgetLayer { items: vec![], registry: Registry::builtin(), edit: false, persist: false, stats: Stats::default(), stats_ms: 1000.0, sampled: None, grab: None, shown: 0 }
     }
     /// Saved layout, or the default (a clock) the first time.
     pub fn load() -> WidgetLayer {
@@ -515,9 +517,13 @@ impl Desktop {
         }
     }
     fn widgets_draw_all(&mut self, c: &mut Canvas, dt_ms: f32, live: bool, editing: bool) {
+        // widgets wholly behind solid windows are neither drawn nor updated (not while editing: all are shown then)
+        let solid = if editing { vec![] } else { self.opaque_rects() };
+        let seen: Vec<bool> = (0..self.widgets.items.len()).map(|i| self.widget_fits(i) && !occlusion::covered(self.widget_rect(i), &solid)).collect();
+        self.widgets.shown = seen.iter().filter(|s| **s).count();
         // statistics once a second, only when a visible widget wants them
         self.widgets.stats_ms += dt_ms;
-        let wants = self.widgets.items.iter().any(|p| p.w.wants_stats());
+        let wants = self.widgets.items.iter().zip(&seen).any(|(p, seen)| *seen && p.w.wants_stats());
         if wants && (self.widgets.stats_ms >= 1000.0 || self.widgets.sampled.is_none_or(|t| t.elapsed().as_millis() >= 1000)) {
             self.widgets.stats_ms = 0.0;
             self.widgets.sampled = Some(std::time::Instant::now());
@@ -525,7 +531,7 @@ impl Desktop {
         }
         let t = self.tokens.clone();
         let mut action = None;
-        let rects: Vec<(bool, Rect)> = (0..self.widgets.items.len()).map(|i| (self.widget_fits(i), self.widget_rect(i))).collect();
+        let rects: Vec<(bool, Rect)> = (0..self.widgets.items.len()).map(|i| (seen[i], self.widget_rect(i))).collect();
         let grab = self.widgets.grab;
         let mut items = std::mem::take(&mut self.widgets.items);
         let mut notes = vec![];

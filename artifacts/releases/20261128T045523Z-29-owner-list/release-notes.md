@@ -14,3 +14,9 @@ Environment: Arch Linux; pictures are app test renders or headless compositor fr
 - Settings → Desktop & Taskbar → Windows: gap to screen edges, to the taskbar, between split windows; square corners.
   Open maximized and split windows follow changes. Split windows now line up with maximized ones.
 - Checks: gap scenario, window-manager and first-milestone scenarios pass. Screenshot gaps/131-window-gaps.png.
+
+## Hidden widgets are paused
+- Widgets wholly behind solid windows are not drawn or sampled; the animated wallpaper pauses only when the desktop is
+  entirely covered (it used to pause for any maximized or split window). Glass windows keep them visible.
+- Checks: occlusion unit test, widget scenario, GPU-layer test, session tests for solid/see-through detection.
+- Not measured: GPU use on the owner's machine.

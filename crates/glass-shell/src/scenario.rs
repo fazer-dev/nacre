@@ -2386,6 +2386,49 @@ mod focused {
     }
 
     #[test]
+    fn widgets_behind_solid_windows_are_not_drawn() {
+        let _turn = serial();
+        let mut h = fresh("occlusion");
+        let s = &mut h;
+        s.d.windows.clear();
+        for kind in ["clock", "system", "calendar"] {
+            s.d.widgets.items.retain(|p| p.kind != kind);
+            s.d.add_widget(kind);
+        }
+        s.d.settings.widgets_show = true;
+        s.settle();
+        s.check("all widgets show on an empty desktop", s.d.widgets.shown == 3, format!("{}", s.d.widgets.shown));
+        // a solid application, maximized
+        s.d.add_external(700, "Browser");
+        let rgba = vec![200u8; 400 * 300 * 4];
+        let mut solid = rgba.clone();
+        solid.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+        s.d.update_external(700, 400, 300, solid);
+        s.d.set_external_opaque(700, true);
+        s.settle();
+        s.check("a small window hides nothing it does not cover", s.d.widgets.shown >= 1, format!("{}", s.d.widgets.shown));
+        s.d.key_toggle_maximize();
+        s.settle();
+        s.check("maximized and solid: no widget is drawn", s.d.widgets.shown == 0, format!("{} {:?}", s.d.widgets.shown, s.d.opaque_rects()));
+        s.d.set_external_opaque(700, false);
+        s.settle();
+        s.check("see-through: they stay", s.d.widgets.shown == 3, format!("{}", s.d.widgets.shown));
+        s.d.windows.clear();
+        s.d.externals.clear();
+        s.d.open_app(AppKind::Settings);
+        s.d.key_toggle_maximize();
+        s.settle();
+        s.check("a maximized glass window keeps them too", s.d.widgets.shown == 3, format!("{}", s.d.widgets.shown));
+        s.d.settings.opaque = true;
+        s.settle();
+        s.check("with solid surfaces chosen, it hides them", s.d.widgets.shown == 0, format!("{}", s.d.widgets.shown));
+        s.d.toggle_widget_edit();
+        s.settle();
+        s.check("the widget editor shows all", s.d.widgets.shown == 3, format!("{}", s.d.widgets.shown));
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
     fn window_gaps_apply_to_maximized_and_split_windows() {
         let _turn = serial();
         let mut h = fresh("gaps");

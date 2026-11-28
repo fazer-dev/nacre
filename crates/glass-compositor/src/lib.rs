@@ -48,7 +48,7 @@ use smithay::{
     utils::{Serial, Transform, SERIAL_COUNTER},
     wayland::{
         buffer::BufferHandler,
-        compositor::{with_states, BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, SurfaceAttributes},
+        compositor::{with_states, BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, RectangleKind, SurfaceAttributes},
         cursor_shape::CursorShapeManagerState,
         dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         idle_inhibit::{IdleInhibitHandler, IdleInhibitManagerState},
@@ -86,6 +86,8 @@ enum ClientEvent {
     Buffer { id: u32, w: u32, h: u32, rgba: Vec<u8>, scale: i32 },
     /// GPU compositing: the window's content is the surfaces behind `key` (`w`x`h` buffer pixels).
     GpuBuffer { id: u32, key: u64, w: u32, h: u32, scale: i32 },
+    /// The window is (or stopped being) completely solid.
+    Opaque { id: u32, on: bool },
     Gone { id: u32 },
     /// The window draws its own decorations (it never asked for server-side ones).
     Csd { id: u32, on: bool },
@@ -185,6 +187,7 @@ pub struct State {
     /// Toplevels that asked for client-side decorations through xdg-decoration (their own title bar, on purpose).
     deco_client: std::collections::HashSet<ObjectId>,
     csd_sent: HashMap<u32, bool>,
+    opaque_sent: HashMap<u32, bool>,
     cursor: CursorImageStatus,
     xwm: Option<X11Wm>,
     xwayland_shell_state: XWaylandShellState,
@@ -333,6 +336,18 @@ impl State {
         }
         Some(out)
     }
+    /// Did the app say its whole window is solid (wl_surface.set_opaque_region covering its geometry)?
+    fn declared_opaque(&self, root: &WlSurface) -> bool {
+        let Some(p) = self.pix.get(&root.id()) else { return false };
+        let (w, h) = (p.w as i32 / p.scale.max(1), p.h as i32 / p.scale.max(1));
+        let (x, y, w, h) = self.geometry_of(root).filter(|g| g.2 > 0 && g.3 > 0).unwrap_or((0, 0, w, h));
+        with_states(root, |st| {
+            let mut a = st.cached_state.get::<SurfaceAttributes>();
+            let Some(region) = a.current().opaque_region.as_ref() else { return false };
+            let whole = region.rects.iter().any(|(kind, r)| matches!(kind, RectangleKind::Add) && r.loc.x <= x && r.loc.y <= y && r.loc.x.saturating_add(r.size.w) >= x + w && r.loc.y.saturating_add(r.size.h) >= y + h);
+            whole && !region.rects.iter().any(|(kind, _)| matches!(kind, RectangleKind::Subtract))
+        })
+    }
     /// After any commit below `toplevel`: send its image and the images of its popups to the shell.
     fn publish(&mut self, id: u32, root: &WlSurface) {
         let csd = !self.deco.contains(&root.id()) || self.deco_client.contains(&root.id());
@@ -344,7 +359,11 @@ impl State {
         for (s, _) in tree_bottom_up(root) {
             self.ingest(&s);
         }
+        // pixels on the GPU cannot be looked at cheaply: take the app's word. Copied pixels are looked at instead
+        // (Glass's own apps declare themselves solid while drawing see-through pixels).
+        let mut solid = false;
         if self.gpu_drawn(root) {
+            solid = self.declared_opaque(root);
             let p = &self.pix[&root.id()];
             let (full_w, full_h, sc) = (p.w as i32 / p.scale, p.h as i32 / p.scale, p.scale);
             // only the window geometry (apps with client-side shadows draw a margin around the window)
@@ -358,7 +377,14 @@ impl State {
                 Some(c) => c,
                 None => img,
             };
+            // a picture with no see-through pixel anywhere sampled is solid
+            solid = sampled_opaque(&img.rgba, img.w, img.h);
             self.events.push(ClientEvent::Buffer { id, w: img.w, h: img.h, rgba: img.rgba, scale: img.scale });
+        }
+        if self.opaque_sent.get(&id) != Some(&solid) {
+            self.opaque_sent.insert(id, solid);
+            // after the buffer, so the window exists
+            self.events.push(ClientEvent::Opaque { id, on: solid });
         }
         let mut list = vec![];
         for (kind, off) in PopupManager::popups_for_surface(root) {
@@ -578,6 +604,7 @@ impl XdgShellHandler for State {
             self.deco.remove(&surface.wl_surface().id());
             self.deco_client.remove(&surface.wl_surface().id());
             self.csd_sent.remove(&id);
+            self.opaque_sent.remove(&id);
             self.toplevels.retain(|e| e.id != id);
             if self.kbd_focus == Some(id) {
                 self.kbd_focus = None;
@@ -710,6 +737,16 @@ impl XdgDecorationHandler for State {
     }
 }
 // Clipboard, primary selection and drag-and-drop follow keyboard focus (see SeatHandler::focus_changed).
+/// Is a premultiplied RGBA picture solid, judging by a grid of its pixels (edges included)?
+fn sampled_opaque(rgba: &[u8], w: u32, h: u32) -> bool {
+    if w == 0 || h == 0 || rgba.len() < (w as usize * h as usize * 4) {
+        return false;
+    }
+    (0..=24u32).all(|j| (0..=24u32).all(|i| {
+        let (x, y) = ((w - 1) * i / 24, (h - 1) * j / 24);
+        rgba[(y as usize * w as usize + x as usize) * 4 + 3] == 255
+    }))
+}
 /// The forms of plain text offered and accepted, best first.
 const TEXT_MIMES: [&str; 5] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"];
 /// How many lines of the protocol log are kept.
@@ -911,6 +948,7 @@ impl Compositor {
             deco: Default::default(),
             deco_client: Default::default(),
             csd_sent: HashMap::new(),
+            opaque_sent: HashMap::new(),
             cursor: CursorImageStatus::default_named(),
             xwm: None,
             xwayland_shell_state: XWaylandShellState::new::<State>(&dh),
@@ -1134,6 +1172,7 @@ impl Compositor {
                 ClientEvent::Pid { id, pid } => self.desktop.set_external_pid(id, pid),
                 ClientEvent::Buffer { id, w, h, rgba, scale } => self.desktop.update_external_scaled(id, w, h, rgba, scale.max(1) as u32),
                 ClientEvent::GpuBuffer { id, key, w, h, scale } => self.desktop.update_external_image(id, Some(glass_shell::desktop::ClientImage::gpu(key, w, h)), w, h, scale.max(1) as u32),
+                ClientEvent::Opaque { id, on } => self.desktop.set_external_opaque(id, on),
                 ClientEvent::Gone { id } => self.desktop.remove_external(id),
                 ClientEvent::Csd { id, on } => self.desktop.set_external_csd(id, on),
                 ClientEvent::MoveRequest { id } => self.desktop.begin_client_move(id),

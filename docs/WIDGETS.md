@@ -28,3 +28,8 @@ registry.register("weather", || Box::new(Weather));
 - Return a `WidgetAction` (`OpenCalendar`, `OpenPage`, `OpenApp`, `Launch`) to ask the shell to do something.
 - `cx` also carries `now`, `h24`, the system state (battery, volume, Wi-Fi), notification history and CPU/memory load.
 - Widgets keep their own state in the struct (the calendar remembers the month you paged to).
+
+## When widgets are paused
+A widget completely behind solid windows is neither drawn nor updated, and an animated wallpaper pauses when no part
+of the desktop shows. See-through (glass) windows, gaps around windows and the widget editor keep them visible.
+Fullscreen applications hide them as before. Glass's own applications count as glass unless solid surfaces are chosen.

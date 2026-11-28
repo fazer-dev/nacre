@@ -147,7 +147,8 @@ impl Desktop {
         if stale {
             self.anim = Player::start(&e.path, w, h, crop, fps).map(|player| Anim { player, id: e.id.clone(), size: (w, h), crop, fps });
         }
-        let covered = fullscreen || self.windows.iter().any(|x| !x.minimized && !x.closing && x.restore.is_some());
+        // paused only when no part of the desktop shows (it stays alive behind glass windows and in gaps)
+        let covered = fullscreen || occlusion::covered(self.work_bounds(), &self.opaque_rects());
         let on_battery = self.settings.wallpaper_pause_battery && matches!(self.sys.battery, Some((_, false)));
         let Some(a) = self.anim.as_mut() else { return false };
         // hidden behind windows, locked, or on battery: no decoding

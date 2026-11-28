@@ -118,6 +118,7 @@ fn external_client_end_to_end() {
     assert_eq!(px(&c, ox + 220, oy + 100), [40, 80, 220, 255], "right half should be the client's blue");
     assert_eq!(px(&c, ox + 5, oy + 5), [40, 220, 80, 255], "top-left square should be green");
     log_line("[PASS] client pixels composited on screen exactly (red / blue / green sampled from the framebuffer)");
+    assert!(run_until(&mut c, 5, |c| c.desktop.externals.values().all(|e| e.opaque)), "a picture with no see-through pixel is known to be solid");
     assert!(cl.has("CONFIGURE 0 0") && cl.has("DRAWN 300 200"), "client lines: {:?}", cl.lines);
     let r0 = ext_rect(&c);
     assert_eq!((r0.w as i32, r0.h as i32), (300 + 2 * ext_pad() as i32, 200 + title_h() as i32 + ext_pad() as i32), "the window takes the size of the client's first frame");
@@ -320,6 +321,7 @@ fn files_package_from_the_dock_end_to_end() {
     let slots = c.desktop.dock_slots();
     let pin = slots.iter().position(|s| matches!(s, glass_shell::desktop::DockSlot::Pinned(_))).expect("Files must be pinned in the dock once installed");
     log_line("[PASS] the installed Files package appears pinned in the dock (from its desktop entry)");
+    let see_through = |c: &Compositor| c.desktop.externals.values().all(|e| !e.opaque);
     frames(&mut c, 3);
     // click the pinned icon: the app is started as a separate process and its window maps
     let r = c.desktop.dock_item(pin);
@@ -349,6 +351,7 @@ fn files_package_from_the_dock_end_to_end() {
     click_pin(&mut c);
     assert!(c.desktop.windows.iter().all(|w| !w.minimized) && c.keyboard_goes_to_client());
     log_line("[PASS] the pinned icon toggles: minimize, then restore (never a second copy), keyboard focus returns");
+    assert!(see_through(&c), "Files is a glass window: what is behind it shows");
     // drive it with real key events: Down to Music... then Enter goes in; the title follows the folder
     assert!(c.keyboard_goes_to_client());
     for key in [108u32] {

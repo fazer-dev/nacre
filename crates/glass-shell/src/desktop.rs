@@ -52,6 +52,8 @@ pub mod notes;
 mod graphics_ui;
 #[path = "nav.rs"]
 mod nav;
+#[path = "occlusion.rs"]
+pub mod occlusion;
 #[path = "lock.rs"]
 pub(crate) mod lock;
 #[path = "polkit_ui.rs"]
@@ -142,6 +144,8 @@ pub struct ExtSurface {
     pub csd: bool,
     /// The process that owns the window (for the Task Manager), when known.
     pub pid: Option<u32>,
+    /// Every pixel of the window is solid (nothing behind it shows).
+    pub opaque: bool,
     /// Content size last sent to the client as a configure.
     pub configured: (u32, u32),
 }
@@ -1348,7 +1352,7 @@ impl Desktop {
         let n = self.windows.len() as f32;
         let s = self.screen_at(self.ui.mx, self.ui.my);
         let rect = self.fit_rect(Rect::new(s.x + 150.0 + n * 56.0, self.work_bounds_in(s).y + 40.0 + n * 40.0, 480.0 + 2.0 * ext_pad(), 320.0 + title_h() + ext_pad()));
-        self.externals.insert(id, ExtSurface { title: title.into(), app_id: String::new(), pm: None, keyed: None, popups: vec![], bscale: 1.0, auto_fs: false, x11: false, placed: (i32::MIN, 0, 0, 0), csd: false, pid: None, configured: ext_size(rect) });
+        self.externals.insert(id, ExtSurface { title: title.into(), app_id: String::new(), pm: None, keyed: None, popups: vec![], bscale: 1.0, auto_fs: false, x11: false, placed: (i32::MIN, 0, 0, 0), csd: false, pid: None, opaque: false, configured: ext_size(rect) });
         self.windows.push(Window { id: self.next_id, app: AppKind::External(id), rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, minimized: false, restore: None, fs_restore: None });
         self.next_id += 1;
     }
