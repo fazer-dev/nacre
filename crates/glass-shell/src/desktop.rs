@@ -55,6 +55,8 @@ mod graphics_ui;
 mod nav;
 #[path = "media_ui.rs"]
 mod media_ui;
+#[path = "emoji_ui.rs"]
+pub mod emoji_picker;
 #[path = "shortcut_actions.rs"]
 mod shortcut_actions;
 #[path = "power.rs"]
@@ -173,6 +175,8 @@ pub enum ShellEvent {
     Place { id: u32, x: i32, y: i32, w: u32, h: u32 },
     /// Start an installed application (argv from its desktop entry).
     Launch { argv: Vec<String> },
+    /// Type this text into the focused application (the emoji picker).
+    TypeText(String),
     /// Put text on the clipboard.
     SetClipboard(String),
     /// Fetch the clipboard text and hand it to `Desktop::paste_text`.
@@ -289,6 +293,7 @@ pub struct Desktop {
     fitted_gaps: (f32, f32, f32),
     /// Which pages each of the desktop's windows has shown (the mouse's back and forward buttons).
     page_history: std::collections::HashMap<u32, nav::PageHistory>,
+    pub emoji: Option<emoji_picker::EmojiPicker>,
     /// Settings is waiting for a new key combination: (action, add to its keys).
     pub recording: Option<(String, bool)>,
     /// Dimming, screen off, sleep and the lid.
@@ -581,6 +586,7 @@ impl Desktop {
             widgets: WidgetLayer::new(),
             notes: Default::default(),
             graphics: None,
+            emoji: None,
             recording: None,
             power: Default::default(),
             shortcut_dialog: None,
@@ -798,6 +804,9 @@ impl Desktop {
         if self.shortcut_dialog.is_some() {
             return self.shortcut_key_text(s);
         }
+        if self.emoji.is_some() {
+            return self.emoji_text(s);
+        }
         if self.share_ask.is_some() {
             return;
         }
@@ -826,6 +835,9 @@ impl Desktop {
         if self.shortcut_dialog.is_some() {
             return self.shortcut_key(glass_ui::edit::Key::Backspace);
         }
+        if self.emoji.is_some() {
+            return self.emoji_key(glass_ui::edit::Key::Backspace);
+        }
         if self.font_ui.is_some() {
             return self.font_key_backspace();
         }
@@ -837,6 +849,9 @@ impl Desktop {
         }
         if self.shortcut_dialog.is_some() {
             return self.shortcut_key(glass_ui::edit::Key::Tab);
+        }
+        if self.emoji.is_some() {
+            return self.emoji_key(glass_ui::edit::Key::Tab);
         }
         self.ui.tab = true;
     }
@@ -855,6 +870,9 @@ impl Desktop {
         }
         if self.shortcut_dialog.is_some() {
             return self.shortcut_key(glass_ui::edit::Key::Enter);
+        }
+        if self.emoji.is_some() {
+            return self.emoji_key(glass_ui::edit::Key::Enter);
         }
         if self.share_ask.is_some() || self.font_ui.is_some() {
             return;
@@ -889,6 +907,9 @@ impl Desktop {
         }
         if self.shortcut_dialog.is_some() {
             return self.close_shortcut_dialog();
+        }
+        if self.emoji.take().is_some() {
+            return;
         }
         if self.dropdown.take().is_some() {
             return;
@@ -992,11 +1013,17 @@ impl Desktop {
         if self.input_captured() || self.kiosk {
             return;
         }
+        if self.emoji.is_some() {
+            return self.emoji_key(glass_ui::edit::Key::Up);
+        }
         self.ui.nav_up = true;
     }
     pub fn key_down(&mut self) {
         if self.input_captured() || self.kiosk {
             return;
+        }
+        if self.emoji.is_some() {
+            return self.emoji_key(glass_ui::edit::Key::Down);
         }
         self.ui.nav_down = true;
     }
@@ -1007,6 +1034,9 @@ impl Desktop {
         if self.shortcut_dialog.is_some() {
             return self.shortcut_key(glass_ui::edit::Key::Left);
         }
+        if self.emoji.is_some() {
+            return self.emoji_key(glass_ui::edit::Key::Left);
+        }
         self.ui.nav_left = true;
     }
     pub fn key_right(&mut self) {
@@ -1015,6 +1045,9 @@ impl Desktop {
         }
         if self.shortcut_dialog.is_some() {
             return self.shortcut_key(glass_ui::edit::Key::Right);
+        }
+        if self.emoji.is_some() {
+            return self.emoji_key(glass_ui::edit::Key::Right);
         }
         self.ui.nav_right = true;
     }
@@ -1025,6 +1058,9 @@ impl Desktop {
         if self.shortcut_dialog.is_some() {
             return self.shortcut_key(glass_ui::edit::Key::Home);
         }
+        if self.emoji.is_some() {
+            return self.emoji_key(glass_ui::edit::Key::Home);
+        }
         self.ui.nav_home = true;
     }
     pub fn key_end(&mut self) {
@@ -1033,6 +1069,9 @@ impl Desktop {
         }
         if self.shortcut_dialog.is_some() {
             return self.shortcut_key(glass_ui::edit::Key::End);
+        }
+        if self.emoji.is_some() {
+            return self.emoji_key(glass_ui::edit::Key::End);
         }
         self.ui.nav_end = true;
     }
@@ -1570,7 +1609,7 @@ impl Desktop {
     pub fn external_under(&self, x: f32, y: f32) -> Option<(u32, f32, f32)> {
         // the taskbar only takes the pointer where it is actually drawn (not over a fullscreen app, not in a kiosk)
         let dock_hit = !self.kiosk && self.fullscreen_top().is_none() && self.bar_contains(x, y);
-        if self.input_captured() || self.modal_overlay() || self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.tray_popup_open() || self.bt_ui.popup || self.switcher.is_some() || dock_hit {
+        if self.input_captured() || self.modal_overlay() || self.emoji.is_some() || self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.tray_popup_open() || self.bt_ui.popup || self.switcher.is_some() || dock_hit {
             return None;
         }
         if let Some(p) = self.or_under(x, y).or_else(|| self.popup_under(x, y)) {
@@ -2437,6 +2476,9 @@ impl Desktop {
         }
         if self.shortcut_dialog.is_some() {
             self.in_full_layer(c, Desktop::draw_shortcut_dialog);
+        }
+        if self.emoji.is_some() {
+            self.in_full_layer(c, Desktop::draw_emoji);
         }
         self.draw_share_indicator(c);
         if self.share_ask.is_some() {

@@ -2438,6 +2438,54 @@ mod focused {
     }
 
     #[test]
+    fn the_emoji_picker_searches_and_types() {
+        let _turn = serial();
+        let mut h = fresh("emoji");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let s = &mut h;
+        s.d.windows.clear();
+        s.d.load_widgets();
+        s.d.load_stickies();
+        let note = s.d.new_note(300.0, 200.0).unwrap();
+        s.d.run_action("emoji");
+        s.settle();
+        s.check("Super+Period's action opens the picker; the note no longer takes keys", s.d.emoji.is_some() && !s.d.note_wants_keys(), "open".into());
+        for ch in "rocket".chars() {
+            s.d.key_text(&ch.to_string());
+        }
+        s.settle();
+        s.check("typing searches", s.d.emoji_shown().first().is_some_and(|e| e.0 == "🚀"), format!("{:?}", s.d.emoji_shown().first()));
+        s.d.key_enter();
+        s.settle();
+        s.check("Enter types it into the note being edited", s.d.emoji.is_none() && s.d.note_text(note).as_deref() == Some("🚀") && s.d.editing_note() == Some(note), format!("{:?}", s.d.note_text(note)));
+        s.d.run_action("emoji");
+        s.settle();
+        s.check("the used one is under Recent", s.d.emoji.as_ref().is_some_and(|p| p.tab == 0) && s.d.emoji_shown()[0].0 == "🚀", format!("{:?}", s.d.emoji_shown()));
+        let tab = s.d.crop_rect_of("emoji tab:4").expect("a group tab");
+        s.click(tab.x + tab.w / 2.0, tab.y + tab.h / 2.0);
+        s.settle();
+        s.mv(s.d.emoji_rect().x + 60.0, s.d.emoji_rect().y + 150.0);
+        s.settle();
+        s.shot(shots_dir.as_deref(), "141-emoji-picker.png");
+        let (e, _) = s.d.emoji_shown()[3].clone();
+        let r = s.d.crop_rect_of(&format!("emoji:{e}")).unwrap();
+        s.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        s.settle();
+        s.check("a click types too", s.d.note_text(note).is_some_and(|t| t.ends_with(&e)), format!("{:?}", s.d.note_text(note)));
+        // into an application
+        s.d.finish_note();
+        s.d.add_external(5, "Editor");
+        s.settle();
+        s.d.events.clear();
+        s.d.choose_emoji("🎉", false);
+        s.check("with an application in front it is typed there", s.d.events.contains(&ShellEvent::TypeText("🎉".into())), format!("{:?}", s.d.events));
+        s.d.run_action("emoji");
+        s.d.key_escape();
+        s.check("Escape closes", s.d.emoji.is_none(), "closed".into());
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
     fn every_shortcut_can_be_changed_in_settings() {
         use glass_ui::shortcuts::{keys_of, Combo, ACTIONS};
         let _turn = serial();

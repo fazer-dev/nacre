@@ -28,6 +28,16 @@ const FACE_FILES: [[&str; 2]; 5] = [
     ["/usr/share/fonts/noto/NotoSansMono-Bold.ttf", "/usr/share/fonts/TTF/DejaVuSansMono-Bold.ttf"],
 ];
 
+/// One glyph of a shaped line, relative to the line's start on the baseline.
+enum Item {
+    Mask { x: f32, y: f32, w: usize, h: usize, data: Vec<u8> },
+    Picture { x: f32, y: f32, pm: Pixmap },
+}
+struct Line {
+    items: Vec<Item>,
+    width: f32,
+}
+
 pub struct Fonts {
     faces: [Option<Option<fontdue::Font>>; 5],
     /// Families chosen for single things, by `Face::Custom` number.
@@ -158,6 +168,8 @@ pub struct Canvas {
     mask: Option<Mask>,
     pub fonts: Fonts,
     glyphs: HashMap<(char, u32, Face), (fontdue::Metrics, Vec<u8>)>,
+    /// Shaped lines, for text that needs other fonts.
+    lines: HashMap<(String, u32, Face), std::rc::Rc<Line>>,
     clip: Vec<(i32, i32, i32, i32, f32)>,
     /// Global text-size multiplier (accessibility setting).
     pub text_scale: f32,
@@ -200,7 +212,7 @@ fn paint_color(c: Rgba) -> Paint<'static> {
 
 impl Canvas {
     pub fn new(w: u32, h: u32) -> Canvas {
-        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], cur: None, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0, icon_tint: None, icon_style: 0, pool: vec![] }
+        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], cur: None, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), lines: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0, icon_tint: None, icon_style: 0, pool: vec![] }
     }
     pub fn width(&self) -> f32 {
         self.pm.width() as f32
@@ -761,6 +773,7 @@ impl Canvas {
         if self.fonts.custom.len() >= 64 {
             self.fonts.custom.clear();
             self.glyphs.clear();
+            self.lines.clear();
         }
         let font = crate::fonts::find(family).and_then(|f| std::fs::read(f.regular).ok()).and_then(|b| fontdue::Font::from_bytes(b, fontdue::FontSettings::default()).ok());
         self.fonts.custom.push((family.to_string(), font));
@@ -807,6 +820,7 @@ impl Canvas {
         }
         let ok = self.fonts.use_family(name);
         self.glyphs.clear();
+        self.lines.clear();
         ok
     }
     pub fn font_family(&self) -> &str {
@@ -830,8 +844,115 @@ impl Canvas {
     fn text_width_p(&mut self, s: &str, size: f32, medium: bool) -> f32 {
         self.width_face_p(s, size, if medium { Face::Medium } else { Face::Regular })
     }
+    /// Is there anything the interface fonts cannot draw one character at a time?
+    fn needs_intl(&mut self, s: &str, face: Face) -> bool {
+        !s.is_ascii() && (crate::intl::needs_shaping(s) || s.chars().any(|c| !c.is_ascii() && !c.is_control() && (crate::emoji::pictured_by_default(c) || self.font(face, c).lookup_glyph_index(c) == 0)))
+    }
+    /// Lay out a line that needs other fonts or shaping (remembered: shaping is not free).
+    fn intl_line(&mut self, s: &str, size: f32, face: Face) -> std::rc::Rc<Line> {
+        let key = (s.to_string(), size.to_bits(), face);
+        if let Some(l) = self.lines.get(&key) {
+            return l.clone();
+        }
+        let runs = crate::intl::runs(s, |c| c == ' ' || (!crate::intl::is_complex(c) && !crate::emoji::pictured_by_default(c) && self.font(face, c).lookup_glyph_index(c) != 0));
+        let (mut pen, mut items) = (0.0f32, vec![]);
+        for run in runs {
+            match run {
+                crate::intl::Run::Own(text) => {
+                    for ch in text.chars() {
+                        let (m, bmp) = self.font(face, ch).rasterize(ch, size);
+                        items.push(Item::Mask { x: pen + m.xmin as f32, y: -(m.height as f32) - m.ymin as f32, w: m.width, h: m.height, data: bmp });
+                        pen += m.advance_width;
+                    }
+                }
+                crate::intl::Run::Other { font, text, rtl } => {
+                    let (glyphs, advance) = crate::intl::shape(font, &text, rtl, size);
+                    let colour = crate::intl::is_colour(font);
+                    for g in glyphs {
+                        if colour {
+                            if let Some(pm) = crate::intl::picture(font, g.glyph, size) {
+                                items.push(Item::Picture { x: pen + g.x, y: -size * 0.95 + g.y, pm });
+                            }
+                        } else if let Some((left, bottom, w, h, data)) = crate::intl::mask(font, g.glyph, size) {
+                            items.push(Item::Mask { x: pen + g.x + left as f32, y: g.y - (bottom as f32 + h as f32), w, h, data });
+                        }
+                    }
+                    pen += advance;
+                }
+            }
+        }
+        if self.lines.len() > 600 {
+            self.lines.clear();
+        }
+        let line = std::rc::Rc::new(Line { items, width: pen });
+        self.lines.insert(key, line.clone());
+        line
+    }
+    /// Blend a coverage mask in one colour at canvas pixels (gx, gy), inside the clip.
+    #[allow(clippy::too_many_arguments)]
+    fn blit_mask(&mut self, gx: i32, gy: i32, gw: usize, gh: usize, bmp: &[u8], c: Rgba, clip: (i32, i32, i32, i32)) {
+        let (w, h) = (self.pm.width() as i32, self.pm.height() as i32);
+        let (cx0, cy0, cx1, cy1) = clip;
+        let data = self.pm.data_mut();
+        for row in 0..gh as i32 {
+            let py = gy + row;
+            if py < cy0.max(0) || py >= cy1.min(h) {
+                continue;
+            }
+            for colm in 0..gw as i32 {
+                let px = gx + colm;
+                if px < cx0.max(0) || px >= cx1.min(w) {
+                    continue;
+                }
+                let cov = bmp[(row as usize) * gw + colm as usize] as u32;
+                if cov == 0 {
+                    continue;
+                }
+                let a = cov * c[3] as u32 / 255;
+                let i = ((py * w + px) * 4) as usize;
+                for k in 0..3 {
+                    let d = data[i + k] as u32;
+                    data[i + k] = ((c[k] as u32 * a + d * (255 - a)) / 255) as u8;
+                }
+                data[i + 3] = (a + data[i + 3] as u32 * (255 - a) / 255).min(255) as u8;
+            }
+        }
+    }
+    /// Draw a picture glyph (its own colours, premultiplied), faded by `alpha`, inside the clip.
+    fn blit_picture(&mut self, gx: i32, gy: i32, src: &Pixmap, alpha: u8, clip: (i32, i32, i32, i32)) {
+        let (w, h) = (self.pm.width() as i32, self.pm.height() as i32);
+        let (cx0, cy0, cx1, cy1) = clip;
+        let (sw, sh) = (src.width() as i32, src.height() as i32);
+        let from = src.data();
+        let data = self.pm.data_mut();
+        for row in 0..sh {
+            let py = gy + row;
+            if py < cy0.max(0) || py >= cy1.min(h) {
+                continue;
+            }
+            for colm in 0..sw {
+                let px = gx + colm;
+                if px < cx0.max(0) || px >= cx1.min(w) {
+                    continue;
+                }
+                let s = ((row * sw + colm) * 4) as usize;
+                let a = from[s + 3] as u32 * alpha as u32 / 255;
+                if a == 0 {
+                    continue;
+                }
+                let i = ((py * w + px) * 4) as usize;
+                for k in 0..4 {
+                    let v = from[s + k] as u32 * alpha as u32 / 255;
+                    data[i + k] = (v + data[i + k] as u32 * (255 - a) / 255).min(255) as u8;
+                }
+            }
+        }
+    }
     fn width_face_p(&mut self, s: &str, size: f32, face: Face) -> f32 {
         let size = size * self.text_scale;
+        if self.needs_intl(s, face) {
+            return self.intl_line(s, size, face).width;
+        }
         s.chars().map(|c| self.font(face, c).metrics(c, size).advance_width).sum()
     }
     /// Draw text with its baseline at `y`. Returns advance width.
@@ -842,9 +963,19 @@ impl Canvas {
         let size = size * self.text_scale;
         let (x, y) = (x - self.origin.0, y - self.origin.1);
         let (ocx, ocy) = (self.origin.0 as i32, self.origin.1 as i32);
-        let mut pen = x;
         let (w, h) = (self.pm.width() as i32, self.pm.height() as i32);
-        let (cx0, cy0, cx1, cy1) = self.clip.last().map(|&(a, b, c2, d, _)| (a - ocx, b - ocy, c2 - ocx, d - ocy)).unwrap_or((0, 0, w, h));
+        let clip = self.clip.last().map(|&(a, b, c2, d, _)| (a - ocx, b - ocy, c2 - ocx, d - ocy)).unwrap_or((0, 0, w, h));
+        if self.needs_intl(s, face) {
+            let line = self.intl_line(s, size, face);
+            for item in &line.items {
+                match item {
+                    Item::Mask { x: gx, y: gy, w: gw, h: gh, data } => self.blit_mask((x + gx).round() as i32, (y + gy).round() as i32, *gw, *gh, data, c, clip),
+                    Item::Picture { x: gx, y: gy, pm } => self.blit_picture((x + gx).round() as i32, (y + gy).round() as i32, pm, c[3], clip),
+                }
+            }
+            return line.width;
+        }
+        let mut pen = x;
         let key_size = size.to_bits();
         for ch in s.chars() {
             let key = (ch, key_size, face);
@@ -856,34 +987,12 @@ impl Canvas {
                 let g = self.font(face, ch).rasterize(ch, size);
                 self.glyphs.insert(key, g);
             }
-            let (m, bmp) = &self.glyphs[&key];
+            let (m, bmp) = self.glyphs.remove(&key).expect("just made");
             let gx = (pen + m.xmin as f32).round() as i32;
             let gy = (y - m.height as f32 - m.ymin as f32).round() as i32;
-            let data = self.pm.data_mut();
-            for row in 0..m.height as i32 {
-                let py = gy + row;
-                if py < cy0.max(0) || py >= cy1.min(h) {
-                    continue;
-                }
-                for colm in 0..m.width as i32 {
-                    let px = gx + colm;
-                    if px < cx0.max(0) || px >= cx1.min(w) {
-                        continue;
-                    }
-                    let cov = bmp[(row as usize) * m.width + colm as usize] as u32;
-                    if cov == 0 {
-                        continue;
-                    }
-                    let a = cov * c[3] as u32 / 255;
-                    let i = ((py * w + px) * 4) as usize;
-                    for k in 0..3 {
-                        let d = data[i + k] as u32;
-                        data[i + k] = ((c[k] as u32 * a + d * (255 - a)) / 255) as u8;
-                    }
-                    data[i + 3] = (a + data[i + 3] as u32 * (255 - a) / 255).min(255) as u8;
-                }
-            }
+            self.blit_mask(gx, gy, m.width, m.height, &bmp, c, clip);
             pen += m.advance_width;
+            self.glyphs.insert(key, (m, bmp));
         }
         pen - x
     }

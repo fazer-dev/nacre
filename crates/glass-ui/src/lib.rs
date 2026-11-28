@@ -23,6 +23,8 @@ pub mod edit;
 pub mod field;
 pub mod glyphs;
 pub mod shortcuts;
+pub mod intl;
+pub mod emoji;
 pub use settings::Settings;
 pub use tokens::Tokens;
 pub use ui::Ui;

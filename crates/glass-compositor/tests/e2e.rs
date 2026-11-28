@@ -2166,3 +2166,28 @@ fn changed_shortcuts_work_in_the_session() {
     assert!(c.desktop.qs_open);
     log_line("[PASS] recorded shortcuts replace the usual ones in the session");
 }
+
+/// The emoji picker's typing reaches a real application, in any script, and the keyboard layout comes back.
+#[test]
+fn text_from_the_picker_is_typed_into_an_application() {
+    let dir = std::env::temp_dir().join(format!("glass-e2e-type-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("note.txt");
+    std::fs::write(&file, "").unwrap();
+    let mut c = setup("typing");
+    let mut cmd = Command::new(glass_binary("glass-editor"));
+    cmd.arg(&file);
+    let _app = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 30, |c| c.desktop.externals.values().any(|e| e.pm.is_some() && e.app_id == "glass-editor")), "no editor");
+    frames(&mut c, 40);
+    c.type_text("ok 😀 中é");
+    frames(&mut c, 30);
+    press_keys(&mut c, None, 30); // a: the usual layout is back
+    frames(&mut c, 20);
+    save(&c, "typed-emoji.png");
+    press_keys(&mut c, Some(29), 31); // Ctrl+S
+    assert!(run_until(&mut c, 10, |_| std::fs::read_to_string(&file).is_ok_and(|t| t.starts_with("ok 😀 中éa"))), "saved: {:?}", std::fs::read_to_string(&file));
+    log_line("[PASS] emoji and other scripts are typed into a real application; the keyboard layout is restored");
+    let _ = std::fs::remove_dir_all(dir);
+}

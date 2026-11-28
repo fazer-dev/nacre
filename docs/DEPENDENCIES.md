@@ -14,6 +14,11 @@ Generated from `cargo metadata` (2026-11-23, updated 2026-11-27). Direct depende
 | serde | 1.0.229 | MIT OR Apache-2.0 | glass-ui, glass-editor, glass-reader |
 | serde_json | 1.0.154 | MIT OR Apache-2.0 | glass-shell, glass-ui, glass-editor, glass-reader |
 | smithay | 0.7.0 | MIT | glass-compositor |
+| ab_glyph_rasterizer | 0.1.10 | Apache-2.0 | glass-ui |
+| rustybuzz | 0.20.1 | MIT | glass-ui |
+| ttf-parser | 0.25.1 | MIT OR Apache-2.0 | glass-ui |
+| unicode-bidi | 0.3.18 | MIT OR Apache-2.0 | glass-ui |
+| unicode-script | 0.5.9 | MIT OR Apache-2.0 | glass-ui |
 | softbuffer | 0.4.8 | MIT OR Apache-2.0 | glass-compositor, glass-shell, glass-app |
 | tiny-skia | 0.12.0 | BSD-3-Clause | glass-compositor, glass-gpu, glass-shell, glass-ui |
 | wayland-backend | 0.3.17 | MIT | glass-app |
@@ -47,6 +52,10 @@ Generated from `cargo metadata` (2026-11-23, updated 2026-11-27). Direct depende
 - ISC: 1
 - Apache-2.0 WITH LLVM-exception: 1
 - (MIT OR Apache-2.0) AND Unicode-3.0: 1
+
+## Data
+`crates/glass-ui/assets/emoji.txt` is derived from Unicode's emoji-test.txt (Unicode License v3,
+<https://www.unicode.org/license.txt>); keep that notice when distributing.
 
 ## Obligations (summary, not legal advice)
 - Everything in this repository is original code; no third-party artwork or fonts are bundled.

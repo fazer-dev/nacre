@@ -11,7 +11,7 @@
 - [x] More built-in icons for folders and apps, usable in Files
 - [x] Screen blanking and laptop behaviour (tests only; no real laptop or DPMS check)
 - [x] Keyboard shortcut settings (every system shortcut)
-- [ ] Language support (fallback fonts, shaping, input methods) and emoji picker
+- [x] Language support (fallback fonts, shaping) and emoji picker; input-method engines untested
 - [ ] Updates manager in Settings
 - [ ] Software app: installed packages, Arch repositories, AUR; Flatpak store
 - [ ] Printers: settings page and print dialog with preview and the usual options

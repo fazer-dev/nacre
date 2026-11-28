@@ -229,6 +229,8 @@ impl<P: Program> ApplicationHandler for Host<P> {
         self.surface = Some(softbuffer::Surface::new(&ctx, win.clone()).expect("softbuffer surface"));
         win.request_redraw();
         self.dnd = dnd::Dnd::new(&win);
+        // input methods (typing Chinese, Japanese, Korean...) send their text separately
+        win.set_ime_allowed(true);
         self.window = Some(win);
     }
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
@@ -279,6 +281,11 @@ impl<P: Program> ApplicationHandler for Host<P> {
                 // with Shift a vertical wheel scrolls sideways
                 let (x, y) = if self.mods.shift && x == 0.0 { (y, 0.0) } else { (x, y) };
                 self.program.wheel(y, x, self.mods);
+            }
+            WindowEvent::Ime(winit::event::Ime::Commit(text)) => {
+                for c in text.chars().filter(|c| !c.is_control()) {
+                    self.program.key(Key::Char(c), Mods::default());
+                }
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 if let Some(k) = translate(&event.logical_key, event.text.as_deref(), self.mods) {

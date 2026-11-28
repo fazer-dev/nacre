@@ -9,6 +9,7 @@ impl Desktop {
     pub fn run_action(&mut self, id: &str) {
         match id {
             "launcher" => self.toggle_launcher(),
+            "emoji" => self.toggle_emoji(),
             "quick-settings" => self.key_quick_settings(),
             "calendar" => {
                 self.super_shortcut("n");

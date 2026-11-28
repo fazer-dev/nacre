@@ -73,6 +73,7 @@ impl ApplicationHandler for App {
         self.ctx = Some(ctx);
         win.request_redraw();
         self.dnd = glass_app::dnd::Dnd::new(&win);
+        win.set_ime_allowed(true);
         self.window = Some(win);
     }
 
@@ -149,6 +150,8 @@ impl ApplicationHandler for App {
                 };
                 self.files.wheel(lines);
             }
+            // text from an input method
+            WindowEvent::Ime(winit::event::Ime::Commit(text)) => self.files.key(Key::Char(text), Mods::default()),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let key = match &event.logical_key {
                     WKey::Named(NamedKey::ArrowUp) => Some(Key::Up),

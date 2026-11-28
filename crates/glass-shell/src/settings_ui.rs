@@ -115,6 +115,9 @@ impl Desktop {
         if self.tasks_wheel(lines) {
             return true;
         }
+        if self.emoji_wheel(lines) {
+            return true;
+        }
         if self.shortcut_wheel(lines) {
             return true;
         }

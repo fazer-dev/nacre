@@ -52,3 +52,13 @@ Environment: Arch Linux; pictures are app test renders or headless compositor fr
   the keys and say so. One table now drives the display session and the nested window.
 - Checks: table unit test, page scenario, session tests (rebinding from real keys, lock, kiosk, notes, app keys).
 - Note: in the nested window your outer desktop keeps its own shortcuts (many Super combinations never arrive).
+
+## Languages and emoji
+- Chinese, Japanese, Korean, Arabic and Hebrew (right to left), Indic, Thai and other scripts draw with the system's
+  Noto fonts; colour emoji, flags and joined emoji. Emoji picker (Super+Period) that types into notes and any
+  application. Glass applications accept input-method text. The installer and ISO package lists add the CJK and emoji
+  fonts.
+- Checks: script/emoji drawing test, emoji list test, picker scenario, session test typing "ok 😀 中é" into the editor.
+  Screenshots languages/*.png.
+- Limits: caret placement inside joined Arabic or Indic words is approximate; no input-method engine was tested (its
+  candidate window is not drawn); the interface itself is in English only.

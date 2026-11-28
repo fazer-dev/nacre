@@ -1259,6 +1259,7 @@ impl Compositor {
                     }
                 }
                 ShellEvent::Quit => self.quit = true,
+                ShellEvent::TypeText(text) => self.type_text(&text),
                 ShellEvent::SetClipboard(text) => {
                     let mimes = TEXT_MIMES.iter().map(|m| m.to_string()).collect();
                     set_data_device_selection::<State>(&self.state.dh, &self.state.seat, mimes, text.into());
@@ -1388,6 +1389,35 @@ impl Compositor {
         for cb in self.state.frame_callbacks.drain(..) {
             cb.done(t);
         }
+        let _ = self.display.flush_clients();
+    }
+    /// Type text into the focused application: a keymap holding just those characters is put in place, the keys are
+    /// pressed, and the user's keymap comes back. Works with every program that takes a keyboard.
+    pub fn type_text(&mut self, text: &str) {
+        let chars: Vec<char> = text.chars().filter(|c| !c.is_control()).take(40).collect();
+        let Some(kbd) = self.state.seat.get_keyboard() else { return };
+        if chars.is_empty() || self.state.kbd_focus.is_none() || self.desktop.input_captured() {
+            return;
+        }
+        const FIRST: u32 = 200;
+        let mut codes = String::new();
+        let mut symbols = String::new();
+        for (i, c) in chars.iter().enumerate() {
+            codes.push_str(&format!("<T{i:02}> = {};\n", FIRST + i as u32));
+            symbols.push_str(&format!("key <T{i:02}> {{ [ U{:04X} ] }};\n", *c as u32));
+        }
+        let keymap = format!("xkb_keymap {{\nxkb_keycodes \"glass\" {{ minimum = 8; maximum = 255;\n{codes}}};\nxkb_types \"glass\" {{ include \"complete\" }};\nxkb_compatibility \"glass\" {{ include \"complete\" }};\nxkb_symbols \"glass\" {{\n{symbols}}};\n}};\n");
+        if let Err(e) = kbd.set_keymap_from_string(&mut self.state, keymap) {
+            eprintln!("typing text: {e:?}");
+            return;
+        }
+        for i in 0..chars.len() as u32 {
+            self.key(FIRST + i - 8, true);
+            self.key(FIRST + i - 8, false);
+        }
+        // the user's own layout again
+        self.kb_applied = None;
+        self.apply_keyboard_settings();
         let _ = self.display.flush_clients();
     }
     /// Clients are waiting to be told they may draw again.
@@ -1639,7 +1669,7 @@ impl Compositor {
     }
     /// True when the keyboard should go to a client rather than the shell.
     pub fn keyboard_goes_to_client(&self) -> bool {
-        !self.desktop.input_captured() && !self.desktop.note_wants_keys() && !self.desktop.launcher_open && !self.desktop.tray_popup_open() && self.desktop.top_external().is_some()
+        !self.desktop.input_captured() && !self.desktop.note_wants_keys() && self.desktop.emoji.is_none() && !self.desktop.launcher_open && !self.desktop.tray_popup_open() && self.desktop.top_external().is_some()
     }
     pub fn display_handle(&self) -> &DisplayHandle {
         &self.state.dh

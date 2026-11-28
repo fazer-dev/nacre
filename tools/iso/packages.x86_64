@@ -64,3 +64,5 @@ vlc-plugins-extra
 firefox
 curl
 fontconfig
+noto-fonts-cjk
+noto-fonts-emoji
