@@ -162,7 +162,11 @@ class Test:
 
     def stop(self):
         try:
-            self.q.cmd("quit")
+            # a machine that has restarted or switched off is already gone
+            if self.p.poll() is None:
+                self.q.cmd("quit")
+            else:
+                self.q.f = open(os.devnull, "w")
         except Exception:
             pass
         try:
