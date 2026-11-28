@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Nacre
+Description=The mark and a small loading bar
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/nacre
+ScriptFile=/usr/share/plymouth/themes/nacre/nacre.script

@@ -10,6 +10,12 @@ mkinitcpio-archiso
 syslinux
 grub
 efibootmgr
+# --- the loading screen, and file systems the installer and recovery can make
+plymouth
+cryptsetup
+exfatprogs
+ntfs-3g
+btrfs-progs
 # --- installer tools (used by glass-installer)
 arch-install-scripts
 gptfdisk

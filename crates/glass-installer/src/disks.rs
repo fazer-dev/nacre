@@ -27,11 +27,14 @@ pub struct Device {
     pub removable: bool,
     pub table: String,
     pub parts: Vec<Part>,
+    /// A file system put straight on the disk, with no partitions, and where it is in use.
+    pub whole: String,
+    pub whole_mounts: Vec<String>,
 }
 impl Device {
     /// The installation medium itself: never changed.
     pub fn is_live_medium(&self) -> bool {
-        self.parts.iter().flat_map(|p| &p.mounts).any(|m| m.starts_with("/run/archiso") || m.contains("bootmnt"))
+        self.parts.iter().flat_map(|p| &p.mounts).chain(&self.whole_mounts).any(|m| m.starts_with("/run/archiso") || m.contains("bootmnt"))
     }
 }
 
@@ -70,7 +73,9 @@ pub fn parse(json: &str) -> Vec<Device> {
             .filter(|p| valid_partition(&p.path))
             .collect();
         parts.sort_by_key(|p| p.start);
-        out.push(Device { path, size: number(n, "size"), model: text(n, "model"), removable: flag(n, "rm"), table: text(n, "pttype"), parts });
+        let whole = if parts.is_empty() { text(n, "fstype") } else { String::new() };
+        let whole_mounts = if parts.is_empty() { mounts(n) } else { vec![] };
+        out.push(Device { path, size: number(n, "size"), model: text(n, "model"), removable: flag(n, "rm"), table: text(n, "pttype"), parts, whole, whole_mounts });
     }
     out
 }
@@ -80,6 +85,9 @@ pub fn list() -> Vec<Device> {
 
 /// Unused stretches of a disk: (start, size), whole MiB, ignoring slivers.
 pub fn free(d: &Device) -> Vec<(u64, u64)> {
+    if !d.whole.is_empty() {
+        return vec![];
+    }
     // the table needs the first MiB and a little at the end
     let (first, last) = (MIB, (d.size.saturating_sub(MIB) / MIB) * MIB);
     let mut out = vec![];
@@ -196,6 +204,8 @@ pub fn preview(devices: &[Device], changes: &[Change]) -> Vec<Device> {
                 if let Some(d) = v.iter_mut().find(|d| &d.path == disk) {
                     d.parts.clear();
                     d.table = "gpt".into();
+                    d.whole.clear();
+                    d.whole_mounts.clear();
                 }
             }
             Change::Delete { disk, number } => {
@@ -233,7 +243,7 @@ pub fn refused(devices: &[Device], c: &Change) -> Option<String> {
     }
     let busy = |p: &Part| (!p.mounts.is_empty()).then(|| format!("{} is in use ({}): unmount it first", p.path, p.mounts.join(", ")));
     match c {
-        Change::NewTable(_) => d.parts.iter().find_map(busy),
+        Change::NewTable(_) => d.parts.iter().find_map(busy).or_else(|| (!d.whole_mounts.is_empty()).then(|| format!("{} is in use ({}): unmount it first", d.path, d.whole_mounts.join(", ")))),
         Change::Delete { number, .. } => d.parts.iter().find(|p| p.number == *number).map_or_else(|| Some("There is no such partition".into()), busy),
         Change::Create { start, size, number, .. } => {
             if d.table != "gpt" {
@@ -280,6 +290,14 @@ pub(crate) mod tests {
         assert!(f[0].1 >= 8 * MIB && f[1].1 > 100_000_000_000 && f[1].0 + f[1].1 <= d[0].size);
         assert_eq!(next_number(&d[0]), 2);
     }
+    #[test]
+    fn a_disk_without_partitions_is_not_called_free() {
+        let d = parse(r#"{"blockdevices":[{"path":"/dev/sdb","size":8000000000,"type":"disk","fstype":"ext4","mountpoints":["/mnt/stick"]},{"path":"/dev/sdc","size":8000000000,"type":"disk"}]}"#);
+        assert_eq!((d[0].whole.as_str(), free(&d[0]).len(), free(&d[1]).len()), ("ext4", 0, 1));
+        assert!(refused(&d, &Change::NewTable("/dev/sdb".into())).unwrap().contains("unmount it first"));
+        assert!(preview(&d, &[Change::NewTable("/dev/sdb".into())])[0].whole.is_empty());
+    }
+
     #[test]
     fn changes_are_previewed_checked_and_turned_into_commands() {
         let d = sample();

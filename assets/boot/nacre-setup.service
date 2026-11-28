@@ -1,0 +1,25 @@
+# The first start of a flashed or erased computer: hello, language, account. Gone once that is done.
+[Unit]
+Description=Nacre first start
+ConditionPathExists=/var/lib/nacre/first-boot
+After=systemd-user-sessions.service plymouth-quit-wait.service
+Before=sddm.service
+Conflicts=getty@tty1.service
+
+[Service]
+User=root
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+StandardInput=tty
+StandardOutput=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+Environment=XDG_SESSION_TYPE=wayland GLASS_SOUNDS=on
+ExecStart=/usr/local/bin/glass-session --drm --kiosk --spawn /usr/local/bin/glass-installer --setup
+Restart=on-failure
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

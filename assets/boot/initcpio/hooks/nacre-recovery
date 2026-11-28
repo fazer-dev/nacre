@@ -1,0 +1,31 @@
+#!/usr/bin/ash
+# Holding Esc while Nacre starts opens the recovery screens. Otherwise this costs only a look at the keyboard.
+run_hook() {
+    modprobe -a -q evdev 2>/dev/null
+    udevadm settle --timeout=3 2>/dev/null
+    glass-recovery --held || return 0
+    udevadm settle --timeout=8 2>/dev/null
+    glass-recovery
+    [ $? -eq 3 ] && nacre_text_recovery
+    return 0
+}
+
+# for a computer whose screen cannot be drawn on
+nacre_text_recovery() {
+    while true; do
+        echo
+        echo "  Nacre recovery"
+        echo "    1) Start Nacre"
+        echo "    2) Shell"
+        echo "    3) Restart"
+        echo "    4) Shut down"
+        printf '  Choose: '
+        read -r choice </dev/console || return 0
+        case "$choice" in
+            1) return 0 ;;
+            2) ash </dev/console >/dev/console 2>&1 ;;
+            3) reboot -f ;;
+            4) poweroff -f ;;
+        esac
+    done
+}

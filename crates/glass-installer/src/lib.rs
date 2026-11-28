@@ -648,7 +648,7 @@ pub fn plan(cfg: &Config, packages: &[String], root: &str) -> Vec<Step> {
     // ---- starting up: a silent start with the logo, recovery on Esc, and the boot loader
     let mut boot = vec![];
     // the recovery check comes after the keyboard and disks are ready, and before anything is unlocked or mounted
-    let hooks = format!("HOOKS=(base udev plymouth autodetect microcode modconf kms keyboard keymap consolefont block nacre-recovery{} filesystems fsck)\n", if cfg.encrypt { " encrypt" } else { "" });
+    let hooks = format!("HOOKS=(base udev keyboard autodetect microcode modconf kms keymap consolefont block nacre-recovery plymouth{} filesystems fsck)\n", if cfg.encrypt { " encrypt" } else { "" });
     boot.push(Op::Write { path: "/etc/mkinitcpio.conf.d/nacre.conf".into(), content: hooks, mode: 0o644 });
     boot.push(Op::Write { path: "/etc/plymouth/plymouthd.conf".into(), content: "[Daemon]\nTheme=nacre\nShowDelay=0\nDeviceTimeout=8\n".into(), mode: 0o644 });
     let mut options = vec!["quiet", "splash", "loglevel=3", "rd.udev.log_level=3", "vt.global_cursor_default=0"];
@@ -1038,7 +1038,7 @@ mod tests {
         assert!(!text.contains("cryptsetup luksFormat") && !text.contains(" encrypt "), "no encryption unless asked");
         // a silent start, the recovery hook, and protections on by default
         let hooks = written(&p, "/etc/mkinitcpio.conf.d/nacre.conf");
-        assert!(hooks.contains("udev plymouth") && hooks.contains("block nacre-recovery filesystems") && !hooks.contains("encrypt"), "{hooks}");
+        assert!(hooks.contains("udev keyboard") && hooks.contains("block nacre-recovery plymouth filesystems") && !hooks.contains("encrypt"), "{hooks}");
         for want in ["GRUB_TIMEOUT=0", "GRUB_TIMEOUT_STYLE=hidden", "quiet splash", "mkinitcpio -P", "ENABLED=yes", "systemctl enable NetworkManager systemd-timesyncd cups.socket bluetooth ufw apparmor", "lsm=landlock"] {
             assert!(text.contains(want), "{want}\n{text}");
         }
@@ -1085,7 +1085,7 @@ mod tests {
         let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("{s}\n{text}"));
         assert!(at("cryptsetup luksFormat --type luks2 --batch-mode --key-file=- /dev/vda2") < at("cryptsetup open --key-file=- /dev/vda2 nacre-root"));
         assert!(at("cryptsetup open") < at("mkfs.ext4 -F -L nacre-root /dev/mapper/nacre-root"));
-        assert!(written(&p, "/etc/mkinitcpio.conf.d/nacre.conf").contains("block nacre-recovery encrypt filesystems"));
+        assert!(written(&p, "/etc/mkinitcpio.conf.d/nacre.conf").contains("block nacre-recovery plymouth encrypt filesystems"));
         at("cryptdevice=UUID=$(blkid -s UUID -o value /dev/vda2):nacre-root");
         at("cryptsetup close nacre-root");
         assert!(p.iter().flat_map(|s| &s.ops).filter(|o| matches!(o, Op::Run { stdin: Some(s), .. } if s == "correct horse battery")).count() == 2, "both get it on their input, exactly as typed");

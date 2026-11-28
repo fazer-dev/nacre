@@ -1344,6 +1344,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "glass-recovery"
+version = "0.1.0"
+dependencies = [
+ "drm",
+ "glass-installer",
+ "glass-ui",
+ "libc",
+ "tiny-skia 0.12.0",
+ "xkbcommon",
+]
+
+[[package]]
 name = "glass-search"
 version = "0.1.0"
 

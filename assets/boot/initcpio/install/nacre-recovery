@@ -1,0 +1,45 @@
+#!/bin/bash
+# Puts Nacre's recovery screens, and the tools they use, into the start-up image.
+build() {
+    local tool xkb font rec
+
+    # NACRE_RECOVERY names another build (the tests use it)
+    rec=${NACRE_RECOVERY:-/usr/local/bin/glass-recovery}
+    [[ -e $rec ]] || rec=/usr/bin/glass-recovery
+    add_binary "$rec" /usr/bin/glass-recovery
+    # disks and file systems
+    for tool in lsblk wipefs blkid mount umount sync chroot cryptsetup udevadm mkswap; do
+        add_binary "$tool"
+    done
+    for tool in sgdisk partprobe mkfs.ext4 mkfs.fat mkfs.exfat mkfs.ntfs mkfs.btrfs; do
+        if type -P "$tool" >/dev/null; then add_binary "$tool"; else warning "nacre-recovery: %s is not installed; the disk utility cannot use it" "$tool"; fi
+    done
+    map add_module 'evdev' 'dm-crypt' 'dm-integrity' 'hid-generic?' 'ext4?' 'vfat?' 'btrfs?'
+    map add_checked_modules '/drivers/input/(keyboard|mouse|touchscreen|tablet)/' '/drivers/hid/'
+    if [[ -n "$CRYPTO_MODULES" ]]; then
+        for tool in $CRYPTO_MODULES; do add_module "$tool"; done
+    else
+        add_all_modules '/crypto/'
+    fi
+    map add_udev_rule '10-dm.rules' '13-dm-disk.rules' '95-dm-notify.rules'
+    # what cryptsetup loads by itself
+    add_binary '/usr/lib/libgcc_s.so.1'
+    [[ -e /usr/lib/ossl-modules/legacy.so ]] && add_binary '/usr/lib/ossl-modules/legacy.so'
+    for font in NotoSans-Regular NotoSans-Medium NotoSans-Bold; do
+        add_file "/usr/share/fonts/noto/$font.ttf"
+    done
+    [[ -e /usr/share/fonts/TTF/DejaVuSans.ttf ]] && add_file /usr/share/fonts/TTF/DejaVuSans.ttf
+    # keyboard layouts
+    xkb=$(readlink -f /usr/share/X11/xkb)
+    add_full_dir "$xkb"
+    [[ $xkb != /usr/share/X11/xkb ]] && add_symlink /usr/share/X11/xkb "$xkb"
+    [[ -e /etc/vconsole.conf ]] && add_file /etc/vconsole.conf
+    add_runscript
+}
+
+help() {
+    cat <<HELP
+Holding Esc while the computer starts opens Nacre's recovery screens: disk utility, password reset, erasing the
+computer and a text terminal. Place it after udev and block, before plymouth and encrypt.
+HELP
+}

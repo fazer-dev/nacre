@@ -61,6 +61,15 @@ ghostscript
 # the Software app: Flatpak applications, and checking for updates
 flatpak
 fakeroot
+# disks and file systems (the partition editor and the recovery screens)
+gptfdisk
+parted
+dosfstools
+e2fsprogs
+util-linux
+exfatprogs
+ntfs-3g
+btrfs-progs
 # a silent start with the logo
 plymouth
 # the firewall and protections

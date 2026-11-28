@@ -271,6 +271,12 @@ impl Editor {
         let list = Rect::new(area.x, bar.bottom() + 8.0, area.w, (area.h - (bar.bottom() - area.y) - 8.0 - 96.0).max(60.0));
         let row_h = (list.h / (pieces.len().max(1) as f32)).clamp(20.0, 30.0);
         c.push_clip(list);
+        if !d.whole.is_empty() {
+            for (k, line) in [format!("This disk holds a {} file system without partitions.", d.whole), "A new partition table erases it.".to_string()].iter().enumerate() {
+                let line = c.ellipsize(line, 13.0, false, list.w - 16.0);
+                c.text(list.x + 8.0, list.y + 20.0 + k as f32 * 22.0, &line, 13.0, false, if k == 0 { t.text } else { t.text_dim });
+            }
+        }
         for (i, (start, size, part)) in pieces.iter().enumerate() {
             let r = Rect::new(list.x, list.y + i as f32 * row_h, list.w, row_h - 2.0);
             if r.y > list.bottom() {

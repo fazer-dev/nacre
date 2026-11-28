@@ -1,0 +1,13 @@
+#!/bin/sh
+# A boot menu entry that goes straight to Nacre's recovery screens (holding Esc while starting does the same).
+set -e
+[ -e /boot/vmlinuz-linux ] || exit 0
+. "${pkgdatadir:-/usr/share/grub}/grub-mkconfig_lib"
+root_uuid=$("${grub_probe:-grub-probe}" --target=fs_uuid /)
+boot_device=$("${grub_probe:-grub-probe}" --target=device /boot)
+dir=$(make_system_path_relative_to_its_root /boot)
+echo "menuentry 'Nacre Recovery' --id nacre-recovery {"
+prepare_grub_to_access_device ${boot_device} | sed 's/^/    /'
+echo "    linux ${dir%/}/vmlinuz-linux root=UUID=$root_uuid rw ${GRUB_CMDLINE_LINUX} nacre.recovery"
+echo "    initrd ${dir%/}/initramfs-linux.img"
+echo "}"
