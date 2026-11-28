@@ -2,6 +2,7 @@
 //! disks (set up at their first start), with your choice of apps, packages, install defaults and files.
 //!   glass-iso-builder                the app
 //!   glass-iso-builder --check        print the preflight checklist and exit (exit code 1 if something is missing)
+//!   glass-iso-builder --stage DIR    prepare a build of the saved choices into DIR and print the command that builds it
 //!   glass-iso-builder --dry-run      the full interface with a simulated build (no root, nothing written)
 //! Keys: Tab / Shift+Tab move, Space toggles, Enter activates, Esc cancels a running build.
 use glass_installer::choices;
@@ -912,6 +913,25 @@ fn main() {
             println!("{} {}{}", if c.ok { "[ok]  " } else { "[FAIL]" }, c.label, if c.ok { String::new() } else { format!("  -> {}", c.hint) });
         }
         std::process::exit(if all_ok(&b.checks) { 0 } else { 1 });
+    }
+    if let Some(dir) = args.iter().position(|a| a == "--stage").map(|i| args.get(i + 1).cloned().unwrap_or_default()) {
+        let mut b = Builder::new(true);
+        if !dir.is_empty() {
+            b.fields[OUT] = dir;
+        }
+        b.refresh();
+        let opts = b.opts();
+        let settings = glass_ui::settings::config_dir().join("settings.json");
+        let done = opts.recipe.validate().and_then(|_| std::fs::create_dir_all(&opts.out_dir).map_err(|e| e.to_string())).and_then(|_| opts.recipe.stage(&opts.staging(), &settings));
+        if let Err(e) = done {
+            eprintln!("glass-iso-builder: {e}");
+            std::process::exit(1);
+        }
+        let (uid, gid) = uid_gid();
+        let launch = build_launch(&opts, Auth::Rootless, "", uid, gid);
+        let quoted: Vec<String> = launch.args.iter().map(|a| format!("'{}'", a.replace('\'', "'\\''"))).collect();
+        println!("{} {}", launch.prog, quoted.join(" "));
+        return;
     }
     let el = EventLoop::new().expect("event loop (needs a Wayland or X11 display)");
     el.set_control_flow(ControlFlow::Wait);
