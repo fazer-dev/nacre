@@ -35,7 +35,8 @@ pub const P_GRAPHICS: usize = 28;
 pub const P_SHORTCUTS: usize = 29;
 pub const P_UPDATES: usize = 30;
 pub const P_PRINTERS: usize = 31;
-pub const N_PAGES: usize = 32;
+pub const P_DRIVES: usize = 32;
+pub const N_PAGES: usize = 33;
 
 pub struct PageDef {
     pub id: usize,
@@ -88,6 +89,7 @@ pub static PAGES: &[PageDef] = pages![
     P_SHORTCUTS, "Shortcuts", "Change every system keyboard shortcut", Keyboard, Some(P_KEYBOARD), |d, c, _| d.page_shortcuts(c);
     P_UPDATES, "Software Updates", "New versions of the system and applications", Software, None, |d, c, _| d.page_updates(c);
     P_PRINTERS, "Printers", "Printers, their settings and the queue", Printer, None, |d, c, _| d.page_printers(c);
+    P_DRIVES, "Drives", "Sticks, cards and external disks", Software, None, |d, c, _| d.page_drives(c);
 ];
 
 /// The sidebar, grouped like macOS System Settings: connectivity, attention, the system and its look, people, input.
@@ -96,7 +98,7 @@ pub const GROUPS: [&[usize]; 5] = [
     &[P_NOTIFICATIONS, P_SOUND],
     &[P_GENERAL, P_UPDATES, P_APPEARANCE, P_WALLPAPER, P_TASKBAR, P_DISPLAYS, P_ACCESSIBILITY, P_POWER],
     &[P_LOCKSCREEN, P_SECURITY, P_ACCOUNTS],
-    &[P_KEYBOARD, P_MOUSE, P_CONTROLLERS, P_PRINTERS],
+    &[P_KEYBOARD, P_MOUSE, P_CONTROLLERS, P_PRINTERS, P_DRIVES],
 ];
 
 pub fn page_title(p: usize) -> &'static str {

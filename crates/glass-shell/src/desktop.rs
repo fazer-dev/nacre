@@ -69,6 +69,8 @@ mod nav;
 mod media_ui;
 #[path = "emoji_ui.rs"]
 pub mod emoji_picker;
+#[path = "drives_ui.rs"]
+pub mod drives_ui;
 #[path = "shortcut_actions.rs"]
 mod shortcut_actions;
 #[path = "power.rs"]
@@ -463,6 +465,7 @@ pub struct Desktop {
     monitor_selected: String,
     monitor_drag: Option<(String, f32, f32)>,
     pub mode_confirm: Option<ModeConfirm>,
+    drives: drives_ui::DrivesState,
     /// Whether the screens took the night light's colours (None: not tried).
     pub night_taken: Option<bool>,
     pub events: Vec<ShellEvent>,
@@ -745,6 +748,7 @@ impl Desktop {
             monitor_selected: String::new(),
             monitor_drag: None,
             mode_confirm: None,
+            drives: Default::default(),
             night_taken: None,
             events: vec![],
             last_top: None,
@@ -918,6 +922,9 @@ impl Desktop {
         if !self.bt_ui.prompts.is_empty() {
             return self.bt_key_enter();
         }
+        if !self.drives.prompts.is_empty() && self.ui.focus.is_none() {
+            return self.answer_drive(drives_ui::OPEN);
+        }
         if self.add_ui.is_some() {
             return self.add_submit_path();
         }
@@ -956,6 +963,9 @@ impl Desktop {
         }
         if !self.bt_ui.prompts.is_empty() {
             return self.bt_answer(crate::bluez::Answer::No);
+        }
+        if !self.drives.prompts.is_empty() {
+            return self.answer_drive(drives_ui::NOTHING);
         }
         if self.add_ui.is_some() {
             self.add_ui = None;
@@ -2140,6 +2150,7 @@ impl Desktop {
         self.poll_font_job();
         self.poll_screencast();
         self.poll_tasks();
+        self.poll_drives();
         self.track_pages();
         // waiting for a new shortcut ends when its page is left
         if self.recording.is_some() && !self.windows.last().is_some_and(|w| w.app == AppKind::Settings && w.page == P_SHORTCUTS && !w.minimized && !w.closing) {
@@ -2546,6 +2557,10 @@ impl Desktop {
         self.restore_dialog_input(under_dialog);
         if self.polkit_dialog.is_none() {
             self.draw_bt_prompt(c);
+            // one question at a time; not over a locked or fullscreen screen
+            if self.bt_ui.prompts.is_empty() && !self.locked && fs.is_none() {
+                self.draw_drive_prompt(c);
+            }
         }
         if self.polkit_dialog.is_some() {
             c.begin_layer(Rect::new(0.0, 0.0, self.w, self.h), 1.0);

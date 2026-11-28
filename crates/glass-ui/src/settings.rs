@@ -55,6 +55,11 @@ pub struct Settings {
     pub clock_show_date: bool,
     /// Variable refresh rate (FreeSync / G-Sync) while a fullscreen app owns a screen that supports it.
     pub vrr: bool,
+    /// When an external drive is connected: 0 ask, 1 mount and open, 2 mount, 3 nothing.
+    pub drive_action: u8,
+    /// Choices remembered for particular drives.
+    pub drive_rules: BTreeMap<String, u8>,
+    pub drive_alerts: bool,
     /// Night light: warmer colours (less blue), all the time or between two hours.
     pub night_light: bool,
     /// How warm, 0..1.
@@ -276,6 +281,9 @@ impl Default for Settings {
             dock_pos: 0,
             clock_24h: false,
             clock_show_date: true,
+            drive_action: 0,
+            drive_rules: Default::default(),
+            drive_alerts: true,
             night_light: false,
             night_warmth: 0.5,
             night_auto: true,
@@ -482,6 +490,8 @@ impl Settings {
         self.icon_gap = fix(self.icon_gap, 0.0, 20.0, d.icon_gap);
         self.bar_magnify = fix(self.bar_magnify, 0.0, 0.6, d.bar_magnify);
         self.panel_height = fix(self.panel_height, 22.0, 44.0, d.panel_height);
+        self.drive_action = self.drive_action.min(3);
+        self.drive_rules.retain(|k, v| !k.is_empty() && k.len() <= 200 && *v <= 3);
         self.night_warmth = fix(self.night_warmth, 0.05, 1.0, 0.5);
         self.night_from = self.night_from.min(23);
         self.night_to = self.night_to.min(23);

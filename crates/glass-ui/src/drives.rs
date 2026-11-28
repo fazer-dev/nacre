@@ -15,9 +15,23 @@ pub struct Drive {
     pub mounted: Option<PathBuf>,
     /// A stick, card or disc that can be taken out.
     pub removable: bool,
+    /// The file system's identifier, which stays the same wherever it is plugged in.
+    pub uuid: String,
+}
+impl Drive {
+    /// What a choice about this drive is remembered under.
+    pub fn id(&self) -> String {
+        if self.uuid.is_empty() { format!("{}|{}|{}", self.label, self.fstype, self.size) } else { self.uuid.clone() }
+    }
 }
 
-/// File systems worth showing, from `lsblk -J -b -o NAME,PATH,LABEL,FSTYPE,SIZE,MOUNTPOINT,RM,TRAN,TYPE,MODEL`.
+/// "32.0 GB"
+pub fn size_text(bytes: u64) -> String {
+    let b = bytes as f64;
+    if b >= 1e12 { format!("{:.2} TB", b / 1e12) } else if b >= 1e9 { format!("{:.1} GB", b / 1e9) } else { format!("{:.0} MB", b / 1e6) }
+}
+
+/// File systems worth showing, from `lsblk -J -b -o NAME,PATH,LABEL,FSTYPE,SIZE,MOUNTPOINT,RM,TRAN,TYPE,MODEL,UUID`.
 /// Removable means removable media or a USB or memory-card connection. (An internal SATA disk that merely allows hot
 /// plugging is not offered for ejecting.)
 pub fn parse(json: &str) -> Vec<Drive> {
@@ -39,8 +53,8 @@ pub fn parse(json: &str) -> Vec<Drive> {
         // small unmounted FAT partitions are firmware partitions
         let firmware = !removable && mounted.is_none() && fstype == "vfat" && size < 2 << 30;
         if usable && !system && !firmware && text("type") != "loop" {
-            let label = Some(text("label")).filter(|l| !l.is_empty()).unwrap_or_else(|| if model.is_empty() { format!("{} disk", crate::model::human_size(size)) } else { model.clone() });
-            out.push(Drive { device: path.clone(), disk: disk.clone(), label, size, fstype, mounted: mounted.map(PathBuf::from), removable });
+            let label = Some(text("label")).filter(|l| !l.is_empty()).unwrap_or_else(|| if model.is_empty() { format!("{} disk", size_text(size)) } else { model.clone() });
+            out.push(Drive { device: path.clone(), disk: disk.clone(), label, size, fstype, mounted: mounted.map(PathBuf::from), removable, uuid: text("uuid") });
         }
         for c in v.get("children").and_then(|c| c.as_array()).into_iter().flatten() {
             walk(c, &disk, removable, &model, out);
@@ -53,7 +67,7 @@ pub fn parse(json: &str) -> Vec<Drive> {
 }
 
 pub fn list() -> Vec<Drive> {
-    let o = Command::new("lsblk").args(["-J", "-b", "-o", "NAME,PATH,LABEL,FSTYPE,SIZE,MOUNTPOINT,RM,TRAN,TYPE,MODEL"]).stdin(Stdio::null()).output();
+    let o = Command::new("lsblk").args(["-J", "-b", "-o", "NAME,PATH,LABEL,FSTYPE,SIZE,MOUNTPOINT,RM,TRAN,TYPE,MODEL,UUID"]).stdin(Stdio::null()).output();
     o.ok().filter(|o| o.status.success()).map(|o| parse(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
 }
 
@@ -115,12 +129,13 @@ mod tests {
           {"name":"sda","path":"/dev/sda","label":null,"fstype":null,"size":2000398934016,"mountpoint":null,"rm":false,"hotplug":true,"tran":"sata","type":"disk","model":"ST2000 ","children":[
             {"name":"sda1","path":"/dev/sda1","label":null,"fstype":"ext4","size":2000397795328,"mountpoint":"/mnt/drive","rm":false,"hotplug":false,"type":"part","model":null}]},
           {"name":"sdb","path":"/dev/sdb","label":null,"fstype":null,"size":32000000000,"mountpoint":null,"rm":false,"hotplug":true,"tran":"usb","type":"disk","model":"Stick","children":[
-            {"name":"sdb1","path":"/dev/sdb1","label":"PHOTOS","fstype":"vfat","size":31000000000,"mountpoint":null,"rm":false,"hotplug":true,"type":"part","model":null}]}]}"#;
+            {"name":"sdb1","path":"/dev/sdb1","label":"PHOTOS","uuid":"1A2B-3C4D","fstype":"vfat","size":31000000000,"mountpoint":null,"rm":false,"hotplug":true,"type":"part","model":null}]}]}"#;
         let d = parse(json);
         assert_eq!(d.iter().map(|d| d.label.as_str()).collect::<Vec<_>>(), ["Games", "ST2000", "PHOTOS"]);
         assert_eq!((d[1].mounted.as_deref(), d[1].removable), (Some(std::path::Path::new("/mnt/drive")), false));
         assert_eq!((d[2].disk.as_str(), d[2].removable, d[2].mounted.is_none()), ("/dev/sdb", true, true));
         assert_eq!(mounted_at("Mounted /dev/sdb1 at /run/media/me/PHOTOS\n"), Some("/run/media/me/PHOTOS".into()));
+        assert_eq!((d[2].id(), d[0].id()), ("1A2B-3C4D".to_string(), "Games|ntfs|90000000000".to_string()));
         assert!(parse("not json").is_empty());
     }
 }

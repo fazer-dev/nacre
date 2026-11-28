@@ -8,6 +8,7 @@ pub mod input;
 pub mod apps;
 pub mod brand;
 pub mod mime;
+pub mod drives;
 pub mod dropdown;
 pub mod fonts;
 pub mod library;

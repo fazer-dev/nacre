@@ -253,6 +253,10 @@ fn main() {
         }
         // this session runs the screen: it may dim it, turn it off and put the computer to sleep
         comp.desktop.power.managed = !o.kiosk;
+        // external drives: asked about, mounted and watched by this session (never during installation or setup)
+        if !o.kiosk && comp.desktop.media_enabled && std::env::var_os("GLASS_FOLLOW_SETTINGS").is_none() {
+            comp.desktop.start_drives(std::sync::Arc::new(glass_shell::desktop::drives_ui::Udisks));
+        }
         let opts = glass_compositor::kms::KmsOpts { seconds: o.seconds, screenshot: o.screenshot.clone(), spawn: o.spawn.clone(), mode: o.mode, exit_with_child: o.kiosk };
         // the GPU display session; the CPU one (software rendering into dumb buffers) when the GPU cannot be used
         let prepared = if o.gfx == GfxChoice::Cpu {
@@ -346,6 +350,10 @@ fn main() {
     let el = EventLoop::new().expect("event loop (needs a Wayland/X11 display; use --headless otherwise)");
     el.set_control_flow(ControlFlow::Poll);
     comp.be_heard();
+    // inside another desktop that one looks after drives; GLASS_DRIVES=1 lets this window do it as well
+    if std::env::var("GLASS_DRIVES").is_ok_and(|v| v == "1") {
+        comp.desktop.start_drives(std::sync::Arc::new(glass_shell::desktop::drives_ui::Udisks));
+    }
     let child = spawn_client(&comp, &o.spawn);
     let mut app = App { comp, window: None, gfx: None, last: Instant::now(), held: Default::default(), started: Instant::now(), opts: o, shot_n: 0, child, locked: false, cursor_applied: glass_compositor::CursorView::Default(None) };
     // the display going away (the session ending) is a normal way to finish, not a crash

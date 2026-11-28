@@ -7,7 +7,7 @@ pub mod clip;
 pub mod commands;
 pub mod dbus;
 pub mod dialogs;
-pub mod drives;
+pub use glass_ui::drives;
 pub mod menu;
 pub mod model;
 pub mod ops;
