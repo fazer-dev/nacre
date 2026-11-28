@@ -55,6 +55,13 @@ pub struct Settings {
     pub clock_show_date: bool,
     /// Variable refresh rate (FreeSync / G-Sync) while a fullscreen app owns a screen that supports it.
     pub vrr: bool,
+    /// Night light: warmer colours (less blue), all the time or between two hours.
+    pub night_light: bool,
+    /// How warm, 0..1.
+    pub night_warmth: f32,
+    pub night_auto: bool,
+    pub night_from: u8,
+    pub night_to: u8,
     /// How each screen is set up (position, resolution, scale...), by connector name.
     pub monitors: Vec<MonitorSetting>,
     /// Automatically strengthen the glass tint where the backdrop would make text hard to read (WCAG AA).
@@ -269,6 +276,11 @@ impl Default for Settings {
             dock_pos: 0,
             clock_24h: false,
             clock_show_date: true,
+            night_light: false,
+            night_warmth: 0.5,
+            night_auto: true,
+            night_from: 20,
+            night_to: 7,
             monitors: vec![],
             vrr: true,
             legibility: true,
@@ -470,6 +482,9 @@ impl Settings {
         self.icon_gap = fix(self.icon_gap, 0.0, 20.0, d.icon_gap);
         self.bar_magnify = fix(self.bar_magnify, 0.0, 0.6, d.bar_magnify);
         self.panel_height = fix(self.panel_height, 22.0, 44.0, d.panel_height);
+        self.night_warmth = fix(self.night_warmth, 0.05, 1.0, 0.5);
+        self.night_from = self.night_from.min(23);
+        self.night_to = self.night_to.min(23);
         self.wallpaper = self.wallpaper.min(3);
         self.wallpaper_pic = self.wallpaper_pic.min(15);
         self.wallpaper_fps = self.wallpaper_fps.clamp(5, 60);

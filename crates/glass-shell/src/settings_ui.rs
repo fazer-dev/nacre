@@ -1335,6 +1335,7 @@ impl Desktop {
         }
         let d = self.display.clone();
         let scale = self.scale;
+        self.mode_confirm_card(c);
         self.caption(c, "Display");
         self.card(c, (row_h() - 6.0) * 4.0);
         self.row_info(c, "Display", &if d.name.is_empty() { "Built-in output".to_string() } else { d.name.clone() });
@@ -1360,14 +1361,14 @@ impl Desktop {
                 let m = modes[i];
                 if (m.w, m.h) != (d.width, d.height) {
                     let hz = d.refresh_rates(m.w, m.h).into_iter().find(|h| *h as f32 * 1000.0 <= d.refresh_mhz as f32 + 500.0).unwrap_or(m.hz);
-                    self.request_mode(m.w, m.h, hz);
+                    self.try_mode(&d.name, (m.w, m.h, hz), (d.width, d.height, hz_of(&d)));
                 }
             }
             if rates.len() > 1 {
                 let names: Vec<String> = rates.iter().map(|h| format!("{h} Hz")).collect();
                 let cur = rates.iter().position(|h| (*h as f32 * 1000.0 - d.refresh_mhz as f32).abs() < 1500.0).unwrap_or(0);
                 if let Some(k) = self.row_dropdown(c, "Refresh rate", "Higher is smoother", names, cur) {
-                    self.request_mode(d.width, d.height, rates[k]);
+                    self.try_mode(&d.name, (d.width, d.height, rates[k]), (d.width, d.height, hz_of(&d)));
                 }
             }
         }
@@ -1391,7 +1392,47 @@ impl Desktop {
         }
         let (lw, lh) = (self.w as u32, self.h as u32);
         self.row_info(c, "In effect", &format!("{:.0}% · {} × {} layout units", scale * 100.0, lw, lh));
+        self.night_rows(c);
         self.vrr_row(c);
+    }
+    /// After a change of resolution or refresh rate: keep it, or it goes back by itself.
+    pub(super) fn mode_confirm_card(&mut self, c: &mut Canvas) {
+        let Some(left) = self.mode_confirm.as_ref().map(|m| (m.left_ms / 1000.0).ceil().max(0.0) as u32) else { return };
+        self.caption(c, "Keep these display settings?");
+        self.card(c, row_h() * 2.0);
+        if self.row_button(c, "Keep the new setting", &format!("Going back in {left} seconds"), "Keep", true) {
+            self.keep_mode();
+        }
+        if self.row_button(c, "Go back", "The way it was before", "Revert", false) {
+            self.revert_mode();
+        }
+    }
+    pub(super) fn night_rows(&mut self, c: &mut Canvas) {
+        self.caption(c, "Night light");
+        let on = self.settings.night_light;
+        let auto = self.settings.night_auto;
+        // in a window there is no screen whose colours we may change
+        let note = if self.display.modes.is_empty() { Some("Seen in the real Nacre session, not in a window") } else if self.night_taken == Some(false) { Some("This screen does not accept colour changes") } else { None };
+        let rows = 1.0 + if on { 2.0 + if auto { 2.0 } else { 0.0 } } else { 0.0 };
+        self.card(c, row_h() * rows);
+        let v = self.row_toggle(c, "Night light", note.unwrap_or("Warmer colours, easier on the eyes in the evening"), on);
+        self.settings.night_light = v;
+        if !on {
+            return;
+        }
+        let w = self.settings.night_warmth;
+        self.settings.night_warmth = self.row_slider(c, "Warmth", &format!("{:.0}%", w * 100.0), w, 0.05, 1.0);
+        let v = self.row_toggle(c, "Only between set hours", "Off keeps it on all day", auto);
+        self.settings.night_auto = v;
+        if auto {
+            let hours: Vec<String> = (0..24).map(|h| if self.settings.clock_24h { format!("{h:02}:00") } else { format!("{} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "AM" } else { "PM" }) }).collect();
+            if let Some(h) = self.row_dropdown(c, "From", "", hours.clone(), self.settings.night_from as usize) {
+                self.settings.night_from = h as u8;
+            }
+            if let Some(h) = self.row_dropdown(c, "Until", "", hours, self.settings.night_to as usize) {
+                self.settings.night_to = h as u8;
+            }
+        }
     }
     /// Variable refresh rate (the display session turns it on while one app owns a screen that supports it).
     pub(super) fn vrr_row(&mut self, c: &mut Canvas) {
@@ -1772,9 +1813,14 @@ pub struct SearchEntry {
     pub keys: String,
 }
 
+/// A screen's refresh rate in whole hertz.
+pub(super) fn hz_of(d: &glass_ui::display::DisplayInfo) -> u32 {
+    (d.refresh_mhz as f32 / 1000.0).round() as u32
+}
+
 /// Words people type that are not in the label: (word, the label it should find).
 const SYNONYMS: [(&str, &str); 24] = [
-    ("dark mode", "Mode"), ("theme", "Mode"), ("night", "Mode"), ("wifi", "Wi-Fi"), ("internet", "Wi-Fi"), ("network", "Wi-Fi"),
+    ("dark mode", "Mode"), ("theme", "Mode"), ("night mode", "Mode"), ("wifi", "Wi-Fi"), ("internet", "Wi-Fi"), ("network", "Wi-Fi"),
     ("sound", "Output volume"), ("audio", "Output volume"), ("mute", "Sound on"), ("brightness", "Screen brightness"),
     ("resolution", "Resolution"), ("hidpi", "Scale mode"), ("zoom", "Scale mode"), ("blur", "Frost"), ("transparency", "Tint"),
     ("screen lock", "Lock when idle"), ("autolock", "Lock when idle"), ("sleep", "Lock when idle"), ("password", "Password"),

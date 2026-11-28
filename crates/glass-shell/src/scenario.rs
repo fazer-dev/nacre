@@ -1289,7 +1289,8 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
     sclick(s, "Mode:Light");
     s.settle();
     let light_lum = mean_lum(s, sky);
-    s.check("Light mode switches tokens, text colour and wallpaper", !s.d.tokens.dark && s.d.tokens.text[0] < 60 && Settings::load().theme == 0 && light_lum > dark_lum + 0.2, format!("wallpaper luminance dark {dark_lum:.2} -> light {light_lum:.2}"));
+    // (the release wallpaper is a picture, the same in both; the generated Silk and Aurora follow the mode)
+    s.check("Light mode switches tokens and text colour", !s.d.tokens.dark && s.d.tokens.text[0] < 60 && Settings::load().theme == 0 && light_lum >= dark_lum, format!("luminance behind dark {dark_lum:.2} -> light {light_lum:.2}"));
     s.shot(shots, "42-appearance-light.png");
     // every palette, glass and solid: the dim text colour keeps WCAG AA against the blank surface of the page header
     let mut worst = (99.0f32, String::new());
@@ -1499,6 +1500,26 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
         spick(s, "Screen resolution", "1280 × 720");
         let ev = s.d.events.clone();
         s.check("choosing a resolution asks the backend to switch (keeping the refresh rate when possible)", ev.iter().any(|e| matches!(e, ShellEvent::SetMode { w: 1280, h: 720, hz: 60 })), format!("{ev:?}"));
+        // the change waits to be kept; nobody answering puts the old one back
+        let saved = |s: &Harness| s.d.settings.monitors.iter().find(|m| m.name == "DP-1").and_then(|m| m.mode);
+        s.settle();
+        s.shot(shots, "47f2-keep-display.png");
+        s.check("a new resolution is remembered and asks to be kept", saved(s) == Some((1280, 720, 60)) && s.d.srect("Keep the new setting").is_some() && s.d.mode_confirm.is_some(), format!("{:?} {:?}", saved(s), s.d.mode_confirm));
+        s.d.events.clear();
+        s.d.tick_mode_confirm(crate::desktop::KEEP_MS + 100.0);
+        s.check("unanswered, it goes back by itself", s.d.mode_confirm.is_none() && saved(s) == Some((s.d.display.width, s.d.display.height, 60)) && s.d.events.iter().any(|e| matches!(e, ShellEvent::SetMode { .. })), format!("{:?} {:?}", saved(s), s.d.events));
+        s.d.try_mode("DP-1", (1024, 768, 60), (1280, 800, 60));
+        s.d.keep_mode();
+        s.d.tick_mode_confirm(crate::desktop::KEEP_MS * 2.0);
+        s.check("a kept setting stays", saved(s) == Some((1024, 768, 60)), format!("{:?}", saved(s)));
+        // night light
+        sclick(s, "Night light");
+        s.check("the night light switches on with its warmth and hours", s.d.settings.night_light && s.d.srect("Warmth").is_some() && s.d.srect("From").is_some(), format!("{}", s.d.settings.night_light));
+        s.d.settings.night_auto = false;
+        s.check("all day, it warms the colours now", s.d.night_now().is_some_and(|f| f[2] < f[1] && f[1] < f[0]), format!("{:?}", s.d.night_now()));
+        s.shot(shots, "47f3-night-light.png");
+        s.d.settings.night_light = false;
+        s.d.settings.monitors.clear();
         // scale
         s.check("the scale is automatic by default", s.d.settings.scale_auto && s.d.scale == 1.0, format!("scale={}", s.d.scale));
         sclick(s, "Scale mode:Manual");

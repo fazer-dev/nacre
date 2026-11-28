@@ -675,6 +675,12 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
             Err(e) => eprintln!("kms: no hardware cursor ({e})"),
         }
     }
+    let name = runner.comp.desktop.display.name.clone();
+    if let Some((w, h, hz)) = runner.comp.desktop.settings.monitors.iter().find(|m| m.name == name).and_then(|m| m.mode) {
+        if opts.mode.is_none() && (w, h, hz) != (runner.size.0, runner.size.1, runner.mode.vrefresh()) {
+            runner.switch_mode(w, h, hz);
+        }
+    }
     let mut el: EventLoop<Runner> = EventLoop::try_new().map_err(|e| format!("event loop: {e}"))?;
     let h = el.handle();
     h.insert_source(backend, |ev, _, r: &mut Runner| r.input(ev)).map_err(|e| format!("input source: {e}"))?;
@@ -725,6 +731,8 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
     let end = opts.seconds.map(|s| Instant::now() + Duration::from_secs_f64(s));
     let mut last = Instant::now();
     let mut since_draw = 0.0f32;
+    // the night light colours last given to the screen, and the mode they went with
+    let mut tinted: Option<(Option<[f32; 3]>, (u16, u16))> = None;
     let mut spawned = false;
     while !runner.quit && end.map(|e| Instant::now() < e).unwrap_or(true) {
         // wake up on input / vblank; the short timeout also services Wayland clients and Xwayland
@@ -744,6 +752,17 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
             runner.follow_display();
         }
         runner.keys.apply_settings(&runner.comp);
+        if !runner.active || !runner.modeset_done {
+            // set again once the screen is ours and set up
+            tinted = tinted.map(|(f, _)| (f, (0, 0)));
+        } else {
+            let want = runner.comp.desktop.night_now();
+            let now = (want, runner.mode.size());
+            if (want.is_some() || tinted.is_some_and(|t| t.0.is_some())) && tinted != Some(now) {
+                runner.comp.set_screen_tint(&runner.card, &[runner.crtc], want);
+                tinted = Some(now);
+            }
+        }
         since_draw += dt;
         runner.present(&mut since_draw, &mut gpu);
         if runner.active && runner.modeset_done {
@@ -781,6 +800,9 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
                 println!("kms: screenshot {} -> {:?}", p.display(), pm.save_png(p));
             }
         }
+    }
+    if tinted.is_some_and(|t| t.0.is_some()) {
+        runner.comp.set_screen_tint(&runner.card, &[runner.crtc], None);
     }
     if let Some(mut c) = child {
         let _ = c.kill();

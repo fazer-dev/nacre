@@ -146,6 +146,50 @@ impl Desktop {
     pub fn request_mode(&mut self, w: u32, h: u32, hz: u32) {
         self.events.push(ShellEvent::SetMode { w, h, hz });
     }
+    /// Change a screen's resolution or refresh rate, and ask to keep it: nobody answering (a black screen) puts the old
+    /// one back.
+    pub fn try_mode(&mut self, screen: &str, new: (u32, u32, u32), old: (u32, u32, u32)) {
+        if new == old {
+            return;
+        }
+        // an unanswered earlier change goes back to what was last kept
+        let before = self.mode_confirm.take().filter(|c| c.screen == screen).map(|c| c.old).unwrap_or(old);
+        self.set_screen_mode(screen, new);
+        self.mode_confirm = Some(ModeConfirm { screen: screen.to_string(), old: before, left_ms: KEEP_MS });
+    }
+    fn set_screen_mode(&mut self, screen: &str, mode: (u32, u32, u32)) {
+        if !screen.is_empty() {
+            match self.settings.monitors.iter_mut().find(|m| m.name == screen) {
+                Some(m) => m.mode = Some(mode),
+                None => self.settings.monitors.push(glass_ui::settings::MonitorSetting { name: screen.into(), mode: Some(mode), ..Default::default() }),
+            }
+        }
+        if self.monitors().len() <= 1 {
+            self.request_mode(mode.0, mode.1, mode.2);
+        }
+    }
+    pub fn keep_mode(&mut self) {
+        self.mode_confirm = None;
+    }
+    pub fn revert_mode(&mut self) {
+        if let Some(c) = self.mode_confirm.take() {
+            self.set_screen_mode(&c.screen, c.old);
+        }
+    }
+    pub(crate) fn tick_mode_confirm(&mut self, dt_ms: f32) {
+        if let Some(c) = self.mode_confirm.as_mut() {
+            c.left_ms -= dt_ms;
+            if c.left_ms <= 0.0 {
+                self.revert_mode();
+            }
+        }
+    }
+    /// The night light's colour factors right now (the display session applies them to the screens).
+    pub fn night_now(&self) -> Option<[f32; 3]> {
+        use chrono::Timelike;
+        glass_ui::display::night_factors(&self.settings, chrono::Local::now().hour())
+    }
+
     /// Physical pixel position -> logical position.
     pub fn to_logical(&self, x: f32, y: f32) -> (f32, f32) {
         (x / self.scale, y / self.scale)

@@ -252,6 +252,17 @@ pub fn title_h() -> f32 {
     glass_ui::tokens::title_base() * glass_ui::tokens::density()
 }
 
+/// How long a changed resolution or refresh rate waits to be kept.
+pub const KEEP_MS: f32 = 15_000.0;
+/// A display change that goes back unless kept.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModeConfirm {
+    /// The connector, empty when the backend gives none.
+    pub screen: String,
+    pub old: (u32, u32, u32),
+    pub left_ms: f32,
+}
+
 pub struct Desktop {
     pub settings: Settings,
     pub tokens: Tokens,
@@ -451,6 +462,9 @@ pub struct Desktop {
     /// Settings > Displays: the screen being edited, and one being dragged (name, grab offset).
     monitor_selected: String,
     monitor_drag: Option<(String, f32, f32)>,
+    pub mode_confirm: Option<ModeConfirm>,
+    /// Whether the screens took the night light's colours (None: not tried).
+    pub night_taken: Option<bool>,
     pub events: Vec<ShellEvent>,
     pub clock_ms: f32,
     last_top: Option<u32>,
@@ -730,6 +744,8 @@ impl Desktop {
             screens: vec![],
             monitor_selected: String::new(),
             monitor_drag: None,
+            mode_confirm: None,
+            night_taken: None,
             events: vec![],
             last_top: None,
             next_id: 1,
@@ -2115,7 +2131,8 @@ impl Desktop {
     pub fn frame(&mut self, dt_ms: f32, c: &mut Canvas) -> bool {
         let tapped = self.press_is_heard();
         self.ui.waves = self.settings.slider_waves && !self.settings.reduced_motion;
-        let animating = self.draw_frame(dt_ms, c) || self.ui.waving() || self.spotlight_waiting();
+        self.tick_mode_confirm(dt_ms);
+        let animating = self.draw_frame(dt_ms, c) || self.ui.waving() || self.spotlight_waiting() || self.mode_confirm.is_some();
         self.sound_frame(tapped);
         animating
     }

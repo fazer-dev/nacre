@@ -1,7 +1,7 @@
 //! Settings > Displays with several screens: drag them into place, pick the main one, mirror or switch screens off, and
 //! set each one's resolution, refresh rate and scale. A child module of `desktop`.
 use super::*;
-use super::settings_ui::row_h;
+use super::settings_ui::{hz_of, row_h};
 use glass_ui::display::{arrange, Screen};
 use glass_ui::settings::MonitorSetting;
 
@@ -56,6 +56,7 @@ impl Desktop {
         if !displays.iter().any(|d| d.name == self.monitor_selected) {
             self.monitor_selected = layout.screens.get(layout.primary()).map(|s| s.name.clone()).unwrap_or_default();
         }
+        self.mode_confirm_card(c);
         // ---- the arrangement
         self.caption(c, "Arrangement");
         let card = self.card(c, 230.0);
@@ -176,14 +177,16 @@ impl Desktop {
             let cur = modes.iter().position(|m| (m.w, m.h) == (d.width, d.height)).unwrap_or(0);
             if let Some(i) = self.row_dropdown(c, "Screen resolution", "", names, cur) {
                 let m = modes[i];
-                self.monitor_setting(&name).mode = Some((m.w, m.h, m.hz));
+                self.monitor_setting(&name);
+                self.try_mode(&name, (m.w, m.h, m.hz), (d.width, d.height, hz_of(&d)));
             }
             let rates = d.refresh_rates(d.width, d.height);
             if rates.len() > 1 {
                 let names: Vec<String> = rates.iter().map(|h| format!("{h} Hz")).collect();
                 let cur = rates.iter().position(|h| (*h as f32 * 1000.0 - d.refresh_mhz as f32).abs() < 1500.0).unwrap_or(0);
                 if let Some(k) = self.row_dropdown(c, "Refresh rate", "Higher is smoother", names, cur) {
-                    self.monitor_setting(&name).mode = Some((d.width, d.height, rates[k]));
+                    self.monitor_setting(&name);
+                    self.try_mode(&name, (d.width, d.height, rates[k]), (d.width, d.height, hz_of(&d)));
                 }
             }
         }
@@ -194,6 +197,7 @@ impl Desktop {
         if let Some(k) = self.row_dropdown(c, "Scale", "Size of text and controls", names, cur) {
             self.monitor_setting(&name).scale = (k > 0).then(|| steps[k - 1]);
         }
+        self.night_rows(c);
         self.vrr_row(c);
     }
 }

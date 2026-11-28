@@ -28,6 +28,23 @@ pub struct DisplayInfo {
     pub host_scale: Option<f32>,
 }
 
+/// What the night light does to red, green and blue at this hour (0..23), if it is on. Full warmth is about 3000 K.
+pub fn night_factors(s: &Settings, hour: u32) -> Option<[f32; 3]> {
+    if !s.night_light {
+        return None;
+    }
+    let (from, to) = (s.night_from as u32, s.night_to as u32);
+    // a span may cross midnight; equal hours mean the whole day
+    let inside = !s.night_auto || from == to || if from < to { hour >= from && hour < to } else { hour >= from || hour < to };
+    let w = s.night_warmth.clamp(0.0, 1.0);
+    inside.then(|| [1.0, 1.0 - 0.3 * w, 1.0 - 0.57 * w])
+}
+/// The colour lookup table of `len` steps that multiplies by `f`.
+pub fn gamma_ramp(len: usize, f: [f32; 3]) -> [Vec<u16>; 3] {
+    let channel = |k: f32| (0..len).map(|i| (i as f32 / (len.max(2) - 1) as f32 * k.clamp(0.0, 1.0) * 65535.0).round() as u16).collect();
+    [channel(f[0]), channel(f[1]), channel(f[2])]
+}
+
 pub const MIN_SCALE: f32 = 0.75;
 pub const MAX_SCALE: f32 = 3.0;
 /// Logical width the layout needs at least.
@@ -102,6 +119,26 @@ mod tests {
 
     fn d(w: u32, h: u32, mm: Option<(u32, u32)>) -> DisplayInfo {
         DisplayInfo { width: w, height: h, mm, ..Default::default() }
+    }
+
+    #[test]
+    fn night_light_follows_its_hours_and_ramps_scale_each_colour() {
+        let mut s = Settings::default();
+        assert_eq!(night_factors(&s, 23), None);
+        s.night_light = true;
+        // 20:00 to 07:00, across midnight
+        for (h, on) in [(19, false), (20, true), (0, true), (6, true), (7, false), (12, false)] {
+            assert_eq!(night_factors(&s, h).is_some(), on, "{h}");
+        }
+        (s.night_from, s.night_to) = (9, 17);
+        assert!(night_factors(&s, 10).is_some() && night_factors(&s, 20).is_none());
+        s.night_auto = false;
+        let f = night_factors(&s, 3).unwrap();
+        assert!(f[0] > f[1] && f[1] > f[2] && f[2] > 0.5);
+        let r = gamma_ramp(256, [1.0, 0.5, 0.25]);
+        assert_eq!((r[0][0], r[0][255], r[1][255], r[2][255]), (0, 65535, 32768, 16384));
+        assert!(r[1].windows(2).all(|w| w[0] <= w[1]));
+        assert_eq!(gamma_ramp(256, [1.0; 3])[2][128], (128.0f32 / 255.0 * 65535.0).round() as u16);
     }
 
     #[test]

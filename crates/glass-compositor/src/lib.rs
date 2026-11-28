@@ -1401,10 +1401,28 @@ impl Compositor {
         }
         let _ = self.display.flush_clients();
     }
-    /// In a one-program session (first-start setup) a settings file changed by that program is taken up, so a keyboard
-    /// layout chosen there applies at once.
+    /// Multiply what each of these screens shows by the night light's colours (or put the plain table back), through
+    /// the display controller's colour table. Says whether any screen took it.
+    pub fn set_screen_tint(&mut self, card: &impl smithay::reexports::drm::control::Device, crtcs: &[smithay::reexports::drm::control::crtc::Handle], factors: Option<[f32; 3]>) {
+        let mut taken = false;
+        for &crtc in crtcs {
+            let Ok(info) = card.get_crtc(crtc) else { continue };
+            let len = info.gamma_length() as usize;
+            if len < 2 {
+                continue;
+            }
+            let [r, g, b] = glass_ui::display::gamma_ramp(len, factors.unwrap_or([1.0; 3]));
+            taken |= card.set_gamma(crtc, &r, &g, &b).is_ok();
+        }
+        if factors.is_some() && !crtcs.is_empty() {
+            self.desktop.night_taken = Some(taken);
+        }
+    }
+    /// In a one-program session (first-start setup), and on the live medium, a keyboard layout the installer writes to
+    /// the settings file applies at once.
     pub fn follow_settings_file(&mut self) {
-        if !self.desktop.kiosk || self.settings_looked.elapsed() < std::time::Duration::from_millis(700) {
+        let follow = self.desktop.kiosk || std::env::var_os("GLASS_FOLLOW_SETTINGS").is_some();
+        if !follow || self.settings_looked.elapsed() < std::time::Duration::from_millis(700) {
             return;
         }
         self.settings_looked = std::time::Instant::now();

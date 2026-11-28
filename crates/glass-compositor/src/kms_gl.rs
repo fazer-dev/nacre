@@ -488,6 +488,8 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
     let end = opts.seconds.map(|s| Instant::now() + Duration::from_secs_f64(s));
     let mut last = Instant::now();
     let mut since_draw = 0.0f32;
+    // the night light colours last given to the screens, and which screens they went to
+    let mut tinted: Option<(Option<[f32; 3]>, Vec<(crtc::Handle, (u16, u16))>)> = None;
     let mut idle_callbacks = Instant::now();
     let mut spawned = false;
     let mut want_screenshot = false;
@@ -503,6 +505,8 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
         since_draw += (now - last).as_secs_f32() * 1000.0;
         last = now;
         if !r.active {
+            // whoever had the screens meanwhile may have changed their colours
+            tinted = tinted.map(|(f, _)| (f, vec![]));
             std::thread::sleep(Duration::from_millis(20));
             continue;
         }
@@ -513,6 +517,15 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
         r.keys.apply_settings(&r.comp);
         r.apply_modes();
         r.sync_layout();
+        let want = r.comp.desktop.night_now();
+        if want.is_some() || tinted.as_ref().is_some_and(|t| t.0.is_some()) {
+            let now = (want, r.screens.iter().map(|s| (s.crtc, s.mode.size())).collect::<Vec<_>>());
+            if tinted.as_ref() != Some(&now) {
+                let crtcs: Vec<crtc::Handle> = r.screens.iter().map(|s| s.crtc).collect();
+                r.comp.set_screen_tint(&r.device, &crtcs, want);
+                tinted = Some(now);
+            }
+        }
         want_screenshot |= r.comp.take_screenshot_request();
         let off = r.comp.desktop.screen_off();
         if off != r.dark {
@@ -631,6 +644,10 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
         let _ = c.kill();
     }
     println!("kms: {} frames shown", r.screens.iter().map(|s| s.frames).sum::<u64>());
+    if tinted.is_some_and(|t| t.0.is_some()) {
+        let crtcs: Vec<crtc::Handle> = r.screens.iter().map(|s| s.crtc).collect();
+        r.comp.set_screen_tint(&r.device, &crtcs, None);
+    }
     Ok(())
 }
 
