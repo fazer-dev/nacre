@@ -39,3 +39,6 @@
 
 ## Round 31
 - [20261128T142348Z-31-power-menu-logo](artifacts/releases/20261128T142348Z-31-power-menu-logo/release-notes.md) — power menu in the taskbar status area; plain white logo on the loading screens
+
+## Round 32
+- [20261128T193556Z-32-feedback-and-sync](artifacts/releases/20261128T193556Z-32-feedback-and-sync/release-notes.md) — the Feedback list: taskbar, displays, icons, sound, Sound Studio, file picker, clipboard, notifications, dragging effects, VLC, Flathub; and Cloud Sync

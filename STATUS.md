@@ -43,18 +43,37 @@ Installing and booting ("installation and boot menus WAY more clean")
 - [x] External drives: question on connect, notifications, standing choice, open, unmount, eject
 - [x] Image carries current Arch packages, apps, custom packages and files; checked in virtual machines
 
+## Round 32 (started 2026-11-28 11:45) — the Feedback app's open items (#1-#15); tick when verified, committed, installed
+- [x] 1 Windows never go under a visible taskbar
+- [x] 2 Resolution and refresh rate in Display settings (also where the owner runs it: nested)
+- [x] 3 More built-in app icons; a better Accessibility icon
+- [x] 4 Volume slider follows the pointer, no replaying of old positions
+- [x] 5 Audio output and microphone choice in Quick Settings
+- [x] 6 ISO Creator "copy settings" carries sound packs
+- [x] 7 The same system sliders in every app
+- [x] 8 More Sound Studio features (the owner's packs must be preserved)
+- [x] 9 A file picker (portal) using Files, working with Firefox; used by Sound Studio too
+- [x] 10 Clipboard with images and custom formats; a history app (10 entries)
+- [x] 11 Arrow keys in Sound Studio path fields
+- [x] 12 Notifications open their app or link; a close button with an animation
+- [x] 13 More window-drag animations
+- [x] 14 VLC: separate volume window and flashing windows
+- [x] 15 Flathub icons, pictures and descriptions in Software
+- [x] Added during the round (owner): Cloud Sync, a weekly Google Drive / folder sync (real Drive and rclone untested)
+
 ## Round 31 (2026-11-28) — owner: a power menu in the status area; a black-and-white loading logo
 - [x] Power button in the status area (not an app on the bar): lock, log out, sleep, hibernate, restart, firmware, shut down
 - [x] Loading screens: the logo in plain white with nothing behind it (boot, recovery, install progress)
 
 ## Current (2026-11-28)
-Round 31 is built, tested (shell 97 passed, 2 ignored; compositor 48 passed, 1 ignored; recovery VM checks pass),
-installed to ~/.local, and in the rebuilt images in build/iso/release/ (live and flash, boot-checked to the installer;
-SHA256SUMS beside them). Real power actions are untested (only the command asked for is checked). Round 30 before it:
-see artifacts/releases/*-30-*/release-notes.md. The project is in maintenance.
+Round 32 (the Feedback list #1-#15 and Cloud Sync) is built, tested and installed to ~/.local; all fifteen items are
+marked done in the Feedback app. Full run 408 passed, 11 ignored, 2 failures explained and passing since (see the round's
+release notes, which also list what was not tested). Release images are being rebuilt in build/iso/release/.
+The project is in maintenance.
 
 Needs the owner:
 - Reopen the Nacre window to run the new build.
+- Cloud Sync: choose the sync and sign in to Google (rclone is not installed on this computer; the app offers it).
 - Try an image on a real computer (turn Secure Boot off); nothing has run on physical hardware yet.
 
 ## Before that (2026-11-27, after round 28)
