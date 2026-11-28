@@ -1,25 +1,33 @@
 # Nacre
 
-*(formerly "Glass Desktop"; programs are still named `glass-*`)*
-Build: `cargo build --release`
-Run windowed nested session (needs a Wayland/X11 display): `./target/release/glass-shell`  (F1 launcher, F12 screenshot)
-Tests: `cargo test --release`
-Evidence run: `./target/release/glass-shell headless artifacts/releases/<UTC>-<name>`
-Settings: `~/.config/glass-desktop/settings.json` (override with `GLASS_CONFIG_DIR`).
+An original Linux desktop and application suite on Arch Linux, written in Rust. *(Formerly "Glass Desktop"; programs
+are still named `glass-*` and settings stay in `~/.config/glass-desktop`.)*
 
-## Run as a nested desktop (Wayland clients connect to it)
-`./target/release/glass-session` opens the Glass desktop in a window on your current desktop and prints `WAYLAND_DISPLAY=glass-wayland-N`.
-Open the launcher (F1) to start installed applications, or run any Wayland app yourself: `WAYLAND_DISPLAY=glass-wayland-0 kitty`.
-Headless (tests): `glass-session --headless --seconds 10 --screenshot out.png --spawn kitty`.
-Keys: F1 launcher, F2 dock, F3/Alt+Tab switch window, Ctrl+W close, Alt+arrows move, Alt+Shift+arrows resize, F12 screenshot.
-Install into your user prefix: `tools/install.sh` (undo: `tools/install.sh --uninstall`). Settings problems: `glass-session --reset-settings`.
-**Not available yet:** choosing Glass at your login screen (the standalone DRM session is not implemented; see docs/ACCEPTANCE.md 13c).
-Docs: docs/UX.md, docs/ARCHITECTURE.md, docs/SUPERVISOR.md, docs/DEPENDENCIES.md.
+## Run it
+```sh
+cargo build --release
+tools/install.sh                      # into ~/.local (undo: tools/install.sh --uninstall)
+~/.local/bin/glass-session            # the desktop in a window on your current one
+```
+On a computer installed from a Nacre image it is the login session. Keys: Super opens the start menu, Super+Space
+searches, Super+. picks emoji; every shortcut can be changed in Settings → Keyboard → Shortcuts.
 
-## What changed in the latest round
-- `glass-shell` now starts the real session (same as `glass-session`): your installed apps appear in the launcher (F1) and run inside Glass windows.
-- Window buttons: minimize (parks the window in the dock), maximize/restore, close. Double-click a title bar to maximize. Alt+F9 / Alt+F10 do the same from the keyboard.
-- F4 (or click the status icons top-right): Quick Settings - Wi-Fi, Bluetooth, volume, brightness, do-not-disturb, Lock, Power. Settings has Network, Sound, Bluetooth and Power pages.
-- Files is a separate application (`glass-files`, with its own desktop entry). It is pinned in the dock when installed (`tools/install.sh`, or automatically when run from this source tree).
-- Photos and Image Viewer (`glass-photos`), default apps (VLC for video and audio, the browser for PDF), "Open with" in Files: docs/APPS.md.
-- GPU: see docs/GPU.md. If `glass-session` prints `renderer: CPU fallback`, read the hint it prints (an NVIDIA driver/library mismatch is fixed by rebooting).
+## Install it on a computer
+Open the **ISO Creator** (or `tools/iso/build-iso.sh`) to make either a live installer or a flash writer that sets the
+computer up at its first start. Both can encrypt with LUKS. Holding **Esc** while the installed computer starts opens
+recovery. See [docs/ISO.md](docs/ISO.md) and [docs/BOOT.md](docs/BOOT.md).
+
+## Documentation
+| Topic | File |
+| --- | --- |
+| Interface and architecture | docs/UX.md, docs/ARCHITECTURE.md, docs/DEPENDENCIES.md |
+| Files, apps, software, printing | docs/FILES.md, docs/APPS.md, docs/SOFTWARE.md, docs/PRINTING.md |
+| Search, languages, calendar, notes | docs/SPOTLIGHT.md, docs/LANGUAGES.md, docs/CALENDAR.md, docs/STICKY_NOTES.md |
+| Looks, widgets, sounds | docs/WALLPAPERS.md, docs/WIDGETS.md, docs/SOUNDS.md, docs/SOUND_STUDIO.md, docs/BRAND.md |
+| Hardware and security | docs/GRAPHICS.md, docs/POWER.md, docs/BLUETOOTH.md, docs/DRIVES.md, docs/FIREWALL.md |
+| Images, starting, signing in | docs/ISO.md, docs/BOOT.md, docs/LOGIN.md |
+
+## Testing
+`cargo test --release` (the desktop and compositor suites take several minutes; run them with `--test-threads=1`),
+`tools/test_install.sh` and the other `tools/test_*.sh`, `tools/vm/recovery_vm.py` and `tools/iso/vmtest.py` (QEMU).
+Release evidence is under `artifacts/releases/`, indexed in [artifacts/INDEX.md](artifacts/INDEX.md).
