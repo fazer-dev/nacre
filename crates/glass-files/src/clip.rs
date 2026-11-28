@@ -21,18 +21,7 @@ pub trait Clipboard {
     fn has_files(&mut self) -> bool;
 }
 
-pub fn uri(p: &std::path::Path) -> String {
-    use std::os::unix::ffi::OsStrExt;
-    let mut s = String::from("file://");
-    for &b in p.as_os_str().as_bytes() {
-        if b.is_ascii_alphanumeric() || b"/-_.~!$&'()*+,;=:@".contains(&b) {
-            s.push(b as char);
-        } else {
-            s.push_str(&format!("%{b:02X}"));
-        }
-    }
-    s
-}
+pub use glass_ui::mime::uri_of as uri;
 pub fn uri_list(paths: &[PathBuf]) -> String {
     paths.iter().map(|p| format!("{}\r\n", uri(p))).collect()
 }

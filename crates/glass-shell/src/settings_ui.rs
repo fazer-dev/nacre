@@ -677,6 +677,17 @@ impl Desktop {
                 self.svc(Cmd::SetSink(s.sinks[i].name.clone()));
             }
         }
+        self.caption(c, "Input");
+        self.card(c, row_h());
+        if s.sources.is_empty() {
+            self.row_info(c, "Microphone", "None found");
+        } else {
+            let cur = s.sources.iter().position(|k| k.default).unwrap_or(0);
+            let names: Vec<String> = s.sources.iter().map(|k| k.desc.clone()).collect();
+            if let Some(i) = self.row_dropdown(c, "Microphone", "What applications record from", names, cur) {
+                self.svc(Cmd::SetSource(s.sources[i].name.clone()));
+            }
+        }
     }
 
     pub(super) fn page_power(&mut self, c: &mut Canvas) {

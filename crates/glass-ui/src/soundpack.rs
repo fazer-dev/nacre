@@ -5,7 +5,7 @@
 //! for the sounds it replaces. Sounds a pack does not replace stay as they are.
 use crate::sound::{ALL, Sfx};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// The built-in pack's name in lists.
@@ -67,6 +67,10 @@ pub fn create(config: &Path, name: &str, from: &str) -> Result<(), String> {
                 std::fs::copy(&file, to.join(format!("{sound}.wav"))).map_err(|e| e.to_string())?;
             }
         }
+        let notes = dir(config, from).join(DESIGNS);
+        if notes.is_file() {
+            std::fs::copy(notes, to.join(DESIGNS)).map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }
@@ -74,11 +78,12 @@ pub fn delete(config: &Path, name: &str) -> Result<(), String> {
     if !valid_name(name) {
         return Err("That pack cannot be deleted".into());
     }
-    // only the sounds a pack holds, then the folder if nothing else is in it
+    // only the sounds a pack holds (and the notes of their designs), then the folder if nothing else is in it
     let at = dir(config, name);
     for (_, sound, _) in ALL.iter() {
         let _ = std::fs::remove_file(at.join(format!("{sound}.wav")));
     }
+    let _ = std::fs::remove_file(at.join(DESIGNS));
     std::fs::remove_dir(&at).map_err(|e| format!("The pack's folder holds other files, so it was left: {e}"))?;
     let mut c = Choices::load(config);
     if c.pack == name {
@@ -87,6 +92,52 @@ pub fn delete(config: &Path, name: &str) -> Result<(), String> {
     }
     Ok(())
 }
+/// Give one of your packs another name.
+pub fn rename(config: &Path, from: &str, to: &str) -> Result<(), String> {
+    if !valid_name(from) || !valid_name(to) {
+        return Err("Use letters, digits, spaces, - or _ for the name (not \"Nacre\")".into());
+    }
+    if from == to {
+        return Ok(());
+    }
+    if dir(config, to).exists() {
+        return Err("There is already a pack with that name".into());
+    }
+    std::fs::rename(dir(config, from), dir(config, to)).map_err(|e| format!("Could not rename: {e}"))?;
+    let mut c = Choices::load(config);
+    if c.pack == from {
+        c.pack = to.into();
+        c.save(config)?;
+    }
+    Ok(())
+}
+
+/// Where a pack notes how its designed sounds were made, so that they can be changed later.
+const DESIGNS: &str = "designs.json";
+pub fn designs(config: &Path, pack: &str) -> BTreeMap<String, Synth> {
+    if !valid_name(pack) {
+        return BTreeMap::new();
+    }
+    std::fs::read_to_string(dir(config, pack).join(DESIGNS)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+/// Note (or forget) the design of one sound.
+pub fn keep_design(config: &Path, pack: &str, sfx: Sfx, design: Option<Synth>) -> Result<(), String> {
+    if !valid_name(pack) {
+        return Ok(());
+    }
+    let mut all = designs(config, pack);
+    match design {
+        Some(d) => all.insert(sfx.name().to_string(), d),
+        None => all.remove(sfx.name()),
+    };
+    let file = dir(config, pack).join(DESIGNS);
+    if all.is_empty() {
+        let _ = std::fs::remove_file(file);
+        return Ok(());
+    }
+    std::fs::write(file, serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
 /// A RIFF/WAVE file with a format and a data chunk, of a sensible size.
 pub fn check_wav(b: &[u8]) -> Result<(), String> {
     let bad = || "That is not a WAV sound".to_string();
@@ -136,6 +187,7 @@ pub fn replace_from(config: &Path, pack: &str, sfx: Sfx, file: &Path) -> Result<
     result
 }
 pub fn reset(config: &Path, pack: &str, sfx: Sfx) -> Result<(), String> {
+    keep_design(config, pack, sfx, None)?;
     match std::fs::remove_file(sound_path(config, pack, sfx)?) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
         _ => Ok(()),
@@ -151,6 +203,9 @@ struct Manifest {
     name: String,
     /// (sound, length in bytes), in the order the bytes follow.
     sounds: Vec<(String, usize)>,
+    /// How the designed ones were made (older files have none).
+    #[serde(default)]
+    designs: BTreeMap<String, Synth>,
 }
 /// One file holding a whole pack.
 pub fn export(config: &Path, pack: &str, to: &Path) -> Result<usize, String> {
@@ -174,7 +229,7 @@ pub fn export(config: &Path, pack: &str, to: &Path) -> Result<usize, String> {
     }
     let count = sounds.len();
     let mut out = MAGIC.to_vec();
-    out.extend(serde_json::to_vec(&Manifest { name: pack.into(), sounds }).map_err(|e| e.to_string())?);
+    out.extend(serde_json::to_vec(&Manifest { name: pack.into(), sounds, designs: designs(config, pack) }).map_err(|e| e.to_string())?);
     out.push(b'\n');
     out.extend(body);
     if to.exists() {
@@ -215,21 +270,29 @@ pub fn import(config: &Path, from: &Path) -> Result<String, String> {
     let name = std::iter::once(base.clone()).chain((2..100).map(|n| format!("{base} {n}"))).find(|n| !dir(config, n).exists()).ok_or("Too many packs with that name")?;
     for (sfx, part) in parts {
         replace(config, &name, sfx, part)?;
+        if let Some(d) = m.designs.get(sfx.name()) {
+            keep_design(config, &name, sfx, Some(*d))?;
+        }
     }
     Ok(name)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Wave {
+    #[default]
     Sine,
     Triangle,
     Square,
     Noise,
+    Saw,
+    Bell,
 }
-pub const WAVES: [(Wave, &str); 4] = [(Wave::Sine, "Smooth"), (Wave::Triangle, "Soft"), (Wave::Square, "Buzzy"), (Wave::Noise, "Air")];
+pub const WAVES: [(Wave, &str); 6] = [(Wave::Sine, "Smooth"), (Wave::Triangle, "Soft"), (Wave::Square, "Buzzy"), (Wave::Noise, "Air"), (Wave::Saw, "Bright"), (Wave::Bell, "Bell")];
 
-/// A small synthesiser: a tone that glides from one pitch to another, with an overtone and a gentle start and end.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A small synthesiser: a tone that glides from one pitch to another, with an overtone, a wobble, breath, an echo and a
+/// gentle start and end.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Synth {
     pub wave: Wave,
     /// Hertz at the start and the end.
@@ -243,60 +306,219 @@ pub struct Synth {
     pub shimmer: f32,
     /// 0..1
     pub loudness: f32,
+    /// 0..1: how slowly it swells in (0: at once).
+    pub attack: f32,
+    /// 0..1: how much the pitch wobbles.
+    pub wobble: f32,
+    /// 0..1: noise mixed in.
+    pub breath: f32,
+    /// 0..1: how loudly it repeats.
+    pub echo: f32,
 }
 impl Default for Synth {
     fn default() -> Synth {
-        Synth { wave: Wave::Sine, from: 520.0, to: 880.0, length: 0.18, decay: 0.5, shimmer: 0.25, loudness: 0.6 }
+        Synth { wave: Wave::Sine, from: 520.0, to: 880.0, length: 0.18, decay: 0.5, shimmer: 0.25, loudness: 0.6, attack: 0.0, wobble: 0.0, breath: 0.0, echo: 0.0 }
     }
 }
+/// Designs to start from.
+pub const PRESETS: [&str; 5] = ["Click", "Pop", "Chime", "Whoosh", "Bubble"];
 impl Synth {
+    pub fn preset(i: usize) -> Synth {
+        let base = Synth::default();
+        match i {
+            0 => Synth { wave: Wave::Triangle, from: 1900.0, to: 900.0, length: 0.04, decay: 0.8, shimmer: 0.0, ..base },
+            1 => Synth { from: 300.0, to: 900.0, length: 0.09, decay: 0.55, shimmer: 0.1, ..base },
+            2 => Synth { wave: Wave::Bell, from: 880.0, to: 880.0, length: 0.7, decay: 0.55, shimmer: 0.4, echo: 0.35, ..base },
+            3 => Synth { wave: Wave::Noise, from: 300.0, to: 2200.0, length: 0.35, decay: 0.2, shimmer: 0.0, attack: 0.6, loudness: 0.45, ..base },
+            _ => Synth { from: 240.0, to: 1200.0, length: 0.14, decay: 0.35, shimmer: 0.0, wobble: 0.25, attack: 0.15, ..base },
+        }
+    }
+    /// A different usable design for every `seed`.
+    pub fn random(seed: u64) -> Synth {
+        let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let mut next = move || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            (s >> 24) as u32 as f32 / u32::MAX as f32
+        };
+        let pitch = |v: f32| 160.0 * (14.0f32).powf(v);
+        let often = |chance: f32, most: f32, next: &mut dyn FnMut() -> f32| if next() < chance { next() * most } else { 0.0 };
+        let wave = WAVES[(next() * WAVES.len() as f32) as usize % WAVES.len()].0;
+        let (from, to, length, decay) = (pitch(next()), pitch(next()), 0.04 + next() * next() * 0.7, 0.25 + next() * 0.7);
+        Synth { wave, from, to, length, decay, shimmer: often(0.6, 0.8, &mut next), loudness: 0.6, attack: often(0.25, 0.5, &mut next), wobble: often(0.25, 0.6, &mut next), breath: often(0.2, 0.4, &mut next), echo: often(0.3, 0.6, &mut next) }
+    }
     /// A 16-bit mono WAV file.
     pub fn render(&self) -> Vec<u8> {
         const RATE: u32 = 48_000;
         let length = self.length.clamp(0.02, 2.0);
         let n = (length * RATE as f32) as usize;
         let (from, to) = (self.from.clamp(60.0, 6000.0), self.to.clamp(60.0, 6000.0));
+        let unit = |v: f32| v.clamp(0.0, 1.0);
+        let (shimmer, wobble, breath, echo) = (unit(self.shimmer), unit(self.wobble), unit(self.breath), unit(self.echo));
+        // 4 ms in at the quickest, up to the whole first two thirds
+        let swell = (0.004 * RATE as f32).max(unit(self.attack) * n as f32 * 0.66);
         let (mut phase, mut high) = (0.0f32, 0.0f32);
         let mut seed = 0x2545_f491u32;
         let mut samples = Vec::with_capacity(n);
+        let noise = |seed: &mut u32| {
+            *seed ^= *seed << 13;
+            *seed ^= *seed >> 17;
+            *seed ^= *seed << 5;
+            *seed as f32 / u32::MAX as f32 * 2.0 - 1.0
+        };
         for i in 0..n {
             let t = i as f32 / n as f32;
-            // pitches glide evenly to the ear
-            let hz = from * (to / from).powf(t);
+            // pitches glide evenly to the ear; a wobble of up to a semitone and a half, nine times a second
+            let hz = from * (to / from).powf(t) * (1.0 + wobble * 0.09 * (i as f32 / RATE as f32 * 9.0 * std::f32::consts::TAU).sin());
             phase = (phase + hz / RATE as f32).fract();
             high = (high + hz * 1.5 / RATE as f32).fract();
-            let shape = |p: f32, noise: &mut u32| match self.wave {
-                Wave::Sine => (p * std::f32::consts::TAU).sin(),
-                Wave::Triangle => 4.0 * (p - 0.5).abs() - 1.0,
-                // softened: a hard square hurts
-                Wave::Square => ((p * std::f32::consts::TAU).sin() * 4.0).tanh() * 0.7,
-                Wave::Noise => {
-                    *noise ^= *noise << 13;
-                    *noise ^= *noise >> 17;
-                    *noise ^= *noise << 5;
+            let shape = |p: f32, seed: &mut u32| {
+                let turn = std::f32::consts::TAU * p;
+                match self.wave {
+                    Wave::Sine => turn.sin(),
+                    Wave::Triangle => 4.0 * (p - 0.5).abs() - 1.0,
+                    // softened: a hard square hurts
+                    Wave::Square => (turn.sin() * 4.0).tanh() * 0.7,
                     // noise that follows the pitch a little
-                    (*noise as f32 / u32::MAX as f32 * 2.0 - 1.0) * (0.55 + 0.45 * (p * std::f32::consts::TAU).sin())
+                    Wave::Noise => noise(seed) * (0.55 + 0.45 * turn.sin()),
+                    // the first few steps of a saw, which keeps it from being harsh
+                    Wave::Saw => (1..=5).map(|k| (turn * k as f32).sin() / k as f32).sum::<f32>() * 0.55,
+                    // a struck bell: partials that are not whole multiples
+                    Wave::Bell => (turn.sin() + 0.5 * (turn * 2.0).sin() * (1.0 - t) + 0.35 * (turn * 3.0).sin() * (1.0 - t) * (1.0 - t)) * 0.62,
                 }
             };
             let a = shape(phase, &mut seed);
             let b = shape(high, &mut seed);
-            let mix = (a + b * 0.5 * self.shimmer.clamp(0.0, 1.0)) / (1.0 + 0.5 * self.shimmer.clamp(0.0, 1.0));
-            // 4 ms in, then fading; the last part always reaches silence, so nothing clicks
-            let attack = (i as f32 / (0.004 * RATE as f32)).min(1.0);
+            let mut mix = (a + b * 0.5 * shimmer) / (1.0 + 0.5 * shimmer);
+            if breath > 0.0 {
+                mix = mix * (1.0 - breath * 0.7) + noise(&mut seed) * breath * 0.7;
+            }
+            // swelling in, then fading; the last part always reaches silence, so nothing clicks
+            let attack = (i as f32 / swell).min(1.0);
             let release = ((n - i) as f32 / (0.012 * RATE as f32)).min(1.0);
-            let fade = (-t * self.decay.clamp(0.0, 1.0) * 7.0).exp();
-            samples.push((mix * attack * release * fade * self.loudness.clamp(0.0, 1.0) * 30000.0) as i16);
+            let fade = (-t * unit(self.decay) * 7.0).exp();
+            samples.push((mix * attack * release * fade * unit(self.loudness) * 30000.0) as i16);
         }
-        wav(RATE, &samples)
+        if echo > 0.0 {
+            let gap = (0.11 * RATE as f32) as usize;
+            let dry = samples.clone();
+            samples.resize(n + gap * 3, 0);
+            for k in 1..=3 {
+                let level = (echo * 0.62).powi(k as i32);
+                for (i, &s) in dry.iter().enumerate() {
+                    let at = &mut samples[i + gap * k];
+                    *at = at.saturating_add((s as f32 * level) as i16);
+                }
+            }
+        }
+        wav(RATE, 1, &samples)
     }
 }
-fn wav(rate: u32, samples: &[i16]) -> Vec<u8> {
+
+/// A sound's samples as 16-bit values, with its rate and channel count.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Clip {
+    pub rate: u32,
+    pub channels: u16,
+    pub samples: Vec<i16>,
+}
+impl Clip {
+    /// Read PCM (8, 16, 24 or 32 bits) or float WAV bytes.
+    pub fn read(b: &[u8]) -> Result<Clip, String> {
+        check_wav(b)?;
+        let bad = || "This sound is in a form that cannot be edited; use \"From a file\" to convert it".to_string();
+        let (mut at, mut format, mut data) = (12, None, None);
+        while at + 8 <= b.len() {
+            let size = u32::from_le_bytes([b[at + 4], b[at + 5], b[at + 6], b[at + 7]]) as usize;
+            let body = &b[at + 8..(at + 8).saturating_add(size).min(b.len())];
+            if &b[at..at + 4] == b"fmt " && body.len() >= 16 {
+                let word = |i: usize| u16::from_le_bytes([body[i], body[i + 1]]);
+                let kind = if word(0) == 0xfffe && body.len() >= 26 { word(24) } else { word(0) };
+                format = Some((kind, word(2), u32::from_le_bytes([body[4], body[5], body[6], body[7]]), word(14)));
+            } else if &b[at..at + 4] == b"data" {
+                data = Some(body);
+            }
+            at = at.saturating_add(8 + size + (size & 1));
+        }
+        let (Some((kind, channels, rate, bits)), Some(data)) = (format, data) else { return Err(bad()) };
+        if channels == 0 || channels > 8 || rate < 4000 || rate > 384_000 {
+            return Err(bad());
+        }
+        let samples: Vec<i16> = match (kind, bits) {
+            (1, 8) => data.iter().map(|&v| (i16::from(v) - 128) << 8).collect(),
+            (1, 16) => data.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect(),
+            (1, 24) => data.chunks_exact(3).map(|c| i16::from_le_bytes([c[1], c[2]])).collect(),
+            (1, 32) => data.chunks_exact(4).map(|c| i16::from_le_bytes([c[2], c[3]])).collect(),
+            (3, 32) => data.chunks_exact(4).map(|c| (f32::from_le_bytes([c[0], c[1], c[2], c[3]]).clamp(-1.0, 1.0) * 32767.0) as i16).collect(),
+            _ => return Err(bad()),
+        };
+        Ok(Clip { rate, channels, samples })
+    }
+    pub fn write(&self) -> Vec<u8> {
+        wav(self.rate, self.channels, &self.samples)
+    }
+    pub fn seconds(&self) -> f32 {
+        self.samples.len() as f32 / f32::from(self.channels) / self.rate as f32
+    }
+    /// The loudest moment in each of `columns` equal parts, 0 to 1: the shape to draw.
+    pub fn peaks(&self, columns: usize) -> Vec<f32> {
+        let n = self.samples.len();
+        (0..columns).map(|i| self.samples[i * n / columns.max(1)..(i + 1) * n / columns.max(1)].iter().map(|s| s.unsigned_abs()).max().unwrap_or(0) as f32 / 32768.0).collect()
+    }
+    /// The sound cut, turned, sped up, made louder or quieter and faded as asked.
+    pub fn shaped(&self, s: &Shape) -> Clip {
+        let ch = usize::from(self.channels);
+        let frames = self.samples.len() / ch;
+        let first = (s.start.clamp(0.0, 0.98) * frames as f32) as usize;
+        let last = ((s.end.clamp(0.0, 1.0) * frames as f32) as usize).clamp(first + 1, frames.max(first + 1));
+        let speed = s.speed.clamp(0.25, 4.0);
+        let n = (((last - first) as f32 / speed) as usize).max(1);
+        let ramp = (self.rate as f32 * 0.004).max(1.0);
+        let fade = s.fade.clamp(0.0, 1.0) * n as f32;
+        let mut out = Vec::with_capacity(n * ch);
+        for i in 0..n {
+            let k = if s.reverse { n - 1 - i } else { i };
+            let pos = first as f32 + k as f32 * speed;
+            let (a, f) = (pos as usize, pos.fract());
+            // no clicks at a cut edge
+            let edge = (i as f32 / ramp).min(1.0) * ((n - i) as f32 / ramp).min(1.0);
+            let out_fade = if fade > 1.0 { ((n - i) as f32 / fade).min(1.0) } else { 1.0 };
+            for c in 0..ch {
+                let at = |frame: usize| self.samples.get(frame.min(frames.saturating_sub(1)) * ch + c).map_or(0.0, |&v| f32::from(v));
+                let v = at(a) * (1.0 - f) + at(a + 1) * f;
+                out.push((v * edge * out_fade * s.volume.clamp(0.0, 3.0)).clamp(-32768.0, 32767.0) as i16);
+            }
+        }
+        Clip { rate: self.rate, channels: self.channels, samples: out }
+    }
+}
+/// Changes to a sound that is already there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shape {
+    /// Where it now starts and ends, as parts of the whole.
+    pub start: f32,
+    pub end: f32,
+    /// 1: as it is.
+    pub volume: f32,
+    /// 0..1: how much of the end fades away.
+    pub fade: f32,
+    /// 1: as it is; higher is quicker and higher pitched.
+    pub speed: f32,
+    pub reverse: bool,
+}
+impl Default for Shape {
+    fn default() -> Shape {
+        Shape { start: 0.0, end: 1.0, volume: 1.0, fade: 0.0, speed: 1.0, reverse: false }
+    }
+}
+fn wav(rate: u32, channels: u16, samples: &[i16]) -> Vec<u8> {
     let data = samples.len() as u32 * 2;
     let mut out = Vec::with_capacity(44 + data as usize);
     out.extend(b"RIFF");
     out.extend((36 + data).to_le_bytes());
     out.extend(b"WAVEfmt ");
-    for v in [16u32.to_le_bytes().to_vec(), 1u16.to_le_bytes().to_vec(), 1u16.to_le_bytes().to_vec(), rate.to_le_bytes().to_vec(), (rate * 2).to_le_bytes().to_vec(), 2u16.to_le_bytes().to_vec(), 16u16.to_le_bytes().to_vec()] {
+    for v in [16u32.to_le_bytes().to_vec(), 1u16.to_le_bytes().to_vec(), channels.to_le_bytes().to_vec(), rate.to_le_bytes().to_vec(), (rate * u32::from(channels) * 2).to_le_bytes().to_vec(), (channels * 2).to_le_bytes().to_vec(), 16u16.to_le_bytes().to_vec()] {
         out.extend(v);
     }
     out.extend(b"data");
@@ -369,5 +591,42 @@ mod tests {
         assert!(!replaces(&a, "My pack", Sfx::Notify));
         std::fs::remove_dir_all(a).unwrap();
         std::fs::remove_dir_all(b).unwrap();
+    }
+    #[test]
+    fn designs_are_remembered_packs_renamed_and_sounds_reshaped() {
+        let a = folder("c");
+        create(&a, "One", "").unwrap();
+        let d = Synth::preset(2);
+        replace(&a, "One", Sfx::Notify, &d.render()).unwrap();
+        keep_design(&a, "One", Sfx::Notify, Some(d)).unwrap();
+        Choices { pack: "One".into(), ..Default::default() }.save(&a).unwrap();
+        rename(&a, "One", "Two").unwrap();
+        assert!(list(&a) == ["Two"] && Choices::load(&a).pack == "Two" && designs(&a, "Two")["notify"] == d);
+        assert!(rename(&a, "Two", "../x").is_err() && rename(&a, "Two", "Nacre").is_err());
+        let file = a.join("two.nacresounds");
+        export(&a, "Two", &file).unwrap();
+        let name = import(&a, &file).unwrap();
+        assert_eq!(designs(&a, &name)["notify"], d);
+        delete(&a, &name).unwrap();
+        reset(&a, "Two", Sfx::Notify).unwrap();
+        assert!(designs(&a, "Two").is_empty() && !dir(&a, "Two").join("designs.json").exists());
+        // shaping: half as long at twice the speed, silent edges, backwards
+        let clip = Clip::read(&Synth::default().render()).unwrap();
+        assert_eq!(Clip::read(&clip.write()).unwrap(), clip);
+        let half = clip.shaped(&Shape { speed: 2.0, ..Default::default() });
+        assert!((half.seconds() - clip.seconds() / 2.0).abs() < 0.001);
+        let cut = clip.shaped(&Shape { start: 0.25, end: 0.75, volume: 0.0, ..Default::default() });
+        assert!(cut.samples.len() == clip.samples.len() / 2 && cut.samples.iter().all(|&s| s == 0));
+        let back = clip.shaped(&Shape { reverse: true, ..Default::default() });
+        assert!(back.samples[0] == 0 && back != clip);
+        for i in 0..PRESETS.len() {
+            assert!(check_wav(&Synth::preset(i).render()).is_ok());
+        }
+        for seed in 0..40 {
+            let s = Synth::random(seed);
+            let c = Clip::read(&s.render()).unwrap();
+            assert!(c.seconds() < 2.5 && c.peaks(10).iter().any(|&p| p > 0.05), "{seed}: {s:?}");
+        }
+        std::fs::remove_dir_all(a).unwrap();
     }
 }

@@ -57,7 +57,11 @@ impl Desktop {
     /// After a frame: cue what changed, then play.
     pub(super) fn sound_frame(&mut self, tapped: bool) {
         sound::configure(Wanted::from(&self.settings));
-        let now = self.hear();
+        let mut now = self.hear();
+        // while a slider is held the volume sound waits: it is played once, for where it is let go
+        if let (true, Some(before)) = (self.ui.active.is_some() && self.ui.down, self.heard.as_ref()) {
+            now.volume = before.volume;
+        }
         match self.heard.replace(now) {
             None => {
                 if std::mem::take(&mut self.greet) {

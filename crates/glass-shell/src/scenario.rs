@@ -6425,6 +6425,10 @@ mod layout_audit {
             d.toggle_emoji();
             look(&mut d, &mut c, "emoji", &mut faults);
             d.key_escape();
+            d.toggle_quick_settings();
+            d.qs_audio = true;
+            look(&mut d, &mut c, "sound devices", &mut faults);
+            d.toggle_quick_settings();
             d.toggle_power_menu();
             look(&mut d, &mut c, "power menu", &mut faults);
             d.choose_power(crate::desktop::power_ui::Choice::Restart);

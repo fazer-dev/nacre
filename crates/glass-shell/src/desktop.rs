@@ -71,6 +71,8 @@ mod media_ui;
 pub mod emoji_picker;
 #[path = "drives_ui.rs"]
 pub mod drives_ui;
+#[path = "audio_ui.rs"]
+pub mod audio_ui;
 #[path = "power_ui.rs"]
 pub mod power_ui;
 #[path = "shortcut_actions.rs"]
@@ -445,6 +447,8 @@ pub struct Desktop {
     pub services: Option<Services>,
     pub sys: SysState,
     pub qs_open: bool,
+    /// Quick Settings is showing the sound devices.
+    pub qs_audio: bool,
     /// The power menu of the status area, and where the keyboard or a first click is in it.
     pub power_open: bool,
     pub(crate) power_button: power_ui::PowerState,
@@ -733,6 +737,7 @@ impl Desktop {
             services: None,
             sys: SysState::default(),
             qs_open: false,
+            qs_audio: false,
             power_open: false,
             power_button: Default::default(),
             qs_button: Rect::new(0.0, 0.0, 0.0, 0.0),
@@ -1022,6 +1027,8 @@ impl Desktop {
             self.power_open = false;
         } else if self.calendar_open {
             self.calendar_open = false;
+        } else if self.qs_open && self.qs_audio {
+            self.qs_audio = false;
         } else if self.qs_open {
             self.qs_open = false;
             self.power_menu = false;
@@ -2178,7 +2185,8 @@ impl Desktop {
         let tapped = self.press_is_heard();
         self.ui.waves = self.settings.slider_waves && !self.settings.reduced_motion;
         self.tick_mode_confirm(dt_ms);
-        let animating = self.draw_frame(dt_ms, c) || self.ui.waving() || self.spotlight_waiting() || self.mode_confirm.is_some();
+        self.settle_volume();
+        let animating = self.draw_frame(dt_ms, c) || self.ui.waving() || self.pending_volume.is_some() || self.spotlight_waiting() || self.mode_confirm.is_some();
         self.sound_frame(tapped);
         animating
     }

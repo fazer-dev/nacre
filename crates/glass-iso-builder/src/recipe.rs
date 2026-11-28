@@ -205,13 +205,47 @@ impl Recipe {
                 copy_tree(&expand(from), &dir.join(to)).map_err(|e| fail(&format!("copy {from}"), e))?;
             }
         }
-        if self.my_settings && settings.is_file() {
+        if self.my_settings {
             let at = dir.join("skel/.config/glass-desktop");
-            std::fs::create_dir_all(&at).map_err(|e| fail("keep the settings", e))?;
-            std::fs::copy(settings, at.join("settings.json")).map_err(|e| fail("keep the settings", e))?;
+            if let Some(config) = settings.parent() {
+                keep_sounds(config, &at).map_err(|e| fail("keep the sound packs", e))?;
+            }
+            if settings.is_file() {
+                std::fs::create_dir_all(&at).map_err(|e| fail("keep the settings", e))?;
+                std::fs::copy(settings, at.join("settings.json")).map_err(|e| fail("keep the settings", e))?;
+            }
         }
         Ok(())
     }
+}
+
+/// The sound choices, your own packs and any loose replacement sounds, as new users should have them: only plain
+/// files with the names Nacre uses.
+fn keep_sounds(config: &Path, to: &Path) -> std::io::Result<()> {
+    use glass_ui::sound::ALL;
+    use glass_ui::soundpack;
+    let plain = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file());
+    let copy = |from: PathBuf, to: PathBuf| -> std::io::Result<()> {
+        if plain(&from) {
+            std::fs::create_dir_all(to.parent().expect("inside the folder"))?;
+            std::fs::copy(from, to)?;
+        }
+        Ok(())
+    };
+    copy(config.join("sounds.json"), to.join("sounds.json"))?;
+    let names: Vec<String> = ALL.iter().map(|a| format!("{}.wav", a.1)).collect();
+    for name in &names {
+        copy(config.join("sounds").join(name), to.join("sounds").join(name))?;
+    }
+    for pack in soundpack::list(config) {
+        let (from, into) = (soundpack::dir(config, &pack), soundpack::dir(to, &pack));
+        // an empty pack is a pack too
+        std::fs::create_dir_all(&into)?;
+        for name in names.iter().map(String::as_str).chain(["designs.json"]) {
+            copy(from.join(name), into.join(name))?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -251,6 +285,13 @@ mod tests {
         std::fs::write(files.join(".config/app/conf"), "x=1").unwrap();
         std::os::unix::fs::symlink("/etc/hostname", files.join("link")).unwrap();
         std::fs::write(base.join("settings.json"), "{}").unwrap();
+        // the person's sound choices and packs go with the settings
+        std::fs::write(base.join("sounds.json"), "{\"pack\":\"Mine\"}").unwrap();
+        let pack = glass_ui::soundpack::dir(&base, "Mine");
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::write(pack.join("tap.wav"), glass_ui::soundpack::Synth::default().render()).unwrap();
+        std::fs::write(pack.join("private.txt"), "not a sound").unwrap();
+        std::os::unix::fs::symlink("/etc/hostname", pack.join("key.wav")).unwrap();
         let r = Recipe { home_files: files.to_string_lossy().into(), my_settings: true, timezone: "Asia/Tokyo".into(), encrypt: true, apps: ["krita".to_string()].into(), ..Default::default() };
         r.save(&base.join("recipe.json")).unwrap();
         assert_eq!(Recipe::load(&base.join("recipe.json")), r);
@@ -260,6 +301,9 @@ mod tests {
         assert_eq!(std::fs::read_to_string(out.join("skel/.config/app/conf")).unwrap(), "x=1");
         assert!(std::fs::symlink_metadata(out.join("skel/link")).unwrap().file_type().is_symlink(), "a link is not followed");
         assert!(out.join("skel/.config/glass-desktop/settings.json").exists() && !out.join("root").exists());
+        let kept = out.join("skel/.config/glass-desktop");
+        assert!(kept.join("sounds.json").is_file() && kept.join("sound-packs/Mine/tap.wav").is_file());
+        assert!(!kept.join("sound-packs/Mine/private.txt").exists() && std::fs::symlink_metadata(kept.join("sound-packs/Mine/key.wav")).is_err());
         // the installer reads it back
         let p = Preset::load(&out.join("preset.json"));
         assert_eq!((p.timezone.as_deref(), p.encrypt, p.extra_packages, p.hostname), (Some("Asia/Tokyo"), Some(true), vec!["krita".to_string()], None));

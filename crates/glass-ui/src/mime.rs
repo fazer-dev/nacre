@@ -319,6 +319,20 @@ pub fn path_of(arg: &str) -> PathBuf {
     PathBuf::from(<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(out))
 }
 
+/// A file's `file://` address, with everything that needs it escaped.
+pub fn uri_of(p: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut s = String::from("file://");
+    for &b in p.as_os_str().as_bytes() {
+        if b.is_ascii_alphanumeric() || b"/-_.~!$&'()*+,;=:@".contains(&b) {
+            s.push(b as char);
+        } else {
+            s.push_str(&format!("%{b:02X}"));
+        }
+    }
+    s
+}
+
 /// The command that opens `file` with `app` (console programs go through a terminal).
 pub fn open_with(app: &DesktopApp, file: &Path) -> Vec<String> {
     let mut a = app.clone();

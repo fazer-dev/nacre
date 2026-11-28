@@ -1,6 +1,20 @@
 //! Immediate-mode widgets shared by the shell and every app.
 use crate::{canvas::Canvas, tokens::Tokens, Rect};
 
+/// The look of every slider in Nacre: the track, the filled part up to `f` (0 to 1), a travelling wave of strength
+/// `amp` while it is being adjusted, and the knob.
+pub fn draw_slider(c: &mut Canvas, t: &Tokens, r: Rect, f: f32, amp: f32) {
+    let f = f.clamp(0.0, 1.0);
+    let cy = r.y + r.h / 2.0;
+    c.fill_rrect(Rect::new(r.x, cy - 3.0, r.w, 6.0), 3.0, t.wash(55));
+    if amp > 0.0 {
+        crate::effects::wave(c, r.x, r.x + r.w * f, cy, amp, crate::effects::clock(), t.accent);
+    } else {
+        c.fill_rrect(Rect::new(r.x, cy - 3.0, r.w * f, 6.0), 3.0, t.accent);
+    }
+    c.fill_circle(r.x + r.w * f, cy, 9.0 + 1.5 * amp, [255, 255, 255, 255]);
+}
+
 /// Pointer/keyboard state for one frame. Widgets read it and return interactions.
 #[derive(Clone, Debug, Default)]
 pub struct Ui {
@@ -54,7 +68,7 @@ impl Ui {
         self.wave.is_some_and(|w| w.2.elapsed() < std::time::Duration::from_millis(300))
     }
     /// How strong the wave of slider `id` is, `adjusting` saying whether it is being moved now.
-    fn wave_of(&mut self, id: u32, adjusting: bool) -> f32 {
+    pub fn wave_of(&mut self, id: u32, adjusting: bool) -> f32 {
         if !self.waves {
             self.wave = None;
             return 0.0;
@@ -147,16 +161,10 @@ impl Ui {
         }
         let f = ((v - min) / (max - min)).clamp(0.0, 1.0);
         let cy = r.y + r.h / 2.0;
-        c.fill_rrect(Rect::new(r.x, cy - 3.0, r.w, 6.0), 3.0, t.wash(55));
         // dragged, or stepped with the keyboard just now
         let adjusting = self.active == Some(id) || (v - value).abs() > f32::EPSILON;
         let amp = self.wave_of(id, adjusting);
-        if amp > 0.0 {
-            crate::effects::wave(c, r.x, r.x + r.w * f, cy, amp, crate::effects::clock(), t.accent);
-        } else {
-            c.fill_rrect(Rect::new(r.x, cy - 3.0, r.w * f, 6.0), 3.0, t.accent);
-        }
-        c.fill_circle(r.x + r.w * f, cy, 9.0 + 1.5 * amp, [255, 255, 255, 255]);
+        draw_slider(c, t, r, f, amp);
         self.focus_ring(c, id, Rect::new(r.x - 9.0, cy - 9.0, r.w + 18.0, 18.0), t);
         v
     }

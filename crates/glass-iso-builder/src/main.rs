@@ -685,7 +685,7 @@ impl Builder {
         self.field(c, Rect::new(x, 180.0, cw, 50.0), SYSFILES, false);
         let note = self.folder_notes[2].clone();
         self.note(c, x, 250.0, cw, if note.is_empty() { "For example etc/hosts or usr/local/bin/tool inside the folder. These replace system files." } else { &note }, note.starts_with("This"));
-        self.check(c, Rect::new(x, 282.0, cw, 30.0), "New users start with my desktop settings (appearance, taskbar, shortcuts)", self.recipe.my_settings, Hit::Flag(Flag::MySettings));
+        self.check(c, Rect::new(x, 282.0, cw, 30.0), "New users start with my desktop settings (appearance, taskbar, shortcuts, sound packs)", self.recipe.my_settings, Hit::Flag(Flag::MySettings));
         self.note(c, x, 344.0, cw, "Everything copied can be read by anyone who has the image. Leave out passwords and keys.", true);
     }
     fn tab_build(&mut self, c: &mut Canvas, x: f32, cw: f32, h: f32) {

@@ -56,6 +56,7 @@ impl Desktop {
     }
     pub fn toggle_quick_settings(&mut self) {
         self.qs_open = !self.qs_open;
+        self.qs_audio = false;
         self.calendar_open = false;
         self.power_open = false;
         self.launcher_open = false;
@@ -89,6 +90,9 @@ impl Desktop {
         }
         if self.sys.volume.is_some() {
             l.vol_mute = Some(Rect::new(right - 44.0, y - 2.0, 44.0, 26.0));
+            if !self.sys.sinks.is_empty() || !self.sys.sources.is_empty() {
+                l.vol_more = Some(Rect::new(right - 44.0 - 96.0, y - 3.0, 86.0, 28.0));
+            }
             l.vol_slider = Some(Rect::new(x + 8.0, y + 34.0, r.w - 56.0, 10.0));
             l.vol_y = y;
             y += 58.0;
@@ -123,6 +127,9 @@ impl Desktop {
         c.soft_shadow(r, 20.0, 22.0, 0.7);
         c.glass(r, t.rad(20.0), &t);
         self.ui.ids.clear();
+        if self.qs_audio {
+            return self.draw_audio_view(c);
+        }
         let l = self.qs_layout();
         let x = r.x + 20.0;
         let s = self.sys.clone();
@@ -158,6 +165,12 @@ impl Desktop {
             let m = self.ui.toggle(c, &t, 9003, mute, !muted);
             if m == muted {
                 self.svc(Cmd::SetMute(!m));
+            }
+            if let Some(more) = l.vol_more {
+                if self.ui.button(c, &t, 9013, more, "Devices ›", false) {
+                    self.qs_audio = true;
+                    return;
+                }
             }
             let nv = self.ui.slider(c, &t, 9004, sl, shown as f32, 0.0, 100.0);
             self.volume_changed(nv.round() as u8, shown);
@@ -253,8 +266,12 @@ impl Desktop {
                 self.last_vol_sent = self.clock_ms;
                 self.svc(Cmd::SetVolume(new));
             }
-        } else if let Some((p, t0)) = self.pending_volume {
-            // make sure the final value was sent, then let the real state take over
+        }
+    }
+    /// Make sure where a volume slider ended up was sent, also when what held it has closed since; then let the real
+    /// state take over.
+    pub(super) fn settle_volume(&mut self) {
+        if let Some((p, t0)) = self.pending_volume {
             if self.clock_ms - t0 > 250.0 {
                 self.svc(Cmd::SetVolume(p));
                 self.pending_volume = None;
@@ -273,6 +290,8 @@ pub struct QsLayout {
     pub bt_row: Option<Rect>,
     pub vol_mute: Option<Rect>,
     pub vol_slider: Option<Rect>,
+    /// Opens the choice of output and microphone.
+    pub vol_more: Option<Rect>,
     pub bright: Option<Rect>,
     pub dnd: Rect,
     pub dark: Rect,

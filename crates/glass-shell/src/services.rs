@@ -56,6 +56,20 @@ impl BtDev {
     }
 }
 
+/// The inputs in `pactl --format=json list sources`, without the "monitor" copies of the outputs.
+pub fn parse_sources(json: &str, default: &str) -> Vec<Sink> {
+    let Ok(serde_json::Value::Array(a)) = serde_json::from_str::<serde_json::Value>(json) else { return vec![] };
+    a.iter()
+        .filter_map(|o| {
+            let name = o["name"].as_str()?.to_string();
+            if name.ends_with(".monitor") || o["properties"]["device.class"] == "monitor" {
+                return None;
+            }
+            Some(Sink { desc: o["description"].as_str().unwrap_or(&name).to_string(), default: name == default, name })
+        })
+        .collect()
+}
+
 /// What `bluetoothctl info <addr>` says about a device: (paired, connected, trusted, icon, battery %).
 pub fn parse_bt_info(info: &str) -> (bool, bool, bool, String, Option<u8>) {
     let yes = |key: &str| info.lines().any(|l| l.trim() == format!("{key}: yes"));
@@ -78,6 +92,8 @@ pub struct SysState {
     /// (percent 0..=100, muted)
     pub volume: Option<(u8, bool)>,
     pub sinks: Vec<Sink>,
+    /// Microphones and other inputs.
+    pub sources: Vec<Sink>,
     pub bt_present: bool,
     pub bt_on: bool,
     pub bt_devs: Vec<BtDev>,
@@ -126,6 +142,8 @@ pub enum Cmd {
     SetVolume(u8),
     SetMute(bool),
     SetSink(String),
+    /// Which microphone applications record from.
+    SetSource(String),
     BtPower(bool),
     BtConnect { addr: String, connect: bool },
     /// Let the device connect by itself (trust) or not.
@@ -139,12 +157,58 @@ pub enum Cmd {
 pub trait Backend: Send {
     fn read(&mut self) -> SysState;
     fn exec(&mut self, cmd: &Cmd) -> Result<(), String>;
+    /// A second pair of hands for what follows a slider, so that it never waits behind a slow read.
+    fn quick(&mut self) -> Option<Box<dyn Backend>> {
+        None
+    }
+}
+
+impl Cmd {
+    /// Commands sent over and over while a slider moves: only the latest of each kind matters.
+    fn follows_a_slider(&self) -> bool {
+        matches!(self, Cmd::SetVolume(_) | Cmd::SetBrightness(_))
+    }
+}
+/// Drop every slider command that a later one of the same kind replaces; everything else keeps its place.
+pub fn latest(queued: Vec<Cmd>) -> Vec<Cmd> {
+    let kind = std::mem::discriminant::<Cmd>;
+    let mut keep: Vec<Cmd> = Vec::with_capacity(queued.len());
+    for cmd in queued {
+        if cmd.follows_a_slider() {
+            keep.retain(|k| kind(k) != kind(&cmd));
+        }
+        keep.push(cmd);
+    }
+    keep
+}
+/// How long a level just chosen is shown even if a reading taken meanwhile still says otherwise.
+const HELD: Duration = Duration::from_millis(1500);
+#[derive(Default)]
+struct Chosen {
+    volume: Option<(u8, Instant)>,
+    brightness: Option<(u32, Instant)>,
+}
+impl Chosen {
+    fn apply(&self, s: &mut SysState) {
+        if let (Some((v, at)), Some(now)) = (self.volume, s.volume.as_mut()) {
+            if at.elapsed() < HELD {
+                now.0 = v;
+            }
+        }
+        if let (Some((v, at)), Some(now)) = (self.brightness, s.brightness.as_mut()) {
+            if at.elapsed() < HELD {
+                now.0 = v.min(now.1);
+            }
+        }
+    }
 }
 
 pub struct Services {
     tx: Sender<Cmd>,
     state: Arc<Mutex<SysState>>,
     paused: Arc<std::sync::atomic::AtomicBool>,
+    chosen: Arc<Mutex<Chosen>>,
+    quick: Option<Sender<Cmd>>,
 }
 impl Services {
     pub fn start(backend: Box<dyn Backend>) -> Services {
@@ -157,7 +221,23 @@ impl Services {
         let pz = paused.clone();
         let (tx, rx) = channel::<Cmd>();
         let state = Arc::new(Mutex::new(SysState::default()));
+        let chosen = Arc::new(Mutex::new(Chosen::default()));
+        let quick = backend.quick().map(|mut hand| {
+            let (qtx, qrx) = channel::<Cmd>();
+            let st = state.clone();
+            std::thread::spawn(move || {
+                while let Ok(first) = qrx.recv() {
+                    for cmd in latest(std::iter::once(first).chain(qrx.try_iter()).collect()) {
+                        if let Err(e) = hand.exec(&cmd) {
+                            st.lock().unwrap().error = Some(e);
+                        }
+                    }
+                }
+            });
+            qtx
+        });
         let st = state.clone();
+        let want = chosen.clone();
         std::thread::spawn(move || {
             let mut epoch = 0u64;
             let publish = |backend: &mut Box<dyn Backend>, epoch: &mut u64, err: Option<String>, busy: Option<String>| {
@@ -167,23 +247,26 @@ impl Services {
                 s.busy = busy;
                 let mut g = st.lock().unwrap();
                 s.error = err;
+                want.lock().unwrap().apply(&mut s);
                 *g = s;
             };
             publish(&mut backend, &mut epoch, None, None);
             loop {
                 match rx.recv_timeout(interval) {
-                    Ok(cmd) => {
-                        let label = match &cmd {
-                            Cmd::WifiConnect { ssid, .. } => Some(format!("Connecting to {ssid}…")),
-                            Cmd::Scan => Some("Scanning…".to_string()),
-                            Cmd::BtConnect { .. } | Cmd::BtTrust { .. } | Cmd::BtForget { .. } => Some("Talking to the device…".to_string()),
-                            _ => None,
-                        };
-                        if label.is_some() {
-                            st.lock().unwrap().busy = label;
+                    Ok(first) => {
+                        for cmd in latest(std::iter::once(first).chain(rx.try_iter()).collect()) {
+                            let label = match &cmd {
+                                Cmd::WifiConnect { ssid, .. } => Some(format!("Connecting to {ssid}…")),
+                                Cmd::Scan => Some("Scanning…".to_string()),
+                                Cmd::BtConnect { .. } | Cmd::BtTrust { .. } | Cmd::BtForget { .. } => Some("Talking to the device…".to_string()),
+                                _ => None,
+                            };
+                            if label.is_some() {
+                                st.lock().unwrap().busy = label;
+                            }
+                            let err = if cmd == Cmd::Refresh { None } else { backend.exec(&cmd).err() };
+                            publish(&mut backend, &mut epoch, err, None);
                         }
-                        let err = if cmd == Cmd::Refresh { None } else { backend.exec(&cmd).err() };
-                        publish(&mut backend, &mut epoch, err, None);
                     }
                     Err(RecvTimeoutError::Timeout) => {
                         if pz.load(std::sync::atomic::Ordering::Relaxed) {
@@ -196,7 +279,7 @@ impl Services {
                 }
             }
         });
-        Services { tx, state, paused }
+        Services { tx, state, paused, chosen, quick }
     }
     /// Pause or resume background polling (resuming refreshes right away).
     pub fn set_paused(&self, paused: bool) {
@@ -208,7 +291,30 @@ impl Services {
         self.state.lock().unwrap().clone()
     }
     pub fn send(&self, c: Cmd) {
-        let _ = self.tx.send(c);
+        // a level shows as chosen at once, whatever the machine takes to follow
+        {
+            let mut state = self.state.lock().unwrap();
+            let mut chosen = self.chosen.lock().unwrap();
+            let mark = |list: &mut Vec<Sink>, name: &str| {
+                if list.iter().any(|k| k.name == name) {
+                    list.iter_mut().for_each(|k| k.default = k.name == name);
+                }
+            };
+            match &c {
+                Cmd::SetVolume(v) => chosen.volume = Some(((*v).min(100), Instant::now())),
+                Cmd::SetBrightness(v) => chosen.brightness = Some((*v, Instant::now())),
+                Cmd::SetSink(n) => mark(&mut state.sinks, n),
+                Cmd::SetSource(n) => mark(&mut state.sources, n),
+                _ => {}
+            }
+            if c.follows_a_slider() {
+                chosen.apply(&mut state);
+            }
+        }
+        let _ = match &self.quick {
+            Some(quick) if c.follows_a_slider() => quick.send(c),
+            _ => self.tx.send(c),
+        };
     }
 }
 
@@ -313,6 +419,9 @@ impl Default for SystemBackend {
     }
 }
 impl Backend for SystemBackend {
+    fn quick(&mut self) -> Option<Box<dyn Backend>> {
+        Some(Box::new(SystemBackend::new()))
+    }
     fn read(&mut self) -> SysState {
         let mut s = SysState::default();
         // asked once: it does not change while the computer runs
@@ -354,6 +463,10 @@ impl Backend for SystemBackend {
                         })
                         .collect();
                 }
+            }
+            let default = run("pactl", &["get-default-source"], None, Self::T).unwrap_or_default().trim().to_string();
+            if let Ok(j) = run("pactl", &["--format=json", "list", "sources"], None, Self::T) {
+                s.sources = parse_sources(&j, &default);
             }
         }
         // --- Bluetooth
@@ -422,6 +535,7 @@ impl Backend for SystemBackend {
             Cmd::SetVolume(p) => run("pactl", &["set-sink-volume", "@DEFAULT_SINK@", &format!("{}%", (*p).min(100))], None, Self::T).map(|_| ()),
             Cmd::SetMute(m) => run("pactl", &["set-sink-mute", "@DEFAULT_SINK@", if *m { "1" } else { "0" }], None, Self::T).map(|_| ()),
             Cmd::SetSink(n) => run("pactl", &["set-default-sink", n], None, Self::T).map(|_| ()),
+            Cmd::SetSource(n) => run("pactl", &["set-default-source", n], None, Self::T).map(|_| ()),
             Cmd::BtPower(on) => run("bluetoothctl", &["power", if *on { "on" } else { "off" }], None, Self::T).map(|_| ()),
             Cmd::BtConnect { addr, connect } => run("bluetoothctl", &[if *connect { "connect" } else { "disconnect" }, addr], None, t).map(|_| ()),
             Cmd::BtTrust { addr, trust } => run("bluetoothctl", &[if *trust { "trust" } else { "untrust" }, addr], None, t).map(|_| ()),
@@ -465,6 +579,10 @@ impl FakeBackend {
                 sinks: vec![
                     Sink { name: "fake.speakers".into(), desc: "Built-in Speakers".into(), default: true },
                     Sink { name: "fake.headset".into(), desc: "USB Headset".into(), default: false },
+                ],
+                sources: vec![
+                    Sink { name: "fake.mic".into(), desc: "Built-in Microphone".into(), default: true },
+                    Sink { name: "fake.headset-mic".into(), desc: "USB Headset Microphone".into(), default: false },
                 ],
                 bt_present: true,
                 bt_on: true,
@@ -524,6 +642,11 @@ impl Backend for FakeBackend {
             Cmd::SetMute(m) => {
                 let p = self.s.volume.map(|v| v.0).unwrap_or(0);
                 self.s.volume = Some((p, *m));
+            }
+            Cmd::SetSource(n) => {
+                for k in &mut self.s.sources {
+                    k.default = &k.name == n;
+                }
             }
             Cmd::SetSink(n) => {
                 for k in &mut self.s.sinks {
@@ -664,5 +787,49 @@ mod tests {
         let s = b.read();
         assert!(t.elapsed() < Duration::from_secs(40));
         println!("real backend read: wifi_present={} networks={} volume={:?} bt_present={} battery={:?}", s.wifi_present, s.wifi_list.len(), s.volume, s.bt_present, s.battery);
+    }
+    #[test]
+    fn only_the_latest_level_is_sent_and_it_shows_at_once() {
+        use super::*;
+        let q = vec![Cmd::SetVolume(10), Cmd::SetMute(false), Cmd::SetVolume(20), Cmd::SetBrightness(3), Cmd::SetVolume(30)];
+        assert_eq!(latest(q), [Cmd::SetMute(false), Cmd::SetBrightness(3), Cmd::SetVolume(30)]);
+        // a machine that takes a while over each command
+        struct Slow(Arc<Mutex<Vec<Cmd>>>);
+        impl Backend for Slow {
+            fn read(&mut self) -> SysState {
+                std::thread::sleep(Duration::from_millis(40));
+                SysState { volume: Some((5, false)), ..Default::default() }
+            }
+            fn exec(&mut self, c: &Cmd) -> Result<(), String> {
+                std::thread::sleep(Duration::from_millis(40));
+                self.0.lock().unwrap().push(c.clone());
+                Ok(())
+            }
+        }
+        let log = Arc::new(Mutex::new(vec![]));
+        let sv = Services::start_with_interval(Box::new(Slow(log.clone())), Duration::from_secs(60));
+        let until = |what: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(5);
+            while !what() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(what());
+        };
+        until(&|| sv.state().volume.is_some());
+        for v in 1..=60 {
+            sv.send(Cmd::SetVolume(v));
+            assert_eq!(sv.state().volume, Some((v, false)), "shown as chosen at once");
+        }
+        until(&|| log.lock().unwrap().last() == Some(&Cmd::SetVolume(60)));
+        std::thread::sleep(Duration::from_millis(150));
+        let sent = log.lock().unwrap().len();
+        assert!(sent <= 4, "old positions are not replayed: {sent}");
+        assert_eq!(sv.state().volume, Some((60, false)), "a stale reading does not pull it back");
+    }
+    #[test]
+    fn monitors_are_not_microphones() {
+        let j = r#"[{"name":"alsa_output.x.monitor","description":"Monitor"},{"name":"alsa_input.y","description":"Mic"}]"#;
+        let v = super::parse_sources(j, "alsa_input.y");
+        assert!(v.len() == 1 && v[0].desc == "Mic" && v[0].default);
     }
 }
