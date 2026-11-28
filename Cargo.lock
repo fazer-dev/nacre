@@ -1184,6 +1184,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "glass-feedback"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "glass-app",
+ "glass-ui",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "glass-files"
 version = "0.1.0"
 dependencies = [

@@ -16,6 +16,9 @@ pub enum Icon {
     Editor,
     Calendar,
     Markdown,
+    Feedback,
+    Software,
+    Printer,
 }
 
 /// The icon of one of Glass's own applications, by desktop id or window app id.
@@ -28,6 +31,9 @@ pub fn for_app(id: &str) -> Option<Icon> {
         "glass-editor" => Some(Icon::Editor),
         "glass-calendar" => Some(Icon::Calendar),
         "glass-markdown" => Some(Icon::Markdown),
+        "glass-feedback" => Some(Icon::Feedback),
+        "glass-software" => Some(Icon::Software),
+        "glass-print" => Some(Icon::Printer),
         _ => None,
     }
 }
@@ -135,6 +141,9 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
         Icon::Editor => ([92, 104, 140, 255], [30, 36, 60, 255]),
         Icon::Calendar => ([255, 122, 108, 255], [196, 52, 84, 255]),
         Icon::Markdown => ([150, 190, 120, 255], [46, 112, 84, 255]),
+        Icon::Feedback => ([255, 184, 76, 255], [222, 96, 40, 255]),
+        Icon::Software => ([112, 168, 255, 255], [86, 70, 210, 255]),
+        Icon::Printer => ([150, 170, 185, 255], [64, 82, 104, 255]),
     };
     let (white, detail) = icon_tile(c, r, r.w * 0.26, top, bot);
     let (cx, cy, u) = (r.x + r.w / 2.0, r.y + r.h / 2.0, r.w);
@@ -222,6 +231,30 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
             c.line(cx - u * 0.03, cy - u * 0.16, cx - u * 0.03, cy + u * 0.16, w, white);
             c.line(cx + u * 0.19, cy - u * 0.16, cx + u * 0.19, cy + u * 0.1, w, white);
             c.fill_poly(&[(cx + u * 0.07, cy + u * 0.04), (cx + u * 0.31, cy + u * 0.04), (cx + u * 0.19, cy + u * 0.2)], white);
+        }
+        Icon::Feedback => {
+            // a speech bubble with an exclamation mark
+            c.fill_rrect(Rect::new(cx - u * 0.29, cy - u * 0.24, u * 0.58, u * 0.4), u * 0.14, white);
+            c.fill_poly(&[(cx - u * 0.14, cy + u * 0.13), (cx - u * 0.2, cy + u * 0.29), (cx + u * 0.04, cy + u * 0.14)], white);
+            c.line(cx, cy - u * 0.15, cx, cy - u * 0.02, u * 0.075, detail);
+            c.fill_circle(cx, cy + u * 0.075, u * 0.043, detail);
+        }
+        Icon::Software => {
+            // a shopping bag with a downward arrow
+            c.fill_rrect(Rect::new(cx - u * 0.26, cy - u * 0.15, u * 0.52, u * 0.43), u * 0.08, white);
+            c.polyline(&[(cx - u * 0.12, cy - u * 0.14), (cx - u * 0.1, cy - u * 0.27), (cx + u * 0.1, cy - u * 0.27), (cx + u * 0.12, cy - u * 0.14)], u * 0.055, white);
+            c.line(cx, cy - u * 0.05, cx, cy + u * 0.14, u * 0.07, detail);
+            c.polyline(&[(cx - u * 0.1, cy + u * 0.06), (cx, cy + u * 0.16), (cx + u * 0.1, cy + u * 0.06)], u * 0.065, detail);
+        }
+        Icon::Printer => {
+            c.fill_rrect(Rect::new(cx - u * 0.17, cy - u * 0.29, u * 0.34, u * 0.2), u * 0.03, white);
+            c.fill_rrect(Rect::new(cx - u * 0.3, cy - u * 0.12, u * 0.6, u * 0.3), u * 0.07, white);
+            c.fill_rrect(Rect::new(cx - u * 0.18, cy + u * 0.05, u * 0.36, u * 0.24), u * 0.025, white);
+            c.line(cx - u * 0.18, cy + u * 0.05, cx + u * 0.18, cy + u * 0.05, u * 0.03, detail);
+            for k in 0..2 {
+                let y = cy + u * 0.13 + k as f32 * u * 0.08;
+                c.line(cx - u * 0.1, y, cx + u * 0.1, y, u * 0.03, detail);
+            }
         }
         Icon::Files => {
             c.fill_rrect(Rect::new(cx - u * 0.27, cy - u * 0.2, u * 0.2, u * 0.12), u * 0.04, white);

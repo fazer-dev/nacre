@@ -31,6 +31,7 @@ file → **Open with Markdown Editor** (or *Always open .md files with…*); the
 
 ## Calendar
 `glass-calendar`: events kept on this computer (docs/CALENDAR.md).
+`glass-feedback`: write down what needs fixing; the list is a file that can be worked through later (docs/FEEDBACK.md).
 
 ## Editor
 Text and code open in Glass Editor (docs/EDITOR.md).

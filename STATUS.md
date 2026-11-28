@@ -2,7 +2,7 @@
 
 ## Round 29 (started 2026-11-27 night) — the owner's list; tick items as they are finished, committed and installed
 - [x] Typing into desktop notes did not work in the nested window (the way the owner runs Glass)
-- [ ] Feedback app; the owner's command "Feedback MOTHERFUCKER" means: read it and fix the items one by one
+- [x] Feedback app; the owner's command "Feedback MOTHERFUCKER" means: read it and fix the items one by one
 - [ ] Gaps for maximized and split windows (screen edges, taskbar, between windows)
 - [ ] Widgets stop drawing/updating when covered or behind maximized/fullscreen windows (stay if seen through glass)
 - [ ] Time-and-day clock widget, chosen font, with or without a card

@@ -506,6 +506,10 @@ impl Desktop {
             ("Task Manager".to_string(), CtxAct::OpenApp(AppKind::Tasks)),
             ("Log out".to_string(), CtxAct::Logout),
         ];
+        let mut items = items;
+        if let Some(app) = self.installed.iter().find(|a| a.id == "glass-feedback.desktop") {
+            items.insert(items.len() - 1, ("Write feedback…".to_string(), CtxAct::Launch(crate::apps::launch_argv(app))));
+        }
         self.open_ctx_at(items, x, y);
     }
     /// Right-click on a part of the taskbar with no app.

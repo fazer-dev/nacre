@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Feedback
+Comment=Write down what needs fixing
+Exec=@BINDIR@/glass-feedback
+Icon=glass-feedback
+Terminal=false
+Categories=Utility;
+StartupWMClass=glass-feedback

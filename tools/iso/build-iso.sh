@@ -35,7 +35,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 command -v mkarchiso >/dev/null || die "mkarchiso not found - install archiso (sudo pacman -S archiso)"
-for b in glass-session glass-shell glass-files glass-photos glass-reader glass-editor glass-calendar glass-markdown glass-installer; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - run: cargo build --release"; done
+for b in glass-feedback glass-session glass-shell glass-files glass-photos glass-reader glass-editor glass-calendar glass-markdown glass-installer; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - run: cargo build --release"; done
 BASELINE=/usr/share/archiso/configs/baseline
 [ -d "$BASELINE" ] || die "archiso baseline profile not found at $BASELINE"
 
@@ -80,6 +80,7 @@ file_permissions=(
   ["/usr/local/bin/glass-reader"]="0:0:755"
   ["/usr/local/bin/glass-editor"]="0:0:755"
   ["/usr/local/bin/glass-calendar"]="0:0:755"
+  ["/usr/local/bin/glass-feedback"]="0:0:755"
   ["/usr/local/bin/glass-markdown"]="0:0:755"
   ["/usr/local/bin/glass-installer"]="0:0:755"
   ["/usr/local/bin/glass-start"]="0:0:755"
@@ -128,10 +129,11 @@ install -Dm755 "$SRC/glass-photos"    "$AIR/usr/local/bin/glass-photos"
 install -Dm755 "$SRC/glass-reader"    "$AIR/usr/local/bin/glass-reader"
 install -Dm755 "$SRC/glass-editor"    "$AIR/usr/local/bin/glass-editor"
 install -Dm755 "$SRC/glass-calendar"  "$AIR/usr/local/bin/glass-calendar"
+install -Dm755 "$SRC/glass-feedback" "$AIR/usr/local/bin/glass-feedback"
 install -Dm755 "$SRC/glass-markdown"  "$AIR/usr/local/bin/glass-markdown"
 install -Dm755 "$ROOT/tools/glass-start" "$AIR/usr/local/bin/glass-start"
 sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/wayland-sessions/glass.desktop" | install -Dm644 /dev/stdin "$AIR/usr/share/wayland-sessions/glass.desktop"
-for a in glass-files glass-photos glass-viewer glass-reader glass-editor glass-calendar glass-markdown; do
+for a in glass-feedback glass-files glass-photos glass-viewer glass-reader glass-editor glass-calendar glass-markdown; do
   sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/applications/$a.desktop" | install -Dm644 /dev/stdin "$AIR/usr/share/applications/$a.desktop"
 done
 # Files is the file manager: it opens folders and answers "Show in folder" from other programs
@@ -156,6 +158,7 @@ usr/local/bin/glass-photos
 usr/local/bin/glass-reader
 usr/local/bin/glass-editor
 usr/local/bin/glass-calendar
+usr/local/bin/glass-feedback
 usr/local/bin/glass-markdown
 usr/local/bin/glass-start
 usr/local/bin/glass-useradd
@@ -168,6 +171,7 @@ usr/share/applications/glass-viewer.desktop
 usr/share/applications/glass-reader.desktop
 usr/share/applications/glass-editor.desktop
 usr/share/applications/glass-calendar.desktop
+usr/share/applications/glass-feedback.desktop
 usr/share/applications/glass-markdown.desktop
 usr/share/applications/glass-mimeapps.list
 usr/local/share/dbus-1/services/org.freedesktop.FileManager1.service
