@@ -1395,7 +1395,8 @@ impl Desktop {
     }
     pub fn toggle_maximize_at(&mut self, i: usize) {
         if let Some(prev) = self.windows[i].restore.take() {
-            self.windows[i].rect = prev;
+            // the bar may have moved since it was maximized
+            self.windows[i].rect = self.clear_of_bar(prev, self.screen_of(prev));
         } else {
             self.windows[i].restore = Some(self.windows[i].rect);
             self.windows[i].rect = self.work_area_in(self.screen_of(self.windows[i].rect));
@@ -1469,6 +1470,8 @@ impl Desktop {
             let r = &mut self.windows[i].rect;
             r.x += dx;
             r.y = (r.y + dy).max(top);
+            let screen = self.screen_of(self.windows[i].rect);
+            self.keep_window_clear(i, screen);
         }
     }
     /// Alt+Shift+arrows: resize the top window (clamped to the minimum size).
@@ -1477,9 +1480,10 @@ impl Desktop {
             return;
         }
         let Some(i) = self.top_index() else { return };
+        let (max_w, max_h) = self.room_for(self.windows[i].rect, self.screen_of(self.windows[i].rect));
         let w = &mut self.windows[i];
-        w.rect.w = (w.rect.w + dw).max(MIN_W);
-        w.rect.h = (w.rect.h + dh).max(MIN_H);
+        w.rect.w = (w.rect.w + dw).min(max_w).max(MIN_W);
+        w.rect.h = (w.rect.h + dh).min(max_h).max(MIN_H);
         if let AppKind::External(id) = w.app {
             let size = ext_size_c(w.rect, self.externals.get(&id).is_some_and(|e| e.csd));
             if let Some(ext) = self.externals.get_mut(&id) {
@@ -1969,6 +1973,8 @@ impl Desktop {
         // continue drags
         let under = self.screen_at(mx, my);
         let min_y = self.work_bounds_in(under).y;
+        let moving = self.drag.as_ref().filter(|_| self.ui.down).map(|d| (d.id, matches!(d.kind, DragKind::Resize { .. })));
+        let room = moving.and_then(|(id, _)| self.windows.iter().find(|w| w.id == id)).map(|w| self.room_for(w.rect, self.screen_of(w.rect)));
         if let Some(d) = &self.drag {
             if !self.ui.down {
                 let released = self.drag.take();
@@ -2009,8 +2015,9 @@ impl Desktop {
                         }
                     }
                     DragKind::Resize { start_w, start_h, mx: sx, my: sy } => {
-                        win.rect.w = (start_w + mx - sx).max(MIN_W);
-                        win.rect.h = (start_h + my - sy).max(MIN_H);
+                        let (max_w, max_h) = room.unwrap_or((f32::MAX, f32::MAX));
+                        win.rect.w = (start_w + mx - sx).min(max_w).max(MIN_W);
+                        win.rect.h = (start_h + my - sy).min(max_h).max(MIN_H);
                         if let AppKind::External(eid) = win.app {
                             let size = ext_size_c(win.rect, self.externals.get(&eid).is_some_and(|e| e.csd));
                             if let Some(ext) = self.externals.get_mut(&eid) {
@@ -2022,6 +2029,12 @@ impl Desktop {
                         }
                     }
                 }
+            }
+        }
+        // a window being carried stops at the taskbar
+        if let Some((id, false)) = moving {
+            if let Some(i) = self.windows.iter().position(|w| w.id == id && w.restore.is_none()) {
+                self.keep_window_clear(i, under);
             }
         }
         if !self.ui.clicked {

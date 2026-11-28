@@ -129,6 +129,45 @@ impl Desktop {
     pub fn top_inset(&self) -> f32 {
         self.insets().1
     }
+    /// A window's rectangle moved (and if need be shrunk) so that no part of it lies under the taskbar or panel of
+    /// `screen`. A bar that hides takes no room.
+    pub fn clear_of_bar(&self, mut r: Rect, screen: Rect) -> Rect {
+        let b = self.work_bounds_in(screen);
+        if b.x > screen.x + 0.5 {
+            r.x = r.x.max(b.x);
+        }
+        if b.right() < screen.right() - 0.5 {
+            r.w = r.w.min(b.w);
+            r.x = r.x.min(b.right() - r.w);
+        }
+        if b.bottom() < screen.bottom() - 0.5 {
+            r.h = r.h.min(b.h);
+            r.y = r.y.min(b.bottom() - r.h);
+        }
+        r.y = r.y.max(b.y);
+        r
+    }
+    /// The largest a window with its top left corner where `r` has it may become without reaching under the bar.
+    pub(super) fn room_for(&self, r: Rect, screen: Rect) -> (f32, f32) {
+        let b = self.work_bounds_in(screen);
+        let w = if b.right() < screen.right() - 0.5 { b.right() - r.x } else { f32::MAX };
+        let h = if b.bottom() < screen.bottom() - 0.5 { b.bottom() - r.y } else { f32::MAX };
+        (w, h)
+    }
+    /// [`Desktop::clear_of_bar`] applied to window `i`.
+    pub(super) fn keep_window_clear(&mut self, i: usize, screen: Rect) {
+        if self.windows[i].fs_restore.is_some() {
+            return;
+        }
+        let r = self.windows[i].rect;
+        let clear = self.clear_of_bar(r, screen);
+        if clear != r {
+            self.windows[i].rect = clear;
+            if (clear.w, clear.h) != (r.w, r.h) {
+                self.notify_resized(i);
+            }
+        }
+    }
     /// Screen area not covered by the bar.
     pub fn work_bounds(&self) -> Rect {
         self.work_bounds_in(self.primary())
@@ -738,5 +777,92 @@ impl Desktop {
         // a thin inset hairline (the whole rect is the click target)
         let line = if self.tray_vertical() { Rect::new(sd.x + 6.0, sd.y + sd.h / 2.0 - 1.0, sd.w - 12.0, 2.0) } else { Rect::new(sd.x + sd.w / 2.0 - 1.0, sd.y + 6.0, 2.0, sd.h - 12.0) };
         c.fill_rrect(line, 1.0, t.wash(if hov { 150 } else if self.desktop_shown.is_empty() { 60 } else { 120 }));
+    }
+}
+
+#[cfg(test)]
+mod clear_of_the_bar {
+    use super::*;
+    use glass_ui::canvas::Canvas;
+
+    #[test]
+    fn windows_never_go_under_a_taskbar_that_is_shown() {
+        let dir = std::env::temp_dir().join(format!("nacre-clear-{}", std::process::id()));
+        // SAFETY: shell tests that read the settings folder run one at a time
+        unsafe { std::env::set_var("GLASS_CONFIG_DIR", &dir) };
+        let run = |d: &mut Desktop, c: &mut Canvas| {
+            for _ in 0..4 {
+                d.frame(60.0, c);
+            }
+        };
+        for (style, pos, hide) in [(0, 0, false), (0, 1, false), (0, 2, false), (0, 3, false), (1, 0, false), (2, 0, false), (4, 0, false), (0, 0, true)] {
+            let mut d = Desktop::new(1280, 800, Settings { reduced_motion: true, ..Default::default() });
+            d.settings.apply_bar_style(style);
+            d.settings.dock_pos = pos;
+            d.settings.dock_autohide = hide;
+            let mut c = Canvas::new(1280, 800);
+            run(&mut d, &mut c);
+            d.open_external_for_test("some.app", "Window");
+            run(&mut d, &mut c);
+            let screen = d.primary();
+            let at = format!("style {style} side {pos} hide {hide}");
+            let check = |d: &Desktop, when: &str| {
+                let r = d.windows.last().unwrap().rect;
+                if !hide {
+                    let bar = d.dock_rect();
+                    let b = d.work_bounds_in(screen);
+                    let (l, t, rr, bb) = d.insets();
+                    assert!((l == 0.0 || r.x >= b.x - 0.5) && (t == 0.0 || r.y >= b.y - 0.5) && (rr == 0.0 || r.right() <= b.right() + 0.5) && (bb == 0.0 || r.bottom() <= b.bottom() + 0.5), "{at} {when}: window {r:?} bar {bar:?} room {b:?}");
+                }
+            };
+            // carried by its title bar toward each edge
+            for to in [(640.0, 799.0), (1.0, 400.0), (1279.0, 400.0), (640.0, 1.0), (1279.0, 799.0)] {
+                let r = d.windows.last().unwrap().rect;
+                let grab = (r.x + r.w / 2.0, r.y + 12.0);
+                d.pointer_move(grab.0, grab.1);
+                d.frame(600.0, &mut c);
+                d.pointer_button(true);
+                d.frame(16.0, &mut c);
+                for k in 1..=5 {
+                    let f = k as f32 / 5.0;
+                    // stopping short of the edge's snap zones
+                    let end = (to.0 + (640.0 - to.0) * 0.12, to.1 + (400.0 - to.1) * 0.12);
+                    d.pointer_move(grab.0 + (end.0 - grab.0) * f, grab.1 + (end.1 - grab.1) * f);
+                    d.frame(16.0, &mut c);
+                    check(&d, "carried");
+                }
+                d.pointer_button(false);
+                run(&mut d, &mut c);
+                check(&d, "let go");
+            }
+            if hide {
+                // a hidden bar takes no room: a window may reach the bottom edge and beyond
+                for _ in 0..60 {
+                    d.key_move_window(0.0, 24.0);
+                }
+                assert!(d.windows.last().unwrap().rect.bottom() > 800.0 - 40.0, "{at}");
+                continue;
+            }
+            // keys move and resize it no further either
+            for (dx, dy) in [(0.0, 24.0), (-24.0, 0.0), (24.0, 0.0), (0.0, -24.0)] {
+                for _ in 0..70 {
+                    d.key_move_window(dx, dy);
+                }
+                check(&d, "moved by keys");
+            }
+            d.key_move_window(0.0, 3000.0);
+            for _ in 0..90 {
+                d.key_resize_window(24.0, 24.0);
+            }
+            check(&d, "grown by keys");
+            // restored from maximized after the bar moved to another side
+            d.key_toggle_maximize();
+            d.settings.dock_pos = (pos + 1) % 4;
+            run(&mut d, &mut c);
+            d.key_toggle_maximize();
+            run(&mut d, &mut c);
+            check(&d, "restored");
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
