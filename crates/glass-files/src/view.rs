@@ -90,6 +90,7 @@ impl Files {
         self.draw_items(c);
         self.draw_preview(c);
         self.draw_status(c);
+        self.draw_choosing(c);
         self.draw_jobs(c);
         self.draw_drag(c);
         self.draw_dialog(c);
@@ -563,7 +564,7 @@ impl Files {
         }
         let t = self.tokens.clone();
         let top = self.tabs_h() + TOOLBAR_H + COMMANDS_H;
-        let r = Rect::new(self.w - pw, top, pw, self.h - top - STATUS_H);
+        let r = Rect::new(self.w - pw, top, pw, self.h - top - STATUS_H - self.choose_h());
         c.fill_rrect(Rect::new(r.x, r.y, 1.0, r.h), 0.0, t.wash(26));
         let sel = self.b().selection();
         c.push_clip(r);
@@ -661,7 +662,7 @@ impl Files {
         // one waiting for an answer shows its question instead
         let show: Vec<usize> = (0..self.jobs.len()).filter(|&k| (self.synchronous || self.jobs[k].started.elapsed().as_millis() > 400) && self.jobs[k].job.shared.0.lock().unwrap().question.is_none()).collect();
         let jw = 330.0f32.min(self.w - 20.0);
-        let mut y = self.h - STATUS_H - 8.0;
+        let mut y = self.h - STATUS_H - self.choose_h() - 8.0;
         for k in show.into_iter().rev().take(3) {
             let p = self.jobs[k].job.shared.0.lock().unwrap().progress.clone();
             let r = Rect::new(self.w - jw - 12.0, y - 78.0, jw, 74.0);

@@ -245,6 +245,9 @@ pub struct Browser {
     pub kind: Kind,
     entries: Vec<Entry>,
     pub filter: String,
+    /// As the file picker: the kinds of file that are shown (globs or media types), and whether only folders are.
+    pub only: Option<Vec<String>>,
+    pub folders_only: bool,
     pub show_hidden: bool,
     pub sort: Sort,
     /// The cursor (keyboard focus) among the visible entries.
@@ -259,7 +262,7 @@ pub struct Browser {
 
 impl Browser {
     pub fn new(dir: PathBuf) -> Browser {
-        let mut b = Browser { dir, kind: Kind::Folder, entries: vec![], filter: String::new(), show_hidden: false, sort: Sort::default(), sel: 0, selected: BTreeSet::new(), anchor: 0, error: None, back: vec![], fwd: vec![] };
+        let mut b = Browser { dir, kind: Kind::Folder, entries: vec![], filter: String::new(), only: None, folders_only: false, show_hidden: false, sort: Sort::default(), sel: 0, selected: BTreeSet::new(), anchor: 0, error: None, back: vec![], fwd: vec![] };
         b.reload();
         b
     }
@@ -317,7 +320,11 @@ impl Browser {
     /// Entries after the type-to-filter (case-insensitive substring).
     pub fn visible(&self) -> Vec<&Entry> {
         let f = self.filter.to_lowercase();
-        self.entries.iter().filter(|e| f.is_empty() || e.name.to_lowercase().contains(&f)).collect()
+        self.entries
+            .iter()
+            .filter(|e| e.is_dir || (!self.folders_only && self.only.as_ref().is_none_or(|k| glass_ui::picker::matches(k, &e.name))))
+            .filter(|e| f.is_empty() || e.name.to_lowercase().contains(&f))
+            .collect()
     }
     pub fn cursor(&self) -> Option<&Entry> {
         self.visible().get(self.sel).copied()

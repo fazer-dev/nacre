@@ -196,7 +196,9 @@ cp -rL "$ROOT/assets/wallpapers" "$AIR/usr/share/glass-desktop/wallpapers"
 cp -r "$ROOT/packaging/sddm/glass" "$AIR/usr/share/sddm/themes/glass"
 # screen sharing (portal backend registration) and the "Add user" helper
 install -Dm644 "$ROOT/packaging/portal/glass.portal" "$AIR/usr/share/xdg-desktop-portal/portals/glass.portal"
+install -Dm644 "$ROOT/packaging/portal/glass-files.portal" "$AIR/usr/share/xdg-desktop-portal/portals/glass-files.portal"
 install -Dm644 "$ROOT/packaging/portal/glass-portals.conf" "$AIR/usr/share/xdg-desktop-portal/glass-portals.conf"
+sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/dbus/org.freedesktop.impl.portal.desktop.glassfiles.service" | install -Dm644 /dev/stdin "$AIR/usr/local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.glassfiles.service"
 install -Dm755 "$ROOT/tools/glass-useradd" "$AIR/usr/local/bin/glass-useradd"
 # --- starting up: the loading screen, recovery on Esc, and the first start of a flashed computer
 install -Dm755 "$ROOT/assets/boot/initcpio/install/nacre-recovery" "$AIR/etc/initcpio/install/nacre-recovery"
@@ -239,6 +241,8 @@ etc/systemd/system/sddm.service.d/10-nacre-setup.conf
 etc/grub.d/41_nacre_recovery
 usr/share/plymouth/themes/nacre
 usr/share/xdg-desktop-portal/portals/glass.portal
+usr/share/xdg-desktop-portal/portals/glass-files.portal
+usr/local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.glassfiles.service
 usr/share/xdg-desktop-portal/glass-portals.conf
 usr/share/wayland-sessions/glass.desktop
 usr/share/applications/glass-files.desktop

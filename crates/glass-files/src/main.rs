@@ -4,6 +4,8 @@
 //!   glass-files --properties PATH   show a file's or folder's properties
 //!   glass-files trash:              open the Trash
 //!   glass-files --dbus-service      serve org.freedesktop.FileManager1 (used by other programs; see docs/FILES.md)
+//!   glass-files --portal            serve the desktop portal's file chooser (used by browsers and other programs)
+//!   glass-files --pick MODE ...     be the file picker (open, save or folder) and print the answer
 //! Keys: arrows/PageUp/PageDown/Home/End select (Shift extends), Space toggles, Enter opens, Backspace/Alt+Up goes up,
 //!       Alt+Left/Right back/forward, type to filter, Ctrl+F searches, Ctrl+L edits the path, Ctrl+C/X/V, Ctrl+Z undo,
 //!       Del to Trash (Shift+Del for good), F2 rename, Ctrl+Shift+N new folder, Ctrl+T/W tabs, Ctrl+N window,
@@ -66,7 +68,8 @@ impl ApplicationHandler for App {
         }
         // app id "glass-files" lets the desktop match this window to its dock entry; the desktop draws the frame
         // (title bar, buttons), so the app asks for no decorations of its own
-        let attrs = Window::default_attributes().with_title(self.files.title()).with_inner_size(LogicalSize::new(1000.0, 640.0)).with_decorations(false).with_name("glass-files", "glass-files");
+        let size = if self.files.choosing.is_some() { LogicalSize::new(860.0, 560.0) } else { LogicalSize::new(1000.0, 640.0) };
+        let attrs = Window::default_attributes().with_title(self.files.title()).with_inner_size(size).with_decorations(false).with_name("glass-files", "glass-files");
         let win = Arc::new(el.create_window(attrs).expect("create window"));
         let ctx = softbuffer::Context::new(win.clone()).expect("softbuffer context");
         self.surface = Some(softbuffer::Surface::new(&ctx, win.clone()).expect("softbuffer surface"));
@@ -79,7 +82,10 @@ impl ApplicationHandler for App {
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
         match ev {
-            WindowEvent::CloseRequested => return el.exit(),
+            WindowEvent::CloseRequested => {
+                self.files.cancel_choosing();
+                return el.exit();
+            }
             WindowEvent::Focused(true) => {
                 self.files.refresh_clipboard();
             }
@@ -229,6 +235,13 @@ fn main() {
         println!("{}", include_str!("main.rs").lines().take_while(|l| l.starts_with("//!")).map(|l| l.trim_start_matches("//! ").trim_start_matches("//!")).collect::<Vec<_>>().join("\n"));
         return;
     }
+    if args.iter().any(|a| a == "--portal") {
+        if let Err(e) = glass_files::portal::serve() {
+            eprintln!("glass-files: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if args.iter().any(|a| a == "--dbus-service") {
         if let Err(e) = glass_files::dbus::serve() {
             eprintln!("glass-files: {e}");
@@ -236,6 +249,18 @@ fn main() {
         }
         return;
     }
+    // as the file picker: what follows --pick says what to ask for
+    let asked = match args.iter().position(|a| a == "--pick") {
+        Some(at) => match glass_ui::picker::Request::parse(std::env::args_os().skip(at + 2)) {
+            Ok(r) => Some(r),
+            Err(e) => {
+                eprintln!("glass-files: {e}");
+                std::process::exit(2);
+            }
+        },
+        None => None,
+    };
+    let args: Vec<String> = if asked.is_some() { vec![] } else { args };
     let paths: Vec<PathBuf> = args.iter().filter(|a| !a.starts_with("--") && !a.starts_with("trash:")).map(|a| glass_ui::mime::path_of(a)).map(|p| std::fs::canonicalize(&p).unwrap_or(p)).collect();
     let dirs: Vec<PathBuf> = paths.iter().filter(|p| p.is_dir()).cloned().collect();
     let files_named: Vec<PathBuf> = paths.iter().filter(|p| !p.is_dir() && p.symlink_metadata().is_ok()).cloned().collect();
@@ -279,11 +304,22 @@ fn main() {
         let home = files.home.clone();
         files.open_location(home, Kind::Trash);
     }
+    let picking = asked.is_some();
+    if let Some(r) = asked {
+        files.choose(r);
+    }
     let el = EventLoop::new().expect("event loop (needs a Wayland or X11 display)");
     let mut app = App { files, canvas: Canvas::new(1000, 640), window: None, ctx: None, surface: None, mods: Mods::default(), started: Instant::now(), title: String::new(), last_theme: Instant::now(), dnd: None };
     // the display going away (the session ending) is a normal way to finish, not a crash
     if let Err(e) = el.run_app(&mut app) {
         eprintln!("glass-files: {e}");
         std::process::exit(1);
+    }
+    if picking {
+        // one line on the output answers; leaving without choosing is a "no"
+        match app.files.choosing.and_then(|c| c.done).flatten().and_then(|a| serde_json::to_string(&a).ok()) {
+            Some(line) => println!("{line}"),
+            None => std::process::exit(1),
+        }
     }
 }

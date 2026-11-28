@@ -107,7 +107,10 @@ fn start_xwayland(comp: &mut Compositor) {
 /// - Files as the file manager: "Show in folder" in browsers and chat apps (`org.freedesktop.FileManager1`), and the
 ///   application that opens folders. Both apply to Nacre only; other desktops keep their own file manager.
 fn session_services(comp: &Compositor) {
+    // this session answers file questions through the portal, so programs are told to ask that way
+    glass_shell::links::use_portal_dialogs();
     let mut vars = vec![("WAYLAND_DISPLAY".to_string(), comp.socket_name.clone()), ("XDG_CURRENT_DESKTOP".into(), "Glass".into()), ("XDG_SESSION_TYPE".into(), "wayland".into())];
+    vars.extend(glass_shell::links::PORTAL_DIALOGS.iter().map(|(k, v)| (k.to_string(), v.to_string())));
     if let Some(n) = comp.x_display() {
         vars.push(("DISPLAY".into(), format!(":{n}")));
     }
@@ -122,16 +125,19 @@ fn session_services(comp: &Compositor) {
         }
     }
     let beside = std::env::current_exe().ok().map(|p| p.with_file_name("glass-files")).filter(|p| p.is_file());
-    let mut c = Command::new(beside.unwrap_or_else(|| "glass-files".into()));
-    glass_shell::links::apply_env(&mut c);
-    match c.arg("--dbus-service").envs(vars).env("GLASS_FILES_DBUS_PERSIST", "1").stdin(std::process::Stdio::null()).spawn() {
-        // reaped when it ends; it ends with this process
-        Ok(mut child) => {
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
+    let files = beside.unwrap_or_else(|| "glass-files".into());
+    for (service, what) in [("--dbus-service", "file manager"), ("--portal", "file chooser")] {
+        let mut c = Command::new(&files);
+        glass_shell::links::apply_env(&mut c);
+        match c.arg(service).envs(vars.clone()).env("GLASS_FILES_DBUS_PERSIST", "1").stdin(std::process::Stdio::null()).spawn() {
+            // reaped when it ends; it ends with this process
+            Ok(mut child) => {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+            }
+            Err(e) => eprintln!("session: {what} service not started: {e}"),
         }
-        Err(e) => eprintln!("session: file manager service not started: {e}"),
     }
 }
 

@@ -1240,3 +1240,109 @@ fn folders_and_files_take_chosen_icons_that_follow_renames() {
     a.dialog_button("Done");
     assert_eq!(glass_ui::glyphs::chosen(&renamed.display().to_string()), None);
 }
+
+#[test]
+fn files_is_the_file_picker() {
+    use glass_ui::picker::{Answer, Filter, Mode, Request};
+    let root = fixture("pick");
+    put(root.join("photo.PNG"), b"png");
+    let shot = |f: &mut Files, name: &str| {
+        let mut c = Canvas::new(f.w as u32, f.h as u32);
+        c.start_audit();
+        f.render(&mut c);
+        assert!(c.text_faults().is_empty(), "{name} {}x{}: {:?}", f.w, f.h, c.text_faults());
+        if let Ok(dir) = std::env::var("GLASS_SHOTS") {
+            std::fs::create_dir_all(&dir).unwrap();
+            c.save_png(&Path::new(&dir).join(format!("pick-{name}.png"))).unwrap();
+        }
+    };
+    let names = |f: &Files| f.b().visible().iter().map(|e| e.name.clone()).collect::<Vec<_>>();
+    let click = |f: &mut Files, name: &str, at: f64| {
+        let i = f.b().visible().iter().position(|e| e.name == name).unwrap_or_else(|| panic!("{name} not listed: {:?}", f.b().visible().len()));
+        let r = f.row_rect(i);
+        f.click(r.x + 40.0, r.y + r.h / 2.0, at);
+        draw(f);
+    };
+    let press = |f: &mut Files, hit: &str| {
+        draw(f);
+        let r = f.hit(hit).unwrap_or_else(|| panic!("{hit} not drawn"));
+        f.click(r.x + r.w / 2.0, r.y + r.h / 2.0, 90_000.0);
+        draw(f);
+    };
+    let answer = |f: &Files| f.choosing.as_ref().unwrap().done.clone().expect("answered");
+
+    // opening: only the chosen kind (and folders) is shown; a second kind shows the rest
+    let (mut f, log) = app(&root);
+    f.choose(Request { title: "Pick a picture".into(), filters: vec![Filter::new("Pictures", &["*.png"]), Filter::new("All files", &["*"])], ..Default::default() });
+    draw(&mut f);
+    assert_eq!(f.title(), "Pick a picture");
+    assert!(names(&f).contains(&"photo.PNG".to_string()) && !names(&f).contains(&"readme.txt".to_string()) && names(&f).contains(&"Documents".to_string()), "{:?}", names(&f));
+    shot(&mut f, "open");
+    // nothing chosen yet: Open says so and stays
+    press(&mut f, "choose-accept");
+    assert!(!f.quit && f.status.is_some());
+    press(&mut f, "choose-filter");
+    assert!(names(&f).contains(&"readme.txt".to_string()));
+    // a double click answers, and nothing is launched
+    click(&mut f, "readme.txt", 1000.0);
+    click(&mut f, "readme.txt", 1100.0);
+    assert!(f.quit && answer(&f) == Some(Answer::of(&[root.join("readme.txt")], 1)), "{:?}", answer(&f));
+    assert!(log.borrow().is_empty());
+
+    // folders are entered, the filter stays, Enter accepts several
+    let (mut f, _) = app(&root);
+    f.choose(Request { multiple: true, accept: "_Upload".into(), ..Default::default() });
+    assert_eq!(f.accept_label(), "Upload");
+    draw(&mut f);
+    click(&mut f, "Documents", 1000.0);
+    click(&mut f, "Documents", 1100.0);
+    assert!(f.b().dir == root.join("Documents") && !f.quit);
+    f.navigate(root.to_path_buf());
+    draw(&mut f);
+    click(&mut f, "Beta.bin", 5000.0);
+    f.key(Key::Down, Mods { shift: true, ..Default::default() });
+    f.key(Key::Enter, Mods::default());
+    assert_eq!(answer(&f).unwrap().paths().len(), 2);
+
+    // saving: the name is offered, typed over, and an existing file is only replaced on a second yes
+    let (mut f, _) = app(&root);
+    f.choose(Request { mode: Mode::Save, name: "report.txt".into(), dir: Some(root.join("Documents")), filters: vec![Filter::new("Text", &["*.txt"])], ..Default::default() });
+    draw(&mut f);
+    assert!(f.focus == Focus::Name && f.b().dir == root.join("Documents"));
+    shot(&mut f, "save");
+    // only the stem is selected, so typing keeps ".txt"
+    for ch in "a".chars() {
+        f.key(Key::Char(ch.to_string()), Mods::default());
+    }
+    f.key(Key::Enter, Mods::default());
+    assert!(!f.quit && f.accept_label() == "Replace", "{:?}", f.status);
+    shot(&mut f, "save-replace");
+    press(&mut f, "choose-accept");
+    assert_eq!(answer(&f).unwrap().paths(), [root.join("Documents/a.txt")]);
+    let (mut f, _) = app(&root);
+    f.choose(Request { mode: Mode::Save, name: "new.txt".into(), ..Default::default() });
+    f.key(Key::Enter, Mods::default());
+    assert_eq!(answer(&f).unwrap().paths(), [root.join("new.txt")]);
+    assert!(!root.join("new.txt").exists(), "the picker writes nothing itself");
+
+    // a folder: files are not offered; with nothing selected, the folder shown is the answer
+    let (mut f, _) = app(&root);
+    f.choose(Request { mode: Mode::Folder, ..Default::default() });
+    draw(&mut f);
+    assert!(names(&f).iter().all(|n| root.join(n).is_dir()), "{:?}", names(&f));
+    shot(&mut f, "folder");
+    press(&mut f, "choose-accept");
+    assert_eq!(answer(&f).unwrap().paths(), [root.to_path_buf()]);
+
+    // Escape and Cancel say no; narrow windows still have both buttons inside them
+    let (mut f, _) = app(&root);
+    f.choose(Request { mode: Mode::Save, name: "x".into(), filters: vec![Filter::new("A very long name for one kind of file", &["*"])], ..Default::default() });
+    f.resize(520.0, 360.0);
+    shot(&mut f, "narrow");
+    for hit in ["choose-accept", "choose-cancel", "choose-name"] {
+        let r = f.hit(hit).unwrap();
+        assert!(r.x >= 0.0 && r.right() <= 520.0 && r.bottom() <= 360.0, "{hit} {r:?}");
+    }
+    f.key(Key::Escape, Mods::default());
+    assert_eq!(answer(&f), None);
+}

@@ -127,6 +127,75 @@ impl Answer {
     }
 }
 
+/// Is a file of this name one of the kinds listed? Patterns are globs ("*.png", "*.[jJ][pP][gG]") matched without
+/// regard to case, or media types ("image/png", "image/*") judged by the name.
+pub fn matches(patterns: &[String], name: &str) -> bool {
+    let lower: Vec<char> = name.to_lowercase().chars().collect();
+    let mut mime = None;
+    patterns.iter().any(|p| {
+        if p.contains('/') {
+            let m = mime.get_or_insert_with(|| crate::mime::mime_of_name(name));
+            match p.strip_suffix("/*") {
+                _ if p == "*/*" => true,
+                Some(kind) => m.split('/').next() == Some(kind),
+                None => m.eq_ignore_ascii_case(p),
+            }
+        } else {
+            glob(&p.to_lowercase().chars().collect::<Vec<_>>(), &lower)
+        }
+    })
+}
+/// `*`, `?` and `[...]` (with ranges, and `!` or `^` to turn it round).
+fn glob(p: &[char], s: &[char]) -> bool {
+    let (mut i, mut j) = (0, 0);
+    // where to come back to when what follows a star does not fit
+    let mut star: Option<(usize, usize)> = None;
+    while j < s.len() {
+        let step = match p.get(i) {
+            Some('*') => {
+                star = Some((i, j));
+                i += 1;
+                continue;
+            }
+            Some('?') => Some(i + 1),
+            Some('[') => set(p, i, s[j]),
+            Some(&c) => (c == s[j]).then_some(i + 1),
+            None => None,
+        };
+        match (step, star) {
+            (Some(next), _) => (i, j) = (next, j + 1),
+            (None, Some((si, sj))) => {
+                star = Some((si, sj + 1));
+                (i, j) = (si + 1, sj + 1);
+            }
+            (None, None) => return false,
+        }
+    }
+    p[i..].iter().all(|&c| c == '*')
+}
+/// Does the set starting at `p[at]` hold `c`? Then where the pattern goes on.
+fn set(p: &[char], at: usize, c: char) -> Option<usize> {
+    let mut i = at + 1;
+    let turned = matches!(p.get(i), Some('!' | '^'));
+    i += usize::from(turned);
+    let first = i;
+    let mut found = false;
+    while i < p.len() && (p[i] != ']' || i == first) {
+        if p.get(i + 1) == Some(&'-') && p.get(i + 2).is_some_and(|&e| e != ']') {
+            found |= (p[i]..=p[i + 2]).contains(&c);
+            i += 3;
+        } else {
+            found |= p[i] == c;
+            i += 1;
+        }
+    }
+    // an unclosed bracket is just a bracket
+    if i >= p.len() {
+        return (c == '[').then_some(at + 1);
+    }
+    (found != turned).then_some(i + 1)
+}
+
 /// A picker that is open.
 pub struct Picking {
     child: Child,
@@ -184,5 +253,13 @@ mod tests {
         let back = Answer::of(&paths, 0);
         assert!(back.uris[0].starts_with("file:///tmp/a%20b%23%3F"), "{:?}", back.uris);
         assert_eq!(back.paths(), paths);
+    }
+    #[test]
+    fn kinds_of_file_are_recognised() {
+        let m = |p: &[&str], n: &str| matches(&p.iter().map(|s| s.to_string()).collect::<Vec<_>>(), n);
+        assert!(m(&["*.png"], "A.PNG") && m(&["*.[jJ][pP][gG]"], "x.jpg") && m(&["*"], "anything") && m(&["data-??.csv"], "data-07.csv"));
+        assert!(!m(&["*.png"], "a.png.txt") && !m(&["a[!b]c"], "abc") && m(&["a[!b]c"], "axc") && m(&["[a-c]*"], "beta") && !m(&["[a-c]*"], "delta"));
+        assert!(m(&["image/*"], "x.jpeg") && m(&["text/plain"], "notes.txt") && !m(&["audio/*"], "x.jpeg") && m(&["*/*"], "x"));
+        assert!(!m(&[], "x") && m(&["*a*b*"], "xxaxxbxx") && !m(&["*a*b*"], "ba"));
     }
 }

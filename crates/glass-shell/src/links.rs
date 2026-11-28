@@ -73,6 +73,14 @@ echo "glass-open: no xdg-open found for $url" >&2
 exit 127
 "#;
 
+/// What makes GTK (Firefox among them) and Qt programs ask the desktop portal for files, so that Nacre's picker answers.
+pub const PORTAL_DIALOGS: [(&str, &str); 3] = [("GTK_USE_PORTAL", "1"), ("GDK_DEBUG", "portals"), ("QT_QPA_PLATFORMTHEME", "xdgdesktopportal")];
+static PORTAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// A real Nacre session (never a nested window, whose programs would ask the host's portal instead).
+pub fn use_portal_dialogs() {
+    PORTAL.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Write the helper scripts and the browser command file (idempotent; only touches Glass's data directory).
 pub fn install_helpers(s: &Settings, apps: &[DesktopApp]) -> std::io::Result<()> {
     let dir = helper_dir();
@@ -103,6 +111,9 @@ pub fn install_helpers(s: &Settings, apps: &[DesktopApp]) -> std::io::Result<()>
 }
 /// Environment for applications started by the session: link handling goes through the helpers.
 pub fn apply_env(cmd: &mut std::process::Command) {
+    if PORTAL.load(std::sync::atomic::Ordering::Relaxed) {
+        cmd.envs(PORTAL_DIALOGS.iter().copied());
+    }
     // identify the session and steer toolkits to Wayland (falling back to X11 through Xwayland)
     cmd.env("XDG_SESSION_TYPE", "wayland")
         .env("XDG_CURRENT_DESKTOP", "Glass")

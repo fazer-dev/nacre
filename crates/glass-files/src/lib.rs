@@ -14,6 +14,8 @@ pub mod ops;
 pub mod props;
 pub mod trash;
 mod view;
+pub mod pick;
+pub mod portal;
 
 use glass_ui::{Rect, Tokens};
 use model::*;
@@ -137,6 +139,8 @@ pub enum Focus {
     Address,
     /// The search box.
     Search,
+    /// The file name, when saving as the file picker.
+    Name,
 }
 
 /// Two clicks on the same item within this time open it.
@@ -205,6 +209,8 @@ pub struct Files {
     thumbs_pending: usize,
     /// Preview of the selected file: (path, first lines of text).
     pub(crate) preview_text: Option<(PathBuf, Vec<String>)>,
+    /// Set when this window is the file picker.
+    pub choosing: Option<pick::Choosing>,
     /// A request for the window: open another window on this folder.
     pub new_windows: Vec<PathBuf>,
     pub quit: bool,
@@ -223,7 +229,7 @@ impl Files {
         let home = home_dir();
         let mut f = Files {
             tabs: vec![Tab::new(dir)], tab: 0, places: places(&home), pins: vec![], drives: vec![], drive_rx: None, drive_task: None, home, w: size.0, h: size.1, tokens, mx: -1.0, my: -1.0, view: View::Details, preview: false, status: None, focus: Focus::List, address: Default::default(), search_text: Default::default(), last_click: None, drag: None, incoming: None, pending_single: None, hits: vec![], opener, apps: vec![], browser: String::new(),
-            runner: Box::new(|argv| glass_ui::mime::spawn(argv)), clipboard: Box::new(clip::Local::default()), clip: None, menu: None, menu_dir: None, menu_was_space: false, picker: None, picker_input: Default::default(), dialog: None, jobs: vec![], undo: vec![], thumbs: HashMap::new(), thumb_tx: None, thumb_rx: None, thumbs_pending: 0, preview_text: None, new_windows: vec![], quit: false, redraw: false, last_watch: Instant::now(), synchronous: false, now_ms: 0.0, bluetooth: false,
+            runner: Box::new(|argv| glass_ui::mime::spawn(argv)), clipboard: Box::new(clip::Local::default()), clip: None, menu: None, menu_dir: None, menu_was_space: false, picker: None, picker_input: Default::default(), dialog: None, jobs: vec![], undo: vec![], thumbs: HashMap::new(), thumb_tx: None, thumb_rx: None, thumbs_pending: 0, preview_text: None, choosing: None, new_windows: vec![], quit: false, redraw: false, last_watch: Instant::now(), synchronous: false, now_ms: 0.0, bluetooth: false,
         };
         f.pins = load_pins();
         f
@@ -281,7 +287,7 @@ impl Files {
     }
     pub fn list_rect(&self) -> Rect {
         let (sw, top) = (self.sidebar_w(), self.tabs_h() + TOOLBAR_H + COMMANDS_H + self.header_h());
-        Rect::new(sw, top, (self.w - sw - self.preview_w()).max(1.0), (self.h - top - STATUS_H).max(1.0))
+        Rect::new(sw, top, (self.w - sw - self.preview_w()).max(1.0), (self.h - top - STATUS_H - self.choose_h()).max(1.0))
     }
     pub fn columns(&self) -> usize {
         match self.view {
@@ -361,6 +367,14 @@ impl Files {
         self.hits.iter().rev().find(|(_, r)| r.contains(x, y)).map(|(l, _)| l.clone())
     }
     pub fn title(&self) -> String {
+        if let Some(c) = &self.choosing {
+            let fallback = match c.request.mode {
+                glass_ui::picker::Mode::Open => "Open a file",
+                glass_ui::picker::Mode::Save => "Save as",
+                glass_ui::picker::Mode::Folder => "Choose a folder",
+            };
+            return if c.request.title.is_empty() { fallback.into() } else { c.request.title.clone() };
+        }
         let name = match &self.b().kind {
             Kind::Trash => "Trash".into(),
             Kind::Search(q) => format!("Search: {q}"),
@@ -395,6 +409,7 @@ impl Files {
     pub fn new_tab(&mut self, dir: PathBuf) {
         let mut t = Tab::new(dir);
         t.b.show_hidden = self.b().show_hidden;
+        (t.b.only, t.b.folders_only) = (self.b().only.clone(), self.b().folders_only);
         t.b.reload();
         self.tabs.insert(self.tab + 1, t);
         self.tab += 1;
@@ -460,6 +475,9 @@ impl Files {
         };
     }
     pub(crate) fn activate(&mut self, i: usize) {
+        if self.choose_activate(i) {
+            return;
+        }
         if self.b().kind == Kind::Trash {
             return self.run(Cmd::Properties);
         }
@@ -595,6 +613,7 @@ impl Files {
         match self.focus {
             Focus::Address => return self.address_key(k, m),
             Focus::Search => return self.search_key(k, m),
+            Focus::Name => return self.name_key(k, m),
             Focus::List => {}
         }
         let page = (self.list_rect().h / if self.view == View::Details { ROW_H } else { CELL_H }).floor().max(1.0) as isize * self.columns() as isize;
@@ -619,6 +638,14 @@ impl Files {
             }
             Key::Enter if m.alt => self.run(Cmd::Properties),
             Key::Enter if m.ctrl => self.run(Cmd::OpenInTab),
+            // as the picker, Enter answers (a single folder is still entered)
+            Key::Enter if self.choosing.is_some() => {
+                let selected = self.b().selection();
+                match selected.as_slice() {
+                    [e] if e.is_dir => self.navigate(e.path.clone()),
+                    _ => self.accept(),
+                }
+            }
             Key::Enter => self.run(Cmd::Open),
             Key::Delete if m.shift => self.run(Cmd::DeleteForever),
             Key::Delete => self.run(Cmd::Delete),
@@ -634,6 +661,8 @@ impl Files {
                     self.navigate(d);
                 } else if !self.b().filter.is_empty() {
                     self.b_mut().set_filter("");
+                } else if self.choosing.is_some() {
+                    self.cancel_choosing();
                 } else {
                     self.b_mut().select_none();
                 }
@@ -693,6 +722,7 @@ impl Files {
             }
             _ => {}
         }
+        self.name_from_selection();
         self.ensure_visible();
     }
     pub(crate) fn focus_address(&mut self) {
@@ -873,7 +903,8 @@ impl Files {
             return;
         }
         let hit = self.hit_at(x, y);
-        if self.focus != Focus::List && !matches!(hit.as_deref(), Some("address") | Some("search")) {
+        let keeps = |h: &str| matches!(h, "address" | "search") || (self.focus == Focus::Name && h.starts_with("choose-"));
+        if self.focus != Focus::List && !hit.as_deref().is_some_and(keeps) {
             self.focus = Focus::List;
         }
         if let Some(h) = hit {
@@ -926,6 +957,7 @@ impl Files {
     pub fn release(&mut self, x: f32, y: f32, m: Mods) {
         self.mx = x;
         self.my = y;
+        self.name_from_selection();
         match self.drag.take() {
             Some(Drag::Items { paths, .. }) => self.drop_on(paths, x, y, m),
             _ => {
@@ -1095,6 +1127,9 @@ impl Files {
     }
     /// A named control was pressed.
     fn control(&mut self, h: &str, m: Mods) {
+        if h.starts_with("choose-") {
+            return self.choose_control(h);
+        }
         match h {
             "back" => self.run(Cmd::Back),
             "forward" => self.run(Cmd::Forward),

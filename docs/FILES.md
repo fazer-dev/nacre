@@ -68,3 +68,15 @@ dbus-run-session -- glass-session --headless --seconds 10 --spawn <that test bin
 Right-click a folder or file → **Change icon…**: 60 icons in 9 colours, or *Default*. Choices are kept in
 `~/.config/glass-desktop/icons.json` and follow renames and moves made in Files. Applications: right-click one in the
 launcher or taskbar → **Change icon…**.
+
+## The file picker
+
+Files is also the desktop's file chooser (`glass-files --pick open|save|folder`): the usual window with a bar that
+answers. Only folders and files of the selected kind are shown; a double click or Enter chooses; saving over an existing
+file asks for a second press; Escape cancels. Sound Studio uses it.
+
+For other programs a Nacre session runs `glass-files --portal`, the `org.freedesktop.impl.portal.FileChooser` backend
+of `xdg-desktop-portal` (`glass-files.portal`, preferred in `glass-portals.conf`, GTK's dialog as fallback). The session
+sets `GTK_USE_PORTAL=1` (Firefox and other GTK programs), `GDK_DEBUG=portals` and `QT_QPA_PLATFORMTHEME=xdgdesktopportal`
+so that programs ask this way; Chromium does by itself. This applies to a **real Nacre session**. In the nested window,
+programs share the host desktop's message bus and portal, so the host's setup decides which dialog they show.
