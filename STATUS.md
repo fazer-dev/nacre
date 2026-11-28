@@ -20,7 +20,7 @@ Added while the round was running (owner):
 - [x] Sliders with a moving wavy line while adjusted (switchable); wavy electric window border for chosen apps only
 - [x] A Glass version of the Anserin Claude panel: Claude Studio (own code; tested with a stand-in, not the real `claude`)
 - Always update the installed local copy after changes
-Then: full test run, evidence, install, report.
+Then: full test run, evidence, install, report. **Done 2026-11-28.**
 
 ## Round 30 — the owner's next list (added 2026-11-28; after round 29's items). "The last big round: after it, maintenance."
 Desktop
@@ -48,7 +48,12 @@ Installing and booting ("installation and boot menus WAY more clean")
 - [ ] The image carries updated Arch, the default apps, required third-party apps, custom packages and files; login
       screen, account management and everything else verified from the ISO
 
-## Current (2026-11-27, after round 28)
+## Current (2026-11-28)
+Round 29 is finished, verified, installed to ~/.local: full run 328 passed + 12 re-run after a test-setup fix = 340,
+one real failure found and fixed; install/recovery scripts pass. Evidence: the *-29-* directory under artifacts/releases/.
+Round 30 is in progress (list above).
+
+## Before that (2026-11-27, after round 28)
 Done and installed to ~/.local: Files drag and drop between windows and applications; mouse back/forward buttons;
 sticky notes as desktop widgets; local-only Calendar. Also in this build: widget menus and free resize, Markdown reader
 and editor, code editor, Files sort/Trash confirmation/Properties, Settings → Graphics, installer graphics step,

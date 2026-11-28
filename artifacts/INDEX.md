@@ -34,3 +34,5 @@
 
 ## Round 28
 - [20261127T180334Z-28-feedback](artifacts/releases/20261127T180334Z-28-feedback/release-notes.md) — drag between windows, mouse side buttons, sticky notes as widgets, local-only calendar
+- [20261128T045523Z-29-owner-list](artifacts/releases/20261128T045523Z-29-owner-list/release-notes.md) — the owner's list: notes typing, feedback app, window gaps, paused hidden widgets, clock, media and visualizer widgets, shortcut widgets and icons, screen blanking, shortcut settings, languages and emoji, Software app and updates, printing, sounds, wavy sliders and electric border, Claude Studio
+- [20261128T081926Z-30-owner-next-list](artifacts/releases/20261128T081926Z-30-owner-next-list/release-notes.md) — round 30 (in progress): taskbar control, generated wallpapers

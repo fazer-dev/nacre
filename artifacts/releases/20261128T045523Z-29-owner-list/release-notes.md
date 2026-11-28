@@ -99,3 +99,10 @@ Environment: Arch Linux; pictures are app test renders or headless compositor fr
 - Checks: key and report tests, full window scenario around a stand-in `claude` (hooks and status line really run,
   including from a folder with a space and quote), session launch. Screenshots claude-studio/*.png (stand-in data).
 - **Not tested:** the real `claude` command.
+
+## Verification of the round
+- Full run on a snapshot of round 29: 328 passed, 13 failed, 8 ignored. Twelve of the failures came from the snapshot
+  using a separate build folder the session tests did not look in; re-run with the folder linked, all 12 passed. The
+  thirteenth was real (a video wallpaper no longer paused behind a maximized window) and is fixed in round 30's
+  wallpaper commit, where that scenario passes.
+- Install, session, greeter, login-theme, boot-entry and recovery scripts pass.
