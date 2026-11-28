@@ -1,0 +1,16 @@
+[package]
+name = "glass-sync"
+version = "0.1.0"
+edition = "2024"
+description = "Cloud Sync: keep a folder in step with Google Drive or another folder, on a schedule"
+
+[[bin]]
+name = "glass-sync"
+path = "src/main.rs"
+
+[dependencies]
+glass-ui = { version = "0.1.0", path = "../glass-ui" }
+glass-app = { version = "0.1.0", path = "../glass-app" }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.154"

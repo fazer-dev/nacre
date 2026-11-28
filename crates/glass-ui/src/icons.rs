@@ -24,6 +24,7 @@ pub enum Icon {
     Wave,
     Disc,
     Clipboard,
+    Sync,
 }
 
 /// The icon of one of Glass's own applications, by desktop id or window app id.
@@ -43,6 +44,7 @@ pub fn for_app(id: &str) -> Option<Icon> {
         "glass-firewall" => Some(Icon::Shield),
         "glass-sound-studio" => Some(Icon::Wave),
         "glass-iso-builder" => Some(Icon::Disc),
+        "glass-sync" => Some(Icon::Sync),
         _ => None,
     }
 }
@@ -173,10 +175,27 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
         Icon::Wave => ([255, 128, 176, 255], [156, 62, 190, 255]),
         Icon::Disc => ([130, 220, 210, 255], [46, 104, 168, 255]),
         Icon::Clipboard => ([168, 150, 255, 255], [92, 70, 196, 255]),
+        Icon::Sync => ([96, 208, 250, 255], [30, 112, 214, 255]),
     };
     let (white, detail) = icon_tile(c, r, r.w * 0.26, top, bot);
     let (cx, cy, u) = (r.x + r.w / 2.0, r.y + r.h / 2.0, r.w);
     match icon {
+        Icon::Sync => {
+            // a cloud with two arrows chasing round inside it
+            c.fill_circle(cx - u * 0.14, cy + u * 0.03, u * 0.17, white);
+            c.fill_circle(cx + u * 0.06, cy - u * 0.07, u * 0.22, white);
+            c.fill_circle(cx + u * 0.19, cy + u * 0.08, u * 0.13, white);
+            c.fill_rrect(Rect::new(cx - u * 0.31, cy + u * 0.03, u * 0.62, u * 0.18), u * 0.09, white);
+            let turn = |from: f32, to: f32| -> Vec<(f32, f32)> { (0..=10).map(|i| { let a = (from + (to - from) * i as f32 / 10.0).to_radians(); (cx + u * 0.01 + u * 0.12 * a.cos(), cy + u * 0.04 + u * 0.12 * a.sin()) }).collect() };
+            for (from, to) in [(200.0f32, 330.0f32), (20.0, 150.0)] {
+                let arc = turn(from, to);
+                c.polyline(&arc, u * 0.045, detail);
+                let (x, y) = arc[arc.len() - 1];
+                let a = (to + 90.0).to_radians();
+                let (dx, dy) = (a.cos(), a.sin());
+                c.fill_poly(&[(x + dx * u * 0.075, y + dy * u * 0.075), (x - dy * u * 0.055, y + dx * u * 0.055), (x + dy * u * 0.055, y - dx * u * 0.055)], detail);
+            }
+        }
         Icon::Clipboard => {
             // a board with its clip, and lines of what was copied
             c.fill_rrect(Rect::new(cx - u * 0.23, cy - u * 0.21, u * 0.46, u * 0.5), u * 0.07, white);

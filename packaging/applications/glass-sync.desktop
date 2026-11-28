@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Cloud Sync
+Comment=Keep folders in step with Google Drive or another folder, on a schedule
+Exec=@BINDIR@/glass-sync
+Icon=glass-sync
+Terminal=false
+Categories=Utility;FileTools;
+Keywords=google;drive;backup;sync;cloud;
+StartupWMClass=glass-sync

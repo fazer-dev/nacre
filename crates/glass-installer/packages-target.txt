@@ -49,6 +49,7 @@ vlc-plugins-extra
 # the web browser: links, web pages and PDF documents
 firefox
 curl
+rclone
 fontconfig
 # other scripts and emoji
 noto-fonts-cjk
