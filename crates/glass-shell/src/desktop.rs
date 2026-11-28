@@ -51,6 +51,8 @@ mod desktops;
 pub mod notes;
 #[path = "graphics_ui.rs"]
 mod graphics_ui;
+#[path = "updates_ui.rs"]
+pub mod updates_ui;
 #[path = "nav.rs"]
 mod nav;
 #[path = "media_ui.rs"]
@@ -303,6 +305,7 @@ pub struct Desktop {
     /// Music players (real sessions start it when first needed), what they play, and the sound for visualizers.
     pub media: Option<media::Media>,
     pub media_enabled: bool,
+    pub updates: updates_ui::UpdatesState,
     pub player: Option<media::Player>,
     pub audio: Option<media::Audio>,
     pub levels: media::Levels,
@@ -592,6 +595,7 @@ impl Desktop {
             shortcut_dialog: None,
             media: None,
             media_enabled: false,
+            updates: Default::default(),
             player: None,
             audio: None,
             levels: Default::default(),
@@ -2274,6 +2278,7 @@ impl Desktop {
             self.ui.end_frame();
             return a;
         }
+        self.tick_updates();
         self.media_wanted = (false, false);
         if fs.is_none() && !self.kiosk {
             self.notes_pointer();

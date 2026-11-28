@@ -1157,6 +1157,7 @@ version = "0.1.0"
 dependencies = [
  "glass-auth",
  "glass-gpu",
+ "glass-pkg",
  "glass-shell",
  "glass-ui",
  "memmap2",
@@ -1269,6 +1270,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "glass-pkg"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "glass-reader"
 version = "0.1.0"
 dependencies = [
@@ -1288,6 +1296,7 @@ dependencies = [
  "futures-channel",
  "futures-lite",
  "glass-auth",
+ "glass-pkg",
  "glass-ui",
  "libc",
  "pipewire",
@@ -1298,6 +1307,15 @@ dependencies = [
  "tiny-skia 0.12.0",
  "winit",
  "zbus",
+]
+
+[[package]]
+name = "glass-software"
+version = "0.1.0"
+dependencies = [
+ "glass-app",
+ "glass-pkg",
+ "glass-ui",
 ]
 
 [[package]]

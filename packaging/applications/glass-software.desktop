@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Software
+Comment=Install, remove and update applications: Arch packages, the AUR and Flatpak
+Exec=@BINDIR@/glass-software %U
+Icon=glass-software
+Terminal=false
+Categories=System;PackageManager;
+StartupWMClass=glass-software

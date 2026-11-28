@@ -36,13 +36,13 @@ pub fn sidebar_pos(page: usize) -> usize {
 #[derive(Default)]
 pub struct Pane {
     view: Rect,
-    x: f32,
+    pub(super) x: f32,
     pub(super) w: f32,
     /// y of the next element
-    y: f32,
+    pub(super) y: f32,
     /// y of the next row inside the current card
-    ry: f32,
-    first: bool,
+    pub(super) ry: f32,
+    pub(super) first: bool,
     next_id: u32,
 }
 
@@ -316,7 +316,7 @@ impl Desktop {
         }
         r
     }
-    fn visible(&self, r: Rect) -> bool {
+    pub(super) fn visible(&self, r: Rect) -> bool {
         r.bottom() > self.sp.view.y - 4.0 && r.y < self.sp.view.bottom() + 4.0
     }
     pub(super) fn row_toggle(&mut self, c: &mut Canvas, label: &str, sub: &str, value: bool) -> bool {
@@ -1581,6 +1581,13 @@ impl Desktop {
 
     pub(super) fn page_software(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
+        self.card(c, row_h() * 2.0);
+        if self.row_button(c, "Get or remove software", "Arch packages, the AUR and Flatpak applications", "Open", false) {
+            self.open_software(&[]);
+        }
+        if self.row_button(c, "Software updates", "What can be updated", "Open", false) {
+            self.open_settings_page(super::settings_pages::P_UPDATES);
+        }
         let n = self.installed.len();
         self.caption(c, &format!("Installed applications ({n})"));
         if n == 0 {
@@ -1627,7 +1634,7 @@ impl Desktop {
     }
     /// Run a command in a terminal emulator and keep the window open until Enter, so its output can be read.
     /// Used for everything that needs administrator rights: the password is typed into the terminal, never into Glass.
-    fn run_in_terminal(&mut self, shell_line: &str) {
+    pub(super) fn run_in_terminal(&mut self, shell_line: &str) {
         let argv: Vec<String> = vec!["sh".into(), "-c".into(), format!("{shell_line}; echo; printf 'Press Enter to close this window.'; read _")];
         let wrapped = crate::apps::terminal_wrap(&argv, &|p| crate::apps::in_path(p));
         if wrapped == argv {

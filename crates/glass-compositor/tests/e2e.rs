@@ -2191,3 +2191,16 @@ fn text_from_the_picker_is_typed_into_an_application() {
     log_line("[PASS] emoji and other scripts are typed into a real application; the keyboard layout is restored");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The Software window runs in the session (on the AUR tab, which reads nothing until something is typed).
+#[test]
+fn the_software_app_opens_in_the_session() {
+    let mut c = setup("software");
+    let mut cmd = Command::new(glass_binary("glass-software"));
+    cmd.arg("--aur");
+    let _app = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 30, |c| c.desktop.externals.values().any(|e| e.pm.is_some() && e.app_id == "glass-software")), "no Software window");
+    frames(&mut c, 40);
+    save(&c, "software-session.png");
+    log_line("[PASS] glass-software opens as a window in the session");
+}

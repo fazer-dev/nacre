@@ -2438,6 +2438,58 @@ mod focused {
     }
 
     #[test]
+    fn the_updates_page_checks_and_starts_updates() {
+        let _turn = serial();
+        let mut h = fresh("updates");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let s = &mut h;
+        s.d.windows.clear();
+        // without a session that may ask the computer, the page says so and asks nothing
+        s.d.open_settings_page(P_UPDATES);
+        s.settle();
+        s.check("nothing is asked outside a session", !s.d.checking_updates() && s.d.updates.result.is_none(), "idle".into());
+        let mut fake = glass_pkg::fake::Fake::default()
+            .answer("pacman -Qu", "linux 7.3.5-1 -> 7.3.6-1\nmesa 26.1-1 -> 26.2-1\n")
+            .answer("flatpak remote-ls --updates --app --columns=application,name,version", "org.example.Paint\tPaint\t2.2\n");
+        fake.programs = vec!["pacman", "flatpak"];
+        s.d.set_package_system(std::sync::Arc::new(fake));
+        let wait = |s: &mut Harness| {
+            for _ in 0..100 {
+                s.frame();
+                if !s.d.checking_updates() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            s.settle();
+        };
+        wait(s);
+        s.check("opening the page looks for updates", s.d.updates.result.as_ref().is_some_and(|u| u.packages.len() == 3) && s.d.settings.updates_checked > 0, format!("{:?}", s.d.updates.result.as_ref().map(|u| u.packages.len())));
+        s.shot(shots_dir.as_deref(), "149-updates.png");
+        s.d.events.clear();
+        let b = s.d.srect("Update the system").expect("the update row");
+        s.click(b.x + b.w / 2.0, b.y + b.h / 2.0);
+        s.settle();
+        let launched = s.d.events.iter().find_map(|e| match e {
+            ShellEvent::Launch { argv } => Some(argv.join(" ")),
+            _ => None,
+        });
+        s.check("Update opens a terminal running the system update", launched.as_ref().map_or(!crate::apps::in_path("kitty"), |l| l.contains("sudo pacman -Syu")), format!("{launched:?}"));
+        // once a day by itself, and it says what it found
+        s.d.windows.clear();
+        s.d.updates.result = None;
+        s.d.history.clear();
+        frames(s, 3);
+        s.check("not checked by itself unless asked for", !s.d.checking_updates() && s.d.updates.result.is_none(), "off".into());
+        s.d.settings.updates_daily = true;
+        s.d.settings.updates_checked -= 90_000;
+        s.frame();
+        wait(s);
+        s.check("the daily check tells you", s.d.history.iter().any(|n| n.title == "3 updates available"), format!("{:?}", s.d.history.iter().map(|n| n.title.clone()).collect::<Vec<_>>()));
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
     fn the_emoji_picker_searches_and_types() {
         let _turn = serial();
         let mut h = fresh("emoji");

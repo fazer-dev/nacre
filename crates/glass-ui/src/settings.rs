@@ -109,6 +109,9 @@ pub struct Settings {
     pub lock_on_screen_off: bool,
     /// Closing a laptop's lid: 0 sleep, 1 screen off, 2 nothing.
     pub lid_close: u8,
+    /// Look for updates once a day (off until asked), and when that last happened (seconds since 1970).
+    pub updates_daily: bool,
+    pub updates_checked: u64,
     /// System shortcuts the user changed (see `shortcuts`).
     pub shortcuts: crate::shortcuts::Changes,
     /// Window button size (px), title text size (px) and shadow strength (0 = none, 1 = normal).
@@ -279,6 +282,8 @@ impl Default for Settings {
             dim_before_off: true,
             lock_on_screen_off: false,
             lid_close: 0,
+            updates_daily: false,
+            updates_checked: 0,
             shortcuts: Default::default(),
             win_button_size: 24.0,
             win_title_size: 15.0,

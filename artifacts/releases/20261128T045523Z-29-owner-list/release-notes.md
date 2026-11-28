@@ -62,3 +62,12 @@ Environment: Arch Linux; pictures are app test renders or headless compositor fr
   Screenshots languages/*.png.
 - Limits: caret placement inside joined Arabic or Indic words is approximate; no input-method engine was tested (its
   candidate window is not drawn); the interface itself is in English only.
+
+## Software and updates
+- New app **Software**: installed packages (filter, details, remove with a list of what goes), the Arch repositories,
+  the AUR (build script shown before anything is built, in a terminal with paru/yay), Flatpak search/install/remove,
+  and updates. New page **Settings → Software Updates** with an optional daily check.
+- Checks: package library tests (stand-in computer), a read-only live check on this host (installed list, repository,
+  AUR and Flatpak search, PKGBUILD fetch, update check), window scenario, settings page scenario, session launch,
+  installer script test. Screenshots software/*.png (made-up package data).
+- **Not tested:** an actual install, removal or update on a real system (nothing on this computer was changed).

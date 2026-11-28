@@ -984,6 +984,9 @@ impl Compositor {
         }
         // (tests with stand-in services must not reach the machine's players or sound)
         desktop.media_enabled = std::env::var("GLASS_SERVICES").map_or(true, |v| v != "fake");
+        if desktop.media_enabled {
+            desktop.set_package_system(std::sync::Arc::new(glass_pkg::Real));
+        }
         desktop.external_launch = true;
         desktop.refresh_installed();
         // GLASS_SERVICES=fake gives tests/screenshots a deterministic machine (never touches the real one)

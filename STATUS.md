@@ -12,8 +12,8 @@
 - [x] Screen blanking and laptop behaviour (tests only; no real laptop or DPMS check)
 - [x] Keyboard shortcut settings (every system shortcut)
 - [x] Language support (fallback fonts, shaping) and emoji picker; input-method engines untested
-- [ ] Updates manager in Settings
-- [ ] Software app: installed packages, Arch repositories, AUR; Flatpak store
+- [x] Updates manager in Settings (real update run untested)
+- [x] Software app: installed packages, Arch repositories, AUR; Flatpak store (real install/remove untested)
 - [ ] Printers: settings page and print dialog with preview and the usual options
 Added while the round was running (owner):
 - [ ] Sound effects for interactions (bubbly, clean, satisfying), switchable

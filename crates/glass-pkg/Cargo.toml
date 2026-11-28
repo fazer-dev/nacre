@@ -1,0 +1,8 @@
+[package]
+name = "glass-pkg"
+version = "0.1.0"
+edition = "2024"
+description = "Packages: pacman, the AUR and Flatpak, for the Software app and the updates page"
+
+[dependencies]
+serde_json = "1.0.154"
