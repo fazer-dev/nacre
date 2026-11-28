@@ -27,6 +27,7 @@ pub mod intl;
 pub mod emoji;
 pub mod effects;
 pub mod art;
+pub mod hello;
 pub mod sound;
 
 /// The Nacre program `name` beside the running one (the same build), else whatever the PATH finds.

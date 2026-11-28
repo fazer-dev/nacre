@@ -3,7 +3,9 @@
 //!
 //! The plan is data (`Vec<Step>` of `Op`s): it can be printed (`--plan`), unit-tested, and run. Passwords only ever travel
 //! as stdin of `chpasswd`; they are never part of a title, a log line or a printed plan.
+pub mod disks;
 pub mod hardware;
+pub mod partition_ui;
 
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
@@ -78,6 +80,11 @@ pub struct Config {
     /// Flatpak applications installed at the first start with a network.
     #[serde(default)]
     pub flatpaks: Vec<String>,
+    /// An XKB layout such as "us" or "de": for the login screen, the console and the encryption passphrase.
+    #[serde(default = "us")]
+    pub keyboard: String,
+    #[serde(default = "yes")]
+    pub dark: bool,
 }
 
 /// Where the system goes.
@@ -93,7 +100,7 @@ pub enum Target {
 
 impl Default for Config {
     fn default() -> Config {
-        Config { disk: String::new(), hostname: "nacre".into(), username: String::new(), password: String::new(), timezone: "UTC".into(), locale: "en_US.UTF-8".into(), autologin: false, firmware: Firmware::Uefi, serial_console: false, login_screen: true, graphics: Graphics::Auto, gaming: false, target: Target::Erase, encrypt: false, passphrase: String::new(), setup_later: false, firewall: true, drivers: true, hardware: Default::default(), extra_packages: vec![], offline_config: None, preset_dir: None, flatpaks: vec![] }
+        Config { disk: String::new(), hostname: "nacre".into(), username: String::new(), password: String::new(), timezone: "UTC".into(), locale: "en_US.UTF-8".into(), autologin: false, firmware: Firmware::Uefi, serial_console: false, login_screen: true, graphics: Graphics::Auto, gaming: false, target: Target::Erase, encrypt: false, passphrase: String::new(), setup_later: false, firewall: true, drivers: true, hardware: Default::default(), extra_packages: vec![], offline_config: None, preset_dir: None, flatpaks: vec![], keyboard: "us".into(), dark: true }
     }
 }
 
@@ -210,6 +217,9 @@ impl Graphics {
 fn yes() -> bool {
     true
 }
+fn us() -> String {
+    "us".into()
+}
 
 /// SDDM's configuration for the Nacre login screen.
 pub fn sddm_conf(user: &str, autologin: bool) -> String {
@@ -296,6 +306,9 @@ impl Config {
             return Err(format!("\"{bad}\" is not a Flatpak application id"));
         }
         valid_timezone(&self.timezone).map_err(String::from)?;
+        if !valid_layout(&self.keyboard) {
+            return Err("Choose a keyboard layout".into());
+        }
         valid_locale(&self.locale).map_err(String::from)?;
         if !self.disk.starts_with("/dev/") || self.disk.contains("..") || self.disk.len() > 40 {
             return Err("Pick a disk".into());
@@ -378,7 +391,7 @@ pub struct Step {
     pub title: String,
     pub ops: Vec<Op>,
 }
-fn run(prog: &str, args: &[&str]) -> Op {
+pub(crate) fn run(prog: &str, args: &[&str]) -> Op {
     Op::Run { prog: prog.into(), args: args.iter().map(|s| s.to_string()).collect(), chroot: false, stdin: None, stdout_append: None }
 }
 fn chroot(prog: &str, args: &[&str]) -> Op {
@@ -562,7 +575,16 @@ pub fn plan(cfg: &Config, packages: &[String], root: &str) -> Vec<Step> {
         Op::Write { path: "/etc/hosts".into(), content: format!("127.0.0.1 localhost\n::1 localhost\n127.0.1.1 {0}.localdomain {0}\n", cfg.hostname), mode: 0o644 },
         chroot("passwd", &["-l", "root"]),
         Op::Write { path: "/etc/sudoers.d/10-wheel".into(), content: "%wheel ALL=(ALL:ALL) ALL\n".into(), mode: 0o440 },
+        // before the start-up image is built, so that the passphrase is typed with the same layout
+        Op::Write { path: "/etc/vconsole.conf".into(), content: format!("KEYMAP={}\nXKBLAYOUT={}\n", console_keymap(&cfg.keyboard), cfg.keyboard), mode: 0o644 },
+        Op::Write { path: "/etc/X11/xorg.conf.d/00-keyboard.conf".into(), content: format!("Section \"InputClass\"\n    Identifier \"system-keyboard\"\n    MatchIsKeyboard \"on\"\n    Option \"XkbLayout\" \"{}\"\nEndSection\n", cfg.keyboard), mode: 0o644 },
     ];
+    if !cfg.setup_later {
+        // the new account starts with the chosen keyboard and appearance (unless the image maker gave settings)
+        let settings = first_settings(&Setup { keyboard: cfg.keyboard.clone(), dark: cfg.dark, ..Default::default() });
+        conf.push(Op::Write { path: "/etc/skel/.config/glass-desktop/settings.nacre-default.json".into(), content: settings, mode: 0o644 });
+        conf.push(chroot("sh", &["-c", "cd /etc/skel/.config/glass-desktop && [ -e settings.json ] && rm settings.nacre-default.json || mv settings.nacre-default.json settings.json"]));
+    }
     if cfg.firewall {
         // refuse what was not asked for, allow what goes out; switched on from the first start
         conf.push(chroot("sed", &["-i", "s/^ENABLED=.*/ENABLED=yes/", "/etc/ufw/ufw.conf"]));
@@ -669,6 +691,124 @@ pub fn plan(cfg: &Config, packages: &[String], root: &str) -> Vec<Step> {
     }
     steps.push(Step { title: "Finishing".into(), ops: end });
     steps
+}
+
+// ---------------------------------------------------------------------------------------------------------------- setup
+/// What the first start asks for.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Setup {
+    pub hostname: String,
+    pub username: String,
+    #[serde(skip_serializing)]
+    pub password: String,
+    pub timezone: String,
+    pub locale: String,
+    /// An XKB layout such as "us" or "de".
+    pub keyboard: String,
+    pub dark: bool,
+    pub autologin: bool,
+    pub gaming_group: bool,
+}
+
+pub fn valid_layout(l: &str) -> bool {
+    (2..=8).contains(&l.len()) && l.chars().all(|c| c.is_ascii_lowercase() || c == '_' )
+}
+/// The console keymap that goes with a graphical layout.
+pub fn console_keymap(layout: &str) -> &str {
+    match layout {
+        "gb" => "uk",
+        "br" => "br-abnt2",
+        "latam" => "la-latin1",
+        "se" => "sv-latin1",
+        "no" => "no-latin1",
+        "dk" => "dk-latin1",
+        "pt" => "pt-latin1",
+        "de" => "de-latin1",
+        "fr" => "fr-latin9",
+        "jp" => "jp106",
+        "tr" => "trq",
+        "cz" => "cz-lat2",
+        "pl" => "pl2",
+        "ch" => "de_CH-latin1",
+        other => other,
+    }
+}
+/// The user's desktop settings as setup leaves them.
+pub fn first_settings(s: &Setup) -> String {
+    serde_json::json!({"theme": if s.dark { 1 } else { 0 }, "kb_layouts": [s.keyboard], "dock_version": 1, "look_version": 1}).to_string()
+}
+impl Setup {
+    pub fn validate(&self) -> Result<(), String> {
+        valid_hostname(&self.hostname).map_err(String::from)?;
+        valid_username(&self.username).map_err(String::from)?;
+        valid_password(&self.password, &self.password).map_err(String::from)?;
+        valid_timezone(&self.timezone).map_err(String::from)?;
+        valid_locale(&self.locale).map_err(String::from)?;
+        if !valid_layout(&self.keyboard) {
+            return Err("Choose a keyboard layout".into());
+        }
+        Ok(())
+    }
+}
+/// What finishing setup does to the running system (`root` is "" on a real computer).
+pub fn setup_plan(s: &Setup, root: &str) -> Vec<Step> {
+    let u = s.username.as_str();
+    let home = format!("/home/{u}");
+    let mut ops = vec![
+        run("ln", &["-sf", &format!("/usr/share/zoneinfo/{}", s.timezone), &format!("{root}/etc/localtime")]),
+        Op::Write { path: "/etc/locale.gen".into(), content: format!("{} UTF-8\n", s.locale), mode: 0o644 },
+        run("locale-gen", &[]),
+        Op::Write { path: "/etc/locale.conf".into(), content: format!("LANG={}\n", s.locale), mode: 0o644 },
+        Op::Write { path: "/etc/hostname".into(), content: format!("{}\n", s.hostname), mode: 0o644 },
+        Op::Write { path: "/etc/hosts".into(), content: format!("127.0.0.1 localhost\n::1 localhost\n127.0.1.1 {0}.localdomain {0}\n", s.hostname), mode: 0o644 },
+        Op::Write { path: "/etc/vconsole.conf".into(), content: format!("KEYMAP={}\nXKBLAYOUT={}\n", console_keymap(&s.keyboard), s.keyboard), mode: 0o644 },
+        Op::Write { path: "/etc/X11/xorg.conf.d/00-keyboard.conf".into(), content: format!("Section \"InputClass\"\n    Identifier \"system-keyboard\"\n    MatchIsKeyboard \"on\"\n    Option \"XkbLayout\" \"{}\"\nEndSection\n", s.keyboard), mode: 0o644 },
+        run("useradd", &["-m", "-G", "wheel,video,input,audio", "-s", "/bin/bash", u]),
+    ];
+    ops.push(Op::Run { prog: "chpasswd".into(), args: vec![], chroot: false, stdin: Some(format!("{}:{}\n", u, s.password)), stdout_append: None });
+    if s.gaming_group {
+        ops.push(run("sh", &["-c", &format!("getent group gamemode >/dev/null && usermod -aG gamemode {u}; true")]));
+    }
+    ops.push(Op::Write { path: format!("{home}/.config/glass-desktop/settings.json"), content: first_settings(s), mode: 0o644 });
+    ops.push(run("chown", &["-R", &format!("{u}:{u}"), &format!("{root}{home}/.config")]));
+    ops.push(Op::Write { path: "/etc/sddm.conf.d/10-glass.conf".into(), content: sddm_conf(u, s.autologin), mode: 0o644 });
+    // the keys typed at the start (an encrypted disk's passphrase) follow the chosen layout
+    ops.push(run("mkinitcpio", &["-P"]));
+    // setup is over: the login screen takes it from here
+    ops.push(run("rm", &["-f", &format!("{root}/var/lib/nacre/first-boot")]));
+    ops.push(run("systemctl", &["disable", "nacre-setup"]));
+    ops.push(run("sync", &[]));
+    vec![Step { title: "Setting up your computer".into(), ops }]
+}
+
+/// Defaults the image maker chose (`/usr/share/nacre/preset.json`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preset {
+    pub hostname: Option<String>,
+    pub timezone: Option<String>,
+    pub locale: Option<String>,
+    pub keyboard: Option<String>,
+    pub encrypt: Option<bool>,
+    pub autologin: Option<bool>,
+    pub login_screen: Option<bool>,
+    pub firewall: Option<bool>,
+    pub drivers: Option<bool>,
+    pub gaming: Option<bool>,
+    pub dark: Option<bool>,
+    pub extra_packages: Vec<String>,
+    pub flatpaks: Vec<String>,
+    /// Pacman configuration for installing from the medium.
+    pub offline_config: Option<String>,
+    /// Folder with `root/` and `skel/` to copy over.
+    pub preset_dir: Option<String>,
+}
+pub const PRESET_FILE: &str = "/usr/share/nacre/preset.json";
+impl Preset {
+    pub fn load(path: &Path) -> Preset {
+        std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
 }
 
 /// Human-readable plan (secrets hidden): what `--plan` prints.
@@ -1014,6 +1154,30 @@ mod tests {
         c.firewall = false;
         let text = describe(&plan(&c, &[], "/mnt"));
         assert!(!text.contains("ufw") && !text.contains("apparmor"));
+    }
+
+    #[test]
+    fn setup_makes_the_account_and_hands_over_to_the_login_screen() {
+        let s = Setup { hostname: "shore".into(), username: "ada".into(), password: "pearl123".into(), timezone: "Europe/London".into(), locale: "en_GB.UTF-8".into(), keyboard: "gb".into(), dark: true, autologin: false, gaming_group: false };
+        assert!(s.validate().is_ok());
+        let p = setup_plan(&s, "");
+        let text = describe(&p);
+        assert!(!text.contains("pearl123"), "{text}");
+        let at = |x: &str| text.find(x).unwrap_or_else(|| panic!("{x}\n{text}"));
+        assert!(at("useradd -m -G wheel,video,input,audio -s /bin/bash ada") < at("chpasswd"));
+        assert!(at("chpasswd") < at("rm -f /var/lib/nacre/first-boot"), "only a finished setup ends the first start");
+        at("systemctl disable nacre-setup");
+        assert!(written(&p, "/etc/vconsole.conf").contains("KEYMAP=uk\nXKBLAYOUT=gb"));
+        assert!(written(&p, "/home/ada/.config/glass-desktop/settings.json").contains("\"kb_layouts\":[\"gb\"]"));
+        assert!(written(&p, "/etc/sddm.conf.d/10-glass.conf").contains("Current=glass") && !written(&p, "/etc/sddm.conf.d/10-glass.conf").contains("Autologin"));
+        assert!(Setup { keyboard: "u s".into(), ..s.clone() }.validate().is_err() && Setup { username: "root".into(), ..s.clone() }.validate().is_err());
+        // a preset file is read leniently
+        let f = std::env::temp_dir().join(format!("nacre-preset-{}.json", std::process::id()));
+        std::fs::write(&f, r#"{"timezone":"Asia/Tokyo","extra_packages":["htop"],"unknown":1}"#).unwrap();
+        let pre = Preset::load(&f);
+        assert_eq!((pre.timezone.as_deref(), pre.extra_packages.len(), pre.encrypt), (Some("Asia/Tokyo"), 1, None));
+        std::fs::remove_file(f).unwrap();
+        assert!(Preset::load(Path::new("/nonexistent")).hostname.is_none());
     }
 
     #[test]

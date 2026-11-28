@@ -848,6 +848,8 @@ delegate_xwayland_shell!(State);
 pub struct Compositor {
     /// The pointer is on a hardware plane (set by the display backend), so it is not part of the drawn frame.
     pub hw_cursor: bool,
+    /// When a one-program session last looked at the settings file.
+    settings_looked: std::time::Instant,
     display: Display<State>,
     pub state: State,
     listener: ListeningSocket,
@@ -1000,7 +1002,7 @@ impl Compositor {
             Box::new(glass_shell::services::SystemBackend::new())
         };
         desktop.attach_services(glass_shell::services::Services::start(backend));
-        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, outputs: vec![], managed_outputs: vec![], frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None, desktop_buttons: vec![] })
+        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, outputs: vec![], managed_outputs: vec![], frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None, desktop_buttons: vec![], settings_looked: std::time::Instant::now() })
     }
 
     /// Compose on the GPU from now on (call before any client connects): clients get the GPU's buffer formats,
@@ -1150,6 +1152,7 @@ impl Compositor {
 
     /// Accept clients, process their requests, apply them to the shell, and deliver shell events to clients.
     pub fn pump(&mut self) {
+        self.follow_settings_file();
         while let Ok(Some(stream)) = self.listener.accept() {
             if let Err(e) = self.display.handle().insert_client(stream, Arc::new(ClientState::default())) {
                 self.state.log.push(format!("insert_client failed: {e}"));
@@ -1397,6 +1400,20 @@ impl Compositor {
             cb.done(t);
         }
         let _ = self.display.flush_clients();
+    }
+    /// In a one-program session (first-start setup) a settings file changed by that program is taken up, so a keyboard
+    /// layout chosen there applies at once.
+    pub fn follow_settings_file(&mut self) {
+        if !self.desktop.kiosk || self.settings_looked.elapsed() < std::time::Duration::from_millis(700) {
+            return;
+        }
+        self.settings_looked = std::time::Instant::now();
+        let s = glass_ui::Settings::load();
+        if s.kb_layouts != self.desktop.settings.kb_layouts || s.kb_variant != self.desktop.settings.kb_variant {
+            self.desktop.settings.kb_layouts = s.kb_layouts;
+            self.desktop.settings.kb_variant = s.kb_variant;
+            self.apply_keyboard_settings();
+        }
     }
     /// A session someone is sitting at (in a window or on the screen): its sounds are played, starting with the
     /// greeting. Headless test sessions stay silent.
