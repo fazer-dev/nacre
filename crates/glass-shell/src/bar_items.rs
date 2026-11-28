@@ -159,7 +159,7 @@ impl Desktop {
     pub(super) fn taskbar_items_settings(&mut self, c: &mut Canvas) {
         self.caption(c, "Show on the taskbar");
         let panel = self.has_panel();
-        self.card(c, row_h() * if panel { 4.0 } else { 5.0 });
+        self.card(c, row_h() * if panel { 5.0 } else { 6.0 });
         let before = (self.settings.bar_launcher, self.settings.bar_clock, self.settings.bar_status, self.settings.bar_tray, self.settings.bar_show_desktop);
         let (mut a, mut b, mut s, mut t, mut d) = before;
         a = self.row_toggle(c, "Start button", "The Super key opens the start menu either way", a);
@@ -168,6 +168,11 @@ impl Desktop {
         t = self.row_toggle(c, "App tray icons", "Icons other programs put in the status area", t);
         if !panel {
             d = self.row_toggle(c, "Show-desktop button", "The sliver at the end of the bar", d);
+        }
+        let power = self.row_toggle(c, "Power button", "Lock, log out, sleep, restart and shut down", self.settings.bar_power);
+        if power != self.settings.bar_power {
+            self.settings.bar_power = power;
+            self.settings_dirty = true;
         }
         if (a, b, s, t, d) != before {
             (self.settings.bar_launcher, self.settings.bar_clock, self.settings.bar_status, self.settings.bar_tray, self.settings.bar_show_desktop) = (a, b, s, t, d);

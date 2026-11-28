@@ -85,6 +85,9 @@ pub struct SysState {
     pub battery: Option<(u8, bool)>,
     /// (current, max)
     pub brightness: Option<(u32, u32)>,
+    /// The computer can hibernate; it starts through UEFI (so it can restart into the firmware's settings).
+    pub can_hibernate: bool,
+    pub uefi: bool,
     /// Bumped on every refresh; lets tests wait for the worker.
     pub generation: u64,
 }
@@ -106,7 +109,10 @@ impl SysState {
 pub enum PowerAction {
     Lock,
     Suspend,
+    Hibernate,
     Reboot,
+    /// Restart into the firmware's own settings.
+    Firmware,
     PowerOff,
 }
 
@@ -309,6 +315,12 @@ impl Default for SystemBackend {
 impl Backend for SystemBackend {
     fn read(&mut self) -> SysState {
         let mut s = SysState::default();
+        // asked once: it does not change while the computer runs
+        static POWER: std::sync::OnceLock<(bool, bool)> = std::sync::OnceLock::new();
+        (s.can_hibernate, s.uefi) = *POWER.get_or_init(|| {
+            let can = run("busctl", &["call", "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "CanHibernate"], None, Self::T).is_ok_and(|o| o.contains("\"yes\""));
+            (can, std::path::Path::new("/sys/firmware/efi").exists())
+        });
         // --- Wi-Fi
         if have("nmcli") {
             if let Ok(devs) = run("nmcli", &["-t", "-f", "DEVICE,TYPE", "dev"], None, Self::T) {
@@ -424,7 +436,9 @@ impl Backend for SystemBackend {
             Cmd::Power(a) => match a {
                 PowerAction::Lock => run("loginctl", &["lock-session"], None, Self::T).map(|_| ()),
                 PowerAction::Suspend => run("systemctl", &["suspend"], None, Self::T).map(|_| ()),
+                PowerAction::Hibernate => run("systemctl", &["hibernate"], None, Self::T).map(|_| ()),
                 PowerAction::Reboot => run("systemctl", &["reboot"], None, Self::T).map(|_| ()),
+                PowerAction::Firmware => run("systemctl", &["reboot", "--firmware-setup"], None, Self::T).map(|_| ()),
                 PowerAction::PowerOff => run("systemctl", &["poweroff"], None, Self::T).map(|_| ()),
             },
         }

@@ -78,6 +78,7 @@ impl Desktop {
         self.launcher_open = false;
         self.qs_open = false;
         self.calendar_open = false;
+        self.power_open = false;
         self.switcher = Some(match self.switcher {
             None => {
                 if forward {
@@ -248,6 +249,7 @@ impl Desktop {
             return;
         }
         self.calendar_open = !self.calendar_open;
+        self.power_open = false;
         self.cal_month = 0;
         self.qs_open = false;
         self.launcher_open = false;
@@ -356,7 +358,7 @@ impl Desktop {
     // ------------------------------------------------------------------ taskbar tooltips
     pub(super) fn update_tooltip(&mut self, dt: f32) -> bool {
         let (mx, my) = (self.ui.mx, self.ui.my);
-        let blocked = self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.drag.is_some() || self.switcher.is_some();
+        let blocked = self.launcher_open || self.qs_open || self.power_open || self.calendar_open || self.ctx.is_some() || self.drag.is_some() || self.switcher.is_some();
         let hovered = if blocked || !self.dock_rect().contains(mx, my) { None } else { (0..self.dock_slots().len()).find(|&i| self.dock_item(i).contains(mx, my)) };
         match hovered {
             Some(i) => {

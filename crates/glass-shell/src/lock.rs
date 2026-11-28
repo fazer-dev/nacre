@@ -83,6 +83,7 @@ impl Desktop {
         self.launcher_open = false;
         self.qs_open = false;
         self.calendar_open = false;
+        self.power_open = false;
         self.overview = false;
         self.widgets.edit = false;
         self.ctx = None;
@@ -97,7 +98,8 @@ impl Desktop {
     }
     /// Sleep / restart / shut down; the screen is locked first when going to sleep (if that option is on).
     pub fn run_power(&mut self, a: crate::services::PowerAction) {
-        if a == crate::services::PowerAction::Suspend && self.settings.lock_before_suspend {
+        use crate::services::PowerAction;
+        if matches!(a, PowerAction::Suspend | PowerAction::Hibernate) && self.settings.lock_before_suspend {
             self.lock_now();
         }
         self.svc(Cmd::Power(a));

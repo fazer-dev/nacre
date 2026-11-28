@@ -243,6 +243,7 @@ impl Desktop {
         self.crop_ui = Some(CropEditor { id: id.into(), name: e.name, src, crop, aspect: 0, drag: None, win: Rect::new(0.0, 0.0, 0.0, 0.0) });
         self.launcher_open = false;
         self.qs_open = false;
+        self.power_open = false;
     }
     pub fn crop_apply(&mut self) {
         if let Some(c) = self.crop_ui.take() {

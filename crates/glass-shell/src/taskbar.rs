@@ -197,7 +197,7 @@ impl Desktop {
             3 => mx >= p.right() - edge - 1.0,
             _ => my >= p.bottom() - edge - 1.0,
         };
-        let busy = self.qs_open || self.launcher_open || self.ctx.is_some() || self.calendar_open || self.tray_popup_open() || self.bt_ui.popup;
+        let busy = self.qs_open || self.power_open || self.launcher_open || self.ctx.is_some() || self.calendar_open || self.tray_popup_open() || self.bt_ui.popup;
         let over = self.dock_reveal.x > 0.05 && self.dock_rect().inset(-8.0).contains(mx, my);
         if at_edge || over || busy {
             self.dock_hide_ms = 0.0;
@@ -293,6 +293,24 @@ impl Desktop {
         }
         if self.settings.clock_show_date { 176.0 } else { 90.0 }
     }
+    /// Room the power button takes along the bar (none when it is switched off).
+    fn power_len(&self) -> f32 {
+        match (self.settings.bar_power, self.has_panel(), self.tray_vertical()) {
+            (false, ..) => 0.0,
+            (true, true, _) => 34.0,
+            (true, false, true) => 32.0,
+            (true, false, false) => 36.0,
+        }
+    }
+    /// The power button: at the end of the status area, after the clock.
+    pub fn power_rect(&self) -> Rect {
+        let n = self.power_len();
+        if n == 0.0 {
+            return Rect::new(-100.0, -100.0, 0.0, 0.0);
+        }
+        let tr = self.tray_rect();
+        if self.tray_vertical() { Rect::new(tr.x, tr.bottom() - n, tr.w, n) } else { Rect::new(tr.right() - n, tr.y, n, tr.h) }
+    }
     /// Length of the tray along the bar.
     fn tray_len(&self) -> f32 {
         let icons = self.tray_icons_len() + self.bt_len();
@@ -303,14 +321,14 @@ impl Desktop {
                     n += 26.0;
                 }
             }
-            icons + n + 16.0
+            icons + n + 16.0 + self.power_len()
         } else {
             let clock = match (self.settings.bar_clock, self.settings.clock_show_date) {
                 (false, _) => 0.0,
                 (true, true) => 96.0,
                 (true, false) => 70.0,
             };
-            icons + self.status_len() + 6.0 + clock + 14.0
+            icons + self.status_len() + 6.0 + clock + 14.0 + self.power_len()
         }
     }
     /// The status area (Wi-Fi, sound, battery, clock). Clicking it opens Quick Settings.
@@ -318,7 +336,7 @@ impl Desktop {
         if self.has_panel() {
             let p = self.panel_rect();
             // macOS keeps the clock beside the status icons on the right; GNOME / Ubuntu put it in the middle
-            let w = self.tray_icons_len() + self.bt_len() + if self.settings.bar_style == 2 { self.status_len() + self.panel_clock_len() } else { self.status_len() };
+            let w = self.tray_icons_len() + self.bt_len() + self.power_len() + if self.settings.bar_style == 2 { self.status_len() + self.panel_clock_len() } else { self.status_len() };
             return Rect::new(p.right() - 8.0 - w, p.y, w, p.h);
         }
         let d = self.dock_rect();
@@ -332,7 +350,13 @@ impl Desktop {
     }
     /// The clock: opens the calendar.
     pub fn clock_rect(&self) -> Rect {
-        let tr = self.tray_rect();
+        let mut tr = self.tray_rect();
+        // the power button comes after it
+        if self.tray_vertical() {
+            tr.h -= self.power_len();
+        } else {
+            tr.w -= self.power_len();
+        }
         if !self.settings.bar_clock {
             // nowhere, but still marking where the status area ends
             return if self.tray_vertical() { Rect::new(tr.x, tr.bottom(), 0.0, 0.0) } else { Rect::new(tr.right(), tr.y, 0.0, 0.0) };
@@ -370,7 +394,7 @@ impl Desktop {
         // other programs' icons come first in the status area
         let (tr, ck, icons) = (self.tray_rect(), self.clock_rect(), self.tray_icons_len() + self.bt_len());
         if self.has_panel() {
-            let end = if self.settings.bar_style == 2 { ck.x } else { tr.right() };
+            let end = if self.settings.bar_style == 2 { ck.x } else { tr.right() - self.power_len() };
             return Rect::new(tr.x + icons, tr.y, (end - tr.x - icons).max(0.0), tr.h);
         }
         if self.tray_vertical() { Rect::new(tr.x, tr.y + icons, tr.w, (ck.y - tr.y - icons).max(0.0)) } else { Rect::new(tr.x + icons, tr.y, (ck.x - tr.x - icons).max(0.0), tr.h) }
@@ -436,7 +460,7 @@ impl Desktop {
         let mut separator_after: Option<usize> = None;
         for (i, slot) in slots.iter().enumerate() {
             let base = self.dock_item(i);
-            let hov = !self.launcher_open && !self.qs_open && base.contains(self.ui.mx, self.ui.my);
+            let hov = !self.launcher_open && !self.qs_open && !self.power_open && base.contains(self.ui.mx, self.ui.my);
             self.dock_hover[i].target = if hov { 1.0 } else { 0.0 };
             self.dock_hover[i].step(dt, instant);
             use glass_ui::anim::hover as fx;
@@ -624,6 +648,7 @@ impl Desktop {
         }
         self.draw_tray_icons(c);
         self.draw_bt_icon(c);
+        self.draw_power_button(c, 7.0);
         c.end_layer();
     }
 
@@ -640,6 +665,7 @@ impl Desktop {
         }
         self.draw_tray_icons(c);
         self.draw_bt_icon(c);
+        self.draw_power_button(c, 12.0);
         let (time, date) = clock_strings(self.settings.clock_24h, self.settings.clock_show_date);
         let col = t.text;
         if self.tray_vertical() {

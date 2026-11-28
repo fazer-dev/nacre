@@ -39,7 +39,7 @@ impl Desktop {
     /// further frames (the once-a-second redraw refreshes their pictures).
     pub(super) fn update_peek(&mut self, dt: f32) -> bool {
         let (mx, my) = (self.ui.mx, self.ui.my);
-        let blocked = self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.drag.is_some() || self.switcher.is_some() || self.overview || self.dropdown.is_some();
+        let blocked = self.launcher_open || self.qs_open || self.power_open || self.calendar_open || self.ctx.is_some() || self.drag.is_some() || self.switcher.is_some() || self.overview || self.dropdown.is_some();
         if blocked {
             self.peek = Peek::default();
             return false;

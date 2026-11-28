@@ -132,6 +132,7 @@ impl Desktop {
             self.launcher_open = false;
             self.qs_open = false;
             self.calendar_open = false;
+            self.power_open = false;
             self.ctx = None;
             self.widgets.edit = false;
         }

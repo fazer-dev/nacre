@@ -366,13 +366,25 @@ impl App {
         c.clear();
         self.hits.clear();
         self.order.clear();
-        if matches!(self.page, Page::Loading) {
+        if matches!(self.page, Page::Loading | Page::Working) {
             // black, the mark, a slim bar: like every Nacre loading screen
             c.fill_rrect(Rect::new(0.0, 0.0, pw as f32, ph as f32), 0.0, [0, 0, 0, 255]);
             self.zoom = (ph as f32 / 800.0).clamp(0.5, 3.0);
             c.set_scale(self.zoom);
             let (w, h) = c.logical_size();
-            loading(c, w, h, (self.since.elapsed().as_secs_f32() / LOADING.as_secs_f32()).min(1.0), "");
+            if self.page == Page::Loading {
+                loading(c, w, h, (self.since.elapsed().as_secs_f32() / LOADING.as_secs_f32()).min(1.0), "");
+            } else {
+                let what = match self.waiting.as_ref().or(self.job.as_ref()) {
+                    Some(Job::Find) => "Looking for Nacre…",
+                    Some(Job::Unlock(_)) => "Unlocking…",
+                    Some(Job::Erase) => "Erasing. Keep the computer on…",
+                    _ => "One moment…",
+                };
+                // nobody knows how long it takes: the bar sweeps
+                let phase = (self.since.elapsed().as_secs_f32() * 0.6).fract();
+                loading(c, w, h, -phase.max(0.001), what);
+            }
             return;
         }
         if self.backdrop.as_ref().is_none_or(|b| b.0 != pw || b.1 != ph) {
@@ -468,16 +480,8 @@ impl App {
                 self.field(c, Rect::new(x, y + 190.0, cw, 50.0), WORD, false);
                 self.buttons(c, x, cw, foot, "Erase all data", Hit::EraseNow, mouse);
             }
-            Page::Working => {
-                let what = match self.waiting.as_ref().or(self.job.as_ref()) {
-                    Some(Job::Find) => "Looking for Nacre…",
-                    Some(Job::Unlock(_)) => "Unlocking…",
-                    Some(Job::Erase) => "Erasing. Keep the computer on…",
-                    _ => "One moment…",
-                };
-                let phase = (self.since.elapsed().as_secs_f32() * 0.6).fract();
-                loading(c, w, h, -phase.max(0.001), what);
-            }
+            // drawn above, on plain black
+            Page::Working => {}
             Page::Notice => {
                 glass_ui::brand::mark(c, Rect::new(w / 2.0 - 44.0, y + 60.0, 88.0, 88.0));
                 for (text, size, bold, dy, col) in [(self.notice.0.clone(), 24.0, true, 200.0, t.text), (self.notice.1.clone(), 14.0, false, 236.0, t.text_dim)] {
@@ -555,7 +559,7 @@ impl App {
 
 /// The mark with a small loading bar under it. A negative `progress` is a sweep (nobody knows how long it takes).
 pub fn loading(c: &mut Canvas, w: f32, h: f32, progress: f32, what: &str) {
-    glass_ui::brand::mark(c, Rect::new(w / 2.0 - 52.0, h / 2.0 - 100.0, 104.0, 104.0));
+    glass_ui::brand::silhouette(c, Rect::new(w / 2.0 - 46.0, h / 2.0 - 94.0, 92.0, 92.0), [255, 255, 255, 255]);
     let bar = Rect::new(w / 2.0 - 90.0, h / 2.0 + 48.0, 180.0, 5.0);
     c.fill_rrect(bar, 2.5, [255, 255, 255, 46]);
     let fill = if progress >= 0.0 { Rect::new(bar.x, bar.y, (bar.w * progress).max(5.0), bar.h) } else { Rect::new(bar.x + (bar.w - 56.0) * (0.5 - 0.5 * (-progress * std::f32::consts::TAU).cos()), bar.y, 56.0, bar.h) };

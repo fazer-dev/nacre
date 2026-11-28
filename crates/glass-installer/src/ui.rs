@@ -951,7 +951,7 @@ impl Installer {
     fn page_progress(&mut self, c: &mut Canvas, x: f32, y: f32, cw: f32, foot: f32) {
         let t = self.tokens.clone();
         // the mark with a slim bar under it, as everywhere else the computer is busy
-        glass_ui::brand::mark(c, Rect::new(x + cw / 2.0 - 48.0, y + 40.0, 96.0, 96.0));
+        glass_ui::brand::silhouette(c, Rect::new(x + cw / 2.0 - 46.0, y + 42.0, 92.0, 92.0), t.text);
         let (i, n, title) = self.step.clone();
         let bar = Rect::new(x + cw / 2.0 - 130.0, y + 176.0, 260.0, 6.0);
         c.fill_rrect(bar, 3.0, t.wash(40));

@@ -36,6 +36,7 @@ impl Desktop {
         self.launcher_open = false;
         self.qs_open = false;
         self.calendar_open = false;
+        self.power_open = false;
         self.ctx = None;
         let tab = if recent().is_empty() { 1 } else { 0 };
         self.emoji = Some(EmojiPicker { search: Field::new("", false), tab, scroll: 0, selected: 0 });

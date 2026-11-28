@@ -71,6 +71,8 @@ mod media_ui;
 pub mod emoji_picker;
 #[path = "drives_ui.rs"]
 pub mod drives_ui;
+#[path = "power_ui.rs"]
+pub mod power_ui;
 #[path = "shortcut_actions.rs"]
 mod shortcut_actions;
 #[path = "power.rs"]
@@ -443,6 +445,9 @@ pub struct Desktop {
     pub services: Option<Services>,
     pub sys: SysState,
     pub qs_open: bool,
+    /// The power menu of the status area, and where the keyboard or a first click is in it.
+    pub power_open: bool,
+    pub(crate) power_button: power_ui::PowerState,
     qs_button: Rect,
     net_sel: Option<String>,
     net_password: String,
@@ -728,6 +733,8 @@ impl Desktop {
             services: None,
             sys: SysState::default(),
             qs_open: false,
+            power_open: false,
+            power_button: Default::default(),
             qs_button: Rect::new(0.0, 0.0, 0.0, 0.0),
             net_sel: None,
             net_password: String::new(),
@@ -918,6 +925,9 @@ impl Desktop {
         if self.locked {
             return self.lock_submit();
         }
+        if self.power_open && !self.input_captured() {
+            return self.power_enter();
+        }
         if self.polkit_dialog.is_some() {
             return self.polkit_submit();
         }
@@ -1008,6 +1018,8 @@ impl Desktop {
             self.toggle_widget_edit();
         } else if self.switcher.is_some() {
             self.switcher = None;
+        } else if self.power_open {
+            self.power_open = false;
         } else if self.calendar_open {
             self.calendar_open = false;
         } else if self.qs_open {
@@ -1081,6 +1093,9 @@ impl Desktop {
         changed
     }
     pub fn key_up(&mut self) {
+        if self.power_open && !self.input_captured() {
+            return self.power_move(-1);
+        }
         if self.input_captured() || self.kiosk {
             return;
         }
@@ -1093,6 +1108,9 @@ impl Desktop {
         self.ui.nav_up = true;
     }
     pub fn key_down(&mut self) {
+        if self.power_open && !self.input_captured() {
+            return self.power_move(1);
+        }
         if self.input_captured() || self.kiosk {
             return;
         }
@@ -1687,7 +1705,7 @@ impl Desktop {
     /// If the pointer is over an external window's content: (client id, surface-local x, y).
     /// Did a pointer movement from `from` to `to` stay on one app's content, with nothing of the shell's reacting to it?
     pub fn pointer_only_moves_in_client(&self, from: (f32, f32), to: (f32, f32)) -> bool {
-        if self.drag.is_some() || self.input_captured() || self.launcher_open || self.qs_open || self.ui.down {
+        if self.drag.is_some() || self.input_captured() || self.launcher_open || self.qs_open || self.power_open || self.ui.down {
             return false;
         }
         match (self.external_under(from.0, from.1), self.external_under(to.0, to.1)) {
@@ -1698,7 +1716,7 @@ impl Desktop {
     pub fn external_under(&self, x: f32, y: f32) -> Option<(u32, f32, f32)> {
         // the taskbar only takes the pointer where it is actually drawn (not over a fullscreen app, not in a kiosk)
         let dock_hit = !self.kiosk && self.fullscreen_top().is_none() && self.bar_contains(x, y);
-        if self.input_captured() || self.modal_overlay() || self.emoji.is_some() || self.spotlight.open.is_some() || self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.tray_popup_open() || self.bt_ui.popup || self.switcher.is_some() || dock_hit {
+        if self.input_captured() || self.modal_overlay() || self.emoji.is_some() || self.spotlight.open.is_some() || self.launcher_open || self.qs_open || self.power_open || self.calendar_open || self.ctx.is_some() || self.tray_popup_open() || self.bt_ui.popup || self.switcher.is_some() || dock_hit {
             return None;
         }
         if let Some(p) = self.or_under(x, y).or_else(|| self.popup_under(x, y)) {
@@ -1788,6 +1806,7 @@ impl Desktop {
             return;
         }
         self.launcher_open = !self.launcher_open;
+        self.power_open = false;
         self.query.clear();
         self.launcher_sel = 0;
         self.launcher_row0 = 0;
@@ -2021,6 +2040,15 @@ impl Desktop {
             self.ui.clicked = false;
             return;
         }
+        // a press anywhere else only closes the power menu
+        if self.power_open && !self.power_menu_rect().contains(mx, my) && !self.power_rect().contains(mx, my) {
+            self.power_open = false;
+            self.ui.clicked = false;
+            return;
+        }
+        if self.power_open && self.power_menu_rect().contains(mx, my) {
+            return; // clicks inside belong to the menu
+        }
         if self.has_panel() && self.panel_left_rect().contains(mx, my) {
             if self.settings.bar_style == 2 {
                 self.toggle_launcher();
@@ -2030,12 +2058,17 @@ impl Desktop {
             self.ui.clicked = false;
             return;
         }
-        if self.has_panel() && self.panel_rect().contains(mx, my) && !self.clock_rect().contains(mx, my) && !self.qs_button_rect().contains(mx, my) {
+        if self.has_panel() && self.panel_rect().contains(mx, my) && !self.clock_rect().contains(mx, my) && !self.qs_button_rect().contains(mx, my) && !self.power_rect().contains(mx, my) {
             self.ui.clicked = false; // the rest of the panel is just a surface
             return;
         }
         if self.show_desktop_rect().contains(mx, my) {
             self.toggle_show_desktop();
+            self.ui.clicked = false;
+            return;
+        }
+        if self.power_rect().contains(mx, my) {
+            self.toggle_power_menu();
             self.ui.clicked = false;
             return;
         }
@@ -2047,6 +2080,7 @@ impl Desktop {
         if self.calendar_open {
             if !self.calendar_rect().contains(mx, my) {
                 self.calendar_open = false;
+                self.power_open = false;
                 self.ui.clicked = false;
             }
             return; // clicks inside belong to the panel's own widgets
@@ -2391,7 +2425,7 @@ impl Desktop {
             self.ui.focus = None;
             self.last_top = active;
         }
-        let hover_win = if self.modal_overlay() || self.launcher_open || self.qs_open || self.bar_contains(self.ui.mx, self.ui.my) { None } else { self.topmost_at(self.ui.mx, self.ui.my) };
+        let hover_win = if self.modal_overlay() || self.launcher_open || self.qs_open || self.power_open || self.bar_contains(self.ui.mx, self.ui.my) { None } else { self.topmost_at(self.ui.mx, self.ui.my) };
         let top_id = self.windows.last().map(|w| w.id);
         for i in 0..self.windows.len() {
             let mut tw = self.windows[i].open;
@@ -2522,6 +2556,9 @@ impl Desktop {
             self.ui.my = smy;
             self.ui.clicked = sclk;
             c.end_layer();
+        }
+        if self.power_open {
+            self.in_full_layer(c, Desktop::draw_power_popup);
         }
         self.update_edge_snap();
         if self.snap_preview.is_some() {

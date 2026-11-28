@@ -39,7 +39,7 @@ impl Desktop {
         if self.polkit_dialog.is_some() || self.share_ask.is_some() || !self.bt_ui.prompts.is_empty() {
             return true;
         }
-        let overlay = self.add_ui.is_some() || self.dropdown.is_some() || self.font_ui.is_some() || self.crop_ui.is_some() || self.tray_popup_open() || self.bt_ui.popup || self.ctx.is_some() || self.overview || self.switcher.is_some() || self.calendar_open || self.qs_open || self.launcher_open;
+        let overlay = self.add_ui.is_some() || self.dropdown.is_some() || self.font_ui.is_some() || self.crop_ui.is_some() || self.tray_popup_open() || self.bt_ui.popup || self.ctx.is_some() || self.overview || self.switcher.is_some() || self.calendar_open || self.qs_open || self.power_open || self.launcher_open;
         if overlay {
             // "back" closes what is in front, as Escape does
             if !forward {

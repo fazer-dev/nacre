@@ -33,7 +33,7 @@ pub struct Heard {
 
 impl Desktop {
     fn hear(&self) -> Heard {
-        let menus = [self.qs_open, self.calendar_open, self.ctx.is_some(), self.dropdown.is_some(), self.emoji.is_some(), self.overview, self.widgets.edit, self.shortcut_dialog.is_some()];
+        let menus = [self.qs_open, self.calendar_open, self.ctx.is_some(), self.dropdown.is_some(), self.emoji.is_some(), self.overview, self.widgets.edit, self.shortcut_dialog.is_some(), self.power_open];
         Heard {
             windows: self.windows.iter().filter(|w| !w.closing).map(|w| Win { id: w.id, minimized: w.minimized, maximized: w.restore.is_some() || w.fs_restore.is_some(), snapped: self.snapped.contains_key(&w.id) }).collect(),
             launcher: self.launcher_open,
@@ -52,7 +52,7 @@ impl Desktop {
     /// A press on something of the desktop's own (not bare wallpaper, not inside an application).
     pub(super) fn press_is_heard(&self) -> bool {
         let (x, y) = (self.ui.mx, self.ui.my);
-        self.ui.clicked && !self.locked && (self.bar_contains(x, y) || self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.emoji.is_some())
+        self.ui.clicked && !self.locked && (self.bar_contains(x, y) || self.launcher_open || self.qs_open || self.power_open || self.calendar_open || self.ctx.is_some() || self.emoji.is_some())
     }
     /// After a frame: cue what changed, then play.
     pub(super) fn sound_frame(&mut self, tapped: bool) {

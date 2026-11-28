@@ -81,6 +81,8 @@ pub struct Settings {
     pub bar_status: bool,
     pub bar_tray: bool,
     pub bar_show_desktop: bool,
+    /// The power button in the status area (lock, log out, sleep, restart, shut down).
+    pub bar_power: bool,
     /// Specular rim strength 0..1.
     pub specular: f32,
     /// 0 = fully frosted interior, 1 = nearly clear glass (the backdrop stays sharp).
@@ -299,6 +301,7 @@ impl Default for Settings {
             bar_status: true,
             bar_tray: true,
             bar_show_desktop: true,
+            bar_power: true,
             specular: 0.18,
             clarity: 0.55,
             vibrancy: 0.25,

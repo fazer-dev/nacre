@@ -94,6 +94,7 @@ impl Desktop {
         }
         self.launcher_open = false;
         self.qs_open = false;
+        self.power_open = false;
     }
     /// Sample while a Task Manager is open, and stop when it closes. Returns true when something new arrived.
     pub(super) fn poll_tasks(&mut self) -> bool {

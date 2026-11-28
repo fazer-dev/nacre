@@ -57,6 +57,7 @@ impl Desktop {
     pub fn toggle_quick_settings(&mut self) {
         self.qs_open = !self.qs_open;
         self.calendar_open = false;
+        self.power_open = false;
         self.launcher_open = false;
         self.power_pending = None;
     }

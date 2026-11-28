@@ -212,6 +212,7 @@ impl Desktop {
         self.close_tray_popups();
         self.qs_open = false;
         self.calendar_open = false;
+        self.power_open = false;
         self.launcher_open = false;
         self.tray_ui.serial += 1;
         let serial = self.tray_ui.serial;
@@ -286,6 +287,7 @@ impl Desktop {
                     if open {
                         self.qs_open = false;
                         self.calendar_open = false;
+                        self.power_open = false;
                         self.launcher_open = false;
                     }
                 }
@@ -392,7 +394,7 @@ impl Desktop {
         let t = self.tokens.clone();
         let (mx, my) = (self.ui.mx, self.ui.my);
         // another panel took over
-        if self.tray_popup_open() && (self.qs_open || self.calendar_open || self.launcher_open) {
+        if self.tray_popup_open() && (self.qs_open || self.power_open || self.calendar_open || self.launcher_open) {
             self.close_tray_popups();
         }
         if self.tray_ui.overflow {
@@ -461,7 +463,7 @@ impl Desktop {
             let hidden = self.tray_hidden();
             (0..hidden.len()).find(|&k| self.tray_overflow_cell(k).contains(mx, my)).map(|k| (Slot::Item(hidden[k].key.clone()), self.tray_overflow_cell(k)))
         } else {
-            self.tray_slot_at(mx, my).filter(|_| self.bar_contains(mx, my) && !self.qs_open && !self.calendar_open && !self.launcher_open)
+            self.tray_slot_at(mx, my).filter(|_| self.bar_contains(mx, my) && !self.qs_open && !self.power_open && !self.calendar_open && !self.launcher_open)
         };
         let Some((slot, r)) = hovered else {
             self.tray_ui.hover = None;

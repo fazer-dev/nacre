@@ -160,9 +160,10 @@ impl Desktop {
             }
             return;
         }
-        if self.qs_open || self.calendar_open {
+        if self.qs_open || self.power_open || self.calendar_open {
             self.qs_open = false;
             self.calendar_open = false;
+            self.power_open = false;
             return;
         }
         if !self.bar_contains(mx, my) {
@@ -400,7 +401,7 @@ impl Desktop {
     /// Track hovering the maximize button; opens/closes the flyout. Returns true while something is animating.
     pub(super) fn update_snap(&mut self, dt: f32, instant: bool) -> bool {
         let (mx, my) = (self.ui.mx, self.ui.my);
-        let blocked = self.launcher_open || self.qs_open || self.ctx.is_some() || self.drag.is_some();
+        let blocked = self.launcher_open || self.qs_open || self.power_open || self.ctx.is_some() || self.drag.is_some();
         let hovered = if blocked { None } else { self.topmost_at(mx, my).filter(|&i| self.windows[i].fs_restore.is_none() && my < self.windows[i].rect.y + self.title_height_of(i) && maximize_rect(self.windows[i].rect).contains(mx, my)) };
         match (hovered, self.snap_win) {
             (Some(i), _) => {

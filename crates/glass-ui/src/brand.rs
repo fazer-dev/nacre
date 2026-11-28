@@ -70,6 +70,13 @@ fn chambers() -> Vec<Vec<(f32, f32)>> {
 
 /// The shell alone, filling `r`.
 pub fn shell(c: &mut Canvas, r: Rect, tint: Option<[u8; 4]>) {
+    draw_shell(c, r, tint, false);
+}
+/// The shell in one flat colour on nothing: the black-and-white logo of the loading screens.
+pub fn silhouette(c: &mut Canvas, r: Rect, ink: [u8; 4]) {
+    draw_shell(c, r, Some(ink), true);
+}
+fn draw_shell(c: &mut Canvas, r: Rect, tint: Option<[u8; 4]>, flat: bool) {
     let parts = chambers();
     // fit what is actually drawn into the square
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
@@ -83,6 +90,7 @@ pub fn shell(c: &mut Canvas, r: Rect, tint: Option<[u8; 4]>) {
         let pts: Vec<(f32, f32)> = part.iter().map(|p| (ox + p.0 * k, oy + p.1 * k)).collect();
         let t = i as f32 / (n - 1) as f32;
         let color = match tint {
+            Some(c) if flat => c,
             Some(c) => [c[0], c[1], c[2], (c[3] as f32 * (0.55 + 0.45 * t)) as u8],
             None => tone(t),
         };
@@ -141,6 +149,18 @@ mod tests {
             assert!(u32::from(at(s * 0.5, s * 0.05)[0]) < 120);
         }
         assert_eq!(chambers().len(), 9);
+    }
+    #[test]
+    fn the_loading_screen_logo_is_one_colour_with_nothing_behind_it() {
+        let mut c = Canvas::new(128, 128);
+        c.clear();
+        silhouette(&mut c, Rect::new(0.0, 0.0, 128.0, 128.0), [255, 255, 255, 255]);
+        let px: Vec<[u8; 4]> = c.pm.data().chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]]).collect();
+        // white (premultiplied: every channel equals its alpha), corners empty, and a good part solid
+        assert!(px.iter().all(|p| p[0] == p[3] && p[1] == p[3] && p[2] == p[3]));
+        assert!([0, 127, 127 * 128, 128 * 128 - 1].iter().all(|&i| px[i][3] == 0), "no tile behind it");
+        let solid = px.iter().filter(|p| p[3] == 255).count() as f32 / px.len() as f32;
+        assert!((0.25..0.75).contains(&solid), "{solid}");
     }
     #[test]
     fn export_logo() {

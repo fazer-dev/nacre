@@ -71,6 +71,7 @@ impl Desktop {
             self.launcher_open = false;
             self.qs_open = false;
             self.calendar_open = false;
+            self.power_open = false;
             self.bt_ui.popup = false;
             self.close_tray_popups();
             self.ctx = None;
@@ -183,6 +184,7 @@ impl Desktop {
             self.close_tray_popups();
             self.qs_open = false;
             self.calendar_open = false;
+            self.power_open = false;
             self.launcher_open = false;
             self.ctx = None;
             self.bt_ui.popup = open;
@@ -195,7 +197,7 @@ impl Desktop {
         false
     }
     pub(super) fn draw_bt_popup(&mut self, c: &mut Canvas) {
-        if self.bt_ui.popup && (self.qs_open || self.calendar_open || self.launcher_open || !self.sys.bt_present || self.tray_popup_open()) {
+        if self.bt_ui.popup && (self.qs_open || self.power_open || self.calendar_open || self.launcher_open || !self.sys.bt_present || self.tray_popup_open()) {
             self.bt_ui.popup = false;
         }
         if !self.bt_ui.popup {

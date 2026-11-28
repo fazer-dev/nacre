@@ -469,7 +469,7 @@ impl Desktop {
     }
     /// A note is being typed in: the keyboard belongs to it.
     pub fn note_wants_keys(&self) -> bool {
-        self.notes.editing.is_some() && !self.input_captured() && !self.kiosk && self.emoji.is_none() && self.spotlight.open.is_none() && !self.launcher_open && !self.qs_open && !self.tray_popup_open() && !self.modal_overlay() && self.dock_focus.is_none() && self.switcher.is_none()
+        self.notes.editing.is_some() && !self.input_captured() && !self.kiosk && self.emoji.is_none() && self.spotlight.open.is_none() && !self.launcher_open && !self.qs_open && !self.power_open && !self.tray_popup_open() && !self.modal_overlay() && self.dock_focus.is_none() && self.switcher.is_none()
     }
     /// A key for the note being edited.
     pub fn note_key(&mut self, key: Key, m: Mods) {
@@ -600,7 +600,7 @@ impl Desktop {
     /// Something above the desktop is in the way of the notes.
     fn notes_covered(&self) -> bool {
         let (mx, my) = (self.ui.mx, self.ui.my);
-        self.input_captured() || self.kiosk || self.modal_overlay() || self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.tray_popup_open() || self.bt_ui.popup || self.drag.is_some() || self.widgets.grab.is_some() || self.widgets.edit || self.bar_contains(mx, my) || self.topmost_at(mx, my).is_some() || self.toast_under(mx, my)
+        self.input_captured() || self.kiosk || self.modal_overlay() || self.launcher_open || self.qs_open || self.power_open || self.calendar_open || self.ctx.is_some() || self.tray_popup_open() || self.bt_ui.popup || self.drag.is_some() || self.widgets.grab.is_some() || self.widgets.edit || self.bar_contains(mx, my) || self.topmost_at(mx, my).is_some() || self.toast_under(mx, my)
     }
     /// Where the k-th check box of a note's formatted view is on screen.
     pub fn note_task_rect(&self, id: u64, k: usize) -> Option<Rect> {

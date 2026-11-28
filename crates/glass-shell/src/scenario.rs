@@ -6425,6 +6425,11 @@ mod layout_audit {
             d.toggle_emoji();
             look(&mut d, &mut c, "emoji", &mut faults);
             d.key_escape();
+            d.toggle_power_menu();
+            look(&mut d, &mut c, "power menu", &mut faults);
+            d.choose_power(crate::desktop::power_ui::Choice::Restart);
+            look(&mut d, &mut c, "power menu asking", &mut faults);
+            d.key_escape();
             d.pointer_move(w as f32 / 2.0, h as f32 / 2.0);
             d.pointer_button_right(true);
             d.pointer_button_right(false);

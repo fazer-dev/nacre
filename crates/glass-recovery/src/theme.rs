@@ -11,7 +11,7 @@ pub fn write(dir: &Path) -> Result<(), String> {
         c.save_png(&dir.join(name)).map_err(|e| format!("{name}: {e}"))
     };
     // twice the drawn size, so the script can scale down cleanly on any screen
-    save("mark.png", 208, 208, &|c| glass_ui::brand::mark(c, Rect::new(0.0, 0.0, 208.0, 208.0)))?;
+    save("mark.png", 208, 208, &|c| glass_ui::brand::silhouette(c, Rect::new(12.0, 12.0, 184.0, 184.0), [255, 255, 255, 255]))?;
     save("track.png", 360, 10, &|c| c.fill_rrect(Rect::new(0.0, 0.0, 360.0, 10.0), 5.0, [255, 255, 255, 46]))?;
     save("fill.png", 360, 10, &|c| c.fill_rrect(Rect::new(0.0, 0.0, 360.0, 10.0), 5.0, [255, 255, 255, 235]))?;
     save("entry.png", 560, 76, &|c| {
