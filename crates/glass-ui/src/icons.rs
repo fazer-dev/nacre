@@ -21,6 +21,7 @@ pub enum Icon {
     Printer,
     Studio,
     Shield,
+    Wave,
 }
 
 /// The icon of one of Glass's own applications, by desktop id or window app id.
@@ -38,6 +39,7 @@ pub fn for_app(id: &str) -> Option<Icon> {
         "glass-print" => Some(Icon::Printer),
         "glass-claude" => Some(Icon::Studio),
         "glass-firewall" => Some(Icon::Shield),
+        "glass-sound-studio" => Some(Icon::Wave),
         _ => None,
     }
 }
@@ -150,10 +152,17 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
         Icon::Printer => ([150, 170, 185, 255], [64, 82, 104, 255]),
         Icon::Studio => ([244, 160, 118, 255], [176, 84, 56, 255]),
         Icon::Shield => ([255, 150, 110, 255], [204, 64, 62, 255]),
+        Icon::Wave => ([255, 128, 176, 255], [156, 62, 190, 255]),
     };
     let (white, detail) = icon_tile(c, r, r.w * 0.26, top, bot);
     let (cx, cy, u) = (r.x + r.w / 2.0, r.y + r.h / 2.0, r.w);
     match icon {
+        Icon::Wave => {
+            for (k, h) in [0.14f32, 0.34, 0.52, 0.28, 0.16].into_iter().enumerate() {
+                let x = cx + (k as f32 - 2.0) * u * 0.13;
+                c.fill_rrect(Rect::new(x - u * 0.04, cy - h * u / 2.0, u * 0.08, h * u), u * 0.04, white);
+            }
+        }
         Icon::Shield => {
             let at = |x: f32, y: f32| (cx + x * u, cy + y * u);
             c.fill_poly(&[at(0.0, -0.3), at(0.25, -0.2), at(0.23, 0.07), at(0.14, 0.2), at(0.0, 0.3), at(-0.14, 0.2), at(-0.23, 0.07), at(-0.25, -0.2)], white);

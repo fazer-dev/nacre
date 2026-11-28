@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Sound Studio
+Comment=Design, switch off, export and import interface sounds
+Exec=@BINDIR@/glass-sound-studio %f
+Icon=glass-sound-studio
+# opened from Settings → Sound only: not in the launcher or in search
+NoDisplay=true
+Terminal=false
+Categories=Settings;AudioVideo;
+StartupWMClass=glass-sound-studio

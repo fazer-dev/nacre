@@ -1,0 +1,13 @@
+[package]
+name = "glass-sound-studio"
+version = "0.1.0"
+edition = "2024"
+description = "Sound Studio: choose, design, switch off, export and import Nacre's interface sounds"
+
+[[bin]]
+name = "glass-sound-studio"
+path = "src/main.rs"
+
+[dependencies]
+glass-ui = { version = "0.1.0", path = "../glass-ui" }
+glass-app = { version = "0.1.0", path = "../glass-app" }

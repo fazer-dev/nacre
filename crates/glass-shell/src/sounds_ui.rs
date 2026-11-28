@@ -146,7 +146,7 @@ impl Desktop {
     /// The interface-sound settings, at the top of Settings → Sound.
     pub(super) fn sound_settings(&mut self, c: &mut Canvas) {
         self.caption(c, "Interface sounds");
-        self.card(c, row_h() * 5.0);
+        self.card(c, row_h() * 6.0);
         let before = Wanted::from(&self.settings);
         let on = self.row_toggle(c, "Interface sounds", "Windows, menus, buttons, notifications and more", self.settings.sounds);
         self.settings.sounds = on;
@@ -158,6 +158,10 @@ impl Desktop {
         self.settings.sound_hover = h;
         let k = self.row_toggle(c, "Typing sounds", "A soft key sound as you type", self.settings.sound_typing);
         self.settings.sound_typing = k;
+        // the only way into the Sound Studio
+        if self.row_button(c, "Sound packs", "Design your own, switch single sounds off, export and import", "Sound Studio…", false) {
+            self.events.push(ShellEvent::Launch { argv: vec![glass_ui::beside_program("glass-sound-studio")] });
+        }
         const SAMPLES: [Sfx; 6] = [Sfx::LauncherOpen, Sfx::WindowOpen, Sfx::Notify, Sfx::Success, Sfx::Error, Sfx::Startup];
         if self.row_button(c, "Hear a sample", SAMPLES[self.sample % SAMPLES.len()].name(), "Play", false) {
             sound::configure(Wanted::from(&self.settings));

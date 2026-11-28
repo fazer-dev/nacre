@@ -30,6 +30,7 @@ pub mod effects;
 pub mod art;
 pub mod hello;
 pub mod sound;
+pub mod soundpack;
 
 /// The Nacre program `name` beside the running one (the same build), else whatever the PATH finds.
 pub fn beside_program(name: &str) -> String {

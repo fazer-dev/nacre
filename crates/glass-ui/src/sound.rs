@@ -2,7 +2,8 @@
 //! through the system's sound server. Nothing is audible until a real program calls [`enable_output`], so tests are
 //! silent; they read what would have played with [`start_log`].
 //!
-//! Own sounds: put `<name>.wav` into `~/.config/glass-desktop/sounds/` to replace one.
+//! Own sounds: a pack chosen in the Sound Studio (see [`crate::soundpack`]), or a loose `<name>.wav` in
+//! `~/.config/glass-desktop/sounds/`, replaces a built-in one. Sounds switched off there are not played.
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -112,6 +113,19 @@ struct State {
     playing: Vec<Child>,
     /// Asked for since the last [`flush`].
     cued: Vec<Sfx>,
+    /// The Sound Studio's choices, and when they were last read.
+    choices: Option<(Instant, crate::soundpack::Choices)>,
+}
+/// The choices as they are now (read again now and then, so a change in the Sound Studio is heard everywhere).
+fn choices(s: &mut State) -> &crate::soundpack::Choices {
+    if s.choices.as_ref().is_none_or(|c| c.0.elapsed() > Duration::from_secs(2)) {
+        s.choices = Some((Instant::now(), crate::soundpack::Choices::load(&crate::settings::config_dir())));
+    }
+    &s.choices.as_ref().expect("just read").1
+}
+/// Read the Sound Studio's choices again at the next sound.
+pub fn forget_choices() {
+    with(|s| s.choices = None);
 }
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
@@ -155,10 +169,19 @@ fn pause(sfx: Sfx) -> Duration {
 fn folder() -> PathBuf {
     crate::settings::cache_dir().join("sounds").join(env!("CARGO_PKG_VERSION"))
 }
-/// The file for a sound: the user's own, else the built-in one written out (again when it differs).
+/// The file for a sound: the chosen pack's, else the user's loose one, else the built-in one written out (again when
+/// it differs).
 pub fn file(sfx: Sfx) -> Option<PathBuf> {
+    file_in(&crate::soundpack::Choices::load(&crate::settings::config_dir()).pack, sfx)
+}
+/// The same, for a particular pack.
+pub fn file_in(pack: &str, sfx: Sfx) -> Option<PathBuf> {
     let (_, name, bytes) = ALL[sfx as usize];
-    let own = crate::settings::config_dir().join("sounds").join(format!("{name}.wav"));
+    let config = crate::settings::config_dir();
+    if !pack.is_empty() && crate::soundpack::replaces(&config, pack, sfx) {
+        return Some(crate::soundpack::dir(&config, pack).join(format!("{name}.wav")));
+    }
+    let own = config.join("sounds").join(format!("{name}.wav"));
     if own.is_file() {
         return Some(own);
     }
@@ -211,6 +234,18 @@ pub fn flush() {
     cued.into_iter().take(2).for_each(play);
 }
 
+/// Play a file as it is, to hear it while choosing (even if that sound is switched off). Quiet unless output is on.
+pub fn preview(path: &std::path::Path, volume: f32) {
+    with(|s| {
+        s.playing.retain_mut(|c| matches!(c.try_wait(), Ok(None)));
+        if !s.output || s.playing.len() >= 6 {
+            return;
+        }
+        if let Some(child) = player(path, volume.clamp(0.0, 1.0).powi(2)).and_then(|mut c| c.spawn().ok()) {
+            s.playing.push(child);
+        }
+    });
+}
 pub fn play(sfx: Sfx) {
     with(|s| {
         let Some(w) = s.wanted else { return };
@@ -221,6 +256,11 @@ pub fn play(sfx: Sfx) {
         if s.last.iter().any(|(k, at)| *k == sfx && now.duration_since(*at) < pause(sfx)) {
             return;
         }
+        let chosen = choices(s);
+        if chosen.muted.contains(sfx.name()) {
+            return;
+        }
+        let pack = chosen.pack.clone();
         s.last.retain(|(k, _)| *k != sfx);
         s.last.push((sfx, now));
         if let Some(log) = s.log.as_mut() {
@@ -232,7 +272,7 @@ pub fn play(sfx: Sfx) {
             return;
         }
         // loudness is heard unevenly: squared feels even along the slider
-        if let Some(child) = file(sfx).and_then(|f| player(&f, w.volume.clamp(0.0, 1.0).powi(2))).and_then(|mut c| c.spawn().ok()) {
+        if let Some(child) = file_in(&pack, sfx).and_then(|f| player(&f, w.volume.clamp(0.0, 1.0).powi(2))).and_then(|mut c| c.spawn().ok()) {
             s.playing.push(child);
         }
     });

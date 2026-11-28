@@ -1404,6 +1404,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "glass-sound-studio"
+version = "0.1.0"
+dependencies = [
+ "glass-app",
+ "glass-ui",
+]
+
+[[package]]
 name = "glass-ui"
 version = "0.1.0"
 dependencies = [
