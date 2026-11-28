@@ -518,7 +518,7 @@ mod tests {
         assert!(f.asked.lock().unwrap().iter().all(|c| !c.starts_with("pacman -Sy")), "the system database is never refreshed");
         // without fakeroot: the old database, and it says so
         f.programs = vec!["pacman"];
-        f = Fake { answers: f.answers.clone(), programs: f.programs.clone(), asked: Default::default() }.answer("pacman -Qu", "");
+        f = Fake { answers: f.answers.clone(), programs: f.programs.clone(), ..Default::default() }.answer("pacman -Qu", "");
         assert!(updates(&f, &scratch).notes[0].contains("as of the last system refresh"));
         let _ = std::fs::remove_dir_all(&scratch);
         // a package others need says so
