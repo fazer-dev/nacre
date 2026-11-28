@@ -6370,6 +6370,8 @@ mod layout_audit {
         for (w, h) in [(1280u32, 800u32), (1024, 640), (1920, 1080)] {
             let mut d = Desktop::new(w, h, Settings { reduced_motion: true, ..Default::default() });
             let mut c = Canvas::new(w, h);
+            // a window on another desktop, which offers sizes and rates
+            d.display = glass_ui::display::DisplayInfo { name: glass_ui::display::WINDOW.into(), width: w, height: h, refresh_mhz: 144_000, host_scale: Some(1.0), modes: glass_ui::display::window_modes((2560, 1440), 144, (w, h)), ..Default::default() };
             let mut n = 0;
             let mut look = |d: &mut Desktop, c: &mut Canvas, what: &str, faults: &mut Vec<String>| {
                 for _ in 0..4 {

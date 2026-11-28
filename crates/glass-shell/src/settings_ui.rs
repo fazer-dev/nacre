@@ -1398,7 +1398,8 @@ impl Desktop {
             self.card(c, row_h() * if rates.len() > 1 { 2.0 } else { 1.0 });
             let cur = modes.iter().position(|m| (m.w, m.h) == (d.width, d.height)).unwrap_or(0);
             let names: Vec<String> = modes.iter().map(|m| format!("{} × {}", m.w, m.h)).collect();
-            if let Some(i) = self.row_dropdown(c, "Screen resolution", "How many pixels the display shows", names, cur) {
+            let window = d.host_scale.is_some();
+            if let Some(i) = self.row_dropdown(c, "Screen resolution", if window { "The size of Nacre's window; the monitor's size fills the screen" } else { "How many pixels the display shows" }, names, cur) {
                 let m = modes[i];
                 if (m.w, m.h) != (d.width, d.height) {
                     let hz = d.refresh_rates(m.w, m.h).into_iter().find(|h| *h as f32 * 1000.0 <= d.refresh_mhz as f32 + 500.0).unwrap_or(m.hz);
@@ -1408,7 +1409,7 @@ impl Desktop {
             if rates.len() > 1 {
                 let names: Vec<String> = rates.iter().map(|h| format!("{h} Hz")).collect();
                 let cur = rates.iter().position(|h| (*h as f32 * 1000.0 - d.refresh_mhz as f32).abs() < 1500.0).unwrap_or(0);
-                if let Some(k) = self.row_dropdown(c, "Refresh rate", "Higher is smoother", names, cur) {
+                if let Some(k) = self.row_dropdown(c, "Refresh rate", if window { "How often the window is drawn, up to your monitor's rate" } else { "Higher is smoother" }, names, cur) {
                     self.try_mode(&d.name, (d.width, d.height, rates[k]), (d.width, d.height, hz_of(&d)));
                 }
             }
@@ -1453,7 +1454,7 @@ impl Desktop {
         let on = self.settings.night_light;
         let auto = self.settings.night_auto;
         // in a window there is no screen whose colours we may change
-        let note = if self.display.modes.is_empty() { Some("Seen in the real Nacre session, not in a window") } else if self.night_taken == Some(false) { Some("This screen does not accept colour changes") } else { None };
+        let note = if self.display.host_scale.is_some() || self.display.modes.is_empty() { Some("Seen in the real Nacre session, not in a window") } else if self.night_taken == Some(false) { Some("This screen does not accept colour changes") } else { None };
         let rows = 1.0 + if on { 2.0 + if auto { 2.0 } else { 0.0 } } else { 0.0 };
         self.card(c, row_h() * rows);
         let v = self.row_toggle(c, "Night light", note.unwrap_or("Warmer colours, easier on the eyes in the evening"), on);

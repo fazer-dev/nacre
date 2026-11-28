@@ -12,6 +12,24 @@ pub struct Mode {
     pub hz: u32,
 }
 
+/// The name of the "screen" when Nacre runs in a window on another desktop.
+pub const WINDOW: &str = "Nested window";
+/// What Nacre in a window can be set to: the common sizes that fit the host's monitor (the monitor's own size fills the
+/// screen), the size the window has now, and frame rates up to the monitor's.
+pub fn window_modes(monitor: (u32, u32), monitor_hz: u32, now: (u32, u32)) -> Vec<Mode> {
+    const SIZES: [(u32, u32); 12] = [(3840, 2160), (3440, 1440), (2560, 1600), (2560, 1440), (1920, 1200), (1920, 1080), (1680, 1050), (1600, 900), (1440, 900), (1366, 768), (1280, 800), (1280, 720)];
+    const RATES: [u32; 12] = [240, 200, 180, 165, 144, 120, 100, 90, 75, 60, 50, 30];
+    let mut sizes: Vec<(u32, u32)> = SIZES.into_iter().filter(|s| s.0 <= monitor.0 && s.1 <= monitor.1).collect();
+    for s in [monitor, now] {
+        if s.0 > 0 && s.1 > 0 && !sizes.contains(&s) {
+            sizes.push(s);
+        }
+    }
+    let mut rates: Vec<u32> = RATES.into_iter().filter(|&r| r < monitor_hz).collect();
+    rates.push(monitor_hz.max(30));
+    sizes.iter().flat_map(|&(w, h)| rates.iter().map(move |&hz| Mode { w, h, hz })).collect()
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct DisplayInfo {
     pub name: String,
@@ -333,5 +351,13 @@ mod layout_tests {
         s.monitors = vec![MonitorSetting { name: "DP-1".into(), placed: true, x: 500, y: 0, ..Default::default() }];
         let l = arrange(&two, &s);
         assert_eq!((l.screens[0].rect.x, l.screens[1].rect.x), (0.0, 1920.0));
+    }
+    #[test]
+    fn a_window_offers_sizes_and_rates_that_fit_the_monitor() {
+        let d = DisplayInfo { modes: window_modes((2560, 1440), 144, (1311, 802)), ..Default::default() };
+        let sizes: Vec<(u32, u32)> = d.resolutions().iter().map(|m| (m.w, m.h)).collect();
+        assert!(sizes.contains(&(2560, 1440)) && sizes.contains(&(1280, 720)) && sizes.contains(&(1311, 802)) && !sizes.contains(&(3840, 2160)) && !sizes.contains(&(2560, 1600)), "{sizes:?}");
+        assert_eq!(d.refresh_rates(1920, 1080), [144, 120, 100, 90, 75, 60, 50, 30]);
+        assert_eq!(DisplayInfo { modes: window_modes((1920, 1080), 59, (800, 600)), ..Default::default() }.refresh_rates(800, 600), [59, 50, 30]);
     }
 }

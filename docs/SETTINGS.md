@@ -33,3 +33,10 @@ square corners for maximized and split windows. Windows already maximized or spl
 **Add** keeps the old ones too, **Off** removes them, **Default** restores one, **Restore all** restores everything. A
 combination already in use moves to the new action. Plain letters need Super, Ctrl or Alt. Only switching text consoles
 (Ctrl+Alt+F1…F12) is fixed.
+
+## Displays in the nested window
+
+When Nacre runs in a window on another desktop, **Displays** offers the common sizes that fit the host's monitor (choosing
+the monitor's own size fills the screen) and frame rates up to the monitor's. This sets the window's size and how often it
+is drawn; the monitor itself belongs to the host desktop. As on real screens, an unconfirmed change goes back by itself.
+The choice is kept for the next start (`monitors` → `Nested window` in the settings file).

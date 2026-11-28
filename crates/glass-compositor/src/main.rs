@@ -361,7 +361,8 @@ fn main() {
         comp.desktop.start_drives(std::sync::Arc::new(glass_shell::desktop::drives_ui::Udisks));
     }
     let child = spawn_client(&comp, &o.spawn);
-    let mut app = App { comp, window: None, gfx: None, last: Instant::now(), held: Default::default(), started: Instant::now(), opts: o, shot_n: 0, child, locked: false, cursor_applied: glass_compositor::CursorView::Default(None) };
+    let saved = comp.desktop.settings.monitors.iter().find(|m| m.name == glass_ui::display::WINDOW).and_then(|m| m.mode);
+    let mut app = App { comp, window: None, gfx: None, last: Instant::now(), held: Default::default(), started: Instant::now(), opts: o, shot_n: 0, child, locked: false, cursor_applied: glass_compositor::CursorView::Default(None), saved, rate: saved.map(|m| m.2), shown: None };
     // the display going away (the session ending) is a normal way to finish, not a crash
     if let Err(e) = el.run_app(&mut app) {
         eprintln!("glass-session: {e}");
@@ -416,9 +417,37 @@ struct App {
     child: Option<Child>,
     locked: bool,
     cursor_applied: glass_compositor::CursorView,
+    /// The size and rate chosen in Settings before, applied when the window opens.
+    saved: Option<(u32, u32, u32)>,
+    /// Frames a second chosen in Settings (else the monitor's own rate).
+    rate: Option<u32>,
+    /// What the shell was last told: (window, monitor, rate, host scale in hundredths).
+    shown: Option<((u32, u32), (u32, u32), u32, u32)>,
+}
+
+/// The host monitor the window is on: its pixels and whole frames a second.
+fn host_monitor(win: &Window) -> Option<((u32, u32), u32)> {
+    let m = win.current_monitor().or_else(|| win.primary_monitor()).or_else(|| win.available_monitors().next())?;
+    let size = (m.size().width, m.size().height);
+    (size.0 > 0 && size.1 > 0).then(|| (size, m.refresh_rate_millihertz().map_or(60, |r| (r + 500) / 1000)))
 }
 
 impl App {
+    /// Make the window the size asked for in Settings (the monitor's own size fills the screen).
+    fn set_window_size(&self, win: &Window, w: u32, h: u32) {
+        if host_monitor(win).is_some_and(|m| m.0 == (w, h)) {
+            win.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+        } else {
+            win.set_fullscreen(None);
+            win.set_maximized(false);
+            let _ = win.request_inner_size(winit::dpi::PhysicalSize::new(w, h));
+        }
+    }
+    /// The time one frame may take at the chosen rate.
+    fn frame_time(&self) -> Duration {
+        let most = self.shown.map_or(60, |s| s.2);
+        Duration::from_secs_f64(1.0 / f64::from(self.rate.unwrap_or(most).clamp(24, most.max(24))))
+    }
     /// Host cursor follows what the focused client asked for; a pointer lock grabs and hides it.
     fn sync_cursor(&mut self, win: &Window, el: &ActiveEventLoop) {
         use winit::window::{CursorGrabMode, CursorIcon};
@@ -482,10 +511,24 @@ impl App {
         let dt = (now - self.last).as_secs_f32() * 1000.0;
         self.last = now;
         self.comp.resize(size.width, size.height);
-        // inside another desktop: use its scale factor as the automatic UI scale
+        // a size or rate chosen in Settings
+        if let Some((mw, mh, hz)) = self.comp.take_mode_request() {
+            self.rate = Some(hz);
+            self.shown = None;
+            if (mw, mh) != (size.width, size.height) {
+                self.set_window_size(&win, mw, mh);
+            }
+        }
+        // inside another desktop: use its scale factor as the automatic UI scale, and offer the sizes and rates that
+        // fit its monitor
         let host = win.scale_factor() as f32;
-        if (self.comp.desktop.display.host_scale.unwrap_or(0.0) - host).abs() > 0.01 {
-            self.comp.set_display(glass_ui::display::DisplayInfo { name: "Nested window".into(), refresh_mhz: 60_000, host_scale: Some(host), ..Default::default() });
+        let (monitor, most) = host_monitor(&win).unwrap_or(((size.width.max(1920), size.height.max(1080)), 60));
+        let now_shown = ((size.width, size.height), monitor, most, (host * 100.0) as u32);
+        if self.shown != Some(now_shown) {
+            self.shown = Some(now_shown);
+            let hz = self.rate.unwrap_or(most).min(most);
+            let modes = glass_ui::display::window_modes(monitor, most, (size.width, size.height));
+            self.comp.set_display(glass_ui::display::DisplayInfo { name: glass_ui::display::WINDOW.into(), refresh_mhz: hz * 1000, host_scale: Some(host), modes, ..Default::default() });
         }
         self.comp.pump();
         match self.gfx.as_mut() {
@@ -597,16 +640,25 @@ impl ApplicationHandler for App {
             Gfx::Cpu { _ctx: ctx, surface }
         });
         self.gfx = Some(gfx);
+        if let Some((w, h, _)) = self.saved.take() {
+            self.set_window_size(&win, w, h);
+        }
         win.request_redraw();
         self.window = Some(win);
     }
 
     fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
-        // clients are polled every loop turn; redraw continuously (the CPU renderer is the pacing limit)
+        // clients are polled every loop turn; frames are drawn at the chosen rate
+        let left = self.frame_time().saturating_sub(self.last.elapsed());
+        if left > Duration::from_millis(1) {
+            self.comp.pump();
+            std::thread::sleep(left.min(Duration::from_millis(4)));
+            return;
+        }
         if let Some(w) = &self.window {
             w.request_redraw();
         }
-        std::thread::sleep(Duration::from_millis(4));
+        std::thread::sleep(Duration::from_millis(1));
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
