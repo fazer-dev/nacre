@@ -284,6 +284,7 @@ pub enum SettingsGlyph {
     LockScreen,
     Keyboard,
     Mouse,
+    Printer,
 }
 
 fn arc(c: &mut Canvas, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, w: f32, col: [u8; 4]) {
@@ -319,6 +320,7 @@ pub fn settings_icon(c: &mut Canvas, r: Rect, g: SettingsGlyph) {
         LockScreen => ([120, 140, 255, 255], [70, 80, 200, 255]),
         Keyboard => ([160, 170, 190, 255], [90, 100, 125, 255]),
         Mouse => ([255, 170, 90, 255], [235, 110, 40, 255]),
+        Printer => ([150, 170, 185, 255], [64, 82, 104, 255]),
     };
     let (glyph, _) = icon_tile(c, r, r.w * 0.24, top, bot);
     let (cx, cy, u) = (r.x + r.w / 2.0, r.y + r.h / 2.0, r.w);
@@ -334,6 +336,11 @@ pub fn settings_icon(c: &mut Canvas, r: Rect, g: SettingsGlyph) {
                 }
             }
             c.fill_rrect(Rect::new(cx - u * 0.13, cy + u * 0.07, u * 0.26, u * 0.04), u * 0.01, w);
+        }
+        Printer => {
+            c.stroke_rrect(Rect::new(cx - u * 0.15, cy - u * 0.28, u * 0.3, u * 0.18), u * 0.03, lw, w);
+            c.fill_rrect(Rect::new(cx - u * 0.28, cy - u * 0.11, u * 0.56, u * 0.26), u * 0.06, w);
+            c.stroke_rrect(Rect::new(cx - u * 0.15, cy + u * 0.08, u * 0.3, u * 0.2), u * 0.02, lw, w);
         }
         Mouse => {
             // a mouse: an egg-shaped body, a button split and a wheel

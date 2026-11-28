@@ -1,0 +1,17 @@
+[package]
+name = "glass-print"
+version = "0.1.0"
+edition = "2024"
+description = "Printing: the print window with its preview, and what Glass asks of CUPS"
+
+[[bin]]
+name = "glass-print"
+path = "src/main.rs"
+
+[dependencies]
+glass-ui = { version = "0.1.0", path = "../glass-ui" }
+glass-app = { version = "0.1.0", path = "../glass-app" }
+glass-pkg = { version = "0.1.0", path = "../glass-pkg" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "pnm", "qoi"] }
+miniz_oxide = "0.8"
+tiny-skia = "0.12.0"

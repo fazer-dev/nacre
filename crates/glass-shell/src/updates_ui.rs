@@ -18,6 +18,13 @@ pub struct UpdatesState {
     by_itself: bool,
 }
 
+impl UpdatesState {
+    /// The computer, when this session may ask it things.
+    pub(super) fn system(&self) -> Option<Arc<dyn System>> {
+        self.system.clone()
+    }
+}
+
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }

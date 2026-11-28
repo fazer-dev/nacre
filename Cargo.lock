@@ -1277,6 +1277,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "glass-print"
+version = "0.1.0"
+dependencies = [
+ "glass-app",
+ "glass-pkg",
+ "glass-ui",
+ "image",
+ "miniz_oxide 0.8.9",
+ "tiny-skia 0.12.0",
+]
+
+[[package]]
 name = "glass-reader"
 version = "0.1.0"
 dependencies = [
@@ -1297,6 +1309,7 @@ dependencies = [
  "futures-lite",
  "glass-auth",
  "glass-pkg",
+ "glass-print",
  "glass-ui",
  "libc",
  "pipewire",

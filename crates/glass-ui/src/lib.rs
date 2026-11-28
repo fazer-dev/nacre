@@ -25,6 +25,12 @@ pub mod glyphs;
 pub mod shortcuts;
 pub mod intl;
 pub mod emoji;
+
+/// The Glass program `name` beside the running one (the same build), else whatever the PATH finds.
+pub fn beside_program(name: &str) -> String {
+    let near = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(name))).filter(|e| e.is_file());
+    near.map_or_else(|| name.to_string(), |e| e.display().to_string())
+}
 pub use settings::Settings;
 pub use tokens::Tokens;
 pub use ui::Ui;

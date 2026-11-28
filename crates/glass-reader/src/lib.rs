@@ -744,6 +744,11 @@ impl Program for Reader {
                 Key::Char('0') => self.zoom(1.0),
                 Key::Char('b') => self.act("contents"),
                 Key::Char('e') => self.editor(),
+                Key::Char('p') => {
+                    if let Some(p) = &self.path {
+                        self.requests.push(Request::Spawn(vec![glass_ui::beside_program("glass-print"), p.display().to_string()]));
+                    }
+                }
                 Key::Char('w' | 'q') => self.requests.push(Request::Quit),
                 Key::Char('c') if self.find.is_none() => {
                     if let Some(p) = &self.path {

@@ -1304,6 +1304,7 @@ impl App {
                 ('f', false) => Cmd::Find,
                 ('h', false) => Cmd::Replace,
                 ('f', true) => Cmd::SearchFiles,
+                ('p', false) if self.md.is_some() => Cmd::Print,
                 ('p', false) => Cmd::QuickOpen,
                 ('p', true) => Cmd::Palette,
                 ('g', false) => Cmd::GotoLine,

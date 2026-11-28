@@ -14,7 +14,7 @@
 - [x] Language support (fallback fonts, shaping) and emoji picker; input-method engines untested
 - [x] Updates manager in Settings (real update run untested)
 - [x] Software app: installed packages, Arch repositories, AUR; Flatpak store (real install/remove untested)
-- [ ] Printers: settings page and print dialog with preview and the usual options
+- [x] Printers: settings page and print dialog with preview and the usual options (real printer untested)
 Added while the round was running (owner):
 - [ ] Sound effects for interactions (bubbly, clean, satisfying), switchable
 - [ ] Sliders with a moving wavy line while adjusted (switchable); wavy electric window border for chosen apps only

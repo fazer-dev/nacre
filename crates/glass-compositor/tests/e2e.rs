@@ -2204,3 +2204,22 @@ fn the_software_app_opens_in_the_session() {
     save(&c, "software-session.png");
     log_line("[PASS] glass-software opens as a window in the session");
 }
+
+/// The print window opens in the session with a preview of the file it was given.
+#[test]
+fn the_print_window_opens_in_the_session() {
+    let dir = std::env::temp_dir().join(format!("glass-e2e-print-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("letter.txt");
+    std::fs::write(&file, "Dear reader,\n\nThis letter is shown in the print window.\n").unwrap();
+    let mut c = setup("print");
+    let mut cmd = Command::new(glass_binary("glass-print"));
+    cmd.arg(&file);
+    let _app = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 30, |c| c.desktop.externals.values().any(|e| e.pm.is_some() && e.app_id == "glass-print")), "no print window");
+    frames(&mut c, 60);
+    save(&c, "print-session.png");
+    log_line("[PASS] glass-print opens as a window in the session");
+    let _ = std::fs::remove_dir_all(dir);
+}

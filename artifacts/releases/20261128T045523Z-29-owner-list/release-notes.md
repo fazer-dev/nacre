@@ -71,3 +71,11 @@ Environment: Arch Linux; pictures are app test renders or headless compositor fr
   AUR and Flatpak search, PKGBUILD fetch, update check), window scenario, settings page scenario, session launch,
   installer script test. Screenshots software/*.png (made-up package data).
 - **Not tested:** an actual install, removal or update on a real system (nothing on this computer was changed).
+
+## Printing
+- New **Print** window with a sheet preview and the usual choices, Save as PDF, and **Settings → Printers** (default,
+  per-printer settings, test page, pause, remove, queue, find and add). Print in Files, Reader, Markdown, Photos and
+  the editor. Installer packages include CUPS and enable it.
+- Checks: option/`lp` command tests, PDF writing checked with poppler, window scenarios against a stand-in print
+  service, settings page scenario, session launch, app tests. Screenshots printing/*.png.
+- **Not tested:** a real printer or CUPS service (neither is installed on this computer).

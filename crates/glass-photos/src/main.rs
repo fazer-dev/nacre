@@ -119,6 +119,11 @@ impl ApplicationHandler for App {
         for r in std::mem::take(&mut self.photos.requests) {
             match r {
                 Request::Close => el.exit(),
+                Request::Print(file) => {
+                    if let Err(e) = std::process::Command::new(glass_ui::beside_program("glass-print")).arg(file).spawn() {
+                        eprintln!("glass-photos: the print window could not be opened: {e}");
+                    }
+                }
                 Request::Fullscreen(on) => {
                     if let Some(w) = &self.window {
                         w.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));

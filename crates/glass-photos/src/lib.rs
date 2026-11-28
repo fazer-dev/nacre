@@ -30,10 +30,12 @@ pub enum Key {
 }
 
 /// Something only the window can do.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Request {
     Fullscreen(bool),
     Close,
+    /// Open the print window for this picture.
+    Print(PathBuf),
 }
 
 type Slot = Arc<Mutex<Option<Result<Picture, String>>>>;
@@ -346,6 +348,11 @@ impl Photos {
                 Key::Char('i') | Key::Char('I') => {
                     if let Some(v) = self.viewer.as_mut() {
                         v.info = !v.info;
+                    }
+                }
+                Key::Char('p') | Key::Char('P') => {
+                    if let Some(file) = self.viewer.as_ref().and_then(|v| v.files.get(v.index)).cloned() {
+                        self.requests.push(Request::Print(file));
                     }
                 }
                 Key::Char('f') | Key::Char('F') => self.set_fullscreen(!self.fullscreen),

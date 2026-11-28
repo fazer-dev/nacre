@@ -53,3 +53,11 @@ fontconfig
 # other scripts and emoji
 noto-fonts-cjk
 noto-fonts-emoji
+# printing (the print window draws PDF files with poppler)
+cups
+cups-filters
+poppler
+ghostscript
+# the Software app: Flatpak applications, and checking for updates
+flatpak
+fakeroot

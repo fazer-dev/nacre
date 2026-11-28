@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Print
+Comment=Print a PDF, picture or text file with a preview, or save it as a PDF
+Exec=@BINDIR@/glass-print %f
+Icon=glass-print
+Terminal=false
+Categories=Utility;Printing;
+StartupWMClass=glass-print

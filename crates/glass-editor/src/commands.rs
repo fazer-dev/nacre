@@ -12,6 +12,7 @@ pub enum Cmd {
     Save,
     SaveAs,
     SaveAll,
+    Print,
     Close,
     CloseOthers,
     CloseAll,
@@ -84,13 +85,14 @@ pub struct Command {
 const fn c(cmd: Cmd, title: &'static str, keys: &'static str) -> Command {
     Command { cmd, title, keys }
 }
-pub static COMMANDS: [Command; 67] = [
+pub static COMMANDS: [Command; 68] = [
     c(Cmd::New, "File: New File", "Ctrl+N"),
     c(Cmd::Open, "File: Open File or Folder…", "Ctrl+O"),
     c(Cmd::OpenFolder, "File: Open Folder…", "Ctrl+K O"),
     c(Cmd::Save, "File: Save", "Ctrl+S"),
     c(Cmd::SaveAs, "File: Save As…", "Ctrl+Shift+S"),
     c(Cmd::SaveAll, "File: Save All", "Ctrl+K S"),
+    c(Cmd::Print, "File: Print…", ""),
     c(Cmd::Close, "View: Close Tab", "Ctrl+W"),
     c(Cmd::CloseOthers, "View: Close Other Tabs", ""),
     c(Cmd::CloseAll, "View: Close All Tabs", "Ctrl+K W"),
@@ -173,6 +175,22 @@ impl App {
     fn subject(&self, target: Option<PathBuf>) -> Option<PathBuf> {
         target.or_else(|| self.tree_selected.clone().filter(|_| self.focus == Focus::Tree)).or_else(|| self.tab().and_then(|t| t.path.clone()))
     }
+    /// Open the print window for the text in front: the file itself when saved, otherwise a copy of what is on screen.
+    fn print(&mut self) {
+        let Some(t) = self.tab() else { return };
+        let file = match &t.path {
+            Some(p) if !t.is_dirty() => p.clone(),
+            _ => {
+                let copy = glass_ui::settings::cache_dir().join("print").join(std::path::Path::new(&t.name()).file_name().unwrap_or_else(|| "document.txt".as_ref()));
+                let written = std::fs::create_dir_all(copy.parent().unwrap_or(&copy)).and_then(|_| std::fs::write(&copy, t.ed.file_text()));
+                if let Err(e) = written {
+                    return self.say(&format!("Could not prepare printing: {e}"));
+                }
+                copy
+            }
+        };
+        self.requests.push(Request::Spawn(vec![glass_ui::beside_program("glass-print"), file.display().to_string()]));
+    }
     pub fn run(&mut self, cmd: Cmd) {
         self.run_on(cmd, None)
     }
@@ -212,6 +230,7 @@ impl App {
             Cmd::New => self.new_file(),
             Cmd::Open => self.open_palette(Mode::Open),
             Cmd::OpenFolder => self.open_palette(Mode::Open),
+            Cmd::Print => self.print(),
             Cmd::Save => {
                 if let Some(id) = id {
                     self.save(id);

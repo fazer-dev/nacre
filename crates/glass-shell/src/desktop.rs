@@ -51,6 +51,8 @@ mod desktops;
 pub mod notes;
 #[path = "graphics_ui.rs"]
 mod graphics_ui;
+#[path = "printers_ui.rs"]
+pub mod printers_ui;
 #[path = "updates_ui.rs"]
 pub mod updates_ui;
 #[path = "nav.rs"]
@@ -306,6 +308,7 @@ pub struct Desktop {
     pub media: Option<media::Media>,
     pub media_enabled: bool,
     pub updates: updates_ui::UpdatesState,
+    pub printers: printers_ui::PrintersState,
     pub player: Option<media::Player>,
     pub audio: Option<media::Audio>,
     pub levels: media::Levels,
@@ -596,6 +599,7 @@ impl Desktop {
             media: None,
             media_enabled: false,
             updates: Default::default(),
+            printers: Default::default(),
             player: None,
             audio: None,
             levels: Default::default(),
@@ -2279,6 +2283,7 @@ impl Desktop {
             return a;
         }
         self.tick_updates();
+        self.tick_printers();
         self.media_wanted = (false, false);
         if fs.is_none() && !self.kiosk {
             self.notes_pointer();

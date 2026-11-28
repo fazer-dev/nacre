@@ -355,7 +355,7 @@ pub fn plan(cfg: &Config, packages: &[String], root: &str) -> Vec<Step> {
         Op::Run { prog: "chpasswd".into(), args: vec![], chroot: true, stdin: Some(format!("{}:{}\n", u, cfg.password)), stdout_append: None },
         chroot("passwd", &["-l", "root"]),
         Op::Write { path: "/etc/sudoers.d/10-wheel".into(), content: "%wheel ALL=(ALL:ALL) ALL\n".into(), mode: 0o440 },
-        chroot("systemctl", &["enable", "NetworkManager", "systemd-timesyncd"]),
+        chroot("systemctl", &["enable", "NetworkManager", "systemd-timesyncd", "cups.socket"]),
     ];
     if cfg.login_screen {
         // the graphical login screen: SDDM with the Glass theme; picking the Glass session (or logging in automatically) starts the desktop

@@ -159,6 +159,9 @@ impl Files {
         }
         items.extend([item("Copy path", Cmd::CopyPath, "Ctrl+Shift+C"), unless(searching, item("Duplicate", Cmd::Duplicate, "")), unless(searching, item("Make link", Cmd::MakeLink, ""))]);
         items.push(sep());
+        if !many && !first.is_dir && printable(&first.path) {
+            items.push(item("Print…", Cmd::Print, ""));
+        }
         items.push(item("Change icon…", Cmd::ChangeIcon, ""));
         items.extend([item(if many { "Rename all…" } else { "Rename" }, Cmd::Rename, "F2"), item("Move to Trash", Cmd::Delete, "Del"), item("Delete for good", Cmd::DeleteForever, "Shift+Del"), sep(), item("Properties", Cmd::Properties, "Alt+Enter")]);
         self.show_menu(items, x, y);
@@ -456,4 +459,10 @@ impl Files {
             }
         }
     }
+}
+
+/// Files the print window takes: PDF, pictures and the usual text files.
+fn printable(p: &std::path::Path) -> bool {
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    ["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "txt", "md", "markdown", "log", "csv", "json", "toml", "yaml", "yml", "ini", "conf", "sh", "py", "rs", "c", "h", "js", "html", "css", "xml"].contains(&ext.as_str())
 }

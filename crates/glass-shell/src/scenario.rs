@@ -2438,6 +2438,75 @@ mod focused {
     }
 
     #[test]
+    fn the_printers_page_manages_printers() {
+        let _turn = serial();
+        let mut h = fresh("printers");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let s = &mut h;
+        s.d.windows.clear();
+        s.d.open_settings_page(P_PRINTERS);
+        s.settle();
+        s.check("nothing is asked outside a session", !s.d.printers_busy() && s.d.printers.seen.is_none(), "idle".into());
+        let mut fake = glass_pkg::fake::Fake::default()
+            .answer("lpstat -r", "scheduler is running\n")
+            .answer("lpstat -e", "Office\nPhotos\n")
+            .answer("lpstat -d", "system default destination: Office\n")
+            .answer("lpstat -p", "printer Office is idle.\nprinter Photos disabled since Sat\n")
+            .answer("lpstat -v", "device for Office: ipp://office.local/ipp/print\ndevice for Photos: usb://Maker/Model\n")
+            .answer("lpstat -o", "Office-4 someone 4096 Sat\n")
+            .answer("lpoptions -p Office -l", "PageSize/Media Size: Letter *A4\nDuplex/2-Sided Printing: *None DuplexNoTumble\n")
+            .answer("lpoptions -d Photos", "")
+            .answer("lpoptions -p Office -o PageSize=Letter", "")
+            .answer("cancel Office-4", "")
+            .answer("lpinfo -v", "network dnssd://Hall%20Printer._ipp._tcp.local/\n");
+        fake.programs = vec!["lpstat", "kitty"];
+        let fake = std::sync::Arc::new(fake);
+        s.d.set_package_system(fake.clone());
+        let wait = |s: &mut Harness| {
+            for _ in 0..40 {
+                s.frame();
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            s.settle();
+        };
+        wait(s);
+        s.check("the printers are listed", s.d.printers.seen.is_some() && s.d.srect("printer Settings:Office").is_some() && s.d.srect("printer Default:Photos").is_some(), "listed".into());
+        let press = |s: &mut Harness, label: &str| {
+            let r = s.d.srect(label).unwrap_or_else(|| panic!("no {label}"));
+            s.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
+            wait(s);
+        };
+        press(s, "printer Default:Photos");
+        press(s, "printer Settings:Office");
+        s.check("a printer's own settings open", s.d.printers.open.as_ref().is_some_and(|o| o.1.len() == 2), format!("{:?}", s.d.printers.open.as_ref().map(|o| o.1.len())));
+        s.shot(shots_dir.as_deref(), "156-printers.png");
+        press(s, "printer Next:Office:PageSize");
+        // further down the page: the queue and finding printers
+        let win = s.d.windows.last().unwrap().rect;
+        s.mv(win.x + win.w * 0.7, win.y + win.h * 0.6);
+        s.d.wheel(40.0);
+        wait(s);
+        press(s, "Search for printers");
+        s.d.wheel(40.0);
+        wait(s);
+        s.shot(shots_dir.as_deref(), "157-printers-add.png");
+        s.d.events.clear();
+        press(s, "printer Add…:dnssd://Hall%20Printer._ipp._tcp.local/");
+        let launched = s.d.events.iter().find_map(|e| match e {
+            ShellEvent::Launch { argv } => Some(argv.join(" ")),
+            _ => None,
+        });
+        s.check("adding asks for the administrator in a terminal", launched.as_ref().is_some_and(|l| l.starts_with("kitty") && l.contains("pkexec lpadmin -p Hall_Printer -E -v dnssd://")), format!("{launched:?}"));
+        let asked = fake.asked.lock().unwrap().clone();
+        for want in ["lpoptions -d Photos", "lpoptions -p Office -o PageSize=Letter"] {
+            s.check("the change was made", asked.iter().any(|a| a == want), want.into());
+        }
+        s.d.wheel(-80.0);
+        wait(s);
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
     fn the_updates_page_checks_and_starts_updates() {
         let _turn = serial();
         let mut h = fresh("updates");

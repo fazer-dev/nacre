@@ -6,6 +6,7 @@ use dialogs::Dialog;
 pub enum Cmd {
     /// Give the selected items one of Glass's icons.
     ChangeIcon,
+    Print,
     Open,
     /// With this application, once.
     OpenWith(String),
@@ -374,6 +375,14 @@ impl Files {
                 if let Some(first) = sel.first() {
                     let current = glass_ui::glyphs::chosen(&first.path.display().to_string());
                     self.dialog = Some(Dialog::Icon { folder: first.is_dir, paths: sel.iter().map(|e| e.path.clone()).collect(), current });
+                }
+            }
+            Cmd::Print => {
+                for file in sel.iter().filter(|e| !e.is_dir).take(1) {
+                    let argv = [glass_ui::beside_program("glass-print"), file.path.display().to_string()];
+                    if let Err(e) = std::process::Command::new(&argv[0]).arg(&argv[1]).spawn() {
+                        self.status = Some(format!("Could not open the print window: {e}"));
+                    }
                 }
             }
             Cmd::Properties => {
