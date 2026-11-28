@@ -61,6 +61,8 @@ ghostscript
 # the Software app: Flatpak applications, and checking for updates
 flatpak
 fakeroot
+# the ISO Creator
+archiso
 # disks and file systems (the partition editor and the recovery screens)
 gptfdisk
 parted
@@ -69,6 +71,7 @@ e2fsprogs
 util-linux
 exfatprogs
 ntfs-3g
+ntfsprogs
 btrfs-progs
 # a silent start with the logo
 plymouth

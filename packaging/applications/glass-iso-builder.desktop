@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=ISO Builder
-Comment=Build the Nacre live and installer ISO
+Name=ISO Creator
+Comment=Make Nacre installation and flash images
 Exec=@BINDIR@/glass-iso-builder
 Icon=media-optical
 Terminal=false

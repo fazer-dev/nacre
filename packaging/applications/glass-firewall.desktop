@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Firewall
+Comment=Choose what may connect to this computer, and see how it is protected
+Exec=@BINDIR@/glass-firewall
+Icon=glass-firewall
+Terminal=false
+Categories=System;Security;
+Keywords=ufw;security;ports;
+StartupWMClass=glass-firewall

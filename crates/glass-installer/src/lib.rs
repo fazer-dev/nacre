@@ -3,6 +3,7 @@
 //!
 //! The plan is data (`Vec<Step>` of `Op`s): it can be printed (`--plan`), unit-tested, and run. Passwords only ever travel
 //! as stdin of `chpasswd`; they are never part of a title, a log line or a printed plan.
+pub mod choices;
 pub mod disks;
 pub mod hardware;
 pub mod partition_ui;
@@ -402,6 +403,22 @@ fn chroot(prog: &str, args: &[&str]) -> Op {
 pub const DEFAULT_PACKAGES: &str = include_str!("../packages-target.txt");
 pub fn package_list(text: &str) -> Vec<String> {
     text.lines().map(|l| l.split('#').next().unwrap_or("").trim()).filter(|l| !l.is_empty()).map(String::from).collect()
+}
+
+/// The list a medium was made with (its maker may have added or removed apps), else the built-in one.
+pub fn target_packages() -> Vec<String> {
+    let file = std::env::var("NACRE_PACKAGES").unwrap_or_else(|_| "/usr/share/glass-installer/packages-target.txt".into());
+    std::fs::read_to_string(file).ok().map(|t| package_list(&t)).filter(|l| l.iter().any(|p| p == "base")).unwrap_or_else(|| package_list(DEFAULT_PACKAGES))
+}
+/// Everything an install from the medium may ask for, whatever computer it is put on: what an offline medium must carry.
+pub fn offline_packages(base: &[String]) -> Vec<String> {
+    let mut v: Vec<String> = base.to_vec();
+    v.extend(Graphics::ALL.iter().flat_map(|g| g.packages()).map(|p| p.to_string()));
+    v.extend(hardware::ALL_PACKAGES.iter().chain(SECURITY_PACKAGES.iter()).map(|p| p.to_string()));
+    v.push("cryptsetup".into());
+    v.sort();
+    v.dedup();
+    v
 }
 
 /// The name the opened encrypted system gets.
@@ -806,8 +823,16 @@ pub struct Preset {
 }
 pub const PRESET_FILE: &str = "/usr/share/nacre/preset.json";
 impl Preset {
+    /// What the medium's maker chose. A package configuration (`pacman-install.conf`) or a folder of files (`preset/`)
+    /// lying next to the file is used too.
     pub fn load(path: &Path) -> Preset {
-        std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        let mut p: Preset = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        if let Some(dir) = path.parent() {
+            let beside = |name: &str| Some(dir.join(name)).filter(|f| f.exists()).map(|f| f.to_string_lossy().into_owned());
+            p.offline_config = p.offline_config.or_else(|| beside("pacman-install.conf"));
+            p.preset_dir = p.preset_dir.or_else(|| beside("preset"));
+        }
+        p
     }
 }
 
@@ -1178,6 +1203,21 @@ mod tests {
         assert_eq!((pre.timezone.as_deref(), pre.extra_packages.len(), pre.encrypt), (Some("Asia/Tokyo"), 1, None));
         std::fs::remove_file(f).unwrap();
         assert!(Preset::load(Path::new("/nonexistent")).hostname.is_none());
+        let dir = std::env::temp_dir().join(format!("nacre-medium-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("preset/skel")).unwrap();
+        std::fs::write(dir.join("pacman-install.conf"), "[options]\n").unwrap();
+        let m = Preset::load(&dir.join("preset.json"));
+        assert!(m.offline_config.unwrap().ends_with("pacman-install.conf") && m.preset_dir.unwrap().ends_with("preset"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_offline_medium_carries_every_choice() {
+        let all = offline_packages(&package_list("base\nfirefox"));
+        for want in ["base", "firefox", "nvidia-open", "broadcom-wl", "ufw", "cryptsetup", "qemu-guest-agent"] {
+            assert!(all.iter().any(|p| p == want), "{want} missing from {all:?}");
+        }
+        assert!(all.windows(2).all(|w| w[0] < w[1]));
     }
 
     #[test]

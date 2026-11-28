@@ -2,10 +2,17 @@
 # Build the Nacre live + installer ISO (Arch Linux based, BIOS + UEFI).
 #   tools/iso/build-iso.sh [--out DIR] [--src target/release] [--work DIR] [--no-clean] [--name NAME]
 #                          [--extra-packages "pkg1 pkg2"] [--serial] [--owner UID:GID]
+#                          [--type live|flash] [--offline] [--recipe DIR] [--pkg-dir DIR] [--aur "pkg1 pkg2"]
+#   --type     live (default): try Nacre, then install. flash: write Nacre to disks; it is set up at its first start
+#   --offline  carry every package on the medium, so installing needs no internet
+#   --recipe   defaults for installs: preset.json, packages-target.txt, skel/ (new users' files), root/ (system files)
+#   --pkg-dir  folder of package files (*.pkg.tar.zst) to install into new systems
+#   --aur      AUR packages to build (needs base-devel, and the build dependencies already installed)
 #   --serial   add a serial console to the boot entries (VMs, servers, automated tests)
 #   --owner    give the finished ISO to this user (when the script itself runs as root)
-# Needs: archiso (mkarchiso), a release build of Glass (cargo build --release), network access to an Arch mirror,
-#        about 6 GB of free disk space, and root for the mkarchiso step (the script calls sudo for it).
+# Needs: archiso (mkarchiso), a release build of Nacre (cargo build --release), network access to an Arch mirror and
+#        about 7 GB of free disk space (more with --offline). With archiso 87 or newer and an entry in /etc/subuid it
+#        builds without root; otherwise the script uses sudo for the steps that need it.
 # The ISO contains: the live Arch system, the Nacre desktop (compositor, shell, Files, installer), a session that starts
 # on tty1 with the graphical installer open, and everything the installer needs to put Nacre on a disk.
 # Nothing outside --work and --out is touched.
@@ -19,6 +26,11 @@ NAME=glass-os
 EXTRA=""
 SERIAL=0
 OWNER=""
+TYPE=live
+OFFLINE=0
+RECIPE=""
+PKGDIR=""
+AUR=""
 die() { echo "build-iso.sh: $*" >&2; exit 1; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -30,19 +42,37 @@ while [ $# -gt 0 ]; do
     --extra-packages) EXTRA="${2-}"; shift 2 ;;
     --serial) SERIAL=1; shift ;;
     --owner) OWNER="${2:?}"; shift 2 ;;
-    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+    --type) TYPE="${2:?}"; shift 2 ;;
+    --offline) OFFLINE=1; shift ;;
+    --recipe) RECIPE="${2:?}"; shift 2 ;;
+    --pkg-dir) PKGDIR="${2:?}"; shift 2 ;;
+    --aur) AUR="${2-}"; shift 2 ;;
+    -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
 done
 command -v mkarchiso >/dev/null || die "mkarchiso not found - install archiso (sudo pacman -S archiso)"
-for b in glass-recovery glass-iso-builder glass-claude glass-print glass-software glass-feedback glass-session glass-shell glass-files glass-photos glass-reader glass-editor glass-calendar glass-markdown glass-installer; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - run: cargo build --release"; done
+for b in glass-firewall glass-recovery glass-iso-builder glass-claude glass-print glass-software glass-feedback glass-session glass-shell glass-files glass-photos glass-reader glass-editor glass-calendar glass-markdown glass-installer; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - run: cargo build --release"; done
 BASELINE=/usr/share/archiso/configs/baseline
 [ -d "$BASELINE" ] || die "archiso baseline profile not found at $BASELINE"
 
+case "$TYPE" in live|flash) ;; *) die "--type is live or flash" ;; esac
+[ -z "$RECIPE" ] || [ -d "$RECIPE" ] || die "recipe folder not found: $RECIPE"
+[ -z "$PKGDIR" ] || [ -d "$PKGDIR" ] || die "package folder not found: $PKGDIR"
+for p in $AUR; do [[ "$p" =~ ^[a-z0-9][a-z0-9@._+-]*$ ]] || die "invalid package name: $p"; done
 PROFILE="$WORK/profile"
 [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "--name must be lowercase letters, digits and hyphens"
 for p in $EXTRA; do [[ "$p" =~ ^[a-z0-9@._+-]+$ ]] || die "invalid package name: $p"; done
-AS_ROOT=""; [ "$(id -u)" -eq 0 ] || AS_ROOT=sudo
+# how to do the parts that need to look like root: nothing when we are, a user namespace when archiso can build that way,
+# sudo otherwise
+AS_ROOT=""; ROOTLESS=0
+if [ "$(id -u)" -ne 0 ]; then
+  if [ "${NACRE_SUDO:-0}" != 1 ] && grep -q -- '--map-auto' "$(command -v mkarchiso)" && grep -q "^$(id -un):" /etc/subuid 2>/dev/null && unshare --map-auto --map-root-user true 2>/dev/null; then
+    ROOTLESS=1; AS_ROOT="unshare --map-auto --map-root-user"
+  else
+    AS_ROOT=sudo
+  fi
+fi
 [ "$CLEAN" -eq 1 ] && { $AS_ROOT rm -rf "$WORK"; }
 mkdir -p "$WORK" "$OUT"
 rm -rf "$PROFILE"; cp -r "$BASELINE" "$PROFILE"
@@ -55,7 +85,7 @@ cat > "$PROFILE/profiledef.sh" <<'PROF'
 #!/usr/bin/env bash
 # shellcheck disable=SC2034
 iso_name="@ISO_NAME@"
-iso_label="GLASS_OS_$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y%m)"
+iso_label="NACRE_$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y%m)"
 iso_publisher="Nacre Desktop"
 iso_application="Nacre live and installer"
 iso_version="$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y.%m.%d)"
@@ -71,7 +101,8 @@ file_permissions=(
   ["/etc/shadow"]="0:0:400"
   ["/etc/gshadow"]="0:0:400"
   ["/etc/sudoers.d/10-live"]="0:0:440"
-  ["/home/live"]="1000:1000:750"
+  # readable by all: building without root, mkarchiso must be able to look inside
+  ["/home/live"]="1000:1000:755"
   ["/home/live/.bash_profile"]="1000:1000:644"
   ["/usr/local/bin/glass-session"]="0:0:755"
   ["/usr/local/bin/glass-shell"]="0:0:755"
@@ -80,6 +111,7 @@ file_permissions=(
   ["/usr/local/bin/glass-reader"]="0:0:755"
   ["/usr/local/bin/glass-editor"]="0:0:755"
   ["/usr/local/bin/glass-calendar"]="0:0:755"
+  ["/usr/local/bin/glass-firewall"]="0:0:755"
   ["/usr/local/bin/glass-claude"]="0:0:755"
   ["/usr/local/bin/glass-print"]="0:0:755"
   ["/usr/local/bin/glass-software"]="0:0:755"
@@ -137,6 +169,7 @@ install -Dm755 "$SRC/glass-photos"    "$AIR/usr/local/bin/glass-photos"
 install -Dm755 "$SRC/glass-reader"    "$AIR/usr/local/bin/glass-reader"
 install -Dm755 "$SRC/glass-editor"    "$AIR/usr/local/bin/glass-editor"
 install -Dm755 "$SRC/glass-calendar"  "$AIR/usr/local/bin/glass-calendar"
+install -Dm755 "$SRC/glass-firewall" "$AIR/usr/local/bin/glass-firewall"
 install -Dm755 "$SRC/glass-claude" "$AIR/usr/local/bin/glass-claude"
 install -Dm755 "$SRC/glass-print" "$AIR/usr/local/bin/glass-print"
 install -Dm755 "$SRC/glass-software" "$AIR/usr/local/bin/glass-software"
@@ -146,7 +179,7 @@ install -Dm755 "$ROOT/tools/glass-start" "$AIR/usr/local/bin/glass-start"
 install -Dm755 "$SRC/glass-recovery"  "$AIR/usr/local/bin/glass-recovery"
 install -Dm755 "$SRC/glass-iso-builder" "$AIR/usr/local/bin/glass-iso-builder"
 sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/wayland-sessions/glass.desktop" | install -Dm644 /dev/stdin "$AIR/usr/share/wayland-sessions/glass.desktop"
-for a in glass-iso-builder glass-claude glass-print glass-software glass-feedback glass-files glass-photos glass-viewer glass-reader glass-editor glass-calendar glass-markdown; do
+for a in glass-firewall glass-iso-builder glass-claude glass-print glass-software glass-feedback glass-files glass-photos glass-viewer glass-reader glass-editor glass-calendar glass-markdown; do
   sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/applications/$a.desktop" | install -Dm644 /dev/stdin "$AIR/usr/share/applications/$a.desktop"
 done
 # Files is the file manager: it opens folders and answers "Show in folder" from other programs
@@ -155,7 +188,7 @@ sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/dbus/org.freedesktop.FileMana
 install -Dm644 "$ROOT/README.md" "$AIR/usr/share/doc/glass-desktop/README.md"
 # the Nacre theme for the SDDM login screen (the installed system uses it)
 mkdir -p "$AIR/usr/share/sddm/themes" "$AIR/usr/share/glass-desktop"
-cp -r "$ROOT/assets/wallpapers" "$AIR/usr/share/glass-desktop/wallpapers"
+cp -rL "$ROOT/assets/wallpapers" "$AIR/usr/share/glass-desktop/wallpapers"
 cp -r "$ROOT/packaging/sddm/glass" "$AIR/usr/share/sddm/themes/glass"
 # screen sharing (portal backend registration) and the "Add user" helper
 install -Dm644 "$ROOT/packaging/portal/glass.portal" "$AIR/usr/share/xdg-desktop-portal/portals/glass.portal"
@@ -183,6 +216,7 @@ usr/local/bin/glass-photos
 usr/local/bin/glass-reader
 usr/local/bin/glass-editor
 usr/local/bin/glass-calendar
+usr/local/bin/glass-firewall
 usr/local/bin/glass-claude
 usr/local/bin/glass-print
 usr/local/bin/glass-software
@@ -208,6 +242,7 @@ usr/share/applications/glass-viewer.desktop
 usr/share/applications/glass-reader.desktop
 usr/share/applications/glass-editor.desktop
 usr/share/applications/glass-calendar.desktop
+usr/share/applications/glass-firewall.desktop
 usr/share/applications/glass-claude.desktop
 usr/share/applications/glass-print.desktop
 usr/share/applications/glass-software.desktop
@@ -221,6 +256,89 @@ usr/share/sddm/themes/glass
 usr/share/glass-desktop/wallpapers
 LIST
 cp "$ROOT/crates/glass-installer/packages-target.txt" "$AIR/usr/share/glass-installer/packages-target.txt"
+# the ISO Creator and what it builds from, so an installed Nacre can make media too
+KIT="$AIR/usr/share/glass-desktop/kit"
+mkdir -p "$KIT/tools" "$KIT/crates/glass-installer"
+cp -r "$ROOT/tools/iso" "$ROOT/tools/glass-start" "$ROOT/tools/glass-useradd" "$KIT/tools/"
+cp -r "$ROOT/packaging" "$ROOT/assets" "$KIT/"
+rm -rf "$KIT/assets/wallpapers"; ln -s ../../wallpapers "$KIT/assets/wallpapers"
+cp "$ROOT/README.md" "$KIT/"
+cp "$ROOT/crates/glass-installer/packages-target.txt" "$KIT/crates/glass-installer/"
+echo "usr/share/glass-desktop/kit" >> "$AIR/usr/share/glass-installer/glass-files.txt"
+echo "usr/share/glass-installer" >> "$AIR/usr/share/glass-installer/glass-files.txt"
+
+# --- the image maker's choices for new systems
+NACRE="$AIR/usr/share/nacre"
+mkdir -p "$NACRE"
+TARGET="$AIR/usr/share/glass-installer/packages-target.txt"
+if [ -n "$RECIPE" ]; then
+  [ -f "$RECIPE/packages-target.txt" ] && cp "$RECIPE/packages-target.txt" "$TARGET"
+  [ -f "$RECIPE/preset.json" ] && cp "$RECIPE/preset.json" "$NACRE/preset.json"
+  for d in skel root; do
+    if [ -d "$RECIPE/$d" ]; then mkdir -p "$NACRE/preset" && cp -a "$RECIPE/$d" "$NACRE/preset/"; fi
+  done
+fi
+
+# --- package files and AUR packages become a small repository on the medium
+LOCAL="$WORK/local-packages"
+rm -rf "$LOCAL"; mkdir -p "$LOCAL"
+if [ -n "$PKGDIR" ]; then
+  find "$PKGDIR" -maxdepth 1 -name '*.pkg.tar.*' ! -name '*.sig' -exec cp -t "$LOCAL" {} +
+fi
+if [ -n "$AUR" ]; then
+  [ -n "$OWNER" ] || OWNER="$(id -u):$(id -g)"
+  [ "${OWNER%:*}" != 0 ] || die "AUR packages are built as a normal user: run from your own account"
+  BUILD="$WORK/aur"; rm -rf "$BUILD"; mkdir -p "$BUILD"; chown "$OWNER" "$BUILD"
+  for p in $AUR; do
+    echo "building $p from the AUR..."
+    AS_OWNER=""; [ "$(id -u)" -ne 0 ] || AS_OWNER="sudo -u #${OWNER%:*} -H"
+    $AS_OWNER bash -c 'set -e; cd "$1"; git clone --depth 1 "https://aur.archlinux.org/$2.git"; cd "$2"; PKGDEST="$1/done" makepkg -f --noconfirm' _ "$BUILD" "$p" || die "could not build $p (are base-devel and its build dependencies installed?)"
+  done
+  find "$BUILD/done" -name '*.pkg.tar.*' ! -name '*.sig' -exec cp -t "$LOCAL" {} +
+fi
+LOCAL_NAMES=""
+shopt -s nullglob
+LOCAL_FILES=("$LOCAL"/*.pkg.tar.*)
+for f in "${LOCAL_FILES[@]}"; do
+  n="$(pacman -Qpq "$f")" || die "not a package: $f"
+  LOCAL_NAMES="$LOCAL_NAMES $n"
+done
+if [ "${#LOCAL_FILES[@]}" -gt 0 ]; then
+  { echo; echo "# the image maker's package files"; printf '%s\n' $LOCAL_NAMES; } >> "$TARGET"
+fi
+
+repo_conf() { # file, repository name, folder, "online" to also use the mirrors
+  { printf '[options]\nHoldPkg = pacman glibc\nArchitecture = auto\nSigLevel = Required DatabaseOptional\nLocalFileSigLevel = Optional\n'
+    [ -z "$2" ] || printf '\n[%s]\nSigLevel = Optional TrustAll\nServer = file://%s\n' "$2" "$3"
+    if [ "$4" = online ]; then printf '\n[core]\nInclude = /etc/pacman.d/mirrorlist\n\n[extra]\nInclude = /etc/pacman.d/mirrorlist\n'; fi
+  } > "$1"
+}
+if [ "$OFFLINE" -eq 1 ]; then
+  echo "fetching every package for installing without internet (several GB)..."
+  REPO="$NACRE/repo"; DB="$WORK/offline-db"
+  rm -rf "$DB"; mkdir -p "$REPO" "$DB"
+  LIST="$(NACRE_PACKAGES="$TARGET" NACRE_PRESET="$NACRE/preset.json" "$SRC/glass-installer" --offline-packages)" || die "could not list the packages"
+  if [ "${#LOCAL_FILES[@]}" -gt 0 ]; then
+    repo-add -q "$LOCAL/nacre-local.db.tar.gz" "${LOCAL_FILES[@]}"
+    repo_conf "$WORK/download.conf" nacre-local "$LOCAL" online
+  else
+    repo_conf "$WORK/download.conf" "" "" online
+  fi
+  # an empty package database makes pacman fetch every dependency too
+  SANDBOX=""; [ "$ROOTLESS" -eq 0 ] || SANDBOX="--disable-sandbox"
+  $AS_ROOT pacman $SANDBOX --config "$WORK/download.conf" --dbpath "$DB" --cachedir "$REPO" --logfile "$WORK/offline.log" --noconfirm -Syw $LIST
+  [ "${#LOCAL_FILES[@]}" -eq 0 ] || $AS_ROOT cp -n "${LOCAL_FILES[@]}" "$REPO/"
+  PKGS=()
+  for f in "$REPO"/*.pkg.tar.*; do [[ "$f" == *.sig ]] || PKGS+=("$f"); done
+  $AS_ROOT repo-add -q "$REPO/nacre.db.tar.gz" "${PKGS[@]}"
+  repo_conf "$NACRE/pacman-install.conf" nacre /usr/share/nacre/repo offline
+elif [ "${#LOCAL_FILES[@]}" -gt 0 ]; then
+  mkdir -p "$NACRE/local"
+  cp "${LOCAL_FILES[@]}" "$NACRE/local/"
+  repo-add -q "$NACRE/local/nacre-local.db.tar.gz" "$NACRE/local"/*.pkg.tar.*
+  repo_conf "$NACRE/pacman-install.conf" nacre-local /usr/share/nacre/local online
+fi
+shopt -u nullglob
 
 # --- boot menus: Nacre names and a serial console for testing/diagnostics
 for f in "$PROFILE"/grub/grub.cfg "$PROFILE"/grub/loopback.cfg "$PROFILE"/syslinux/*.cfg; do
@@ -230,6 +348,9 @@ for f in "$PROFILE"/grub/grub.cfg "$PROFILE"/grub/loopback.cfg "$PROFILE"/syslin
   sed -i -e 's/^timeout=15$/timeout=1/' -e 's/^timeout_style=menu$/timeout_style=hidden/' -e 's/^TIMEOUT .*/TIMEOUT 30/' "$f"
   [ "$SERIAL" -eq 1 ] || sed -i -e 's|archisosearchuuid=%ARCHISO_UUID%|archisosearchuuid=%ARCHISO_UUID% quiet splash loglevel=3 rd.udev.log_level=3 vt.global_cursor_default=0|g' "$f"
   [ "$SERIAL" -eq 1 ] && sed -i -e 's|archisosearchuuid=%ARCHISO_UUID%|archisosearchuuid=%ARCHISO_UUID% console=tty0 console=ttyS0,115200|g' "$f"
+  if [ "$TYPE" = flash ]; then
+    sed -i -e 's/Nacre (live + installer)/Nacre (write to this computer)/g' -e 's|archisosearchuuid=%ARCHISO_UUID%|archisosearchuuid=%ARCHISO_UUID% nacre.mode=flash|g' "$f"
+  fi
 done
 
 # a second entry with basic graphics, for screens that stay black
@@ -238,6 +359,13 @@ add_safe_graphics "$PROFILE"/grub/grub.cfg "$PROFILE"/grub/loopback.cfg "$PROFIL
 
 # --- build (root needed)
 echo "building the ISO into $OUT (this downloads packages and takes several minutes)..."
-$AS_ROOT mkarchiso -v -w "$WORK/mkarchiso" -o "$OUT" "$PROFILE"
-$AS_ROOT chown -R "${OWNER:-$(id -u):$(id -g)}" "$OUT" "$WORK" 2>/dev/null || true
+if [ "$ROOTLESS" -eq 1 ]; then
+  # downloads go to a cache of our own (the system's is read too, if it has what is needed)
+  mkdir -p "$WORK/pkgcache"
+  sed -i "/^#\?CacheDir/d; s|^\[options\]|[options]\nCacheDir = $WORK/pkgcache/ /var/cache/pacman/pkg/|" "$PROFILE/pacman.conf"
+  mkarchiso -v -w "$WORK/mkarchiso" -o "$OUT" "$PROFILE"
+else
+  $AS_ROOT mkarchiso -v -w "$WORK/mkarchiso" -o "$OUT" "$PROFILE"
+  $AS_ROOT chown -R "${OWNER:-$(id -u):$(id -g)}" "$OUT" "$WORK" 2>/dev/null || true
+fi
 ls -lh "$OUT"/*.iso

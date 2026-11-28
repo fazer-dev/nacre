@@ -4,10 +4,10 @@
 //!   glass-installer --setup         the first start of a flashed or reset computer
 //!   glass-installer --plan [--disk /dev/vda] [--bios] [--encrypt] [--setup-later]   print what an install would do
 //!   glass-installer --list-disks    list the disks it would offer
+//!   glass-installer --offline-packages   list what an offline medium must carry
 //!   glass-installer --auto FILE     unattended install from a JSON config (used by automated tests)
 //!   glass-installer --dry-run       the full interface, but nothing is changed
 //! The kernel option nacre.mode=flash starts the flasher. Keys: Tab moves, Enter continues, Space toggles, Esc goes back.
-mod choices;
 mod ui;
 
 use glass_installer::*;
@@ -137,6 +137,13 @@ fn main() {
         }
         return;
     }
+    if flag("--offline-packages") {
+        let preset = Preset::load(std::path::Path::new(&std::env::var("NACRE_PRESET").unwrap_or_else(|_| PRESET_FILE.into())));
+        let mut base = target_packages();
+        base.extend(preset.extra_packages.into_iter().filter(|p| valid_package(p)));
+        println!("{}", offline_packages(&base).join("\n"));
+        return;
+    }
     if flag("--plan") {
         let graphics = match value("--graphics").as_deref() {
             Some("nvidia") => glass_installer::Graphics::Nvidia,
@@ -148,7 +155,7 @@ fn main() {
             _ => glass_installer::Graphics::Auto.resolve(&glass_installer::Graphics::cards(std::path::Path::new("/sys"))),
         };
         let cfg = Config { disk: value("--disk").unwrap_or_else(|| "/dev/vda".into()), username: "user".into(), password: "********".into(), autologin: true, firmware: if flag("--bios") { Firmware::Bios } else { Firmware::Uefi }, serial_console: flag("--serial"), login_screen: !flag("--no-login-screen"), graphics, gaming: flag("--gaming"), encrypt: flag("--encrypt"), passphrase: "********".into(), setup_later: flag("--setup-later"), hardware: glass_installer::hardware::Hardware::detect(std::path::Path::new("/sys")), ..Default::default() };
-        print!("{}", describe(&plan(&cfg, &package_list(DEFAULT_PACKAGES), "/mnt")));
+        print!("{}", describe(&plan(&cfg, &target_packages(), "/mnt")));
         return;
     }
     if let Some(path) = value("--auto") {
@@ -161,7 +168,7 @@ fn main() {
             eprintln!("invalid config: {e}");
             std::process::exit(2);
         }
-        let steps = plan(&cfg, &package_list(DEFAULT_PACKAGES), "/mnt");
+        let steps = plan(&cfg, &target_packages(), "/mnt");
         let res = execute(&steps, "/mnt", |e| match e {
             Event::Step { index, total, title } => println!("GLASS-INSTALL: step {index}/{total} {title}"),
             Event::Line(l) => println!("{l}"),

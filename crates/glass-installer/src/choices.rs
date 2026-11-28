@@ -52,9 +52,9 @@ mod tests {
     fn lists_are_usable_and_every_value_is_accepted() {
         let z = timezones();
         assert!(z.len() > 15 && z[0].0 == "UTC", "{}", z.len());
-        assert!(z.iter().all(|(v, _)| glass_installer::valid_timezone(v).is_ok()), "{:?}", z.iter().find(|(v, _)| glass_installer::valid_timezone(v).is_err()));
+        assert!(z.iter().all(|(v, _)| crate::valid_timezone(v).is_ok()), "{:?}", z.iter().find(|(v, _)| crate::valid_timezone(v).is_err()));
         let l = locales();
         assert!(l.iter().any(|(v, n)| v == "en_US.UTF-8" && n.starts_with("English (United States)")), "{:?}", l.iter().take(3).collect::<Vec<_>>());
-        assert!(l.iter().all(|(v, _)| glass_installer::valid_locale(v).is_ok()), "{:?}", l.iter().find(|(v, _)| glass_installer::valid_locale(v).is_err()));
+        assert!(l.iter().all(|(v, _)| crate::valid_locale(v).is_ok()), "{:?}", l.iter().find(|(v, _)| crate::valid_locale(v).is_err()));
     }
 }

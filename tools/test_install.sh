@@ -22,7 +22,8 @@ check "binaries installed and executable" test -x "$P/bin/glass-shell" -a -x "$P
 check "desktop entry points at the installed binary" grep -qx "Exec=$P/bin/glass-session" "$P/share/applications/glass-desktop.desktop"
 check "docs installed" test -f "$P/share/doc/glass-desktop/UX.md"
 # the programs and files, plus every shipped wallpaper
-N=$((32 + $(find "$(dirname "$0")/../assets/wallpapers" -name '*.jpg' | wc -l)))
+KITN=$(( $(cd "$(dirname "$0")/.." && find tools/iso tools/glass-start tools/glass-useradd packaging assets -type f ! -path '*/__pycache__/*' ! -path 'assets/wallpapers/*' | wc -l) + 3 ))
+N=$((38 + KITN + $(find "$(dirname "$0")/../assets/wallpapers" -name '*.jpg' | wc -l)))
 check "manifest lists $N files" test "$(grep -c '^F ' "$P/share/glass-desktop/install-manifest.txt")" -eq "$N"
 check "session starter installed and executable" test -x "$P/bin/glass-start"
 check "session entry template points at the installed starter" grep -qx "Exec=$P/bin/glass-start" "$P/share/wayland-sessions/glass.desktop"
@@ -39,6 +40,10 @@ check "glass-feedback is installed with its entry" test -x "$P/bin/glass-feedbac
 check "glass-software is installed with its entry" test -x "$P/bin/glass-software" -a -f "$P/share/applications/glass-software.desktop"
 check "glass-print is installed with its entry" test -x "$P/bin/glass-print" -a -f "$P/share/applications/glass-print.desktop"
 check "glass-claude is installed with its entry" test -x "$P/bin/glass-claude" -a -f "$P/share/applications/glass-claude.desktop"
+check "the ISO Creator is installed with its entry" test -x "$P/bin/glass-iso-builder" -a -f "$P/share/applications/glass-iso-builder.desktop"
+check "the ISO Creator finds what it builds from" test -f "$P/share/glass-desktop/kit/tools/iso/build-iso.sh" -a -f "$P/share/glass-desktop/kit/assets/boot/plymouth/nacre.script"
+check "the installed ISO Creator passes its program checks" bash -c '"$0/bin/glass-iso-builder" --check | grep -q "\[ok\]   Nacre programs built" && "$0/bin/glass-iso-builder" --check | grep -q "\[ok\]   Build script found"' "$P"
+check "glass-firewall is installed with its entry" test -x "$P/bin/glass-firewall" -a -f "$P/share/applications/glass-firewall.desktop"
 "$P/bin/glass-calendar" --help >"$T/chelp" 2>&1 && grep -q "glass-calendar" "$T/chelp" && ok "installed glass-calendar --help works" || bad "glass-calendar --help failed"
 check "the Markdown Editor is offered for Markdown" grep -qx "Exec=$P/bin/glass-markdown %F" "$P/share/applications/glass-markdown.desktop"
 "$P/bin/glass-markdown" --help >"$T/mhelp" 2>&1 && grep -q "glass-markdown" "$T/mhelp" && ok "installed glass-markdown --help works" || bad "glass-markdown --help failed"
@@ -58,7 +63,7 @@ check "upgrade keeps the manifest at $N files" test "$(grep -c '^F ' "$P/share/g
 
 # uninstall removes exactly ours
 "$INSTALL" --prefix "$P" --uninstall >"$T/out3" 2>&1 && ok "uninstall succeeds" || bad "uninstall failed: $(cat "$T/out3")"
-check "our binaries and entries are gone" test ! -e "$P/bin/glass-claude" -a ! -e "$P/share/applications/glass-claude.desktop" -a ! -e "$P/bin/glass-print" -a ! -e "$P/share/applications/glass-print.desktop" -a ! -e "$P/bin/glass-software" -a ! -e "$P/share/applications/glass-software.desktop" -a ! -e "$P/bin/glass-feedback" -a ! -e "$P/share/applications/glass-feedback.desktop" -a ! -e "$P/bin/glass-shell" -a ! -e "$P/bin/glass-session" -a ! -e "$P/bin/glass-files" -a ! -e "$P/bin/glass-photos" -a ! -e "$P/bin/glass-reader" -a ! -e "$P/share/applications/glass-reader.desktop" -a ! -e "$P/bin/glass-editor" -a ! -e "$P/share/applications/glass-editor.desktop" -a ! -e "$P/bin/glass-calendar" -a ! -e "$P/share/applications/glass-calendar.desktop" -a ! -e "$P/bin/glass-markdown" -a ! -e "$P/share/applications/glass-markdown.desktop" -a ! -e "$P/share/applications/glass-viewer.desktop" -a ! -e "$P/share/applications/glass-desktop.desktop" -a ! -e "$P/share/applications/glass-files.desktop" -a ! -e "$P/bin/glass-start" -a ! -e "$P/share/wayland-sessions"
+check "our binaries and entries are gone" test ! -e "$P/bin/glass-firewall" -a ! -e "$P/share/applications/glass-firewall.desktop" -a ! -e "$P/bin/glass-iso-builder" -a ! -e "$P/share/applications/glass-iso-builder.desktop" -a ! -e "$P/bin/glass-installer" -a ! -e "$P/bin/glass-recovery" -a ! -e "$P/share/glass-desktop/kit" -a ! -e "$P/bin/glass-claude" -a ! -e "$P/share/applications/glass-claude.desktop" -a ! -e "$P/bin/glass-print" -a ! -e "$P/share/applications/glass-print.desktop" -a ! -e "$P/bin/glass-software" -a ! -e "$P/share/applications/glass-software.desktop" -a ! -e "$P/bin/glass-feedback" -a ! -e "$P/share/applications/glass-feedback.desktop" -a ! -e "$P/bin/glass-shell" -a ! -e "$P/bin/glass-session" -a ! -e "$P/bin/glass-files" -a ! -e "$P/bin/glass-photos" -a ! -e "$P/bin/glass-reader" -a ! -e "$P/share/applications/glass-reader.desktop" -a ! -e "$P/bin/glass-editor" -a ! -e "$P/share/applications/glass-editor.desktop" -a ! -e "$P/bin/glass-calendar" -a ! -e "$P/share/applications/glass-calendar.desktop" -a ! -e "$P/bin/glass-markdown" -a ! -e "$P/share/applications/glass-markdown.desktop" -a ! -e "$P/share/applications/glass-viewer.desktop" -a ! -e "$P/share/applications/glass-desktop.desktop" -a ! -e "$P/share/applications/glass-files.desktop" -a ! -e "$P/bin/glass-start" -a ! -e "$P/share/wayland-sessions"
 check "unrelated files untouched" test "$(cat "$P/bin/unrelated")" = "keep me" -a -f "$P/share/applications/other.desktop"
 check "directories we created are removed" test ! -e "$P/share/doc" -a ! -e "$P/share/glass-desktop"
 check "directories that pre-existed are kept" test -d "$P/bin" -a -d "$P/share/applications"

@@ -1,6 +1,6 @@
 //! The pages: welcome, language and keyboard, where to install, encryption, account, appearance, options, review,
 //! progress and the end. The same pages serve the live installer, the flasher and the first start, in their own order.
-use crate::choices;
+use glass_installer::choices;
 use glass_installer::partition_ui::Editor;
 use glass_installer::*;
 use glass_ui::{Canvas, Rect, Settings, Tokens, hello};
@@ -357,7 +357,7 @@ impl Installer {
                 self.error = e;
                 return;
             }
-            plan(&cfg, &package_list(DEFAULT_PACKAGES), "/mnt")
+            plan(&cfg, &target_packages(), "/mnt")
         };
         let root = if self.mode == Mode::Setup { "" } else { "/mnt" };
         self.log.clear();
