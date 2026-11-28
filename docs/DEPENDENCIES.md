@@ -19,6 +19,7 @@ Generated from `cargo metadata` (2026-11-23, updated 2026-11-27). Direct depende
 | ttf-parser | 0.25.1 | MIT OR Apache-2.0 | glass-ui |
 | unicode-bidi | 0.3.18 | MIT OR Apache-2.0 | glass-ui |
 | unicode-script | 0.5.9 | MIT OR Apache-2.0 | glass-ui |
+| alacritty_terminal | 0.26.0 | Apache-2.0 | glass-claude (with vte, MIT OR Apache-2.0) |
 | softbuffer | 0.4.8 | MIT OR Apache-2.0 | glass-compositor, glass-shell, glass-app |
 | tiny-skia | 0.12.0 | BSD-3-Clause | glass-compositor, glass-gpu, glass-shell, glass-ui |
 | wayland-backend | 0.3.17 | MIT | glass-app |

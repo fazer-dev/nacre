@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Claude Studio
+Comment=A window around the Claude Code command line tool (unofficial)
+Exec=@BINDIR@/glass-claude %f
+Icon=glass-claude
+Terminal=false
+Categories=Development;
+StartupWMClass=glass-claude

@@ -2223,3 +2223,24 @@ fn the_print_window_opens_in_the_session() {
     log_line("[PASS] glass-print opens as a window in the session");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Claude Studio runs in the session around a stand-in for the `claude` command.
+#[test]
+fn claude_studio_opens_in_the_session() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("glass-e2e-claude-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let fake = dir.join("stand-in");
+    std::fs::write(&fake, "#!/bin/sh\n[ \"$1\" = auth ] && { echo '{\"loggedIn\": true}'; exit; }\necho 'a stand-in session'; exec cat\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut c = setup("claude");
+    let mut cmd = Command::new(glass_binary("glass-claude"));
+    cmd.arg(&dir).env("GLASS_CLAUDE_COMMAND", &fake).env("CLAUDE_CONFIG_DIR", dir.join("claude")).env("GLASS_CONFIG_DIR", dir.join("config"));
+    let _app = Client::spawn(cmd, &c.socket_name);
+    assert!(run_until(&mut c, 30, |c| c.desktop.externals.values().any(|e| e.pm.is_some() && e.app_id == "glass-claude")), "no Claude Studio window");
+    frames(&mut c, 60);
+    save(&c, "claude-session.png");
+    log_line("[PASS] glass-claude opens as a window in the session");
+    let _ = std::fs::remove_dir_all(dir);
+}

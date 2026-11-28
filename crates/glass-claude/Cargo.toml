@@ -1,0 +1,18 @@
+[package]
+name = "glass-claude"
+version = "0.1.0"
+edition = "2024"
+description = "A desktop window around the Claude Code command line tool: its terminal, edited files, sessions and limits"
+
+[[bin]]
+name = "glass-claude"
+path = "src/main.rs"
+
+[dev-dependencies]
+serde_json = "1.0.154"
+
+[dependencies]
+glass-ui = { version = "0.1.0", path = "../glass-ui" }
+glass-app = { version = "0.1.0", path = "../glass-app" }
+alacritty_terminal = "0.26"
+serde_json = "1.0.154"

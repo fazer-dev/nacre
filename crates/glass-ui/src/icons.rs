@@ -19,6 +19,7 @@ pub enum Icon {
     Feedback,
     Software,
     Printer,
+    Studio,
 }
 
 /// The icon of one of Glass's own applications, by desktop id or window app id.
@@ -34,6 +35,7 @@ pub fn for_app(id: &str) -> Option<Icon> {
         "glass-feedback" => Some(Icon::Feedback),
         "glass-software" => Some(Icon::Software),
         "glass-print" => Some(Icon::Printer),
+        "glass-claude" => Some(Icon::Studio),
         _ => None,
     }
 }
@@ -144,6 +146,7 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
         Icon::Feedback => ([255, 184, 76, 255], [222, 96, 40, 255]),
         Icon::Software => ([112, 168, 255, 255], [86, 70, 210, 255]),
         Icon::Printer => ([150, 170, 185, 255], [64, 82, 104, 255]),
+        Icon::Studio => ([244, 160, 118, 255], [176, 84, 56, 255]),
     };
     let (white, detail) = icon_tile(c, r, r.w * 0.26, top, bot);
     let (cx, cy, u) = (r.x + r.w / 2.0, r.y + r.h / 2.0, r.w);
@@ -245,6 +248,11 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
             c.polyline(&[(cx - u * 0.12, cy - u * 0.14), (cx - u * 0.1, cy - u * 0.27), (cx + u * 0.1, cy - u * 0.27), (cx + u * 0.12, cy - u * 0.14)], u * 0.055, white);
             c.line(cx, cy - u * 0.05, cx, cy + u * 0.14, u * 0.07, detail);
             c.polyline(&[(cx - u * 0.1, cy + u * 0.06), (cx, cy + u * 0.16), (cx + u * 0.1, cy + u * 0.06)], u * 0.065, detail);
+        }
+        Icon::Studio => {
+            c.polyline(&[(cx - u * 0.24, cy - u * 0.16), (cx - u * 0.05, cy), (cx - u * 0.24, cy + u * 0.16)], u * 0.085, white);
+            c.line(cx + u * 0.03, cy + u * 0.19, cx + u * 0.26, cy + u * 0.19, u * 0.085, white);
+            c.fill_circle(cx + u * 0.17, cy - u * 0.15, u * 0.07, white);
         }
         Icon::Printer => {
             c.fill_rrect(Rect::new(cx - u * 0.17, cy - u * 0.29, u * 0.34, u * 0.2), u * 0.03, white);

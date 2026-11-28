@@ -18,7 +18,7 @@
 Added while the round was running (owner):
 - [x] Sound effects for interactions (bubbly, clean, satisfying), switchable (not yet judged by ear)
 - [x] Sliders with a moving wavy line while adjusted (switchable); wavy electric window border for chosen apps only
-- [ ] A Glass version of github.com/lukpednoi/Anserin/tree/main/src/quickshell/claude (check licence first)
+- [x] A Glass version of the Anserin Claude panel: Claude Studio (own code; tested with a stand-in, not the real `claude`)
 - Always update the installed local copy after changes
 Then: full test run, evidence, install, report.
 
@@ -27,6 +27,8 @@ Desktop
 - [ ] As many good-looking generated wallpapers as practical; one in the style of an OS release becomes the default
 - [ ] Taskbar fully under the user's control: Settings and Notes can be unpinned (and everything else arranged)
 - [ ] Spotlight search, very fast: apps, files and the other things macOS Spotlight finds
+- [ ] Sound pack creator (opened only from Settings) with pack export and import; each sound can be switched off
+- [ ] More display settings, including refresh rate (check what exists first)
 - [ ] Check every screen's padding and margins; nothing overlapping, out of place or contradicting
 - [ ] A creative new name for the whole project and an original logo
 Installing and booting ("installation and boot menus WAY more clean")
@@ -40,6 +42,9 @@ Installing and booting ("installation and boot menus WAY more clean")
 - [ ] Setup opens with "hello" written stroke by stroke in many languages, rainbow, in an Apple-like script, on a fitting
       background; a bottom hint "press any key to begin startup" cycles in the same language
 - [ ] LUKS encryption choice in both installers
+- [ ] A firewall app (ufw underneath); security packages installed and configured by the installer and/or first-boot setup
+- [ ] Installers and flasher detect hardware and fetch the right drivers, so nothing is missing out of the box
+- [ ] External drives: pop-ups and notifications, ask before mounting, auto-mount setting, open and eject
 - [ ] The image carries updated Arch, the default apps, required third-party apps, custom packages and files; login
       screen, account management and everything else verified from the ISO
 

@@ -92,3 +92,10 @@ Environment: Arch Linux; pictures are app test renders or headless compositor fr
   chosen applications only (title-bar menu, or Settings → Windows with six colours).
 - Checks: effect drawing test, scenario (wave moves, settles, switches off; border only on the chosen app; handed to
   the GPU renderer as four strips). Screenshots effects/*.png. GPU cost on real hardware not measured.
+
+## Claude Studio
+- A Glass version of the Anserin Claude panel, written from scratch: terminal running `claude`, edited files with diffs,
+  commands, sessions, model/effort, context, plan limits and tasks.
+- Checks: key and report tests, full window scenario around a stand-in `claude` (hooks and status line really run,
+  including from a folder with a space and quote), session launch. Screenshots claude-studio/*.png (stand-in data).
+- **Not tested:** the real `claude` command.
