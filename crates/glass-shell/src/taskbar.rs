@@ -212,10 +212,19 @@ impl Desktop {
         self.dock_reveal.animating()
     }
     pub fn dock_slots(&self) -> Vec<DockSlot> {
-        let mut v = vec![DockSlot::Launcher];
-        v.extend((0..APPS.len()).filter(|&i| APPS[i].pinned).map(DockSlot::App));
+        let mut v = vec![];
+        if self.settings.bar_launcher {
+            v.push(DockSlot::Launcher);
+        }
+        // the user's pins in their order: built-in and installed applications alike
+        for key in &self.settings.dock_pins {
+            if let Some(a) = bar_items::builtin_of(key) {
+                v.push(DockSlot::App(a));
+            } else if let Some(i) = self.installed.iter().position(|a| &a.id == key) {
+                v.push(DockSlot::Pinned(i));
+            }
+        }
         let pinned = self.pinned_indices();
-        v.extend(pinned.iter().map(|&i| DockSlot::Pinned(i)));
         // every other external window gets its own slot (minimized ones included)
         v.extend(
             self.windows
@@ -223,7 +232,7 @@ impl Desktop {
                 .filter(|w| !w.closing)
                 .filter(|w| match w.app {
                     AppKind::External(id) => !pinned.iter().any(|&i| self.app_matches(i, id)),
-                    kind => !def(kind).pinned,
+                    kind => !self.is_pinned(bar_items::builtin_key(kind)),
                 })
                 .map(|w| DockSlot::Window(w.id)),
         );
@@ -266,6 +275,9 @@ impl Desktop {
     }
     /// Length of the Wi-Fi / sound / battery cluster.
     fn status_len(&self) -> f32 {
+        if !self.settings.bar_status {
+            return 0.0;
+        }
         let mut n = 12.0;
         for (on, w) in [(self.sys.wifi_present, 30.0), (self.sys.volume.is_some(), 30.0), (self.sys.battery.is_some(), 54.0)] {
             if on {
@@ -276,21 +288,29 @@ impl Desktop {
     }
     /// Width of the clock in the top panel (one line: date and time).
     fn panel_clock_len(&self) -> f32 {
+        if !self.settings.bar_clock {
+            return 0.0;
+        }
         if self.settings.clock_show_date { 176.0 } else { 90.0 }
     }
     /// Length of the tray along the bar.
     fn tray_len(&self) -> f32 {
         let icons = self.tray_icons_len() + self.bt_len();
         if self.tray_vertical() {
-            let mut n = 70.0 + 8.0; // clock
+            let mut n = if self.settings.bar_clock { 70.0 + 8.0 } else { 8.0 }; // clock
             for on in [self.sys.wifi_present, self.sys.volume.is_some(), self.sys.battery.is_some()] {
-                if on {
+                if on && self.settings.bar_status {
                     n += 26.0;
                 }
             }
             icons + n + 16.0
         } else {
-            icons + self.status_len() + 6.0 + if self.settings.clock_show_date { 96.0 } else { 70.0 } + 14.0
+            let clock = match (self.settings.bar_clock, self.settings.clock_show_date) {
+                (false, _) => 0.0,
+                (true, true) => 96.0,
+                (true, false) => 70.0,
+            };
+            icons + self.status_len() + 6.0 + clock + 14.0
         }
     }
     /// The status area (Wi-Fi, sound, battery, clock). Clicking it opens Quick Settings.
@@ -303,7 +323,7 @@ impl Desktop {
         }
         let d = self.dock_rect();
         let n = self.tray_len();
-        let sd = 16.0; // show-desktop sliver
+        let sd = if self.settings.bar_show_desktop { 16.0 } else { 0.0 }; // show-desktop sliver
         if self.tray_vertical() {
             Rect::new(d.x + 4.0, d.bottom() - sd - n - 4.0, d.w - 8.0, n)
         } else {
@@ -313,6 +333,10 @@ impl Desktop {
     /// The clock: opens the calendar.
     pub fn clock_rect(&self) -> Rect {
         let tr = self.tray_rect();
+        if !self.settings.bar_clock {
+            // nowhere, but still marking where the status area ends
+            return if self.tray_vertical() { Rect::new(tr.x, tr.bottom(), 0.0, 0.0) } else { Rect::new(tr.right(), tr.y, 0.0, 0.0) };
+        }
         if self.has_panel() {
             let p = self.panel_rect();
             let w = self.panel_clock_len();
@@ -328,7 +352,7 @@ impl Desktop {
     }
     /// The thin "show desktop" button at the far end of the bar (the panel styles have none).
     pub fn show_desktop_rect(&self) -> Rect {
-        if self.has_panel() {
+        if self.has_panel() || !self.settings.bar_show_desktop {
             return Rect::new(-100.0, -100.0, 0.0, 0.0);
         }
         let d = self.dock_rect();
@@ -340,6 +364,9 @@ impl Desktop {
     }
     /// The Wi-Fi / sound / battery cluster: clicking it opens Quick Settings (the clock beside it opens the calendar).
     pub fn qs_button_rect(&self) -> Rect {
+        if !self.settings.bar_status {
+            return Rect::new(-100.0, -100.0, 0.0, 0.0);
+        }
         // other programs' icons come first in the status area
         let (tr, ck, icons) = (self.tray_rect(), self.clock_rect(), self.tray_icons_len() + self.bt_len());
         if self.has_panel() {
@@ -508,6 +535,25 @@ impl Desktop {
             self.draw_tray(c);
         }
         c.end_layer();
+        if let Some(key) = self.dragged_pin() {
+            let s = self.icon_size() * 1.12;
+            let (mx, my) = (self.ui.mx, self.ui.my);
+            let r = Rect::new(mx - s / 2.0, my - s / 2.0, s, s);
+            c.begin_layer(r.inset(-90.0), 1.0);
+            let themed = self.installed.iter().position(|a| a.id == key).and_then(|i| self.installed_icon(i));
+            match themed {
+                Some(pm) => glass_ui::icons::themed_icon(c, r, &pm),
+                None => app_icon(c, r, bar_items::builtin_of(&key).map(|a| APPS[a].icon).or_else(|| glass_ui::icons::for_app(&key)).unwrap_or(Icon::Generic)),
+            }
+            if self.drag_would_unpin() {
+                let label = "Release to unpin";
+                let w = c.text_width(label, 12.5, true) + 22.0;
+                let pill = Rect::new((mx - w / 2.0).clamp(4.0, self.w - w - 4.0), r.y - 32.0, w, 24.0);
+                c.glass(pill, 12.0, &t);
+                c.text(pill.x + 11.0, pill.y + 16.5, label, 12.5, true, t.text);
+            }
+            c.end_layer();
+        }
     }
 
     /// The top panel: a thin glass strip with the Glass menu / Activities on the left, the clock and the status icons.
@@ -556,24 +602,26 @@ impl Desktop {
         }
         let col = t.text;
         let mut x = qb.x + 12.0;
-        if self.sys.wifi_present {
+        if self.sys.wifi_present && self.settings.bar_status {
             let sig = self.sys.wifi_list.iter().find(|n| n.active).map(|n| n.signal).unwrap_or(0);
             let on = self.sys.wifi_on && self.sys.wifi_active.is_some();
             signal_bars(c, x, cy - 7.0, if on { sig } else { 0 }, col, t.wash(80));
             x += 30.0;
         }
-        if let Some((v, m)) = self.sys.volume {
+        if let Some((v, m)) = self.sys.volume.filter(|_| self.settings.bar_status) {
             speaker(c, x, cy - 7.0, m || v == 0, v, col);
             x += 30.0;
         }
-        if let Some((pct, ch)) = self.sys.battery {
+        if let Some((pct, ch)) = self.sys.battery.filter(|_| self.settings.bar_status) {
             battery_icon(c, x, cy - 6.0, pct, ch, col);
         }
         let now = chrono::Local::now();
         let time = if self.settings.clock_24h { now.format("%H:%M").to_string() } else { now.format("%-I:%M %p").to_string() };
         let line = if self.settings.clock_show_date { format!("{}  {}", now.format("%a %b %-d"), time) } else { time };
         let lw = c.text_width(&line, 14.0, true);
-        c.text(ck.x + (ck.w - lw) / 2.0, cy + 5.0, &line, 14.0, true, col);
+        if self.settings.bar_clock {
+            c.text(ck.x + (ck.w - lw) / 2.0, cy + 5.0, &line, 14.0, true, col);
+        }
         self.draw_tray_icons(c);
         self.draw_bt_icon(c);
         c.end_layer();
@@ -597,19 +645,22 @@ impl Desktop {
         if self.tray_vertical() {
             let cx = tr.x + tr.w / 2.0;
             let mut y = qb.y + 8.0;
-            if self.sys.wifi_present {
+            if self.sys.wifi_present && self.settings.bar_status {
                 let sig = self.sys.wifi_list.iter().find(|n| n.active).map(|n| n.signal).unwrap_or(0);
                 let on = self.sys.wifi_on && self.sys.wifi_active.is_some();
                 signal_bars(c, cx - 9.0, y, if on { sig } else { 0 }, col, t.wash(80));
                 y += 26.0;
             }
-            if let Some((v, m)) = self.sys.volume {
+            if let Some((v, m)) = self.sys.volume.filter(|_| self.settings.bar_status) {
                 speaker(c, cx - 10.0, y, m || v == 0, v, col);
                 y += 26.0;
             }
-            if let Some((p, ch)) = self.sys.battery {
+            if let Some((p, ch)) = self.sys.battery.filter(|_| self.settings.bar_status) {
                 battery_icon(c, cx - 12.0, y, p, ch, col);
                 y += 26.0;
+            }
+            if !self.settings.bar_clock {
+                return self.draw_show_desktop(c);
             }
             // compact clock: "3:45" over "PM"
             let (hm, ap) = match time.rsplit_once(' ') {
@@ -625,22 +676,23 @@ impl Desktop {
         } else {
             let mut x = qb.x + 12.0;
             let cy = tr.y + tr.h / 2.0;
-            if self.sys.wifi_present {
+            if self.sys.wifi_present && self.settings.bar_status {
                 let sig = self.sys.wifi_list.iter().find(|n| n.active).map(|n| n.signal).unwrap_or(0);
                 let on = self.sys.wifi_on && self.sys.wifi_active.is_some();
                 signal_bars(c, x, cy - 7.0, if on { sig } else { 0 }, col, t.wash(80));
                 x += 30.0;
             }
-            if let Some((v, m)) = self.sys.volume {
+            if let Some((v, m)) = self.sys.volume.filter(|_| self.settings.bar_status) {
                 speaker(c, x, cy - 7.0, m || v == 0, v, col);
                 x += 30.0;
             }
-            if let Some((p, ch)) = self.sys.battery {
+            if let Some((p, ch)) = self.sys.battery.filter(|_| self.settings.bar_status) {
                 battery_icon(c, x, cy - 6.0, p, ch, col);
                 x += 54.0;
             }
             let tw = c.text_width(&time, 14.0, true);
-            if date.is_empty() {
+            if !self.settings.bar_clock {
+            } else if date.is_empty() {
                 c.text(x + 6.0, cy + 5.0, &time, 14.0, true, col);
             } else {
                 c.text(x + (90.0 - tw).max(0.0), cy - 2.0, &time, 14.0, true, col);
@@ -648,7 +700,13 @@ impl Desktop {
                 c.text(x + (90.0 - dw).max(0.0), cy + 13.0, &date, 11.0, false, t.text_dim);
             }
         }
-        // show desktop
+        self.draw_show_desktop(c);
+    }
+    fn draw_show_desktop(&mut self, c: &mut Canvas) {
+        if !self.settings.bar_show_desktop {
+            return;
+        }
+        let t = self.tokens.clone();
         let sd = self.show_desktop_rect();
         let hov = sd.contains(self.ui.mx, self.ui.my);
         // a thin inset hairline (the whole rect is the click target)

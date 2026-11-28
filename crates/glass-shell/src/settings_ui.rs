@@ -1401,6 +1401,7 @@ impl Desktop {
     pub(super) fn page_taskbar(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
         // ---- style: a live preview you can flip through, plus the list
+        self.taskbar_items_settings(c);
         self.caption(c, "Style");
         let card = self.card(c, 188.0);
         let style = self.settings.bar_style.min(4);

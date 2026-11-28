@@ -25,7 +25,7 @@ Then: full test run, evidence, install, report.
 ## Round 30 — the owner's next list (added 2026-11-28; after round 29's items). "The last big round: after it, maintenance."
 Desktop
 - [ ] As many good-looking generated wallpapers as practical; one in the style of an OS release becomes the default
-- [ ] Taskbar fully under the user's control: Settings and Notes can be unpinned (and everything else arranged)
+- [x] Taskbar fully under the user's control: Settings and Notes can be unpinned (and everything else arranged)
 - [ ] Spotlight search, very fast: apps, files and the other things macOS Spotlight finds
 - [ ] Sound pack creator (opened only from Settings) with pack export and import; each sound can be switched off
 - [ ] More display settings, including refresh rate (check what exists first)

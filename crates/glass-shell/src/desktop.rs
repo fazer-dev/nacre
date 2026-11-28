@@ -53,6 +53,8 @@ pub mod notes;
 mod graphics_ui;
 #[path = "sounds_ui.rs"]
 mod sounds_ui;
+#[path = "bar_items.rs"]
+pub mod bar_items;
 #[path = "electric_ui.rs"]
 pub mod electric_ui;
 #[path = "printers_ui.rs"]
@@ -103,17 +105,15 @@ pub enum AppKind {
     External(u32),
 }
 pub struct AppDef {
-    /// Always in the taskbar (others appear there only while open).
-    pub pinned: bool,
     pub kind: AppKind,
     pub name: &'static str,
     pub icon: Icon,
     pub size: (f32, f32),
 }
 pub const APPS: [AppDef; 3] = [
-    AppDef { pinned: true, kind: AppKind::Settings, name: "Settings", icon: Icon::Settings, size: (800.0, 600.0) },
-    AppDef { pinned: true, kind: AppKind::Notes, name: "Notes", icon: Icon::Notes, size: (480.0, 360.0) },
-    AppDef { pinned: false, kind: AppKind::Tasks, name: "Task Manager", icon: Icon::Tasks, size: (860.0, 580.0) },
+    AppDef { kind: AppKind::Settings, name: "Settings", icon: Icon::Settings, size: (800.0, 600.0) },
+    AppDef { kind: AppKind::Notes, name: "Notes", icon: Icon::Notes, size: (480.0, 360.0) },
+    AppDef { kind: AppKind::Tasks, name: "Task Manager", icon: Icon::Tasks, size: (860.0, 580.0) },
 ];
 /// Launcher button + one dock slot per app.
 pub const DOCK_N: usize = APPS.len() + 1;
@@ -268,6 +268,7 @@ pub struct Desktop {
     launcher_bar_drag: bool,
     /// Keyboard focus inside the dock (F2): index of the focused slot.
     pub dock_focus: Option<usize>,
+    dock_drag: Option<bar_items::DockDrag>,
     desktop_shown: Vec<u32>,
     drag_stretch: Spring,
     pub dock_reveal: Spring,
@@ -578,6 +579,7 @@ impl Desktop {
             launcher_wheel_acc: 0.0,
             launcher_bar_drag: false,
             dock_focus: None,
+            dock_drag: None,
             desktop_shown: vec![],
             drag_stretch: Spring::new(1.0, SPRING_HOVER),
             dock_reveal: Spring::new(1.0, SPRING_SMOOTH),
@@ -1855,6 +1857,8 @@ impl Desktop {
     }
 
     fn handle_pointer(&mut self) {
+        // a taskbar item being held or dragged
+        self.update_dock_drag();
         let (mx, my) = (self.ui.mx, self.ui.my);
         if self.input_captured() || self.kiosk {
             self.rclicked = false;
@@ -2013,7 +2017,7 @@ impl Desktop {
             let slots = self.dock_slots();
             for (i, slot) in slots.iter().enumerate() {
                 if self.dock_item(i).contains(mx, my) {
-                    self.activate_dock_slot(*slot);
+                    self.press_dock(*slot);
                     break;
                 }
             }

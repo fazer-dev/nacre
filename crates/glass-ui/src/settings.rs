@@ -61,6 +61,14 @@ pub struct Settings {
     pub legibility: bool,
     /// Applications pinned to the dock, as desktop-file ids. Pins that are not installed are simply not shown.
     pub dock_pins: Vec<String>,
+    /// 1 once the built-in applications are listed in `dock_pins` like any other.
+    pub dock_version: u8,
+    /// The taskbar's own parts: start button, clock, Wi-Fi/sound/battery, app tray icons, show-desktop button.
+    pub bar_launcher: bool,
+    pub bar_clock: bool,
+    pub bar_status: bool,
+    pub bar_tray: bool,
+    pub bar_show_desktop: bool,
     /// Specular rim strength 0..1.
     pub specular: f32,
     /// 0 = fully frosted interior, 1 = nearly clear glass (the backdrop stays sharp).
@@ -262,7 +270,13 @@ impl Default for Settings {
             monitors: vec![],
             vrr: true,
             legibility: true,
-            dock_pins: vec!["glass-files.desktop".into()],
+            dock_pins: vec!["glass:settings".into(), "glass:notes".into(), "glass-files.desktop".into()],
+            dock_version: 1,
+            bar_launcher: true,
+            bar_clock: true,
+            bar_status: true,
+            bar_tray: true,
+            bar_show_desktop: true,
             specular: 0.18,
             clarity: 0.55,
             vibrancy: 0.25,
@@ -600,6 +614,12 @@ impl Settings {
         };
         match serde_json::from_str::<Settings>(&text) {
             Ok(mut s) => {
+                // older files: Settings and Notes were always on the taskbar; they are ordinary pins now
+                if serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|v| v.get("dock_version").is_none()) {
+                    s.dock_pins.retain(|p| p != "glass:settings" && p != "glass:notes");
+                    s.dock_pins.splice(0..0, ["glass:settings".to_string(), "glass:notes".to_string()]);
+                }
+                s.dock_version = 1;
                 s.sanitize();
                 Loaded { settings: s, notice: None }
             }
@@ -636,6 +656,21 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_and_notes_become_ordinary_pins_once() {
+        let dir = std::env::temp_dir().join(format!("glass-pins-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.json"), r#"{"dock_pins":["glass-files.desktop","firefox.desktop"]}"#).unwrap();
+        let s = Settings::load_checked_in(&dir).settings;
+        assert_eq!(s.dock_pins, ["glass:settings", "glass:notes", "glass-files.desktop", "firefox.desktop"]);
+        // after the user unpins them they stay gone
+        let mut s = s;
+        s.dock_pins.retain(|p| p != "glass:settings" && p != "glass:notes");
+        s.save_in(&dir).unwrap();
+        assert_eq!(Settings::load_checked_in(&dir).settings.dock_pins, ["glass-files.desktop", "firefox.desktop"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     fn tmpdir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("glass-settings-{}-{tag}", std::process::id()));

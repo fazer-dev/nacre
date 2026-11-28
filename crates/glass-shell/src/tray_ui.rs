@@ -119,7 +119,7 @@ impl Desktop {
         self.tray_ui.items.iter().filter(|i| !shown.contains(&i.key.as_str())).cloned().collect()
     }
     pub fn tray_slots(&self) -> Vec<Slot> {
-        if self.kiosk {
+        if self.kiosk || !self.settings.bar_tray {
             return vec![];
         }
         let shown = self.tray_shown();

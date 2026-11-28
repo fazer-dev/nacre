@@ -21,6 +21,9 @@ pub enum CtxAct {
     MoveToDesktop(u32, usize),
     /// Turn the electric border on or off for the application of this window.
     Electric(u32, bool),
+    /// Move a pin toward the start (-1) or the end (+1) of the taskbar.
+    ShiftPin(String, i32),
+    HideStart,
     RemoveWidget(usize),
     AddWidget(&'static str),
     WidgetSize(usize, usize),
@@ -184,8 +187,15 @@ impl Desktop {
             }
             let mut items: Vec<(String, CtxAct)> = vec![];
             let wins: Vec<usize> = match slot {
-                DockSlot::Launcher => vec![],
-                DockSlot::App(a) => (0..self.windows.len()).filter(|&k| self.windows[k].app == APPS[*a].kind && !self.windows[k].closing).collect(),
+                DockSlot::Launcher => {
+                    items.push(("Taskbar settings…".into(), CtxAct::Page(P_TASKBAR)));
+                    items.push(("Hide this button".into(), CtxAct::HideStart));
+                    vec![]
+                }
+                DockSlot::App(a) => {
+                    items.push(("Unpin from taskbar".into(), CtxAct::Unpin(bar_items::builtin_key(APPS[*a].kind).into())));
+                    (0..self.windows.len()).filter(|&k| self.windows[k].app == APPS[*a].kind && !self.windows[k].closing).collect()
+                }
                 DockSlot::Pinned(p) => {
                     // the app's own actions first (New Window, ...), then pin/unpin
                     items.extend(self.installed[*p].actions.iter().map(|a| (a.name.clone(), CtxAct::Launch(a.argv.clone()))));
@@ -196,10 +206,25 @@ impl Desktop {
                 DockSlot::Window(id) => {
                     if let Some(idx) = self.installed_for_window(*id) {
                         items.push(self.pin_item(idx));
+                    } else if let Some(key) = self.slot_key(*slot) {
+                        items.push(("Pin to taskbar".into(), CtxAct::Pin(key)));
                     }
                     self.windows.iter().position(|w| w.id == *id).into_iter().collect()
                 }
             };
+            if matches!(slot, DockSlot::App(_) | DockSlot::Pinned(_)) {
+                if let Some(key) = self.slot_key(*slot) {
+                    let shown = self.shown_pins();
+                    let at = shown.iter().position(|p| *p == key).unwrap_or(0);
+                    let (back, on) = if self.bar_vertical() { ("Move up", "Move down") } else { ("Move left", "Move right") };
+                    if at > 0 {
+                        items.push((back.into(), CtxAct::ShiftPin(key.clone(), -1)));
+                    }
+                    if at + 1 < shown.len() {
+                        items.push((on.into(), CtxAct::ShiftPin(key, 1)));
+                    }
+                }
+            }
             if let Some(&k) = wins.last() {
                 if self.windows[k].minimized {
                     items.push(("Restore window".into(), CtxAct::Show(self.windows[k].id)));
@@ -217,15 +242,13 @@ impl Desktop {
     }
     pub fn apply_ctx(&mut self, act: CtxAct) {
         match act {
-            CtxAct::Pin(id) => {
-                if !self.settings.dock_pins.contains(&id) {
-                    self.settings.dock_pins.push(id);
-                }
+            CtxAct::Pin(id) => self.pin(&id),
+            CtxAct::Unpin(id) => self.unpin(&id),
+            CtxAct::ShiftPin(id, by) => self.shift_pin(&id, by),
+            CtxAct::HideStart => {
+                self.settings.bar_launcher = false;
                 self.settings_dirty = true;
-            }
-            CtxAct::Unpin(id) => {
-                self.settings.dock_pins.retain(|p| p != &id);
-                self.settings_dirty = true;
+                self.notify("Start button hidden", "The Super key still opens the start menu. Bring it back in Settings → Desktop & Taskbar.");
             }
             CtxAct::Close(wid) => {
                 if let Some(i) = self.windows.iter().position(|w| w.id == wid) {

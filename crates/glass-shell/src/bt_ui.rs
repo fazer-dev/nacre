@@ -123,7 +123,7 @@ impl Desktop {
     // ------------------------------------------------------------------ the taskbar icon and pop-up
     /// Space the icon needs along the bar.
     pub(super) fn bt_len(&self) -> f32 {
-        if self.sys.bt_present && !self.kiosk { BT_CELL + 8.0 } else { 0.0 }
+        if self.sys.bt_present && !self.kiosk && self.settings.bar_status { BT_CELL + 8.0 } else { 0.0 }
     }
     pub fn bt_icon_rect(&self) -> Rect {
         if self.bt_len() == 0.0 {

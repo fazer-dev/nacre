@@ -1392,7 +1392,7 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
     s.shot(shots, "44-software-pin-buttons.png");
     sclick(s, &name);
     s.check("Software page: the same button now unpins", s.d.settings.dock_pins.is_empty(), format!("{:?}", s.d.settings.dock_pins));
-    s.d.settings.dock_pins = vec!["glass-files.desktop".into()];
+    s.d.settings.dock_pins = Settings::default().dock_pins;
 
     // ---- snap layouts on hover over the maximize button
     s.d.windows.clear();
@@ -2435,6 +2435,106 @@ mod focused {
         fn can_go_previous(&self) -> bool {
             true
         }
+    }
+
+    #[test]
+    fn the_taskbar_is_arranged_by_the_user() {
+        let _turn = serial();
+        let mut h = fresh("pins");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let s = &mut h;
+        s.d.windows.clear();
+        s.d.installed = vec![crate::apps::DesktopApp { id: "glass-files.desktop".into(), name: "Files".into(), ..Default::default() }];
+        s.settle();
+        let keys = |s: &Harness| s.d.dock_slots().into_iter().filter_map(|k| s.d.slot_key(k)).collect::<Vec<_>>();
+        let centre = |s: &Harness, i: usize| {
+            let r = s.d.dock_item(i);
+            (r.x + r.w / 2.0, r.y + r.h / 2.0)
+        };
+        s.check("Settings, Notes and Files are pins like any other", keys(s) == ["glass:settings", "glass:notes", "glass-files.desktop"], format!("{:?}", keys(s)));
+        // a click still opens
+        let p = centre(s, 2);
+        s.click(p.0, p.1);
+        s.settle();
+        s.check("a click on a pin opens it", s.d.windows.iter().any(|w| w.app == AppKind::Notes), "opened".into());
+        s.d.windows.clear();
+        s.settle();
+        // drag Files in front of Settings
+        let (from, to) = (centre(s, 3), centre(s, 1));
+        s.drag(from, (to.0 - 12.0, to.1));
+        s.settle();
+        s.check("dragging along the bar reorders, without opening", keys(s) == ["glass-files.desktop", "glass:settings", "glass:notes"] && s.d.windows.is_empty(), format!("{:?}", keys(s)));
+        // drag Notes off the bar
+        let from = centre(s, 3);
+        s.mv(from.0, from.1);
+        s.d.pointer_button(true);
+        s.frame();
+        s.mv(from.0 + 40.0, from.1 - 260.0);
+        s.check("far from the bar it says it will unpin", s.d.drag_would_unpin(), "pill".into());
+        s.shot(shots_dir.as_deref(), "167-unpin-drag.png");
+        s.d.pointer_button(false);
+        s.settle();
+        s.check("dropped there, Notes is unpinned", keys(s) == ["glass-files.desktop", "glass:settings"], format!("{:?}", keys(s)));
+        // Settings through its menu
+        let p = centre(s, 2);
+        s.mv(p.0, p.1);
+        s.d.pointer_button_right(true);
+        s.frame();
+        s.d.pointer_button_right(false);
+        s.settle();
+        let items: Vec<String> = s.d.ctx.as_ref().map(|c| c.items.iter().map(|i| i.0.clone()).collect()).unwrap_or_default();
+        s.check("its menu unpins and moves it", items.iter().any(|i| i == "Unpin from taskbar") && items.iter().any(|i| i == "Move left"), format!("{items:?}"));
+        let k = items.iter().position(|i| i == "Unpin from taskbar").unwrap_or(0);
+        let r = s.d.ctx_item_rect(k).unwrap();
+        s.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        s.settle();
+        s.check("Settings can be taken off the taskbar", keys(s) == ["glass-files.desktop"], format!("{:?}", keys(s)));
+        // an open, unpinned app still shows while it runs, and can be pinned again
+        s.d.open_app(AppKind::Settings);
+        s.settle();
+        s.check("while open it is listed", keys(s).contains(&"glass:settings".to_string()), format!("{:?}", keys(s)));
+        // the page: pin again, order, and hide the bar's parts
+        s.d.open_settings_page(P_TASKBAR);
+        s.settle();
+        s.shot(shots_dir.as_deref(), "168-taskbar-items.png");
+        let press = |s: &mut Harness, label: &str| {
+            // scroll the page until the control is in view
+            for _ in 0..60 {
+                let r = s.d.srect(label).unwrap_or_else(|| panic!("no {label}"));
+                let win = s.d.windows.last().unwrap().rect;
+                let view = s.d.settings_view(win);
+                if r.y >= view.y && r.bottom() <= view.bottom() {
+                    s.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
+                    s.settle();
+                    return;
+                }
+                s.mv(view.x + view.w / 2.0, view.y + view.h / 2.0);
+                s.d.wheel(if r.y < view.y { -1.0 } else { 1.0 });
+                s.settle();
+            }
+            panic!("{label} never came into view");
+        };
+        press(s, "Notes");
+        press(s, "pin ↑:glass:notes");
+        s.check("pinned again from Settings and moved up", s.d.shown_pins() == ["glass:notes", "glass-files.desktop"], format!("{:?}", s.d.shown_pins()));
+        for part in ["Start button", "Clock", "Wi-Fi, sound and battery", "App tray icons", "Show-desktop button"] {
+            press(s, part);
+        }
+        let none = |r: Rect| r.w <= 0.0 || r.h <= 0.0;
+        s.check("every part of the bar can be hidden", !s.d.dock_slots().contains(&DockSlot::Launcher) && none(s.d.clock_rect()) && none(s.d.qs_button_rect()) && none(s.d.show_desktop_rect()), "hidden".into());
+        s.d.run_action("launcher");
+        s.settle();
+        s.check("the start menu still opens from the keyboard", s.d.launcher_open, "open".into());
+        s.d.run_action("launcher");
+        s.shot(shots_dir.as_deref(), "169-bare-taskbar.png");
+        for style in 0..4 {
+            s.d.settings.bar_style = style;
+            for vertical in [0, 1] {
+                s.d.settings.dock_pos = vertical;
+                s.settle();
+            }
+        }
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
     }
 
     #[test]
