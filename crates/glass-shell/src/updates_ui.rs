@@ -50,7 +50,7 @@ impl Desktop {
     }
     pub fn check_updates(&mut self, by_itself: bool) {
         let Some(system) = self.updates.system.clone() else { return };
-        if self.updates.rx.is_some() {
+        if self.updates.rx.is_some() || self.indexing {
             return;
         }
         let (tx, rx) = channel();

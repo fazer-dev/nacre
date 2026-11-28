@@ -2438,6 +2438,134 @@ mod focused {
     }
 
     #[test]
+    fn spotlight_finds_everything_and_acts_on_it() {
+        use crate::desktop::spotlight::Act;
+        let _turn = serial();
+        let mut h = fresh("spotlight");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let s = &mut h;
+        s.d.windows.clear();
+        let home = std::env::temp_dir().join(format!("glass-spot-home-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        for (p, t) in [("Documents/Garden plan.md", "plant the tulips in autumn"), ("Documents/Taxes/tax return 2025.pdf", "x"), ("Downloads/garden-tools.csv", "spade"), ("Pictures/garden gate.png", ""), ("Music/song.mp3", "x")] {
+            let path = home.join(p);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, t).unwrap();
+        }
+        let mut pm = tiny_skia::Pixmap::new(300, 200).unwrap();
+        pm.fill(tiny_skia::Color::from_rgba8(60, 150, 90, 255));
+        pm.save_png(home.join("Pictures/garden gate.png")).unwrap();
+        let cal = glass_ui::settings::config_dir().join("calendar");
+        std::fs::create_dir_all(&cal).unwrap();
+        std::fs::write(cal.join("events.json"), r#"{"events":[{"id":"1","calendar":"local","title":"Garden show","location":"Town hall","start":{"Date":"2026-12-04"},"end":{"Date":"2026-12-05"}}]}"#).unwrap();
+        s.d.installed = vec![crate::apps::DesktopApp { id: "gimp.desktop".into(), name: "GNU Image Manipulation Program".into(), argv: vec!["gimp".into()], ..Default::default() }, crate::apps::DesktopApp { id: "gnome-calculator.desktop".into(), name: "Calculator".into(), argv: vec!["gnome-calculator".into()], ..Default::default() }];
+        s.d.external_launch = true;
+        s.d.load_widgets();
+        s.d.load_stickies();
+        let note = s.d.new_note(300.0, 300.0).unwrap();
+        s.d.paste_text(Some("water the garden".into()));
+        s.d.finish_note();
+        s.check("the sticky note holds its words", s.d.note_text(note).is_some_and(|t| t == "water the garden"), format!("{:?}", s.d.note_text(note)));
+        s.d.start_search(home.clone());
+        let typed = |s: &mut Harness, q: &str| {
+            if s.d.spotlight.open.is_none() {
+                s.d.run_action("search");
+            }
+            if !s.d.spotlight.open.as_ref().unwrap().field.text().is_empty() {
+                s.d.key_escape();
+            }
+            for ch in q.chars() {
+                s.d.key_text(&ch.to_string());
+            }
+            for _ in 0..100 {
+                s.frame();
+                if !s.d.spotlight_waiting() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            s.settle();
+        };
+        let has = |s: &Harness, category: &str, title: &str| s.d.spotlight_rows().iter().any(|r| (r.category == category || r.category == "Top Hit") && r.title.contains(title));
+        let rows = |s: &Harness| format!("{:?}", s.d.spotlight_rows().iter().map(|r| format!("{}:{}", r.category, r.title)).collect::<Vec<_>>());
+        // give the first index a moment
+        for _ in 0..100 {
+            typed(s, "garden");
+            if has(s, "Documents", "Garden plan") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        s.check("files, folders, notes and events are found together", has(s, "Documents", "Garden plan.md") && has(s, "Documents", "garden-tools.csv") && has(s, "Notes", "water the garden") && has(s, "Events", "Garden show"), rows(s));
+        s.check("the web search comes last", s.d.spotlight_rows().last().is_some_and(|r| r.category == "Web"), rows(s));
+        s.shot(shots_dir.as_deref(), "170-spotlight.png");
+        // the preview of a picture
+        let at = s.d.spotlight_rows().iter().position(|r| r.title == "garden gate.png").expect("the picture");
+        for _ in 0..at {
+            s.d.key_down();
+        }
+        for _ in 0..40 {
+            s.frame();
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        s.shot(shots_dir.as_deref(), "171-spotlight-preview.png");
+        s.d.events.clear();
+        s.d.key_tab();
+        s.check("Tab shows the file where it is", s.d.spotlight.open.is_none() && s.d.events.iter().any(|e| matches!(e, ShellEvent::Launch { argv } if argv.contains(&"--select".to_string()) && argv.last().is_some_and(|p| p.ends_with("garden gate.png")))), format!("{:?}", s.d.events));
+        typed(s, "tulips");
+        s.check("words inside a text file are found", has(s, "In files", "Garden plan.md"), rows(s));
+        s.d.events.clear();
+        s.d.key_enter();
+        s.check("Enter opens the file", s.d.events.iter().any(|e| matches!(e, ShellEvent::Launch { argv } if argv[0] == "xdg-open")), format!("{:?}", s.d.events));
+        typed(s, "calc");
+        s.check("applications first", s.d.spotlight_rows()[0].title == "Calculator", rows(s));
+        typed(s, "gimp");
+        s.check("initials find a long name", has(s, "Applications", "GNU Image Manipulation Program"), rows(s));
+        typed(s, "12*(3+4)");
+        s.check("sums are worked out", s.d.spotlight_rows()[0].title.ends_with("= 84"), rows(s));
+        s.d.events.clear();
+        s.d.key_enter();
+        s.check("and copied", s.d.events.contains(&ShellEvent::SetClipboard("84".into())), format!("{:?}", s.d.events));
+        typed(s, "100 km in miles");
+        s.check("units are converted", s.d.spotlight_rows()[0].title.contains("62.13712 mi"), rows(s));
+        typed(s, "wallpaper");
+        s.check("settings are found", s.d.spotlight_rows().iter().any(|r| matches!(r.act, Act::Setting(..))), rows(s));
+        s.shot(shots_dir.as_deref(), "172-spotlight-settings.png");
+        let i = s.d.spotlight_rows().iter().position(|r| matches!(r.act, Act::Setting(..))).unwrap();
+        for _ in 0..i {
+            s.d.key_down();
+        }
+        s.d.key_enter();
+        s.settle();
+        s.check("and open at the right page", s.d.windows.last().is_some_and(|w| w.app == AppKind::Settings), "settings".into());
+        s.d.windows.clear();
+        typed(s, "shut down");
+        s.check("actions are offered", matches!(s.d.spotlight_rows()[0].act, Act::Do("shutdown")), rows(s));
+        s.d.key_enter();
+        s.settle();
+        s.check("shutting down asks for a second Enter", s.d.spotlight.open.is_some(), "armed".into());
+        s.d.key_escape();
+        typed(s, "dark mode");
+        let dark = s.d.tokens.dark;
+        s.d.key_enter();
+        s.settle();
+        s.check("an action does its work", s.d.tokens.dark != dark, format!("{dark}"));
+        // clicking, and closing
+        typed(s, "sticky");
+        let r = s.d.crop_rect_of("spot:0").expect("a row");
+        s.click(r.x + 30.0, r.y + r.h / 2.0);
+        s.settle();
+        s.check("a click chooses a row", s.d.spotlight.open.is_none(), rows(s));
+        s.d.run_action("search");
+        s.settle();
+        s.shot(shots_dir.as_deref(), "173-spotlight-empty.png");
+        s.d.key_escape();
+        s.check("Escape closes the empty field", s.d.spotlight.open.is_none(), "closed".into());
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
     fn the_taskbar_is_arranged_by_the_user() {
         let _turn = serial();
         let mut h = fresh("pins");

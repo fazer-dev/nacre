@@ -1,0 +1,7 @@
+[package]
+name = "glass-search"
+version = "0.1.0"
+edition = "2024"
+description = "The search engine behind Spotlight: a file index, matching, text inside files and unit conversion"
+
+[dependencies]

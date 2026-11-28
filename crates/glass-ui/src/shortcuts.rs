@@ -94,7 +94,8 @@ const fn hw(id: &'static str, title: &'static str, defaults: &'static [&'static 
 }
 
 pub const ACTIONS: &[Action] = &[
-    act("Desktop", "launcher", "Open the launcher", &["Super", "Super+Space", "F1"]),
+    act("Desktop", "launcher", "Open the launcher", &["Super", "F1"]),
+    act("Desktop", "search", "Spotlight search", &["Super+Space"]),
     act("Desktop", "quick-settings", "Quick Settings", &["F4", "Super+A"]),
     act("Desktop", "calendar", "Calendar and notifications", &["Super+N"]),
     act("Desktop", "overview", "Overview of windows and desktops", &["Super+Tab"]),

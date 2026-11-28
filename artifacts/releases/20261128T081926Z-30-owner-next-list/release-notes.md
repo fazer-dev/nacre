@@ -13,3 +13,11 @@
   behind a maximized window.
 - Checks: every generated wallpaper renders, is opaque, differs from the others (render test); settings migration;
   wallpaper picker/animation scenario. wallpapers/*.jpg.
+
+## Spotlight (Super+Space)
+- Applications, settings, actions, files and folders, words inside text files, sticky notes, calendar events, sums,
+  unit conversions, emoji, web addresses and a web search, with a preview of files.
+- Speed on this computer (generated tree of 300,400 files): index 103 ms, unchanged refresh 1 ms, a search 0.3-2.5 ms,
+  saved index loads in 40 ms. Real home folders were not timed.
+- Checks: engine tests (matching, index changes and reload, contents, conversions), desktop scenario, shortcut,
+  settings-search and session keyboard tests. Screenshots spotlight/*.png (made-up files).

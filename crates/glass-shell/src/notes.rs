@@ -469,7 +469,7 @@ impl Desktop {
     }
     /// A note is being typed in: the keyboard belongs to it.
     pub fn note_wants_keys(&self) -> bool {
-        self.notes.editing.is_some() && !self.input_captured() && !self.kiosk && self.emoji.is_none() && !self.launcher_open && !self.qs_open && !self.tray_popup_open() && !self.modal_overlay() && self.dock_focus.is_none() && self.switcher.is_none()
+        self.notes.editing.is_some() && !self.input_captured() && !self.kiosk && self.emoji.is_none() && self.spotlight.open.is_none() && !self.launcher_open && !self.qs_open && !self.tray_popup_open() && !self.modal_overlay() && self.dock_focus.is_none() && self.switcher.is_none()
     }
     /// A key for the note being edited.
     pub fn note_key(&mut self, key: Key, m: Mods) {
@@ -638,7 +638,7 @@ impl Desktop {
         let (mx, my) = (self.ui.mx, self.ui.my);
         let fresh = std::mem::take(&mut self.notes.fresh);
         // the emoji picker types into the note: its clicks do not end the edit
-        if self.emoji.is_some() {
+        if self.emoji.is_some() || self.spotlight.open.is_some() {
             return;
         }
         // while widgets are edited, the editor handles every click (including a note's delete question)

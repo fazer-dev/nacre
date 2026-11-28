@@ -7,6 +7,7 @@ edition = "2024"
 glass-auth = { version = "0.1.0", path = "../glass-auth" }
 glass-ui = { version = "0.1.0", path = "../glass-ui" }
 glass-pkg = { version = "0.1.0", path = "../glass-pkg" }
+glass-search = { version = "0.1.0", path = "../glass-search" }
 glass-print = { version = "0.1.0", path = "../glass-print" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde = { version = "1", features = ["derive"] }

@@ -32,6 +32,7 @@ impl Desktop {
         if self.emoji.take().is_some() {
             return;
         }
+        self.spotlight.open = None;
         self.launcher_open = false;
         self.qs_open = false;
         self.calendar_open = false;

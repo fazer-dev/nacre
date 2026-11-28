@@ -10,6 +10,7 @@ impl Desktop {
         match id {
             "launcher" => self.toggle_launcher(),
             "emoji" => self.toggle_emoji(),
+            "search" => self.toggle_spotlight(),
             "quick-settings" => self.key_quick_settings(),
             "calendar" => {
                 self.super_shortcut("n");

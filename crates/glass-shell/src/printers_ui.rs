@@ -46,7 +46,7 @@ impl Desktop {
     }
     /// Ask the print service again.
     pub fn refresh_printers(&mut self) {
-        if self.printers.asking || self.updates.system().is_none() {
+        if self.printers.asking || self.updates.system().is_none() || self.indexing {
             return;
         }
         self.printers.asking = true;

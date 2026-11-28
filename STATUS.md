@@ -26,7 +26,7 @@ Then: full test run, evidence, install, report. **Done 2026-11-28.**
 Desktop
 - [x] As many good-looking generated wallpapers as practical; one in the style of an OS release becomes the default
 - [x] Taskbar fully under the user's control: Settings and Notes can be unpinned (and everything else arranged)
-- [ ] Spotlight search, very fast: apps, files and the other things macOS Spotlight finds
+- [x] Spotlight search, very fast: apps, files and the other things macOS Spotlight finds
 - [ ] Sound pack creator (opened only from Settings) with pack export and import; each sound can be switched off
 - [ ] More display settings, including refresh rate (check what exists first)
 - [ ] Check every screen's padding and margins; nothing overlapping, out of place or contradicting

@@ -115,6 +115,9 @@ impl Desktop {
         if self.tasks_wheel(lines) {
             return true;
         }
+        if self.spotlight_wheel(lines) {
+            return true;
+        }
         if self.emoji_wheel(lines) {
             return true;
         }
@@ -1801,6 +1804,7 @@ impl Desktop {
         self.ui.my = -1000.0;
         self.ui.clicked = false;
         let mut scratch = Canvas::new(32, 32);
+        self.indexing = true;
         // every page can be found by its name and by what it says it holds
         let mut out: Vec<SearchEntry> = PAGES.iter().map(|d| SearchEntry { page: d.id, label: d.title.to_string(), keys: d.about.to_string() }).collect();
         for p in 0..N_PAGES {
@@ -1827,6 +1831,7 @@ impl Desktop {
                 }
             }
         }
+        self.indexing = false;
         // restore everything the off-screen drawing touched
         self.srects = saved.0;
         self.sp = saved.1;
@@ -1839,6 +1844,16 @@ impl Desktop {
         self.ui.my = smy;
         self.ui.clicked = sclk;
         out
+    }
+
+    /// Open Settings at a page, scrolled to a setting, which flashes.
+    pub fn open_setting(&mut self, page: usize, label: &str) {
+        self.open_settings_page(page);
+        self.set_query.clear();
+        self.set_search_focus = false;
+        self.search_goto = Some((label.to_string(), page, false));
+        self.search_flash = (label.to_string(), 0.0);
+        self.set_scroll = 0.0;
     }
 
     /// Ranked results for a query.

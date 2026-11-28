@@ -53,6 +53,8 @@ pub mod notes;
 mod graphics_ui;
 #[path = "sounds_ui.rs"]
 mod sounds_ui;
+#[path = "spotlight.rs"]
+pub mod spotlight;
 #[path = "bar_items.rs"]
 pub mod bar_items;
 #[path = "electric_ui.rs"]
@@ -303,6 +305,9 @@ pub struct Desktop {
     /// Which pages each of the desktop's windows has shown (the mouse's back and forward buttons).
     page_history: std::collections::HashMap<u32, nav::PageHistory>,
     pub emoji: Option<emoji_picker::EmojiPicker>,
+    pub spotlight: spotlight::Spotlight,
+    /// Settings pages are being drawn only to learn their labels: they must start nothing.
+    pub indexing: bool,
     /// Settings is waiting for a new key combination: (action, add to its keys).
     pub recording: Option<(String, bool)>,
     /// Dimming, screen off, sleep and the lid.
@@ -603,6 +608,8 @@ impl Desktop {
             notes: Default::default(),
             graphics: None,
             emoji: None,
+            spotlight: Default::default(),
+            indexing: false,
             recording: None,
             power: Default::default(),
             shortcut_dialog: None,
@@ -828,6 +835,9 @@ impl Desktop {
         if self.emoji.is_some() {
             return self.emoji_text(s);
         }
+        if self.spotlight.open.is_some() {
+            return self.spotlight_text(s);
+        }
         if self.share_ask.is_some() {
             return;
         }
@@ -859,6 +869,9 @@ impl Desktop {
         if self.emoji.is_some() {
             return self.emoji_key(glass_ui::edit::Key::Backspace);
         }
+        if self.spotlight.open.is_some() {
+            return self.spotlight_key(glass_ui::edit::Key::Backspace);
+        }
         if self.font_ui.is_some() {
             return self.font_key_backspace();
         }
@@ -873,6 +886,9 @@ impl Desktop {
         }
         if self.emoji.is_some() {
             return self.emoji_key(glass_ui::edit::Key::Tab);
+        }
+        if self.spotlight.open.is_some() {
+            return self.spotlight_key(glass_ui::edit::Key::Tab);
         }
         self.ui.tab = true;
     }
@@ -894,6 +910,9 @@ impl Desktop {
         }
         if self.emoji.is_some() {
             return self.emoji_key(glass_ui::edit::Key::Enter);
+        }
+        if self.spotlight.open.is_some() {
+            return self.spotlight_key(glass_ui::edit::Key::Enter);
         }
         if self.share_ask.is_some() || self.font_ui.is_some() {
             return;
@@ -931,6 +950,9 @@ impl Desktop {
         }
         if self.emoji.take().is_some() {
             return;
+        }
+        if self.spotlight.open.is_some() {
+            return self.spotlight_key(glass_ui::edit::Key::Escape);
         }
         if self.dropdown.take().is_some() {
             return;
@@ -1037,6 +1059,9 @@ impl Desktop {
         if self.emoji.is_some() {
             return self.emoji_key(glass_ui::edit::Key::Up);
         }
+        if self.spotlight.open.is_some() {
+            return self.spotlight_key(glass_ui::edit::Key::Up);
+        }
         self.ui.nav_up = true;
     }
     pub fn key_down(&mut self) {
@@ -1045,6 +1070,9 @@ impl Desktop {
         }
         if self.emoji.is_some() {
             return self.emoji_key(glass_ui::edit::Key::Down);
+        }
+        if self.spotlight.open.is_some() {
+            return self.spotlight_key(glass_ui::edit::Key::Down);
         }
         self.ui.nav_down = true;
     }
@@ -1058,6 +1086,9 @@ impl Desktop {
         if self.emoji.is_some() {
             return self.emoji_key(glass_ui::edit::Key::Left);
         }
+        if self.spotlight.open.is_some() {
+            return self.spotlight_key(glass_ui::edit::Key::Left);
+        }
         self.ui.nav_left = true;
     }
     pub fn key_right(&mut self) {
@@ -1069,6 +1100,9 @@ impl Desktop {
         }
         if self.emoji.is_some() {
             return self.emoji_key(glass_ui::edit::Key::Right);
+        }
+        if self.spotlight.open.is_some() {
+            return self.spotlight_key(glass_ui::edit::Key::Right);
         }
         self.ui.nav_right = true;
     }
@@ -1082,6 +1116,9 @@ impl Desktop {
         if self.emoji.is_some() {
             return self.emoji_key(glass_ui::edit::Key::Home);
         }
+        if self.spotlight.open.is_some() {
+            return self.spotlight_key(glass_ui::edit::Key::Home);
+        }
         self.ui.nav_home = true;
     }
     pub fn key_end(&mut self) {
@@ -1093,6 +1130,9 @@ impl Desktop {
         }
         if self.emoji.is_some() {
             return self.emoji_key(glass_ui::edit::Key::End);
+        }
+        if self.spotlight.open.is_some() {
+            return self.spotlight_key(glass_ui::edit::Key::End);
         }
         self.ui.nav_end = true;
     }
@@ -1630,7 +1670,7 @@ impl Desktop {
     pub fn external_under(&self, x: f32, y: f32) -> Option<(u32, f32, f32)> {
         // the taskbar only takes the pointer where it is actually drawn (not over a fullscreen app, not in a kiosk)
         let dock_hit = !self.kiosk && self.fullscreen_top().is_none() && self.bar_contains(x, y);
-        if self.input_captured() || self.modal_overlay() || self.emoji.is_some() || self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.tray_popup_open() || self.bt_ui.popup || self.switcher.is_some() || dock_hit {
+        if self.input_captured() || self.modal_overlay() || self.emoji.is_some() || self.spotlight.open.is_some() || self.launcher_open || self.qs_open || self.calendar_open || self.ctx.is_some() || self.tray_popup_open() || self.bt_ui.popup || self.switcher.is_some() || dock_hit {
             return None;
         }
         if let Some(p) = self.or_under(x, y).or_else(|| self.popup_under(x, y)) {
@@ -2075,7 +2115,7 @@ impl Desktop {
     pub fn frame(&mut self, dt_ms: f32, c: &mut Canvas) -> bool {
         let tapped = self.press_is_heard();
         self.ui.waves = self.settings.slider_waves && !self.settings.reduced_motion;
-        let animating = self.draw_frame(dt_ms, c) || self.ui.waving();
+        let animating = self.draw_frame(dt_ms, c) || self.ui.waving() || self.spotlight_waiting();
         self.sound_frame(tapped);
         animating
     }
@@ -2306,6 +2346,7 @@ impl Desktop {
         }
         self.tick_updates();
         self.tick_printers();
+        self.tick_spotlight();
         self.media_wanted = (false, false);
         if fs.is_none() && !self.kiosk {
             self.notes_pointer();
@@ -2512,6 +2553,9 @@ impl Desktop {
         }
         if self.emoji.is_some() {
             self.in_full_layer(c, Desktop::draw_emoji);
+        }
+        if self.spotlight.open.is_some() {
+            self.in_full_layer(c, Desktop::draw_spotlight);
         }
         self.draw_share_indicator(c);
         if self.share_ask.is_some() {

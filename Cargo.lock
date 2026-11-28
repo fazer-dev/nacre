@@ -1344,6 +1344,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "glass-search"
+version = "0.1.0"
+
+[[package]]
 name = "glass-shell"
 version = "0.1.0"
 dependencies = [
@@ -1354,6 +1358,7 @@ dependencies = [
  "glass-auth",
  "glass-pkg",
  "glass-print",
+ "glass-search",
  "glass-ui",
  "libc",
  "pipewire",

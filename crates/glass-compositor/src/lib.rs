@@ -986,6 +986,10 @@ impl Compositor {
         desktop.media_enabled = std::env::var("GLASS_SERVICES").map_or(true, |v| v != "fake");
         if desktop.media_enabled {
             desktop.set_package_system(std::sync::Arc::new(glass_pkg::Real));
+            // Spotlight's file index, built and kept fresh in the background
+            if let Some(home) = std::env::var_os("HOME") {
+                desktop.start_search(home.into());
+            }
         }
         desktop.external_launch = true;
         desktop.refresh_installed();
@@ -1680,7 +1684,7 @@ impl Compositor {
     }
     /// True when the keyboard should go to a client rather than the shell.
     pub fn keyboard_goes_to_client(&self) -> bool {
-        !self.desktop.input_captured() && !self.desktop.note_wants_keys() && self.desktop.emoji.is_none() && !self.desktop.launcher_open && !self.desktop.tray_popup_open() && self.desktop.top_external().is_some()
+        !self.desktop.input_captured() && !self.desktop.note_wants_keys() && self.desktop.emoji.is_none() && self.desktop.spotlight.open.is_none() && !self.desktop.launcher_open && !self.desktop.tray_popup_open() && self.desktop.top_external().is_some()
     }
     pub fn display_handle(&self) -> &DisplayHandle {
         &self.state.dh
