@@ -2244,3 +2244,162 @@ fn claude_studio_opens_in_the_session() {
     log_line("[PASS] glass-claude opens as a window in the session");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn the_clipboard_keeps_every_form_survives_its_app_and_remembers_ten() {
+    use glass_shell::desktop::clip_ui::ClipKind;
+    use glass_shell::desktop::ShellEvent;
+    use std::io::{Read, Write};
+    let (Ok(copy), Ok(paste)) = (which("wl-copy"), which("wl-paste")) else {
+        eprintln!("skipping: wl-clipboard not installed");
+        return;
+    };
+    let mut c = setup("history");
+    let sock = c.socket_name.clone();
+    let copier = |kind: &str, data: &[u8]| {
+        let mut child = Command::new(&copy).args(["--foreground", "--type", kind]).env("WAYLAND_DISPLAY", &sock).env_remove("DISPLAY").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("wl-copy");
+        // on a thread: wl-copy talks to the compositor (this thread) before it has read everything
+        let (mut input, data) = (child.stdin.take().unwrap(), data.to_vec());
+        std::thread::spawn(move || {
+            let _ = input.write_all(&data);
+        });
+        child
+    };
+    let pasted = |c: &mut Compositor, kind: &str| -> Vec<u8> {
+        let mut p = Command::new(&paste).args(["--no-newline", "--type", kind]).env("WAYLAND_DISPLAY", &sock).env_remove("DISPLAY").stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("wl-paste");
+        let mut out = p.stdout.take().unwrap();
+        let reading = std::thread::spawn(move || {
+            let mut b = vec![];
+            let _ = out.read_to_end(&mut b);
+            b
+        });
+        run_until(c, 8, |_| p.try_wait().unwrap().is_some());
+        let _ = p.kill();
+        let _ = p.wait();
+        reading.join().unwrap()
+    };
+    // a picture, large enough to need many writes
+    let mut pm = tiny_skia::Pixmap::new(900, 600).unwrap();
+    let mut seed = 0x1234_5678u32;
+    for px in pm.data_mut().chunks_exact_mut(4) {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        let b = seed.to_le_bytes();
+        px.copy_from_slice(&[b[0], b[1], b[2], 255]);
+    }
+    let png = pm.encode_png().unwrap();
+    assert!(png.len() > 200_000, "{}", png.len());
+    let mut app = copier("image/png", &png);
+    assert!(run_until(&mut c, 10, |c| c.desktop.clips.len() == 1), "not remembered; log={:?}", c.state.log);
+    assert!(matches!(&c.desktop.clips[0].kind, ClipKind::Image(Some(_), 900, 600)), "{:?}", c.desktop.clips[0].kind);
+    assert_eq!(pasted(&mut c, "image/png"), png);
+    // the application goes away: what it copied can still be pasted
+    app.kill().unwrap();
+    app.wait().unwrap();
+    frames(&mut c, 120);
+    assert_eq!(pasted(&mut c, "image/png"), png, "kept after its app closed; log={:?}", c.state.log);
+    log_line("[PASS] a copied picture is remembered with a preview, pastes byte for byte, and survives its app closing");
+    // an application's own format, as web apps use
+    let own: Vec<u8> = (0..5000u32).flat_map(|v| v.to_le_bytes()).collect();
+    let mut app = copier("application/x-nacre-test-slides", &own);
+    assert!(run_until(&mut c, 10, |c| c.desktop.clips.len() == 2), "{:?}", c.state.log);
+    assert!(matches!(&c.desktop.clips[0].kind, ClipKind::Other(_)));
+    app.kill().unwrap();
+    app.wait().unwrap();
+    frames(&mut c, 120);
+    assert_eq!(pasted(&mut c, "application/x-nacre-test-slides"), own);
+    log_line("[PASS] an application's own clipboard format travels unchanged");
+    // twelve copies: the last ten are remembered, newest first
+    let mut apps = vec![];
+    for k in 0..12 {
+        apps.push(copier("text/plain;charset=utf-8", format!("copy number {k}").as_bytes()));
+        let want = format!("copy number {k}");
+        assert!(run_until(&mut c, 10, |c| matches!(c.desktop.clips.first().map(|x| &x.kind), Some(ClipKind::Text(t)) if *t == want)), "{k}: {:?}", c.state.log);
+    }
+    assert_eq!(c.desktop.clips.len(), 10);
+    // an older one is put back
+    let old = c.desktop.clips.iter().find(|x| matches!(&x.kind, ClipKind::Text(t) if t == "copy number 5")).unwrap().id;
+    c.desktop.events.push(ShellEvent::UseClip(old));
+    frames(&mut c, 30);
+    assert_eq!(pasted(&mut c, "text/plain;charset=utf-8"), b"copy number 5");
+    assert_eq!(c.desktop.clips[0].id, old);
+    // the window shows them
+    c.desktop.open_clipboard();
+    frames(&mut c, 60);
+    assert!(c.desktop.clip_row_rect(0).is_some());
+    save(&c, "clipboard-history.png");
+    log_line("[PASS] the last ten copies are listed and any of them can be put back");
+    // the desktop's own copies join the list
+    c.desktop.events.push(ShellEvent::SetClipboard("from the desktop".into()));
+    frames(&mut c, 20);
+    assert!(matches!(&c.desktop.clips[0].kind, ClipKind::Text(t) if t == "from the desktop") && c.desktop.clips.len() == 10);
+    assert_eq!(pasted(&mut c, "text/plain"), b"from the desktop");
+    // forgetting all of it empties the clipboard too
+    c.desktop.events.push(ShellEvent::ForgetClips(None));
+    frames(&mut c, 30);
+    assert!(c.desktop.clips.is_empty() && pasted(&mut c, "text/plain").is_empty());
+    log_line("[PASS] clearing the history clears the clipboard");
+    for mut a in apps {
+        let _ = a.kill();
+        let _ = a.wait();
+    }
+}
+
+#[test]
+fn x11_and_wayland_apps_paste_from_each_other() {
+    let gtk = Command::new("python3").args(["-c", "import gi; gi.require_version('Gtk','3.0'); from gi.repository import Gtk"]).status().is_ok_and(|s| s.success());
+    let (Ok(copy), Ok(paste), true) = (which("wl-copy"), which("wl-paste"), gtk && which("Xwayland").is_ok()) else {
+        eprintln!("skipping: Xwayland, GTK 3 for Python or wl-clipboard missing");
+        return;
+    };
+    let mut c = setup("xclip");
+    let display = c.enable_xwayland().expect("Xwayland starts");
+    assert!(run_until(&mut c, 20, |c| c.state.log.iter().any(|l| l.contains("window manager started"))), "{:?}", c.state.log);
+    let x11 = |mode: &str| {
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/x11_clipboard.py");
+        let mut cmd = Command::new("python3");
+        cmd.arg(script).arg(mode).env("DISPLAY", format!(":{display}")).env("GDK_BACKEND", "x11").env_remove("WAYLAND_DISPLAY").env("NO_AT_BRIDGE", "1").stdout(Stdio::piped()).stderr(Stdio::inherit());
+        let mut child = cmd.spawn().expect("python3");
+        let out = child.stdout.take().unwrap();
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            for l in BufReader::new(out).lines().map_while(Result::ok) {
+                let _ = tx.send(l);
+            }
+        });
+        (child, rx)
+    };
+    // X11 copies a picture; a Wayland program pastes it
+    let (mut child, rx) = x11("copy");
+    let mut said = String::new();
+    assert!(run_until(&mut c, 20, |_| { said = rx.try_recv().unwrap_or(said.clone()); said == "COPIED" }), "{:?}", c.state.log);
+    assert!(run_until(&mut c, 10, |c| !c.desktop.clips.is_empty()), "the X11 copy is remembered: {:?}", c.state.log);
+    let mut p = Command::new(&paste).args(["--type", "image/png"]).env("WAYLAND_DISPLAY", &c.socket_name).env_remove("DISPLAY").stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    let mut out = p.stdout.take().unwrap();
+    let reading = std::thread::spawn(move || {
+        let mut b = vec![];
+        let _ = std::io::Read::read_to_end(&mut out, &mut b);
+        b
+    });
+    run_until(&mut c, 10, |_| p.try_wait().unwrap().is_some());
+    let _ = p.kill();
+    let got = reading.join().unwrap();
+    assert!(got.starts_with(b"\x89PNG"), "{} bytes; {:?}", got.len(), c.state.log);
+    log_line("[PASS] a picture copied in an X11 application pastes into a Wayland one");
+    let _ = child.kill();
+    let _ = child.wait();
+    frames(&mut c, 60);
+    // Wayland copies text; an X11 program pastes it
+    let mut w = Command::new(&copy).args(["--foreground", "from wayland to x11"]).env("WAYLAND_DISPLAY", &c.socket_name).env_remove("DISPLAY").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    frames(&mut c, 40);
+    let (mut child, rx) = x11("paste");
+    let mut said = String::new();
+    assert!(run_until(&mut c, 20, |_| { said = rx.try_recv().unwrap_or(said.clone()); said.starts_with("PASTED") }), "{:?}", c.state.log);
+    assert_eq!(said, "PASTED from wayland to x11");
+    log_line("[PASS] text copied in a Wayland application pastes into an X11 one");
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = w.kill();
+    let _ = w.wait();
+}

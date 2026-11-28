@@ -116,6 +116,9 @@ const SHOWN: usize = 5;
 
 impl Desktop {
     fn app_name(&self, id: &str) -> String {
+        if let Some(a) = bar_items::builtin_of(id) {
+            return APPS[a].name.to_string();
+        }
         self.installed.iter().find(|a| a.id == id).map_or_else(|| id.trim_end_matches(".desktop").to_string(), |a| a.name.clone())
     }
     /// Set up (or change) the shortcut widget `i`.

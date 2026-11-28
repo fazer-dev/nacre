@@ -73,6 +73,12 @@ pub mod emoji_picker;
 pub mod drives_ui;
 #[path = "audio_ui.rs"]
 pub mod audio_ui;
+#[path = "clip_ui.rs"]
+pub mod clip_ui;
+#[path = "drag_fx.rs"]
+pub mod drag_fx;
+#[path = "notify_ui.rs"]
+pub mod notify_ui;
 #[path = "power_ui.rs"]
 pub mod power_ui;
 #[path = "shortcut_actions.rs"]
@@ -109,6 +115,8 @@ pub enum AppKind {
     Notes,
     /// The Task Manager.
     Tasks,
+    /// The clipboard history.
+    Clipboard,
     /// A window owned by an external Wayland client (id assigned by the compositor).
     External(u32),
 }
@@ -118,10 +126,11 @@ pub struct AppDef {
     pub icon: Icon,
     pub size: (f32, f32),
 }
-pub const APPS: [AppDef; 3] = [
+pub const APPS: [AppDef; 4] = [
     AppDef { kind: AppKind::Settings, name: "Settings", icon: Icon::Settings, size: (800.0, 600.0) },
     AppDef { kind: AppKind::Notes, name: "Notes", icon: Icon::Notes, size: (480.0, 360.0) },
     AppDef { kind: AppKind::Tasks, name: "Task Manager", icon: Icon::Tasks, size: (860.0, 580.0) },
+    AppDef { kind: AppKind::Clipboard, name: "Clipboard", icon: Icon::Clipboard, size: (460.0, 560.0) },
 ];
 /// Launcher button + one dock slot per app.
 pub const DOCK_N: usize = APPS.len() + 1;
@@ -197,6 +206,10 @@ pub enum ShellEvent {
     TypeText(String),
     /// Put text on the clipboard.
     SetClipboard(String),
+    /// Put a remembered copy back on the clipboard.
+    UseClip(u64),
+    /// Forget one remembered copy, or all of them.
+    ForgetClips(Option<u64>),
     /// Fetch the clipboard text and hand it to `Desktop::paste_text`.
     Paste,
 }
@@ -420,6 +433,10 @@ pub struct Desktop {
     snap_hover: (u32, f32),
     snap_anim: Spring,
     drag_prev: (f32, f32),
+    pub drag_fx: Option<drag_fx::DragFx>,
+    /// Remembered copies, newest first (the compositor fills it), and the one the keyboard is on.
+    pub clips: Vec<clip_ui::ClipItem>,
+    pub clip_selected: usize,
     pub qs_anim: Spring,
     last_insets: (f32, f32, f32, f32),
     srects: Vec<(String, Rect)>,
@@ -522,6 +539,12 @@ pub struct Toast {
     pub ttl: f32,
     pub age: f32,
     pub pos: Spring,
+    /// Where it leads when clicked.
+    pub target: notify_ui::Target,
+    /// Sliding out, for this many ms so far.
+    pub leaving: Option<f32>,
+    /// How far down the stack it is drawn (it glides there).
+    pub lift: Option<f32>,
 }
 pub const TOAST_MS: f32 = 5000.0;
 pub const TOAST_W: f32 = 320.0;
@@ -714,6 +737,9 @@ impl Desktop {
             snap_hover: (0, 0.0),
             snap_anim: Spring::new(0.0, SPRING_POP),
             drag_prev: (0.0, 0.0),
+            drag_fx: None,
+            clips: vec![],
+            clip_selected: 0,
             qs_anim: Spring::new(0.0, SPRING_SMOOTH),
             last_insets: (0.0, 0.0, 0.0, 0.0),
             srects: vec![],
@@ -933,6 +959,9 @@ impl Desktop {
         if self.power_open && !self.input_captured() {
             return self.power_enter();
         }
+        if self.clipboard_on_top() {
+            return self.clip_choose(self.clip_selected);
+        }
         if self.polkit_dialog.is_some() {
             return self.polkit_submit();
         }
@@ -1052,19 +1081,29 @@ impl Desktop {
             self.history.retain(|h| h.ext_id != Some(id));
         }
         // the notification centre keeps everything, even while Do not disturb hides the pop-ups
-        self.history.push(HistItem { title: title.into(), body: body.into(), app: app.into(), ext_id, at: chrono::Local::now() });
+        self.history.push(HistItem { title: title.into(), body: body.into(), app: app.into(), ext_id, at: chrono::Local::now(), target: Default::default() });
         if self.history.len() > extras::HISTORY_MAX {
             self.history.remove(0);
         }
         if self.settings.dnd && !critical {
             return false;
         }
-        self.toasts.push(Toast { title: title.into(), body: body.into(), app: app.into(), ext_id, ttl, age: 0.0, pos: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) } });
+        self.toasts.push(Toast { title: title.into(), body: body.into(), app: app.into(), ext_id, ttl, age: 0.0, pos: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, target: Default::default(), leaving: None, lift: None });
         while self.toasts.len() > MAX_TOASTS {
             let old = self.toasts.remove(0);
             self.tell_closed(old.ext_id, 1);
         }
         true
+    }
+    /// Say where the newest notification leads.
+    pub fn set_notification_target(&mut self, target: notify_ui::Target) {
+        let id = self.history.last().map(|h| (h.ext_id, h.title.clone()));
+        if let Some(h) = self.history.last_mut() {
+            h.target = target.clone();
+        }
+        if let Some(t) = self.toasts.last_mut().filter(|t| id.as_ref().is_some_and(|i| i.0 == t.ext_id && i.1 == t.title)) {
+            t.target = target;
+        }
     }
     /// Tell the app that sent a notification that it is gone.
     pub(super) fn tell_closed(&self, id: Option<u32>, reason: u32) {
@@ -1091,11 +1130,14 @@ impl Desktop {
                 _ => TOAST_MS,
             };
             self.push_notification(&title, &n.body, &n.app, Some(n.id), ttl, n.urgency == 2);
+            self.set_notification_target(notify_ui::Target { action: n.default_action, link: n.link, desktop: n.desktop, resident: n.resident });
         }
         for id in closes {
             changed = true;
-            self.toasts.retain(|t| t.ext_id != Some(id));
-            self.tell_closed(Some(id), 3);
+            match self.toasts.iter().position(|t| t.ext_id == Some(id) && t.leaving.is_none()) {
+                Some(k) => self.dismiss_toast(k, 3),
+                None => self.tell_closed(Some(id), 3),
+            }
         }
         changed
     }
@@ -1112,6 +1154,9 @@ impl Desktop {
         if self.spotlight.open.is_some() {
             return self.spotlight_key(glass_ui::edit::Key::Up);
         }
+        if self.clipboard_on_top() {
+            return self.clip_move(-1);
+        }
         self.ui.nav_up = true;
     }
     pub fn key_down(&mut self) {
@@ -1126,6 +1171,9 @@ impl Desktop {
         }
         if self.spotlight.open.is_some() {
             return self.spotlight_key(glass_ui::edit::Key::Down);
+        }
+        if self.clipboard_on_top() {
+            return self.clip_move(1);
         }
         self.ui.nav_down = true;
     }
@@ -1208,7 +1256,8 @@ impl Desktop {
     }
     pub fn toast_rect(&self, k: usize) -> Rect {
         let b = self.work_bounds();
-        Rect::new(b.right() - 16.0 - TOAST_W, b.y + 14.0 + k as f32 * (TOAST_H + 10.0), TOAST_W, TOAST_H)
+        let down = self.toasts.get(k).and_then(|t| t.lift).unwrap_or(k as f32 * (TOAST_H + 10.0));
+        Rect::new(b.right() - 16.0 - TOAST_W, b.y + 14.0 + down, TOAST_W, TOAST_H)
     }
     /// Indices into `installed` of the pinned apps that are installed, in pin order.
     pub fn pinned_indices(&self) -> Vec<usize> {
@@ -1727,7 +1776,7 @@ impl Desktop {
     pub fn external_under(&self, x: f32, y: f32) -> Option<(u32, f32, f32)> {
         // the taskbar only takes the pointer where it is actually drawn (not over a fullscreen app, not in a kiosk)
         let dock_hit = !self.kiosk && self.fullscreen_top().is_none() && self.bar_contains(x, y);
-        if self.input_captured() || self.modal_overlay() || self.emoji.is_some() || self.spotlight.open.is_some() || self.launcher_open || self.qs_open || self.power_open || self.calendar_open || self.ctx.is_some() || self.tray_popup_open() || self.bt_ui.popup || self.switcher.is_some() || dock_hit {
+        if self.input_captured() || self.modal_overlay() || self.emoji.is_some() || self.spotlight.open.is_some() || self.launcher_open || self.qs_open || self.power_open || self.calendar_open || self.ctx.is_some() || self.tray_popup_open() || self.bt_ui.popup || self.switcher.is_some() || dock_hit || self.toast_under(x, y) {
             return None;
         }
         if let Some(p) = self.or_under(x, y).or_else(|| self.popup_under(x, y)) {
@@ -2054,9 +2103,7 @@ impl Desktop {
         if self.bt_ui.popup {
             return; // clicks inside belong to the pop-up's own widgets
         }
-        if let Some(k) = (0..self.toasts.len()).find(|&k| self.toast_rect(k).contains(mx, my)) {
-            let gone = self.toasts.remove(k);
-            self.tell_closed(gone.ext_id, 2);
+        if self.toast_click(mx, my) {
             self.ui.clicked = false;
             return;
         }
@@ -2301,15 +2348,7 @@ impl Desktop {
         self.follow_lid_setting();
         let mut hide_anim = self.update_autohide(dt_ms, instant);
         c.text_scale = [0.9, 1.0, 1.15][self.settings.text_scale.min(2)];
-        for t in self.toasts.iter_mut() {
-            t.age += dt_ms;
-            t.pos.step(dt_ms, instant);
-        }
-        let expired: Vec<Option<u32>> = self.toasts.iter().filter(|t| t.age >= t.ttl).map(|t| t.ext_id).collect();
-        self.toasts.retain(|t| t.age < t.ttl);
-        for id in expired {
-            self.tell_closed(id, 1);
-        }
+        self.step_toasts(dt_ms, instant);
         // keyboard routing for launcher
         if self.launcher_open {
             let before = self.query.clone();
@@ -2391,6 +2430,7 @@ impl Desktop {
         self.drag_stretch.target = 1.0 + speed.map(|v| (v * 0.003).min(0.05)).unwrap_or(0.0);
         self.drag_stretch.step(dt_ms, instant);
         animating |= self.drag_stretch.animating();
+        animating |= self.step_drag_fx(dt_ms, instant);
 
         let fs = self.fullscreen_top();
         if let Some(sv) = &self.services {
@@ -2494,10 +2534,15 @@ impl Desktop {
             }
             self.ui.ids.clear();
             let rec = c.recording;
-            let snapshot = if eu < 1.0 && !rec { Some(c.pm.clone()) } else { None };
+            // carried: drawn as the chosen effect has it (the window itself is where it is)
+            let look = self.drag_look(wid);
+            let real = self.windows[i].rect;
+            self.windows[i].rect = Rect::new(real.x + look.dx, real.y + look.dy, real.w, real.h);
+            let see = eu * look.alpha;
+            let snapshot = if see < 1.0 && !rec { Some(c.pm.clone()) } else { None };
             if rec {
                 let r = self.windows[i].rect;
-                c.begin_layer(Rect::new(r.x - 3.0, r.y - 3.0 + (1.0 - e) * 14.0, r.w + 6.0, r.h + 6.0), eu);
+                c.begin_layer(Rect::new(r.x - 3.0, r.y - 3.0 + (1.0 - e) * 14.0, r.w + 6.0, r.h + 6.0), see);
                 // GPU only: the chosen window effect, and a slight stretch while dragged
                 use glass_ui::anim::effect;
                 let centre = (r.x + r.w / 2.0, r.y + r.h / 2.0);
@@ -2507,17 +2552,19 @@ impl Desktop {
                     effect::POP => (centre, 0.55 + 0.45 * e.clamp(0.0, 1.12)),
                     _ => (centre, 1.0),
                 };
-                if matches!(&self.drag, Some(d) if d.id == wid) {
-                    sc *= self.drag_stretch.x;
-                }
+                sc *= look.scale;
                 c.set_layer_transform(sc, anchor);
+            }
+            if look.lifted > 0.01 {
+                c.soft_shadow(self.windows[i].rect, self.tokens.radius_window, 30.0 + 26.0 * look.lifted, 0.75 * look.lifted);
             }
             self.draw_window(c, i, is_top, e);
             c.end_layer();
             if let Some(snap) = snapshot {
-                blend_back(c, &snap, self.windows[i].rect, eu);
+                blend_back(c, &snap, self.windows[i].rect, see);
             }
             animating |= self.draw_electric(c, i);
+            self.windows[i].rect = real;
             if is_top && self.ui.tab {
                 let ids = self.ui.ids.clone();
                 if !ids.is_empty() {
@@ -2968,6 +3015,7 @@ impl Desktop {
             AppKind::Notes => self.draw_notes(c, i, content, ownid, is_top),
             AppKind::External(id) => self.draw_external(c, content, id),
             AppKind::Tasks => self.draw_tasks(c, i, content, ownid, is_top),
+            AppKind::Clipboard => self.draw_clipboard(c, content),
         }
         c.pop_clip();
         c.pop_clip();
@@ -3002,38 +3050,6 @@ impl Desktop {
         draw(self, c);
         c.end_layer();
     }
-    fn draw_toasts(&mut self, c: &mut Canvas, instant: bool) {
-        let t = self.tokens.clone();
-        for k in 0..self.toasts.len() {
-            let e = if instant { 1.0 } else { self.toasts[k].pos.x };
-            let mut r = self.toast_rect(k);
-            r.x += (1.0 - e) * 40.0;
-            let hov = r.contains(self.ui.mx, self.ui.my);
-            c.begin_layer(Rect::new(r.x - 4.0, r.y - 4.0, r.w + 8.0, r.h + 8.0), 1.0);
-            c.soft_shadow(r, 16.0, 14.0, 0.6);
-            c.glass(r, t.rad(16.0), &t);
-            if hov {
-                c.fill_rrect(r, 16.0, t.wash(22));
-            }
-            c.fill_rrect(Rect::new(r.x + 12.0, r.y + 14.0, 4.0, r.h - 28.0), 2.0, t.accent);
-            let (title, body) = (self.toasts[k].title.clone(), self.toasts[k].body.clone());
-            let maxw = r.w - 28.0 - 16.0;
-            let title = c.ellipsize(&title, 14.0, true, maxw);
-            let body = c.ellipsize(&body, 13.0, false, maxw);
-            if self.toasts[k].app.is_empty() {
-                c.text(r.x + 28.0, r.y + 28.0, &title, 14.0, true, t.text);
-                c.text(r.x + 28.0, r.y + 50.0, &body, 13.0, false, t.text_dim);
-            } else {
-                // from another app: its name small above the summary
-                let app = c.ellipsize(&self.toasts[k].app, 11.0, false, maxw);
-                c.text(r.x + 28.0, r.y + 21.0, &app, 11.0, false, t.text_dim);
-                c.text(r.x + 28.0, r.y + 39.0, &title, 14.0, true, t.text);
-                c.text(r.x + 28.0, r.y + 57.0, &body, 12.0, false, t.text_dim);
-            }
-            c.end_layer();
-        }
-    }
-
     fn draw_notes(&mut self, c: &mut Canvas, i: usize, content: Rect, base: u32, is_top: bool) {
         let t = self.tokens.clone();
         let pad = Rect::new(content.x + 20.0, content.y + 12.0, content.w - 40.0, content.h - 76.0);

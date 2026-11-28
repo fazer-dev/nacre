@@ -43,6 +43,7 @@ impl Desktop {
                 self.super_shortcut("i");
             }
             "task-manager" => self.open_task_manager(0),
+            "clipboard" => self.open_clipboard(),
             "close" => self.key_close_window(),
             "fullscreen" => self.key_toggle_fullscreen(),
             "maximize" => self.key_toggle_maximize(),

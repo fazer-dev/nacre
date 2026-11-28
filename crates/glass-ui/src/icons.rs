@@ -22,6 +22,8 @@ pub enum Icon {
     Studio,
     Shield,
     Wave,
+    Disc,
+    Clipboard,
 }
 
 /// The icon of one of Glass's own applications, by desktop id or window app id.
@@ -40,6 +42,7 @@ pub fn for_app(id: &str) -> Option<Icon> {
         "glass-claude" => Some(Icon::Studio),
         "glass-firewall" => Some(Icon::Shield),
         "glass-sound-studio" => Some(Icon::Wave),
+        "glass-iso-builder" => Some(Icon::Disc),
         _ => None,
     }
 }
@@ -133,7 +136,22 @@ pub fn themed_icon(c: &mut Canvas, r: Rect, pm: &tiny_skia::Pixmap) {
     }
 }
 
+/// The desktop's own apps can be given another icon, like any other app ("Change icon…").
+fn chosen_instead(icon: Icon) -> Option<String> {
+    let key = match icon {
+        Icon::Settings => "app:glass:settings",
+        Icon::Notes => "app:glass:notes",
+        Icon::Tasks => "app:glass:tasks",
+        Icon::Clipboard => "app:glass:clipboard",
+        _ => return None,
+    };
+    crate::glyphs::chosen(key)
+}
+
 pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
+    if let Some(choice) = chosen_instead(icon) {
+        return crate::glyphs::tile(c, r, &choice);
+    }
     let (top, bot) = match icon {
         Icon::Launcher => ([120, 130, 160, 255], [60, 68, 96, 255]),
         Icon::Settings => ([160, 168, 190, 255], [84, 92, 118, 255]),
@@ -153,10 +171,31 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
         Icon::Studio => ([244, 160, 118, 255], [176, 84, 56, 255]),
         Icon::Shield => ([255, 150, 110, 255], [204, 64, 62, 255]),
         Icon::Wave => ([255, 128, 176, 255], [156, 62, 190, 255]),
+        Icon::Disc => ([130, 220, 210, 255], [46, 104, 168, 255]),
+        Icon::Clipboard => ([168, 150, 255, 255], [92, 70, 196, 255]),
     };
     let (white, detail) = icon_tile(c, r, r.w * 0.26, top, bot);
     let (cx, cy, u) = (r.x + r.w / 2.0, r.y + r.h / 2.0, r.w);
     match icon {
+        Icon::Clipboard => {
+            // a board with its clip, and lines of what was copied
+            c.fill_rrect(Rect::new(cx - u * 0.23, cy - u * 0.21, u * 0.46, u * 0.5), u * 0.07, white);
+            c.fill_rrect(Rect::new(cx - u * 0.13, cy - u * 0.29, u * 0.26, u * 0.15), u * 0.05, white);
+            c.line(cx - u * 0.07, cy - u * 0.22, cx + u * 0.07, cy - u * 0.22, u * 0.045, detail);
+            for (k, w) in [0.26f32, 0.26, 0.17].into_iter().enumerate() {
+                let y = cy - u * 0.03 + k as f32 * u * 0.1;
+                c.line(cx - u * 0.13, y, cx - u * 0.13 + u * w, y, u * 0.045, detail);
+            }
+        }
+        Icon::Disc => {
+            // a disc with its hub, and a plus: an image to be made
+            c.fill_circle(cx - u * 0.03, cy - u * 0.03, u * 0.27, white);
+            c.fill_circle(cx - u * 0.03, cy - u * 0.03, u * 0.095, detail);
+            c.fill_circle(cx - u * 0.03, cy - u * 0.03, u * 0.045, white);
+            c.fill_circle(cx + u * 0.18, cy + u * 0.18, u * 0.14, detail);
+            c.line(cx + u * 0.1, cy + u * 0.18, cx + u * 0.26, cy + u * 0.18, u * 0.05, white);
+            c.line(cx + u * 0.18, cy + u * 0.1, cx + u * 0.18, cy + u * 0.26, u * 0.05, white);
+        }
         Icon::Wave => {
             for (k, h) in [0.14f32, 0.34, 0.52, 0.28, 0.16].into_iter().enumerate() {
                 let x = cx + (k as f32 - 2.0) * u * 0.13;
@@ -347,7 +386,7 @@ pub fn settings_icon(c: &mut Canvas, r: Rect, g: SettingsGlyph) {
         Mouse => ([255, 170, 90, 255], [235, 110, 40, 255]),
         Printer => ([150, 170, 185, 255], [64, 82, 104, 255]),
     };
-    let (glyph, _) = icon_tile(c, r, r.w * 0.24, top, bot);
+    let (glyph, deep) = icon_tile(c, r, r.w * 0.24, top, bot);
     let (cx, cy, u) = (r.x + r.w / 2.0, r.y + r.h / 2.0, r.w);
     let w = glyph;
     let lw = (u * 0.075).max(1.4);
@@ -466,11 +505,15 @@ pub fn settings_icon(c: &mut Canvas, r: Rect, g: SettingsGlyph) {
             c.fill_circle(cx, cy - u * 0.3, u * 0.04, w);
         }
         Accessibility => {
-            c.fill_circle(cx, cy - u * 0.25, u * 0.07, w);
-            c.line(cx - u * 0.3, cy - u * 0.1, cx + u * 0.3, cy - u * 0.1, lw, w);
-            c.line(cx, cy - u * 0.1, cx, cy + u * 0.12, lw, w);
-            c.line(cx, cy + u * 0.12, cx - u * 0.16, cy + u * 0.34, lw, w);
-            c.line(cx, cy + u * 0.12, cx + u * 0.16, cy + u * 0.34, lw, w);
+            // the "universal access" figure, solid and rounded, standing on a white disc
+            c.fill_circle(cx, cy, u * 0.375, w);
+            let at = |x: f32, y: f32| (cx + x * u, cy + y * u);
+            c.fill_circle(cx, cy - u * 0.2, u * 0.082, deep);
+            // arms, body and legs as one shape, with round hands and feet
+            c.fill_poly(&[at(-0.235, -0.125), at(-0.085, -0.095), at(0.085, -0.095), at(0.235, -0.125), at(0.255, -0.045), at(0.095, -0.005), at(0.095, 0.06), at(0.17, 0.235), at(0.085, 0.27), at(0.0, 0.1), at(-0.085, 0.27), at(-0.17, 0.235), at(-0.095, 0.06), at(-0.095, -0.005), at(-0.255, -0.045)], deep);
+            for (x, y, rad) in [(-0.243, -0.085, 0.042), (0.243, -0.085, 0.042), (-0.127, 0.252, 0.047), (0.127, 0.252, 0.047)] {
+                c.fill_circle(cx + x * u, cy + y * u, rad * u, deep);
+            }
         }
         Software => {
             for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {

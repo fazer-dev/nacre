@@ -27,6 +27,8 @@ pub struct HistItem {
     pub app: String,
     pub ext_id: Option<u32>,
     pub at: chrono::DateTime<Local>,
+    /// Where it leads when clicked.
+    pub target: super::notify_ui::Target,
 }
 pub const HISTORY_MAX: usize = 50;
 
@@ -266,6 +268,12 @@ impl Desktop {
         let fixed = 56.0 + 28.0 + 6.0 * 38.0 + 20.0 + 40.0 + 24.0;
         (((panel.h - fixed) / 56.0).floor() as isize).clamp(1, 4) as usize
     }
+    /// Row `k` of the notification list under the calendar (newest first), if it is shown.
+    pub fn history_row_rect(&self, k: usize) -> Option<Rect> {
+        let r = self.calendar_rect();
+        let ny = r.y + 76.0 + 6.0 * 38.0 + 14.0;
+        (k < self.history_rows(r).min(self.history.len())).then(|| Rect::new(r.x + 16.0, ny + 40.0 + k as f32 * 56.0, r.w - 32.0, 50.0))
+    }
     pub(super) fn draw_calendar(&mut self, c: &mut Canvas) {
         let t = self.tokens.clone();
         let r = self.calendar_rect();
@@ -336,9 +344,16 @@ impl Desktop {
             c.text(x0 + 4.0, ny + 64.0, "No notifications", 13.0, false, t.text_dim);
         }
         let hist: Vec<HistItem> = self.history.iter().rev().take(rows).cloned().collect();
+        let mut chosen = None;
         for (k, h) in hist.iter().enumerate() {
             let row = Rect::new(x0, ny + 40.0 + k as f32 * 56.0, r.w - 32.0, 50.0);
-            c.fill_rrect(row, 12.0, t.wash(16));
+            // one that leads somewhere can be clicked
+            let leads = !h.target.is_empty();
+            let over = leads && row.contains(self.ui.mx, self.ui.my);
+            c.fill_rrect(row, 12.0, t.wash(if over { 32 } else { 16 }));
+            if over && self.ui.clicked {
+                chosen = Some(h.clone());
+            }
             c.fill_rrect(Rect::new(row.x + 10.0, row.y + 12.0, 3.0, row.h - 24.0), 1.5, t.accent);
             let when = ago(h.at);
             let ww = c.text_width(&when, 11.0, false);
@@ -353,6 +368,12 @@ impl Desktop {
             c.text(x0 + 4.0, r.bottom() - 10.0, &more, 11.0, false, t.text_dim);
         }
         c.end_layer();
+        if let Some(h) = chosen {
+            self.ui.clicked = false;
+            if self.open_notification(h.ext_id, &h.target, &h.app) {
+                self.calendar_open = false;
+            }
+        }
     }
 
     // ------------------------------------------------------------------ taskbar tooltips

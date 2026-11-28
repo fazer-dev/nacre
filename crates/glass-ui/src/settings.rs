@@ -197,6 +197,8 @@ pub struct Settings {
     /// Animations: how windows appear (`anim::effect`), speed, bounciness, the taskbar hover effect (`anim::hover`) and
     /// whether icons dip when pressed.
     pub anim_window: usize,
+    /// What a window does while it is dragged (the shell's list).
+    pub anim_drag: usize,
     pub anim_speed: f32,
     pub anim_bounce: f32,
     pub anim_hover: usize,
@@ -396,6 +398,7 @@ impl Default for Settings {
             icon_hue: 215.0,
             icon_match_accent: true,
             anim_window: 0,
+            anim_drag: 0,
             anim_speed: 1.0,
             anim_bounce: 1.0,
             anim_hover: 0,
@@ -560,6 +563,7 @@ impl Settings {
         self.win_shadow = fix(self.win_shadow, 0.0, 2.0, d.win_shadow);
         self.icon_style = self.icon_style.min(3);
         self.anim_window = self.anim_window.min(5);
+        self.anim_drag = self.anim_drag.min(6);
         self.anim_hover = self.anim_hover.min(3);
         self.anim_speed = fix(self.anim_speed, 0.5, 2.0, d.anim_speed);
         self.anim_bounce = fix(self.anim_bounce, 0.0, 2.0, d.anim_bounce);

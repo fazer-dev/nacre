@@ -1081,10 +1081,14 @@ impl Desktop {
             }
         }
         self.caption(c, "Windows");
-        self.card(c, row_h() * 3.0);
+        self.card(c, row_h() * 4.0);
         let w = self.settings.anim_window.min(5);
         if let Some(i) = self.row_dropdown(c, "Window effect", "Opening, closing and minimizing", effect::NAMES.iter().map(|s| s.to_string()).collect(), w) {
             self.settings.anim_window = i;
+        }
+        let held = self.settings.anim_drag.min(drag_fx::STILL);
+        if let Some(i) = self.row_dropdown(c, "While dragging", drag_fx::about(held), drag_fx::NAMES.iter().map(|s| s.to_string()).collect(), held) {
+            self.settings.anim_drag = i;
         }
         let sp = self.settings.anim_speed;
         self.settings.anim_speed = self.row_slider(c, "Speed", &format!("{:.0}%", sp * 100.0), sp, 0.5, 2.0);

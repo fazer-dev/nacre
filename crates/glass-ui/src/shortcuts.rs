@@ -109,6 +109,7 @@ pub const ACTIONS: &[Action] = &[
     act("Apps", "files", "Open Files", &["Super+E"]),
     act("Apps", "settings", "Open Settings", &["Super+I"]),
     act("Apps", "task-manager", "Task Manager", &["Ctrl+Shift+Escape"]),
+    act("Apps", "clipboard", "Clipboard history", &["Super+V"]),
     act("Apps", "screenshot", "Take a screenshot", &["Print"]),
     act("Windows", "close", "Close the window", &["Alt+F4", "Ctrl+W"]),
     act("Windows", "fullscreen", "Fullscreen", &["F11", "Super+F"]),

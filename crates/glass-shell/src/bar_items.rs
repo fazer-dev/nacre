@@ -19,6 +19,7 @@ pub fn builtin_key(kind: AppKind) -> &'static str {
     match kind {
         AppKind::Settings => "glass:settings",
         AppKind::Notes => "glass:notes",
+        AppKind::Clipboard => "glass:clipboard",
         _ => "glass:tasks",
     }
 }

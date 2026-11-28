@@ -174,7 +174,10 @@ pub fn run(w: u32, h: u32, shots: Option<&Path>) -> Harness {
         (r1.x - r0.x - 100.0).abs() < 1.0 && (r1.y - r0.y - 40.0).abs() < 1.0,
         format!("({:.0},{:.0}) -> ({:.0},{:.0})", r0.x, r0.y, r1.x, r1.y),
     );
-    // --- resize ---
+    // --- resize --- (from higher up: a window never grows under the taskbar)
+    s.drag((r1.x + r1.w / 2.0, r1.y + 14.0), (r1.x + r1.w / 2.0, r1.y - 36.0));
+    s.settle();
+    let (_, r1) = s.top().unwrap();
     let g = grip_rect(r1);
     let gc = center(g);
     s.drag(gc, (gc.0 + 60.0, gc.1 + 40.0));
@@ -1036,15 +1039,18 @@ fn section_8ab(s: &mut Harness, shots: Option<&Path>) {
     s.check("Send test button shows a toast", s.d.toasts.len() == 1, format!("toasts={}", s.d.toasts.len()));
     s.d.notify("Notes saved", "Your note was written to disk.");
     s.shot(shots, "09-notification-toasts.png");
-    let tr = center(s.d.toast_rect(0));
+    let tr = center(s.d.toast_close_rect(0));
     s.click(tr.0, tr.1);
-    s.settle();
-    s.check("clicking a toast dismisses it", s.d.toasts.len() == 1 && s.d.toasts[0].title == "Notes saved", format!("toasts={}", s.d.toasts.len()));
+    for _ in 0..30 {
+        s.frame();
+    }
+    s.check("a toast's close button dismisses it", s.d.toasts.len() == 1 && s.d.toasts[0].title == "Notes saved", format!("toasts={}", s.d.toasts.len()));
     for i in 0..6 {
         s.d.notify(&format!("Item {i}"), "stack test");
     }
     s.check("toast stack capped at 4", s.d.toasts.len() == 4, format!("toasts={}", s.d.toasts.len()));
     s.d.frame(6000.0, &mut s.c);
+    s.d.frame(400.0, &mut s.c);
     s.check("toasts auto-dismiss after 5 s", s.d.toasts.is_empty(), format!("toasts={}", s.d.toasts.len()));
     // Accessibility page
     goto_page(s, P_ACCESSIBILITY);
@@ -1376,6 +1382,7 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
     s.frame();
     let items: Vec<String> = s.d.ctx.as_ref().map(|m| m.items.iter().map(|i| i.0.clone()).collect()).unwrap_or_default();
     s.check("right-click on a pinned app offers Unpin from taskbar", items.iter().any(|i| i == "Unpin from taskbar"), format!("{items:?}"));
+    s.check("the desktop's own apps can be given another icon too", items.iter().any(|i| i == "Change icon…"), format!("{items:?}"));
     let k = items.iter().position(|i| i == "Unpin from taskbar").unwrap();
     let c = center(s.d.ctx_item_rect(k).unwrap());
     s.click(c.0, c.1);
@@ -3202,6 +3209,8 @@ mod focused {
         // an application's own icon can be replaced everywhere
         s.d.choose_app_icon("paint.desktop");
         s.settle();
+        let missing: Vec<&str> = glass_ui::glyphs::NAMES.iter().copied().filter(|n| s.d.crop_rect_of(&format!("shortcut icon:{n}")).is_none()).collect();
+        s.check("every icon is offered", missing.is_empty(), format!("{missing:?}"));
         click(s, "shortcut icon:palette");
         click(s, "shortcut color:pink");
         click(s, "shortcut done");
@@ -4164,6 +4173,31 @@ mod focused {
         s.check("replacing a notification (same id) updates it instead of stacking another", id2 == id && s.d.toasts.iter().filter(|t| t.ext_id == Some(id)).count() == 1 && s.d.toasts.last().is_some_and(|t| t.title == "Edited message") && s.d.history.iter().filter(|h| h.ext_id == Some(id)).count() == 1, format!("{} toasts", s.d.toasts.len()));
         let id3 = call("Mail", 0, "Third", "x", HashMap::new(), -1);
         s.check("every new notification gets a new id", id3 > id, format!("{id} {id3}"));
+        // clicking one whose app asked to be told: the app hears "default"
+        {
+            let proxy = zbus::blocking::Proxy::new(&client, crate::notifyd::NAME, crate::notifyd::PATH, crate::notifyd::NAME).unwrap();
+            let signals = proxy.receive_signal("ActionInvoked").unwrap();
+            let (tx, heard) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                for m in signals.take(1) {
+                    let _ = tx.send(m.body().deserialize::<(u32, String)>().unwrap());
+                }
+            });
+            pump(s);
+            s.d.toasts.clear();
+            let hints = HashMap::from([("desktop-entry", Value::from("org.mozilla.firefox"))]);
+            let clicked: u32 = client.call_method(Some(crate::notifyd::NAME), crate::notifyd::PATH, Some(crate::notifyd::NAME), "Notify", &("Firefox", 0u32, "", "A page", "https://example.org", vec!["default", "Open"], hints, -1)).unwrap().body().deserialize().unwrap();
+            pump(s);
+            let target = s.d.toasts.last().map(|t| t.target.clone());
+            s.check("the pop-up knows where it leads", target.as_ref().is_some_and(|t| t.action && t.desktop == "org.mozilla.firefox" && t.link.as_deref() == Some("https://example.org")), format!("{target:?}"));
+            for _ in 0..40 {
+                s.frame();
+            }
+            let r = s.d.toast_rect(0);
+            s.click(r.x + 60.0, r.y + 45.0);
+            let got = heard.recv_timeout(std::time::Duration::from_secs(5));
+            s.check("clicking it tells the app", got.as_ref().is_ok_and(|g| g.0 == clicked && g.1 == "default"), format!("{got:?} {clicked}"));
+        }
         pump(s);
         let _: () = client.call_method(Some(crate::notifyd::NAME), crate::notifyd::PATH, Some(crate::notifyd::NAME), "CloseNotification", &(id3,)).unwrap().body().deserialize().unwrap();
         pump(s);
@@ -6431,6 +6465,11 @@ mod layout_audit {
             d.qs_audio = true;
             look(&mut d, &mut c, "sound devices", &mut faults);
             d.toggle_quick_settings();
+            d.clips = (0..10).map(|k| crate::desktop::clip_ui::ClipItem::describe(k, &vec![("text/plain".to_string(), std::sync::Arc::new(format!("A copied line number {k} that goes on long enough to need cutting short in a narrow window\nand a second line").into_bytes()))])).collect();
+            d.open_clipboard();
+            look(&mut d, &mut c, "clipboard history", &mut faults);
+            d.open_clipboard();
+            d.clips.clear();
             d.toggle_power_menu();
             look(&mut d, &mut c, "power menu", &mut faults);
             d.choose_power(crate::desktop::power_ui::Choice::Restart);

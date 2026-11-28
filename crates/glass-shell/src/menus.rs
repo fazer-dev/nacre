@@ -194,6 +194,7 @@ impl Desktop {
                     vec![]
                 }
                 DockSlot::App(a) => {
+                    items.push(("Change icon…".into(), CtxAct::AppIcon(bar_items::builtin_key(APPS[*a].kind).into())));
                     items.push(("Unpin from taskbar".into(), CtxAct::Unpin(bar_items::builtin_key(APPS[*a].kind).into())));
                     (0..self.windows.len()).filter(|&k| self.windows[k].app == APPS[*a].kind && !self.windows[k].closing).collect()
                 }

@@ -13,6 +13,7 @@ pub mod kms;
 pub mod kms_gl;
 mod protocols;
 mod surfaces;
+pub mod clipboard;
 mod xwayland;
 mod xtray;
 use smithay::{reexports::calloop::EventLoop, wayland::xwayland_shell::XWaylandShellState, xwayland::X11Wm};
@@ -119,7 +120,10 @@ pub struct ClientState {
 }
 impl ClientData for ClientState {
     fn initialized(&self, _: ClientId) {}
-    fn disconnected(&self, _: ClientId, _: DisconnectReason) {}
+    fn disconnected(&self, _: ClientId, _: DisconnectReason) {
+        // it may have been the one holding the clipboard
+        clipboard::DISCONNECTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// One screen as the display backend drives it.
@@ -190,6 +194,7 @@ pub struct State {
     opaque_sent: HashMap<u32, bool>,
     cursor: CursorImageStatus,
     xwm: Option<X11Wm>,
+    clips: clipboard::Clips,
     xwayland_shell_state: XWaylandShellState,
     x_wins: Vec<xwayland::XWin>,
     /// wl_surface of an X11 window -> its X11 window id (set when Xwayland associates them)
@@ -758,15 +763,15 @@ fn trim_log(log: &mut Vec<String>) {
     }
 }
 impl SelectionHandler for State {
-    /// What a sticky note put on the clipboard.
-    type SelectionUserData = Arc<str>;
-    /// A client pastes the shell's text.
-    fn send_selection(&mut self, _target: SelectionTarget, _mime: String, fd: std::os::fd::OwnedFd, _seat: Seat<Self>, text: &Self::SelectionUserData) {
-        let text = text.clone();
-        // a client that reads slowly (or never) must not stall the desktop
-        std::thread::spawn(move || {
-            let _ = std::io::Write::write_all(&mut std::fs::File::from(fd), text.as_bytes());
-        });
+    /// What the desktop holds as a selection (see `clipboard`).
+    type SelectionUserData = clipboard::Held;
+    /// An application copied.
+    fn new_selection(&mut self, target: SelectionTarget, source: Option<smithay::wayland::selection::SelectionSource>, _seat: Seat<Self>) {
+        self.client_selection(target, source.map(|s| s.mime_types()));
+    }
+    /// An application pastes something the desktop holds.
+    fn send_selection(&mut self, target: SelectionTarget, mime: String, fd: std::os::fd::OwnedFd, _seat: Seat<Self>, held: &Self::SelectionUserData) {
+        self.serve(target, mime, fd, held);
     }
 }
 impl DataDeviceHandler for State {
@@ -953,6 +958,7 @@ impl Compositor {
             opaque_sent: HashMap::new(),
             cursor: CursorImageStatus::default_named(),
             xwm: None,
+            clips: Default::default(),
             xwayland_shell_state: XWaylandShellState::new::<State>(&dh),
             x_wins: vec![],
             x_surface_win: HashMap::new(),
@@ -1160,6 +1166,7 @@ impl Compositor {
         }
         let _ = self.display.dispatch_clients(&mut self.state);
         let _ = self.event_loop.dispatch(Some(std::time::Duration::ZERO), &mut self.state);
+        self.pump_clipboard();
         self.dirty |= self.desktop.poll_services();
         trim_log(&mut self.state.log);
         self.start_x11_tray();
@@ -1271,9 +1278,12 @@ impl Compositor {
                 ShellEvent::Quit => self.quit = true,
                 ShellEvent::TypeText(text) => self.type_text(&text),
                 ShellEvent::SetClipboard(text) => {
-                    let mimes = TEXT_MIMES.iter().map(|m| m.to_string()).collect();
-                    set_data_device_selection::<State>(&self.state.dh, &self.state.seat, mimes, text.into());
+                    let parts = Arc::new(clipboard::text_parts(&text));
+                    self.state.offer(parts.clone());
+                    self.remember(parts);
                 }
+                ShellEvent::UseClip(id) => self.use_clip(id),
+                ShellEvent::ForgetClips(id) => self.forget_clips(id),
                 ShellEvent::Paste => self.request_paste(),
                 ShellEvent::SetMode { w, h, hz } => self.mode_request = Some((w, h, hz)),
                 ShellEvent::Close { id } => {
@@ -1293,6 +1303,12 @@ impl Compositor {
 
     /// Ask the clipboard's owner for text for the shell (a sticky note); it arrives in a later `pump`.
     fn request_paste(&mut self) {
+        // what the desktop holds itself needs no asking
+        let held = smithay::wayland::selection::data_device::current_data_device_selection_userdata(&self.state.seat).map(|h| h.clone());
+        if let Some(clipboard::Held::Data(parts)) = held {
+            let text = clipboard::part(&parts, TEXT_MIMES[0]).map(|b| String::from_utf8_lossy(b).into_owned());
+            return self.desktop.paste_text(text);
+        }
         let Ok((reader, writer)) = std::io::pipe() else { return };
         let writer = std::os::fd::OwnedFd::from(writer);
         for mime in TEXT_MIMES {
@@ -1372,8 +1388,9 @@ impl Compositor {
         }
         self.was_animating = animating;
         let want = if self.desktop.launcher_open || self.desktop.input_captured() { None } else { self.state.grabbed_popups.last().copied().or_else(|| self.desktop.top_external()) };
-        if want != self.state.kbd_focus {
-            let surface = want.and_then(|id| self.state.surface_of(id));
+        let surface = want.and_then(|id| self.state.surface_of(id));
+        // an X11 window gets its surface a moment after it appears: the keyboard moves once it is there
+        if want != self.state.kbd_focus && (want.is_none() || surface.is_some()) {
             // X11 windows also need to be told they are active
             if let Some(prev) = self.state.kbd_focus.and_then(|i| self.state.x_by_id(i)) {
                 let _ = prev.win.set_activated(false);

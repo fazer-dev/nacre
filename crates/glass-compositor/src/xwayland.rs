@@ -3,6 +3,7 @@
 //! shown at their own X coordinates. The shell reports where each X11 window sits (`ShellEvent::Place`) so
 //! Xwayland translates pointer coordinates correctly.
 use super::*;
+use smithay::wayland::selection::SelectionTarget;
 use smithay::{
     reexports::x11rb::protocol::xproto::Window as X11Window,
     utils::{Logical, Rectangle},
@@ -68,6 +69,21 @@ impl XWaylandShellHandler for State {
 }
 
 impl XwmHandler for State {
+    // ---- the clipboard and the middle-click selection, both ways
+    fn allow_selection_access(&mut self, _xwm: XwmId, _selection: SelectionTarget) -> bool {
+        // only while an X11 window has the keyboard, as between Wayland applications
+        let focus = self.seat.get_keyboard().and_then(|k| k.current_focus());
+        focus.is_some_and(|s| self.x_surface_win.contains_key(&s.id()))
+    }
+    fn send_selection(&mut self, _xwm: XwmId, selection: SelectionTarget, mime_type: String, fd: std::os::fd::OwnedFd) {
+        self.x_paste(selection, mime_type, fd);
+    }
+    fn new_selection(&mut self, _xwm: XwmId, selection: SelectionTarget, mime_types: Vec<String>) {
+        self.x_copied(selection, mime_types);
+    }
+    fn cleared_selection(&mut self, _xwm: XwmId, selection: SelectionTarget) {
+        self.x_cleared(selection);
+    }
     fn xwm_state(&mut self, _xwm: XwmId) -> &mut X11Wm {
         self.xwm.as_mut().expect("xwm")
     }

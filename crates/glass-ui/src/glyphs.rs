@@ -10,10 +10,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Instant, SystemTime};
 
-pub const NAMES: [&str; 60] = [
+pub const NAMES: [&str; 84] = [
     "folder", "star", "heart", "home", "work", "school", "document", "book", "code", "terminal", "music", "headphones", "microphone", "film", "camera", "picture", "palette", "brush", "game", "dice",
     "download", "upload", "cloud", "globe", "link", "mail", "chat", "phone", "bell", "calendar", "clock", "chart", "money", "cart", "gift", "lock", "key", "shield", "user", "users",
     "gear", "wrench", "bolt", "flask", "rocket", "coffee", "leaf", "sun", "moon", "car", "plane", "pin", "flag", "bookmark", "trash", "archive", "disk", "printer", "wifi", "check",
+    "sparkle", "compass", "puzzle", "monitor", "speaker", "pen", "calculator", "map", "bug", "database", "fire", "drop", "target", "grid", "list", "play", "atom", "crown", "diamond", "cube", "anchor", "bulb", "mountain", "eye",
 ];
 /// (name, colour)
 pub const COLORS: [(&str, [u8; 3]); 9] = [("blue", [60, 140, 240]), ("teal", [32, 168, 168]), ("green", [62, 168, 92]), ("yellow", [226, 168, 30]), ("orange", [232, 118, 40]), ("red", [214, 70, 80]), ("pink", [214, 86, 156]), ("purple", [132, 96, 214]), ("gray", [108, 118, 136])];
@@ -385,6 +386,149 @@ pub fn glyph(c: &mut Canvas, r: Rect, name: &str, ink: [u8; 4], bg: [u8; 4]) {
             path!(-0.23, 0.07; -0.11, -0.02; 0.0, -0.05; 0.11, -0.02; 0.23, 0.07);
             dot!(0.0, 0.24, 0.085);
         }
+        "sparkle" => {
+            let star = |c: &mut Canvas, x: f32, y: f32, s: f32| c.fill_poly(&[p(x, y - s), p(x + s * 0.24, y - s * 0.24), p(x + s, y), p(x + s * 0.24, y + s * 0.24), p(x, y + s), p(x - s * 0.24, y + s * 0.24), p(x - s, y), p(x - s * 0.24, y - s * 0.24)], ink);
+            star(c, -0.07, 0.04, 0.34);
+            star(c, 0.24, -0.23, 0.15);
+        }
+        "compass" => {
+            ring!(0.0, 0.0, 0.34);
+            poly!(0.18, -0.18; 0.06, 0.06; -0.18, 0.18; -0.06, -0.06);
+            hole!(0.0, 0.0, 0.04);
+        }
+        "puzzle" => {
+            rect!(-0.3, -0.18, 0.46, 0.48, 0.05);
+            dot!(-0.07, -0.21, 0.105);
+            dot!(0.19, 0.06, 0.105);
+            hole!(-0.3, 0.06, 0.085);
+        }
+        "monitor" => {
+            rect!(-0.38, -0.29, 0.76, 0.48, 0.06);
+            cut!(-0.31, -0.22, 0.62, 0.34, 0.02);
+            rect!(-0.045, 0.18, 0.09, 0.1, 0.0);
+            rect!(-0.18, 0.26, 0.36, 0.07, 0.03);
+        }
+        "speaker" => {
+            rect!(-0.24, -0.36, 0.48, 0.72, 0.09);
+            hole!(0.0, -0.18, 0.075);
+            hole!(0.0, 0.12, 0.155);
+            dot!(0.0, 0.12, 0.065);
+        }
+        "pen" => {
+            poly!(-0.33, 0.33; -0.27, 0.13; 0.16, -0.3; 0.3, -0.16; -0.13, 0.27);
+            c.line(p(0.2, -0.34).0, p(0.2, -0.34).1, p(0.34, -0.2).0, p(0.34, -0.2).1, w * 1.1, ink);
+        }
+        "calculator" => {
+            rect!(-0.27, -0.37, 0.54, 0.74, 0.08);
+            cut!(-0.18, -0.27, 0.36, 0.15, 0.025);
+            for row in 0..3 {
+                for col in 0..3 {
+                    hole!(-0.13 + col as f32 * 0.13, 0.01 + row as f32 * 0.12, 0.04);
+                }
+            }
+        }
+        "map" => {
+            poly!(-0.36, -0.22; -0.13, -0.31; -0.13, 0.22; -0.36, 0.31);
+            poly!(-0.08, -0.31; 0.13, -0.22; 0.13, 0.31; -0.08, 0.22);
+            poly!(0.18, -0.22; 0.36, -0.31; 0.36, 0.22; 0.18, 0.31);
+        }
+        "bug" => {
+            // a beetle: head with feelers, a round back and six legs spread out
+            rect!(-0.16, -0.11, 0.32, 0.46, 0.16);
+            dot!(0.0, -0.18, 0.105);
+            for side in [-1.0f32, 1.0] {
+                path!(0.04 * side, -0.27; 0.17 * side, -0.38);
+                path!(0.14 * side, 0.0; 0.26 * side, -0.04; 0.34 * side, -0.16);
+                line!(0.15 * side, 0.13, 0.36 * side, 0.13);
+                path!(0.14 * side, 0.24; 0.26 * side, 0.28; 0.32 * side, 0.39);
+            }
+        }
+        "database" => {
+            rect!(-0.29, -0.34, 0.58, 0.2, 0.1);
+            rect!(-0.29, -0.09, 0.58, 0.19, 0.08);
+            rect!(-0.29, 0.15, 0.58, 0.2, 0.1);
+        }
+        "fire" => {
+            poly!(0.02, -0.39; 0.2, -0.16; 0.18, -0.04; 0.28, -0.14; 0.32, 0.12; 0.22, 0.29; 0.0, 0.37; -0.22, 0.29; -0.31, 0.1; -0.23, -0.12; -0.13, 0.0; -0.12, -0.2);
+            c.fill_poly(&[p(0.01, 0.02), p(0.12, 0.18), p(0.08, 0.28), p(0.0, 0.31), p(-0.09, 0.27), p(-0.12, 0.17)], bg);
+        }
+        "drop" => {
+            poly!(0.0, -0.39; 0.2, -0.08; 0.25, 0.06; 0.0, 0.1; -0.25, 0.06; -0.2, -0.08);
+            dot!(0.0, 0.11, 0.255);
+            hole!(-0.1, 0.14, 0.055);
+        }
+        "target" => {
+            ring!(0.0, 0.0, 0.34);
+            ring!(0.0, 0.0, 0.18);
+            dot!(0.0, 0.0, 0.065);
+        }
+        "grid" => {
+            for row in 0..2 {
+                for col in 0..2 {
+                    rect!(-0.33 + col as f32 * 0.36, -0.33 + row as f32 * 0.36, 0.3, 0.3, 0.07);
+                }
+            }
+        }
+        "list" => {
+            for y in [-0.23f32, 0.0, 0.23] {
+                dot!(-0.27, y, 0.065);
+                line!(-0.11, y, 0.32, y);
+            }
+        }
+        "play" => {
+            ring!(0.0, 0.0, 0.35);
+            poly!(-0.09, -0.17; 0.19, 0.0; -0.09, 0.17);
+        }
+        "atom" => {
+            for turn in [0.0f32, 60.0, 120.0] {
+                let (s, co) = turn.to_radians().sin_cos();
+                let pts: Vec<(f32, f32)> = (0..=32).map(|i| {
+                    let a = i as f32 / 32.0 * std::f32::consts::TAU;
+                    let (x, y) = (0.37 * a.cos(), 0.14 * a.sin());
+                    p(x * co - y * s, x * s + y * co)
+                }).collect();
+                c.polyline(&pts, w * 0.6, ink);
+            }
+            dot!(0.0, 0.0, 0.075);
+        }
+        "crown" => {
+            poly!(-0.35, -0.23; -0.17, -0.03; 0.0, -0.3; 0.17, -0.03; 0.35, -0.23; 0.27, 0.18; -0.27, 0.18);
+            rect!(-0.27, 0.22, 0.54, 0.09, 0.03);
+        }
+        "diamond" => {
+            poly!(-0.2, -0.28; 0.2, -0.28; 0.37, -0.07; 0.0, 0.34; -0.37, -0.07);
+            c.polyline(&[p(-0.35, -0.07), p(0.35, -0.07)], w * 0.5, bg);
+            c.polyline(&[p(-0.1, -0.27), p(-0.14, -0.07), p(0.0, 0.3), p(0.14, -0.07), p(0.1, -0.27)], w * 0.4, bg);
+        }
+        "cube" => {
+            poly!(0.0, -0.37; 0.33, -0.19; 0.0, -0.02; -0.33, -0.19);
+            poly!(-0.33, -0.12; -0.035, 0.04; -0.035, 0.37; -0.33, 0.2);
+            poly!(0.33, -0.12; 0.035, 0.04; 0.035, 0.37; 0.33, 0.2);
+        }
+        "anchor" => {
+            ring!(0.0, -0.27, 0.09);
+            line!(0.0, -0.18, 0.0, 0.33);
+            line!(-0.17, -0.07, 0.17, -0.07);
+            path!(-0.32, 0.05; -0.27, 0.22; -0.13, 0.31; 0.0, 0.34; 0.13, 0.31; 0.27, 0.22; 0.32, 0.05);
+        }
+        "bulb" => {
+            dot!(0.0, -0.11, 0.25);
+            poly!(-0.17, 0.02; 0.17, 0.02; 0.11, 0.2; -0.11, 0.2);
+            rect!(-0.11, 0.23, 0.22, 0.055, 0.025);
+            rect!(-0.08, 0.31, 0.16, 0.055, 0.025);
+        }
+        "mountain" => {
+            poly!(-0.4, 0.27; -0.12, -0.23; 0.16, 0.27);
+            poly!(0.0, 0.27; 0.19, -0.07; 0.4, 0.27);
+            dot!(0.22, -0.25, 0.085);
+        }
+        "eye" => {
+            let top: Vec<(f32, f32)> = (0..=16).map(|i| { let t = i as f32 / 16.0; p(-0.39 + 0.78 * t, -0.26 * (t * std::f32::consts::PI).sin()) }).collect();
+            let low: Vec<(f32, f32)> = (0..=16).rev().map(|i| { let t = i as f32 / 16.0; p(-0.39 + 0.78 * t, 0.26 * (t * std::f32::consts::PI).sin()) }).collect();
+            c.fill_poly(&[top, low].concat(), ink);
+            hole!(0.0, 0.0, 0.14);
+            dot!(0.0, 0.0, 0.065);
+        }
         _ => {
             c.polyline(&[p(-0.28, 0.02), p(-0.08, 0.22), p(0.3, -0.2)], 0.13 * u, ink);
         }
@@ -517,6 +661,7 @@ pub fn picked(current: Option<&str>, control: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::icons::{Icon, SettingsGlyph};
 
     #[test]
     fn every_icon_draws_something_of_its_own() {
@@ -531,6 +676,29 @@ mod tests {
         assert!(parse("star:plaid").is_none() && parse("nothing:blue").is_none());
         assert_eq!(picked(Some("star:red"), "icon:key").as_deref(), Some("key:red"));
         assert_eq!(picked(Some("star:red"), "color:teal").as_deref(), Some("star:teal"));
+    }
+
+    #[test]
+    fn export_icon_sheet() {
+        let Ok(dir) = std::env::var("GLASS_SHOTS") else { return };
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut c = Canvas::new(12 * 72, 7 * 72);
+        c.fill_rrect(Rect::new(0.0, 0.0, 12.0 * 72.0, 7.0 * 72.0), 0.0, [30, 32, 44, 255]);
+        for (i, name) in NAMES.iter().enumerate() {
+            let color = COLORS[i % COLORS.len()].0;
+            tile(&mut c, Rect::new((i % 12) as f32 * 72.0 + 8.0, (i / 12) as f32 * 72.0 + 8.0, 56.0, 56.0), &format!("{name}:{color}"));
+        }
+        c.save_png(&Path::new(&dir).join("glyph-sheet.png")).unwrap();
+        let apps = [Icon::Launcher, Icon::Settings, Icon::Notes, Icon::Files, Icon::Tasks, Icon::Photos, Icon::Viewer, Icon::Reader, Icon::Editor, Icon::Calendar, Icon::Markdown, Icon::Feedback, Icon::Software, Icon::Printer, Icon::Studio, Icon::Shield, Icon::Wave, Icon::Disc, Icon::Generic];
+        let mut c = Canvas::new(10 * 108, 3 * 108);
+        c.fill_rrect(Rect::new(0.0, 0.0, 1080.0, 324.0), 0.0, [30, 32, 44, 255]);
+        for (i, a) in apps.into_iter().enumerate() {
+            crate::icons::app_icon(&mut c, Rect::new((i % 10) as f32 * 108.0 + 8.0, (i / 10) as f32 * 108.0 + 8.0, 92.0, 92.0), a);
+        }
+        for (i, size) in [92.0f32, 40.0, 24.0].into_iter().enumerate() {
+            crate::icons::settings_icon(&mut c, Rect::new(8.0 + i as f32 * 108.0, 224.0, size, size), SettingsGlyph::Accessibility);
+        }
+        c.save_png(&Path::new(&dir).join("app-icons.png")).unwrap();
     }
 
     #[test]
