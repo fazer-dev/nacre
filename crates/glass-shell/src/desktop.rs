@@ -55,6 +55,8 @@ mod graphics_ui;
 mod nav;
 #[path = "media_ui.rs"]
 mod media_ui;
+#[path = "shortcut_actions.rs"]
+mod shortcut_actions;
 #[path = "power.rs"]
 pub mod power;
 #[path = "shortcuts_ui.rs"]
@@ -287,6 +289,8 @@ pub struct Desktop {
     fitted_gaps: (f32, f32, f32),
     /// Which pages each of the desktop's windows has shown (the mouse's back and forward buttons).
     page_history: std::collections::HashMap<u32, nav::PageHistory>,
+    /// Settings is waiting for a new key combination: (action, add to its keys).
+    pub recording: Option<(String, bool)>,
     /// Dimming, screen off, sleep and the lid.
     pub power: power::Power,
     /// Setting up a shortcut, or choosing an application's icon.
@@ -577,6 +581,7 @@ impl Desktop {
             widgets: WidgetLayer::new(),
             notes: Default::default(),
             graphics: None,
+            recording: None,
             power: Default::default(),
             shortcut_dialog: None,
             media: None,
@@ -2010,6 +2015,10 @@ impl Desktop {
         self.poll_screencast();
         self.poll_tasks();
         self.track_pages();
+        // waiting for a new shortcut ends when its page is left
+        if self.recording.is_some() && !self.windows.last().is_some_and(|w| w.app == AppKind::Settings && w.page == P_SHORTCUTS && !w.minimized && !w.closing) {
+            self.recording = None;
+        }
         let gaps = (self.settings.win_gap_edge, self.settings.win_gap_bar, self.settings.win_gap_split);
         if gaps != self.fitted_gaps {
             self.fitted_gaps = gaps;

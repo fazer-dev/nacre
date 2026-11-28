@@ -27,3 +27,9 @@ Toggle for on/off; segmented buttons for up to four short exclusive choices; **d
 ## Maximized and split windows
 *Desktop & Taskbar → Windows*: gaps to the screen edges, to the taskbar and between split windows (0–64 px), and
 square corners for maximized and split windows. Windows already maximized or split move when these change.
+
+## Shortcuts
+*Keyboard → Shortcuts*: every system action with its keys. **Change** replaces them (press the new combination),
+**Add** keeps the old ones too, **Off** removes them, **Default** restores one, **Restore all** restores everything. A
+combination already in use moves to the new action. Plain letters need Super, Ctrl or Alt. Only switching text consoles
+(Ctrl+Alt+F1…F12) is fixed.

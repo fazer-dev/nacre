@@ -32,7 +32,8 @@ pub const P_CONTROLLERS: usize = 25;
 pub const P_ICONS: usize = 26;
 pub const P_ANIMATIONS: usize = 27;
 pub const P_GRAPHICS: usize = 28;
-pub const N_PAGES: usize = 29;
+pub const P_SHORTCUTS: usize = 29;
+pub const N_PAGES: usize = 30;
 
 pub struct PageDef {
     pub id: usize,
@@ -82,6 +83,7 @@ pub static PAGES: &[PageDef] = pages![
     P_ICONS, "Icons", "Tinted, clear or dark app icons", Widgets, Some(P_APPEARANCE), |d, c, _| d.page_icons(c);
     P_ANIMATIONS, "Animations", "Packs, window effects, speed and hover", Power, Some(P_APPEARANCE), |d, c, _| d.page_animations(c);
     P_GRAPHICS, "Graphics", "Graphics cards, drivers and readiness for games", Displays, Some(P_DISPLAYS), |d, c, _| d.page_graphics(c);
+    P_SHORTCUTS, "Shortcuts", "Change every system keyboard shortcut", Keyboard, Some(P_KEYBOARD), |d, c, _| d.page_shortcuts(c);
 ];
 
 /// The sidebar, grouped like macOS System Settings: connectivity, attention, the system and its look, people, input.

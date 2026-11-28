@@ -2438,6 +2438,64 @@ mod focused {
     }
 
     #[test]
+    fn every_shortcut_can_be_changed_in_settings() {
+        use glass_ui::shortcuts::{keys_of, Combo, ACTIONS};
+        let _turn = serial();
+        let mut h = fresh("shortcutpage");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let s = &mut h;
+        s.d.windows.last_mut().unwrap().page = P_SHORTCUTS;
+        s.d.toggle_maximize_at(0);
+        s.settle();
+        s.check("every action is listed", ACTIONS.iter().all(|a| s.d.srect(&format!("shortcut change:{}", a.id)).is_some()), "rows".into());
+        let press = |s: &mut Harness, name: &str| {
+            let w = s.d.windows.last().unwrap().rect;
+            for _ in 0..200 {
+                let r = s.d.srect(name).unwrap_or_else(|| panic!("no {name}"));
+                if r.bottom() < w.bottom() - 10.0 && r.y > w.y + 100.0 {
+                    break;
+                }
+                s.d.pointer_move(w.x + w.w * 0.7, w.y + w.h * 0.6);
+                s.d.wheel(if r.y < w.y + 100.0 { -1.0 } else { 1.0 });
+                s.settle();
+            }
+            let r = s.d.srect(name).unwrap();
+            s.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
+            s.settle();
+        };
+        press(s, "shortcut change:files");
+        s.check("waiting for keys", s.d.recording_shortcut(), "waiting".into());
+        s.d.record_shortcut(Combo::parse("A").unwrap());
+        s.check("a plain letter is refused", s.d.recording_shortcut(), "still waiting".into());
+        s.d.record_shortcut(Combo::parse("Super+L").unwrap());
+        s.settle();
+        let k = |s: &Harness, id: &str| keys_of(&s.d.settings.shortcuts, id).iter().map(Combo::text).collect::<Vec<_>>();
+        s.check("the new keys are set and taken from their old action", k(s, "files") == ["Super+L"] && k(s, "lock").is_empty() && !s.d.recording_shortcut(), format!("{:?} {:?}", k(s, "files"), k(s, "lock")));
+        s.check("the user is told", s.d.history.iter().any(|h| h.title == "Shortcut moved"), "told".into());
+        press(s, "shortcut add:overview");
+        s.d.record_shortcut(Combo::parse("Ctrl+Alt+O").unwrap());
+        s.settle();
+        s.check("adding keeps the others", k(s, "overview") == ["Super+Tab", "Ctrl+Alt+O"], format!("{:?}", k(s, "overview")));
+        s.shot(shots_dir.as_deref(), "139-shortcuts.png");
+        press(s, "shortcut off:overview");
+        s.check("an action can be switched off", k(s, "overview").is_empty(), "off".into());
+        press(s, "shortcut default:lock");
+        s.check("restoring one gives its keys back", k(s, "lock") == ["Super+L"] && k(s, "files").is_empty(), format!("{:?}", k(s, "files")));
+        press(s, "shortcut change:files");
+        s.d.record_shortcut(Combo::parse("Escape").unwrap());
+        s.check("Escape gives up", !s.d.recording_shortcut() && k(s, "files").is_empty(), "gave up".into());
+        press(s, "shortcut change:files");
+        s.d.windows.last_mut().unwrap().page = P_KEYBOARD;
+        s.settle();
+        s.check("leaving the page gives up", !s.d.recording_shortcut(), "left".into());
+        s.d.windows.last_mut().unwrap().page = P_SHORTCUTS;
+        s.settle();
+        press(s, "Restore every shortcut");
+        s.check("restore all", s.d.settings.shortcuts.is_empty(), format!("{:?}", s.d.settings.shortcuts));
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
     fn an_idle_computer_dims_darkens_locks_and_sleeps() {
         use crate::desktop::power::{Screen, LID_SCREEN_OFF};
         let _turn = serial();

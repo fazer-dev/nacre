@@ -2121,3 +2121,48 @@ fn the_key_that_wakes_a_dark_screen_goes_nowhere() {
     assert!(run_until(&mut c, 5, |_| cl.has("KEY 30 ")), "{:?}", cl.lines);
     log_line("[PASS] the waking key and click are used up; the next ones reach the application");
 }
+
+/// Shortcuts changed in Settings are what the keyboard does, including one recorded from real keys.
+#[test]
+fn changed_shortcuts_work_in_the_session() {
+    use glass_ui::shortcuts::{keys_of, Combo};
+    let mut c = setup("rebind");
+    frames(&mut c, 3);
+    const SUPER: u32 = 125;
+    const CTRL: u32 = 29;
+    const ALT: u32 = 56;
+    const SHIFT: u32 = 42;
+    let send = |c: &mut Compositor, mods: &[u32], key: u32| {
+        for m in mods {
+            c.key_event(*m, true);
+        }
+        c.key_event(key, true);
+        c.key_event(key, false);
+        for m in mods.iter().rev() {
+            c.key_event(*m, false);
+        }
+        frames(c, 2);
+    };
+    // record Super+J for the launcher, as the settings page does
+    c.desktop.recording = Some(("launcher".into(), false));
+    send(&mut c, &[SUPER], 36);
+    assert_eq!(keys_of(&c.desktop.settings.shortcuts, "launcher"), [Combo::parse("Super+J").unwrap()]);
+    assert!(!c.desktop.launcher_open, "recording does not run anything");
+    send(&mut c, &[SUPER], 36);
+    assert!(c.desktop.launcher_open, "the new keys work");
+    send(&mut c, &[], 1);
+    send(&mut c, &[], 59); // F1 no longer
+    assert!(!c.desktop.launcher_open);
+    // tapping Super no longer opens it either
+    c.key_event(SUPER, true);
+    c.key_event(SUPER, false);
+    frames(&mut c, 2);
+    assert!(!c.desktop.launcher_open);
+    // a Shift combination is named by the key, not by what Shift types
+    c.desktop.recording = Some(("quick-settings".into(), false));
+    send(&mut c, &[CTRL, ALT, SHIFT], 2);
+    assert_eq!(keys_of(&c.desktop.settings.shortcuts, "quick-settings")[0].text(), "Ctrl+Alt+Shift+1");
+    send(&mut c, &[CTRL, ALT, SHIFT], 2);
+    assert!(c.desktop.qs_open);
+    log_line("[PASS] recorded shortcuts replace the usual ones in the session");
+}

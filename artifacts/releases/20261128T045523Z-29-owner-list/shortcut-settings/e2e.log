@@ -1,0 +1,32 @@
+[PASS] in a kiosk the pointer reaches the app even where the taskbar would be
+[PASS] Super+L, Super+Tab, Ctrl+W, F1 and Alt+Tab do nothing in the shell in a kiosk; the app gets the keys
+[PASS] no context menu or launcher can be opened in a kiosk
+[PASS] (setup) before locking the app gets keyboard and pointer input
+[PASS] locking takes keyboard and pointer focus away from the app immediately
+[PASS] keys, clicks, middle-click, wheel and shortcuts while locked reach no client
+[PASS] the app's pixels are not on screen while locked
+[PASS] after unlocking the app is focused again and nothing it received during the lock
+[PASS] Ctrl+W, F1-F4 and Alt+arrows reach the focused application
+[PASS] Super+Alt+arrows, Super+T and Alt+F4 work; F4 still works on the bare desktop
+[PASS] recorded shortcuts replace the usual ones in the session
+[PASS] glass-editor opened a folder and a file in the session
+[PASS] typing, Ctrl+/ and Ctrl+S reach the editor and change the file
+[PASS] Alt+Down moves the line (the window stays put)
+[PASS] the clipboard works both ways between the editor and other programs
+[PASS] Ctrl+W closes the tab first, then the window
+[PASS] nested: dragging a file onto a folder moves it
+[PASS] nested: double-clicking a folder opens it, and dragging onto the sidebar works
+[PASS] changing the layout to German in Settings changes what the keys type, immediately
+[PASS] with two layouts, Alt+Shift switches between them
+[PASS] 'Caps Lock acts as Escape' works
+[PASS] glass-markdown opened a file, Ctrl+B bolded the typing and Ctrl+S saved it
+[PASS] nested: Super+S, typing, Enter, Backspace and Esc reach the sticky note
+[PASS] raw key events: F1 opens the launcher, letters are typed through the xkb keymap, Esc closes it
+[PASS] tapping Super opens the launcher; using it as a modifier does not
+[PASS] raw key events: Super+Left snaps, Alt+Tab opens the switcher and releasing Alt switches
+[PASS] raw key events: Alt+F4 closes the top window
+[PASS] keys reach the sticky note through the keymap (Super+S, shift, backspace)
+[PASS] text copied in a note is on the session clipboard (read by wl-paste)
+[PASS] Ctrl+V in a note pastes text copied by another program
+[PASS] Esc finishes the note and it is saved
+[PASS] the waking key and click are used up; the next ones reach the application

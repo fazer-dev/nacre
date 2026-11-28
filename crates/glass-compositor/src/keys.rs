@@ -3,31 +3,16 @@
 //! everything that is not a shell shortcut.
 use super::*;
 use glass_ui::edit::{Key as EditKey, Mods};
+use glass_ui::shortcuts::{self, Changes, Combo};
 use smithay::input::keyboard::{keysyms as ks, Keysym, ModifiersState};
 
 /// What a key press means to the shell.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Dec {
-    Launcher,
-    Fullscreen,
-    Maximize,
-    Minimize,
-    DockFocus,
-    QuickSettings,
-    Cycle,
-    Switcher(bool),
-    CloseWindow,
-    Move(f32, f32),
-    Resize(f32, f32),
-    SnapArrow(char),
-    Super(String),
-    Volume(i32),
-    Mute,
-    Brightness(i32),
-    /// Play/pause, next or previous for the music player.
-    Media(glass_shell::media::Cmd),
-    Screenshot,
-    TaskManager,
+    /// A system shortcut (an id from `glass_ui::shortcuts`).
+    Action(&'static str),
+    /// Settings is waiting for a new shortcut: this is it.
+    Record(Combo),
     /// Plain key for the shell's own widgets (launcher search, Notes, Tab navigation, ...).
     Text { sym: u32, ch: Option<char>, ctrl: bool },
     /// A key for the sticky note being edited.
@@ -36,7 +21,7 @@ pub enum Dec {
     Nothing,
 }
 
-struct Ctx {
+struct Ctx<'a> {
     pressed: bool,
     goes_to_client: bool,
     logo: bool,
@@ -44,11 +29,60 @@ struct Ctx {
     kiosk: bool,
     /// A sticky note is being typed in.
     editing: bool,
+    /// Settings is waiting for a new shortcut.
+    recording: bool,
+    changes: &'a Changes,
 }
 
-fn decide(c: &Ctx, mods: &ModifiersState, sym: Keysym) -> FilterResult<Dec> {
+/// A key's name as shortcuts write it, from its symbol without Shift.
+fn key_name(sym: Keysym) -> Option<String> {
+    let name = match sym.raw() {
+        ks::KEY_Left => "Left",
+        ks::KEY_Right => "Right",
+        ks::KEY_Up => "Up",
+        ks::KEY_Down => "Down",
+        ks::KEY_space => "Space",
+        ks::KEY_Tab | ks::KEY_ISO_Left_Tab => "Tab",
+        ks::KEY_Escape => "Escape",
+        ks::KEY_Return | ks::KEY_KP_Enter => "Return",
+        ks::KEY_BackSpace => "BackSpace",
+        ks::KEY_Delete => "Delete",
+        ks::KEY_Insert => "Insert",
+        ks::KEY_Home => "Home",
+        ks::KEY_End => "End",
+        ks::KEY_Page_Up => "PageUp",
+        ks::KEY_Page_Down => "PageDown",
+        ks::KEY_Print | ks::KEY_Sys_Req => "Print",
+        ks::KEY_period => "Period",
+        ks::KEY_comma => "Comma",
+        ks::KEY_slash => "Slash",
+        ks::KEY_minus => "Minus",
+        ks::KEY_equal => "Equal",
+        ks::KEY_grave => "Grave",
+        ks::KEY_semicolon => "Semicolon",
+        ks::KEY_apostrophe => "Apostrophe",
+        ks::KEY_bracketleft => "BracketLeft",
+        ks::KEY_bracketright => "BracketRight",
+        ks::KEY_backslash => "Backslash",
+        ks::KEY_XF86AudioRaiseVolume => "VolumeUp",
+        ks::KEY_XF86AudioLowerVolume => "VolumeDown",
+        ks::KEY_XF86AudioMute => "Mute",
+        ks::KEY_XF86MonBrightnessUp => "BrightnessUp",
+        ks::KEY_XF86MonBrightnessDown => "BrightnessDown",
+        ks::KEY_XF86AudioPlay | ks::KEY_XF86AudioPause => "Play",
+        ks::KEY_XF86AudioNext => "Next",
+        ks::KEY_XF86AudioPrev => "Previous",
+        raw @ ks::KEY_F1..=ks::KEY_F12 => return Some(format!("F{}", raw - ks::KEY_F1 + 1)),
+        _ => {
+            let c = sym.key_char()?;
+            return (!c.is_control() && !c.is_whitespace()).then(|| c.to_uppercase().collect());
+        }
+    };
+    Some(name.to_string())
+}
+
+fn decide(c: &Ctx, mods: &ModifiersState, sym: Keysym, plain: Keysym) -> FilterResult<Dec> {
     let raw = sym.raw();
-    let ch = sym.key_char().map(|c| c.to_ascii_lowercase());
     let is_mod = matches!(raw, ks::KEY_Shift_L | ks::KEY_Shift_R | ks::KEY_Control_L | ks::KEY_Control_R | ks::KEY_Alt_L | ks::KEY_Alt_R | ks::KEY_Super_L | ks::KEY_Super_R | ks::KEY_Meta_L | ks::KEY_Meta_R | ks::KEY_Caps_Lock | ks::KEY_Num_Lock);
     if !c.pressed {
         // releases go to the focused app unless a shell shortcut consumed the press
@@ -59,111 +93,41 @@ fn decide(c: &Ctx, mods: &ModifiersState, sym: Keysym) -> FilterResult<Dec> {
         // a kiosk session (the login screen): every key belongs to the one app; no shell shortcut exists
         return if c.goes_to_client { FilterResult::Forward } else { shell(Dec::Nothing) };
     }
+    let combo = key_name(plain).map(|key| Combo { logo: c.logo, ctrl: mods.ctrl, alt: mods.alt, shift: mods.shift, key });
+    if c.recording && !c.locked {
+        return shell(match combo {
+            Some(combo) if !is_mod => Dec::Record(combo),
+            _ => Dec::Nothing,
+        });
+    }
+    let action = combo.as_ref().and_then(|combo| shortcuts::lookup(c.changes, combo).map(|a| (a, combo)));
     if c.locked {
-        // the screen is locked: only typing the password (and volume/brightness keys) does anything; nothing is
-        // forwarded to a client and no shortcut works
-        return match raw {
-            ks::KEY_XF86AudioRaiseVolume => shell(Dec::Volume(5)),
-            ks::KEY_XF86AudioLowerVolume => shell(Dec::Volume(-5)),
-            ks::KEY_XF86AudioMute => shell(Dec::Mute),
-            ks::KEY_XF86AudioPlay | ks::KEY_XF86AudioPause => shell(Dec::Media(glass_shell::media::Cmd::PlayPause)),
-            ks::KEY_XF86AudioNext => shell(Dec::Media(glass_shell::media::Cmd::Next)),
-            ks::KEY_XF86AudioPrev => shell(Dec::Media(glass_shell::media::Cmd::Previous)),
-            ks::KEY_XF86MonBrightnessUp => shell(Dec::Brightness(1)),
-            ks::KEY_XF86MonBrightnessDown => shell(Dec::Brightness(-1)),
+        // the screen is locked: only typing the password (and the sound, brightness and music keys) does anything;
+        // nothing is forwarded to a client
+        return match action {
+            Some((a, _)) if a.when_locked => shell(Dec::Action(a.id)),
             _ if is_mod || mods.alt || c.logo => shell(Dec::Nothing),
             _ => shell(Dec::Text { sym: raw, ch: sym.key_char(), ctrl: false }),
         };
     }
-    if c.logo {
-        let d = match raw {
-            // Super+Alt+arrows move the window, with Shift resize it (works whatever has the keyboard)
-            ks::KEY_Left | ks::KEY_Right | ks::KEY_Up | ks::KEY_Down if mods.alt => Some(window_arrow(raw, mods.shift)),
-            ks::KEY_Left if mods.ctrl => Some(Dec::Super(if mods.shift { "movedesk-" } else { "desk-" }.into())),
-            ks::KEY_Right if mods.ctrl => Some(Dec::Super(if mods.shift { "movedesk+" } else { "desk+" }.into())),
-            ks::KEY_Tab => Some(Dec::Super("tab".into())),
-            ks::KEY_Left => Some(Dec::SnapArrow('l')),
-            ks::KEY_Right => Some(Dec::SnapArrow('r')),
-            ks::KEY_Up => Some(Dec::SnapArrow('u')),
-            ks::KEY_Down => Some(Dec::SnapArrow('d')),
-            ks::KEY_space => Some(Dec::Launcher),
-            _ => match ch {
-                Some('f') => Some(Dec::Fullscreen),
-                Some(l) if "deianlstw12345678".contains(l) => Some(Dec::Super(l.to_string())),
-                _ => None,
-            },
-        };
-        if let Some(d) = d {
-            return shell(d);
+    if let Some((a, combo)) = action {
+        // keys applications use themselves are theirs when one has the keyboard; a note keeps all but a few
+        let apps = c.goes_to_client && combo.belongs_to_apps();
+        let note = c.editing && !combo.works_while_typing();
+        if !apps && !note {
+            return shell(Dec::Action(a.id));
         }
     }
     if c.editing && !is_mod {
-        // everything but the window switcher, function, media and screenshot keys belongs to the note
-        let shell_key = (ks::KEY_F1..=ks::KEY_F12).contains(&raw)
-            || (mods.alt && matches!(raw, ks::KEY_Tab | ks::KEY_ISO_Left_Tab))
-            || (mods.ctrl && mods.shift && raw == ks::KEY_Escape)
-            || matches!(raw, ks::KEY_Print | ks::KEY_XF86AudioPlay | ks::KEY_XF86AudioPause | ks::KEY_XF86AudioNext | ks::KEY_XF86AudioPrev | ks::KEY_XF86AudioRaiseVolume | ks::KEY_XF86AudioLowerVolume | ks::KEY_XF86AudioMute | ks::KEY_XF86MonBrightnessUp | ks::KEY_XF86MonBrightnessDown);
-        if !shell_key {
-            return shell(Dec::Edit { sym: raw, ch: sym.key_char(), ctrl: mods.ctrl, shift: mods.shift, alt: mods.alt });
-        }
-    }
-    // Keys that applications use themselves (rename, find next, the command palette, closing a tab, history) are the
-    // focused application's; the shell takes them only when no application has the keyboard.
-    if c.goes_to_client {
-        let function = matches!(raw, ks::KEY_F1 | ks::KEY_F2 | ks::KEY_F3 | ks::KEY_F4) && !(mods.alt && raw == ks::KEY_F4);
-        let arrow = mods.alt && matches!(raw, ks::KEY_Left | ks::KEY_Right | ks::KEY_Up | ks::KEY_Down);
-        let close_tab = mods.ctrl && ch == Some('w');
-        if function || arrow || close_tab {
-            return FilterResult::Forward;
-        }
-    }
-    match raw {
-        ks::KEY_XF86AudioRaiseVolume => return shell(Dec::Volume(5)),
-        ks::KEY_XF86AudioLowerVolume => return shell(Dec::Volume(-5)),
-        ks::KEY_XF86AudioMute => return shell(Dec::Mute),
-        ks::KEY_XF86AudioPlay | ks::KEY_XF86AudioPause => return shell(Dec::Media(glass_shell::media::Cmd::PlayPause)),
-        ks::KEY_XF86AudioNext => return shell(Dec::Media(glass_shell::media::Cmd::Next)),
-        ks::KEY_XF86AudioPrev => return shell(Dec::Media(glass_shell::media::Cmd::Previous)),
-        ks::KEY_XF86MonBrightnessUp => return shell(Dec::Brightness(1)),
-        ks::KEY_XF86MonBrightnessDown => return shell(Dec::Brightness(-1)),
-        ks::KEY_Print => return shell(Dec::Screenshot),
-        ks::KEY_F11 => return shell(Dec::Fullscreen),
-        ks::KEY_F1 => return shell(Dec::Launcher),
-        ks::KEY_F2 => return shell(Dec::DockFocus),
-        ks::KEY_F3 => return shell(Dec::Cycle),
-        ks::KEY_F4 if mods.alt => return shell(Dec::CloseWindow),
-        ks::KEY_F4 => return shell(Dec::QuickSettings),
-        ks::KEY_F9 if mods.alt => return shell(Dec::Minimize),
-        ks::KEY_F10 if mods.alt => return shell(Dec::Maximize),
-        ks::KEY_Tab if mods.alt => return shell(Dec::Switcher(true)),
-        ks::KEY_ISO_Left_Tab if mods.alt => return shell(Dec::Switcher(false)),
-        ks::KEY_Left | ks::KEY_Right | ks::KEY_Up | ks::KEY_Down if mods.alt => return shell(window_arrow(raw, mods.shift)),
-        _ => {}
-    }
-    if mods.ctrl && mods.shift && raw == ks::KEY_Escape {
-        return shell(Dec::TaskManager);
-    }
-    if mods.ctrl && ch == Some('w') {
-        return shell(Dec::CloseWindow);
-    }
-    if is_mod {
-        return if c.goes_to_client { FilterResult::Forward } else { shell(Dec::Nothing) };
+        return shell(Dec::Edit { sym: raw, ch: sym.key_char(), ctrl: mods.ctrl, shift: mods.shift, alt: mods.alt });
     }
     if c.goes_to_client {
         FilterResult::Forward
+    } else if is_mod {
+        shell(Dec::Nothing)
     } else {
         shell(Dec::Text { sym: raw, ch: sym.key_char(), ctrl: mods.ctrl })
     }
-}
-
-fn window_arrow(raw: u32, resize: bool) -> Dec {
-    let (dx, dy) = match raw {
-        ks::KEY_Left => (-24.0, 0.0),
-        ks::KEY_Right => (24.0, 0.0),
-        ks::KEY_Up => (0.0, -24.0),
-        _ => (0.0, 24.0),
-    };
-    if resize { Dec::Resize(dx, dy) } else { Dec::Move(dx, dy) }
 }
 
 /// A key symbol as the text editor knows it.
@@ -218,17 +182,21 @@ impl Compositor {
             return;
         }
         self.desktop.note_activity();
-        let ctx = Ctx { pressed, goes_to_client: self.keyboard_goes_to_client() && self.desktop.dock_focus.is_none(), logo: self.logo_down, locked: self.desktop.input_captured(), kiosk: self.desktop.kiosk, editing: self.desktop.note_wants_keys() };
+        let changes = self.desktop.settings.shortcuts.clone();
+        let ctx = Ctx { pressed, goes_to_client: self.keyboard_goes_to_client() && self.desktop.dock_focus.is_none(), logo: self.logo_down, locked: self.desktop.input_captured(), kiosk: self.desktop.kiosk, editing: self.desktop.note_wants_keys(), recording: self.desktop.recording_shortcut(), changes: &changes };
         if host.is_some_and(|h| h.repeat) && ctx.goes_to_client {
             return;
         }
+        let repeated = host.is_some_and(|h| h.repeat);
         // the host's text for this key, if it is something typed
         let typed = host.and_then(|h| h.text).filter(|t| !t.is_empty() && !t.chars().any(char::is_control));
         let st = if pressed { KeyState::Pressed } else { KeyState::Released };
         let mut seen_sym = 0u32;
         let dec = kbd.input(&mut self.state, Keycode::new(evdev + 8), st, SERIAL_COUNTER.next_serial(), t, |_, mods, h| {
             seen_sym = h.modified_sym().raw();
-            decide(&ctx, mods, h.modified_sym())
+            // the key's own symbol, whatever Shift makes of it ("1", not "!")
+            let plain = h.raw_latin_sym_or_raw_current_sym().unwrap_or_else(|| h.modified_sym());
+            decide(&ctx, mods, h.modified_sym(), plain)
         });
         let is_logo = matches!(seen_sym, ks::KEY_Super_L | ks::KEY_Super_R);
         let is_alt = matches!(seen_sym, ks::KEY_Alt_L | ks::KEY_Alt_R);
@@ -239,8 +207,14 @@ impl Compositor {
                 self.logo_used = false;
             } else {
                 self.logo_down = false;
+                // Super tapped by itself is a shortcut of its own
                 if !self.logo_used {
-                    self.desktop.toggle_launcher();
+                    let tap = Combo { logo: true, ..Default::default() };
+                    if self.desktop.recording_shortcut() {
+                        self.desktop.record_shortcut(tap);
+                    } else if let Some(a) = shortcuts::lookup(&changes, &tap).filter(|_| !self.desktop.input_captured() && !self.desktop.kiosk) {
+                        self.run_action(a.id);
+                    }
                 }
             }
         } else if pressed && self.logo_down {
@@ -253,30 +227,20 @@ impl Compositor {
             self.desktop.note_key_release();
         }
         let Some(dec) = dec else { return };
+        match dec {
+            Dec::Action(a) => {
+                // held keys repeat only what makes sense repeated
+                if !repeated || matches!(a, "volume-up" | "volume-down" | "brightness-up" | "brightness-down" | "move-left" | "move-right" | "move-up" | "move-down" | "narrower" | "wider" | "shorter" | "taller") {
+                    self.run_action(a);
+                }
+                return;
+            }
+            Dec::Record(combo) => return self.desktop.record_shortcut(combo),
+            _ => {}
+        }
         let d = &mut self.desktop;
         match dec {
-            Dec::Launcher => d.toggle_launcher(),
-            Dec::Fullscreen => d.key_toggle_fullscreen(),
-            Dec::Maximize => d.key_toggle_maximize(),
-            Dec::Minimize => d.key_minimize_window(),
-            Dec::DockFocus => d.key_dock_focus(),
-            Dec::QuickSettings => d.key_quick_settings(),
-            Dec::Cycle => d.key_cycle_window(),
-            Dec::Switcher(f) => d.key_switcher(f),
-            Dec::CloseWindow => d.key_close_window(),
-            Dec::Move(dx, dy) => d.key_move_window(dx, dy),
-            Dec::Resize(dx, dy) => d.key_resize_window(dx, dy),
-            Dec::SnapArrow(c) => d.key_snap_arrow(c),
-            Dec::Super(k) => {
-                d.super_shortcut(&k);
-            }
-            Dec::Volume(v) => d.key_volume(v),
-            Dec::Mute => d.key_mute(),
-            Dec::Media(cmd) => d.media_command(cmd),
-            Dec::Brightness(v) => d.key_brightness(v),
-            Dec::Screenshot => self.screenshot_requested = true,
-            Dec::TaskManager => d.open_task_manager(0),
-            Dec::Nothing => {}
+            Dec::Action(_) | Dec::Record(_) | Dec::Nothing => {}
             Dec::Edit { sym, ch, ctrl, shift, alt } => {
                 let ch = typed.filter(|_| !ctrl).and_then(|t| t.chars().next()).or(ch);
                 if let Some(key) = edit_key(sym, ch) {
@@ -310,6 +274,13 @@ impl Compositor {
                     }
                 }
             },
+        }
+    }
+    fn run_action(&mut self, id: &str) {
+        if id == "screenshot" {
+            self.screenshot_requested = true;
+        } else {
+            self.desktop.run_action(id);
         }
     }
     /// Current pointer position in screen pixels.

@@ -10,7 +10,7 @@
 - [x] App and web-address shortcut widgets with choosable icons
 - [x] More built-in icons for folders and apps, usable in Files
 - [x] Screen blanking and laptop behaviour (tests only; no real laptop or DPMS check)
-- [ ] Keyboard shortcut settings (every system shortcut)
+- [x] Keyboard shortcut settings (every system shortcut)
 - [ ] Language support (fallback fonts, shaping, input methods) and emoji picker
 - [ ] Updates manager in Settings
 - [ ] Software app: installed packages, Arch repositories, AUR; Flatpak store

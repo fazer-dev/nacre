@@ -107,7 +107,7 @@ impl Input {
                     56 | 100 => self.alt = down,
                     _ => {}
                 }
-                // Ctrl+Alt+F1..F12 switch virtual terminals, Ctrl+Alt+Backspace logs out
+                // Ctrl+Alt+F1..F12 switch virtual terminals (logging out is an ordinary shortcut)
                 if down && self.ctrl && self.alt {
                     let vt = match code {
                         59..=68 => Some(code as i32 - 58),
@@ -118,9 +118,6 @@ impl Input {
                     if let Some(vt) = vt {
                         let _ = session.change_vt(vt);
                         return false;
-                    }
-                    if code == 14 {
-                        return true;
                     }
                 }
                 comp.key_event(code, down);

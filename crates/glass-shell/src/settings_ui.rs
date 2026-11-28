@@ -267,7 +267,7 @@ impl Desktop {
     }
 
     // ------------------------------------------------------------------ layout helpers
-    fn nid(&mut self) -> u32 {
+    pub(super) fn nid(&mut self) -> u32 {
         self.sp.next_id += 1;
         self.sp.next_id
     }

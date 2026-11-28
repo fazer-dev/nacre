@@ -29,6 +29,9 @@ Right-click a taskbar icon or a launcher tile to pin or unpin it. Hover a window
 Alt+Tab switcher · Super (tap) launcher · Super+arrows snap/maximize/restore · Super+D/E/I/A/N/L · Super+S new sticky note · drag a window to an edge or corner to snap (top = maximize) · click the clock for the calendar and notification centre · right-click the desktop, a title bar or a taskbar icon for menus · type a sum or a web address in the launcher · volume/brightness keys show a pop-up · window buttons can be on the left (macOS) or right (Windows) · the taskbar can auto-hide.
 
 ## Shortcuts
+Every system shortcut can be changed in **Settings → Keyboard → Shortcuts** (the list below shows the usual keys). A
+Glass window on another desktop only receives the keys that desktop does not keep for itself.
+
 With no application focused: `F1` launcher · `F2` dock · `F3` switch window · `F4` Quick Settings (while an application has the keyboard these keys, `Ctrl+W` and `Alt+arrows` go to it; use `Super`, `Super+T`, `Alt+Tab`, `Super+A`, `Alt+F4` and `Super+Alt+(Shift+)arrows`) · `Alt+F9` minimize · `Alt+F10` maximize/restore · `Ctrl+W` close · `Alt+arrows` move · `Alt+Shift+arrows` resize · `Esc` close panel / clear focus · `Tab` move focus · `Space`/`Enter` activate · `Ctrl+S` save note · `F12` screenshot (window modes).
 Launcher: type to search, arrow keys to move, `Enter` to open. Files: arrows, `Enter` opens, `Backspace` goes up.
 

@@ -109,6 +109,8 @@ pub struct Settings {
     pub lock_on_screen_off: bool,
     /// Closing a laptop's lid: 0 sleep, 1 screen off, 2 nothing.
     pub lid_close: u8,
+    /// System shortcuts the user changed (see `shortcuts`).
+    pub shortcuts: crate::shortcuts::Changes,
     /// Window button size (px), title text size (px) and shadow strength (0 = none, 1 = normal).
     pub win_button_size: f32,
     pub win_title_size: f32,
@@ -277,6 +279,7 @@ impl Default for Settings {
             dim_before_off: true,
             lock_on_screen_off: false,
             lid_close: 0,
+            shortcuts: Default::default(),
             win_button_size: 24.0,
             win_title_size: 15.0,
             win_shadow: 1.0,
@@ -443,6 +446,11 @@ impl Settings {
             *m = (*m).min(600);
         }
         self.lid_close = self.lid_close.min(2);
+        crate::shortcuts::tidy(&mut self.shortcuts);
+        for v in self.shortcuts.values_mut() {
+            v.retain(|k| crate::shortcuts::Combo::parse(k).is_some_and(|c| c.allowed()));
+            v.truncate(6);
+        }
         self.lock_style = self.lock_style.min(2);
         self.lock_clock_scale = fix(self.lock_clock_scale, 0.6, 1.5, d.lock_clock_scale);
         self.lock_blur = fix(self.lock_blur, 0.0, 40.0, d.lock_blur);

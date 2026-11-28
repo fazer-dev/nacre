@@ -46,3 +46,9 @@ Environment: Arch Linux; pictures are app test renders or headless compositor fr
   click does nothing else. A Glass window on another desktop leaves power to that desktop.
 - Checks: power scenario with the stand-in services; session test of waking input. Screenshots power/*.png.
 - NOT tested: real screens being powered off (DPMS), real sleep, a real lid or laptop; this machine is a desktop.
+
+## Shortcut settings
+- Settings → Keyboard → Shortcuts lists all 53 system shortcuts; Change, Add, Off, Default, Restore all; conflicts move
+  the keys and say so. One table now drives the display session and the nested window.
+- Checks: table unit test, page scenario, session tests (rebinding from real keys, lock, kiosk, notes, app keys).
+- Note: in the nested window your outer desktop keeps its own shortcuts (many Super combinations never arrive).
