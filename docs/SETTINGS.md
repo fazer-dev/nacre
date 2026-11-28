@@ -23,3 +23,7 @@ Toggle for on/off; segmented buttons for up to four short exclusive choices; **d
 - **Icons**: Default, Tinted (one colour on dark tiles; accent or chosen colour), Clear (white on glass), Dark. Applies to Glass's own icons, other apps' theme icons, Settings icons, taskbar, launcher, switcher, title bars and overview.
 - **Animations**: packs Glass, Snappy, Bouncy, Calm, Slide, Minimal; window effect (from the taskbar, zoom, fade, slide, pop, none), speed, bounciness, taskbar hover (magnify, lift, glow, none), press feedback, reduce motion; live preview. Window *scaling* effects show with the GPU renderer; the CPU renderer shows fade and offset only.
 - **Windows**: title bar height, button size, title text size, button side, corner radius, border, shadow, content padding. Apps that draw their own title bar (client-side decorations) are not affected.
+
+## Maximized and split windows
+*Desktop & Taskbar → Windows*: gaps to the screen edges, to the taskbar and between split windows (0–64 px), and
+square corners for maximized and split windows. Windows already maximized or split move when these change.

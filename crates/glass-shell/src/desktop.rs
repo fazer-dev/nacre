@@ -270,6 +270,10 @@ pub struct Desktop {
     pub notes: notes::NotesLayer,
     /// An application is dragging something between windows (a badge follows the pointer).
     pub dragging_files: bool,
+    /// The layout and zone each split window is in (for refitting when screens or gaps change).
+    snapped: std::collections::HashMap<u32, (usize, usize)>,
+    /// The gaps windows were last fitted with.
+    fitted_gaps: (f32, f32, f32),
     /// Which pages each of the desktop's windows has shown (the mouse's back and forward buttons).
     page_history: std::collections::HashMap<u32, nav::PageHistory>,
     /// Settings → Graphics: what was found (looked up when the page is first shown).
@@ -547,6 +551,8 @@ impl Desktop {
             notes: Default::default(),
             graphics: None,
             page_history: Default::default(),
+            snapped: Default::default(),
+            fitted_gaps: (6.0, 6.0, 8.0),
             dragging_files: false,
             two_cards: None,
             notifyd: None,
@@ -692,7 +698,17 @@ impl Desktop {
     /// Keep every window on screen after the display size changed; external clients are re-configured.
     fn refit_windows(&mut self) {
         for i in 0..self.windows.len() {
-            let fitted = if self.windows[i].fs_restore.is_some() { self.screen_of(self.windows[i].rect) } else if self.windows[i].restore.is_some() { self.work_area_in(self.screen_of(self.windows[i].rect)) } else { self.fit_rect(self.windows[i].rect) };
+            let screen = self.screen_of(self.windows[i].rect);
+            let fitted = if self.windows[i].fs_restore.is_some() {
+                screen
+            } else if self.windows[i].restore.is_some() {
+                match self.snapped.get(&self.windows[i].id) {
+                    Some(&(layout, zone)) => self.snap_target_in(layout, zone, screen),
+                    None => self.work_area_in(screen),
+                }
+            } else {
+                self.fit_rect(self.windows[i].rect)
+            };
             if fitted != self.windows[i].rect {
                 self.windows[i].rect = fitted;
                 if let AppKind::External(id) = self.windows[i].app {
@@ -954,10 +970,15 @@ impl Desktop {
     pub fn work_area(&self) -> Rect {
         self.work_area_in(self.primary())
     }
-    /// Where a maximized window goes on `screen`.
+    /// Where a maximized window goes on `screen`: inside the gaps chosen for the screen's edges and the taskbar.
     pub fn work_area_in(&self, screen: Rect) -> Rect {
         let b = self.work_bounds_in(screen);
-        Rect::new(b.x + 6.0, b.y + 6.0, (b.w - 12.0).max(MIN_W), (b.h - 12.0).max(MIN_H))
+        let (edge, bar) = (self.settings.win_gap_edge, self.settings.win_gap_bar);
+        // a side the taskbar takes room from gets the taskbar's gap
+        let gap = |taken: f32| if taken > 0.5 { bar } else { edge };
+        let (l, t) = (gap(b.x - screen.x), gap(b.y - screen.y));
+        let (r, bt) = (gap(screen.right() - b.right()), gap(screen.bottom() - b.bottom()));
+        Rect::new(b.x + l, b.y + t, (b.w - l - r).max(MIN_W), (b.h - t - bt).max(MIN_H))
     }
     fn toast_under(&self, x: f32, y: f32) -> bool {
         (0..self.toasts.len()).any(|k| self.toast_rect(k).contains(x, y))
@@ -1144,6 +1165,7 @@ impl Desktop {
             self.windows[i].restore = Some(self.windows[i].rect);
             self.windows[i].rect = self.work_area_in(self.screen_of(self.windows[i].rect));
         }
+        self.snapped.remove(&self.windows[i].id);
         self.notify_resized(i);
     }
     /// Alt+F10: maximize or restore the top window.
@@ -1719,6 +1741,7 @@ impl Desktop {
                             if self.windows[i].restore.is_none() {
                                 self.windows[i].restore = Some(self.windows[i].rect);
                                 self.windows[i].rect = self.work_area_in(under);
+                                self.snapped.remove(&self.windows[i].id);
                                 self.notify_resized(i);
                             }
                         } else {
@@ -1910,6 +1933,11 @@ impl Desktop {
         self.poll_screencast();
         self.poll_tasks();
         self.track_pages();
+        let gaps = (self.settings.win_gap_edge, self.settings.win_gap_bar, self.settings.win_gap_split);
+        if gaps != self.fitted_gaps {
+            self.fitted_gaps = gaps;
+            self.refit_windows();
+        }
         c.set_font_family(&self.settings.font_family);
         // physical canvas -> UI scale -> logical size the layout works in
         self.phys = (c.pm.width(), c.pm.height());
@@ -2515,6 +2543,7 @@ impl Desktop {
     }
 
     fn draw_window(&mut self, c: &mut Canvas, i: usize, is_top: bool, e: f32) {
+        let snapped = self.windows[i].restore.is_some() && self.windows[i].fs_restore.is_none();
         let t = self.tokens.clone();
         let mut r = self.windows[i].rect;
         r.y += (1.0 - e) * match self.settings.anim_window {
@@ -2536,14 +2565,16 @@ impl Desktop {
                 return;
             }
         }
+        // maximized and split windows may be asked to have square corners
+        let radius = if snapped && self.settings.win_square_snapped { 0.0 } else { t.radius_window };
         let sh = self.settings.win_shadow;
         if sh > 0.01 {
-            c.soft_shadow(r, t.radius_window, (if is_top { 30.0 } else { 16.0 }) * (0.5 + sh / 2.0), (if is_top { 0.9 } else { 0.5 } * sh).min(1.0));
+            c.soft_shadow(r, radius, (if is_top { 30.0 } else { 16.0 }) * (0.5 + sh / 2.0), (if is_top { 0.9 } else { 0.5 } * sh).min(1.0));
         }
-        c.glass(r, t.radius_window, &t);
+        c.glass(r, radius, &t);
         if t.opaque {
             // solid mode: the title bar is its own tone so the window has structure
-            c.push_clip_rounded(r, t.radius_window.min(r.h / 2.0));
+            c.push_clip_rounded(r, radius.min(r.h / 2.0));
             c.fill_rrect(Rect::new(r.x, r.y, r.w, title_h()), 0.0, t.opaque_card);
             c.pop_clip();
         }
@@ -2609,7 +2640,7 @@ impl Desktop {
         c.fill_rrect(Rect::new(r.x + 14.0, r.y + title_h() - 1.0, r.w - 28.0, 1.0), 0.0, t.wash(28));
         // content
         let content = content_rect(r);
-        c.push_clip_rounded(r, t.radius_window.min(r.h / 2.0));
+        c.push_clip_rounded(r, radius.min(r.h / 2.0));
         c.push_clip(Rect::new(content.x, content.y, content.w, content.h - 4.0));
         let ownid = self.windows[i].id * 100;
         match app {

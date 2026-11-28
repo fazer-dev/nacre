@@ -2386,6 +2386,50 @@ mod focused {
     }
 
     #[test]
+    fn window_gaps_apply_to_maximized_and_split_windows() {
+        let _turn = serial();
+        let mut h = fresh("gaps");
+        let shots_dir = std::env::var("GLASS_SHOTS").ok().map(std::path::PathBuf::from);
+        let s = &mut h;
+        s.d.windows.clear();
+        s.d.open_app(AppKind::Notes);
+        s.d.open_app(AppKind::Settings);
+        s.settle();
+        let (screen, bounds) = (s.d.primary(), s.d.work_bounds());
+        s.d.settings.win_gap_edge = 20.0;
+        s.d.settings.win_gap_bar = 4.0;
+        s.d.settings.win_gap_split = 30.0;
+        s.d.snap_window(0, 0, 0);
+        s.d.snap_window(1, 0, 1);
+        s.settle();
+        let (a, b) = (s.d.windows[0].rect, s.d.windows[1].rect);
+        s.check("split windows are the chosen gap apart", (b.x - a.right() - 30.0).abs() < 0.5, format!("{a:?} {b:?}"));
+        s.check("with the edge gap at the sides and top", (a.x - (screen.x + 20.0)).abs() < 0.5 && (screen.right() - 20.0 - b.right()).abs() < 0.5 && (a.y - (screen.y + 20.0)).abs() < 0.5, format!("{a:?} {b:?} {screen:?}"));
+        s.check("and the taskbar gap above the bar", (bounds.bottom() - 4.0 - a.bottom()).abs() < 0.5, format!("{a:?} {bounds:?}"));
+        // changing the gaps moves windows that are already maximized or split
+        s.d.settings.win_gap_split = 0.0;
+        s.d.settings.win_gap_edge = 0.0;
+        s.d.settings.win_gap_bar = 0.0;
+        s.settle();
+        let (a, b) = (s.d.windows[0].rect, s.d.windows[1].rect);
+        s.check("no gaps: they meet and fill the space", (b.x - a.right()).abs() < 0.5 && a.x == screen.x && (b.right() - screen.right()).abs() < 0.5 && (a.bottom() - bounds.bottom()).abs() < 0.5, format!("{a:?} {b:?}"));
+        s.d.toggle_maximize_at(1);
+        s.d.toggle_maximize_at(1);
+        s.d.settings.win_gap_edge = 12.0;
+        s.settle();
+        let m = s.d.windows[1].rect;
+        s.check("a maximized window keeps the new gaps, a split one its half", (m.x - (screen.x + 12.0)).abs() < 0.5 && (m.right() - (screen.right() - 12.0)).abs() < 0.5 && s.d.windows[0].rect.w < screen.w / 2.0 + 1.0, format!("{m:?} {:?}", s.d.windows[0].rect));
+        s.d.settings.win_gap_edge = 18.0;
+        s.d.settings.win_gap_split = 24.0;
+        s.d.settings.win_square_snapped = true;
+        s.d.windows[1].page = P_WINDOWS;
+        s.settle();
+        s.check("the Windows page has the sliders", s.d.srect("Gap between split windows").is_some(), "rows".into());
+        s.shot(shots_dir.as_deref(), "131-window-gaps.png");
+        assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
+    }
+
+    #[test]
     fn the_side_buttons_go_back_and_forward() {
         let _turn = serial();
         let mut h = fresh("sidebuttons");

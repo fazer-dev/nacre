@@ -9,3 +9,8 @@ Environment: Arch Linux; pictures are app test renders or headless compositor fr
 ## Feedback app
 - glass-feedback (docs/FEEDBACK.md). Checks: app test with the command line on the same file; install script.
 - Screenshot feedback/130-feedback.png (rendered by the app's test).
+
+## Window gaps
+- Settings → Desktop & Taskbar → Windows: gap to screen edges, to the taskbar, between split windows; square corners.
+  Open maximized and split windows follow changes. Split windows now line up with maximized ones.
+- Checks: gap scenario, window-manager and first-milestone scenarios pass. Screenshot gaps/131-window-gaps.png.

@@ -436,7 +436,8 @@ impl Desktop {
                     self.toggle_maximize_at(i);
                 } else {
                     // snapped: grow to the whole work area, keeping the size to restore to
-                    self.windows[i].rect = self.work_area();
+                    self.windows[i].rect = self.work_area_in(self.screen_of(self.windows[i].rect));
+                    self.snapped.remove(&self.windows[i].id);
                     self.notify_resized(i);
                 }
             }

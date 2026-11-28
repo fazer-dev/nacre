@@ -1084,7 +1084,46 @@ impl Desktop {
         self.font_section(c);
     }
 
+    /// A small screen showing how maximized and split windows will sit.
+    fn gap_preview(&mut self, c: &mut Canvas) {
+        let t = self.tokens.clone();
+        let card = self.card(c, 132.0);
+        let st = &self.settings;
+        for (k, split) in [false, true].into_iter().enumerate() {
+            let w = ((card.w - 48.0) / 2.0).min(190.0);
+            let screen = Rect::new(card.x + 16.0 + k as f32 * (w + 16.0), card.y + 12.0, w, w * 0.5);
+            c.fill_rrect(screen, 6.0, t.wash(30));
+            // drawn at a sixth of the real size, so small gaps still show
+            let s = |v: f32| v / 3.0;
+            let bar = Rect::new(screen.x + 6.0, screen.bottom() - 12.0, screen.w - 12.0, 8.0);
+            c.fill_rrect(bar, 3.0, t.wash(90));
+            let area = Rect::new(screen.x + s(st.win_gap_edge), screen.y + s(st.win_gap_edge), screen.w - 2.0 * s(st.win_gap_edge), bar.y - s(st.win_gap_bar) - screen.y - s(st.win_gap_edge));
+            let rad = if st.win_square_snapped { 0.0 } else { (st.win_radius / 3.0).max(0.0) };
+            let g = s(st.win_gap_split);
+            let accent = [t.accent[0], t.accent[1], t.accent[2], 210];
+            if split {
+                let half = (area.w - g) / 2.0;
+                c.fill_rrect(Rect::new(area.x, area.y, half, area.h), rad, accent);
+                c.fill_rrect(Rect::new(area.x + half + g, area.y, half, area.h), rad, accent);
+            } else {
+                c.fill_rrect(area, rad, accent);
+            }
+            c.text(screen.x, screen.bottom() + 17.0, if split { "Split" } else { "Maximized" }, 12.0, false, t.text_dim);
+        }
+    }
     pub(super) fn page_windows(&mut self, c: &mut Canvas) {
+        self.caption(c, "Maximized and split windows");
+        self.gap_preview(c);
+        self.card(c, row_h() * 4.0);
+        let px = |v: f32| if v < 0.5 { "None".to_string() } else { format!("{v:.0} px") };
+        let v = self.settings.win_gap_edge;
+        self.settings.win_gap_edge = self.row_slider(c, "Gap to screen edges", &px(v), v, 0.0, 64.0).round();
+        let v = self.settings.win_gap_bar;
+        self.settings.win_gap_bar = self.row_slider(c, "Gap to the taskbar", &px(v), v, 0.0, 64.0).round();
+        let v = self.settings.win_gap_split;
+        self.settings.win_gap_split = self.row_slider(c, "Gap between split windows", &px(v), v, 0.0, 64.0).round();
+        let v = self.settings.win_square_snapped;
+        self.settings.win_square_snapped = self.row_toggle(c, "Square corners", "On maximized and split windows", v);
         self.caption(c, "Title bar");
         self.card(c, row_h() * 4.0);
         let th = self.settings.title_height;

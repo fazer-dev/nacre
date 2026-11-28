@@ -336,8 +336,10 @@ impl Desktop {
     pub fn snap_target_in(&self, layout: usize, zone: usize, screen: Rect) -> Rect {
         let wa = self.work_area_in(screen);
         let (fx, fy, fw, fh) = SNAP_LAYOUTS[layout][zone];
-        let g = 4.0;
-        Rect::new(wa.x + fx * wa.w + g, wa.y + fy * wa.h + g, fw * wa.w - 2.0 * g, fh * wa.h - 2.0 * g)
+        // neighbouring zones are exactly the chosen gap apart; outer edges line up with a maximized window's
+        let g = self.settings.win_gap_split;
+        let (w, h) = (wa.w + g, wa.h + g);
+        Rect::new(wa.x + fx * w, wa.y + fy * h, (fw * w - g).max(60.0), (fh * h - g).max(60.0))
     }
     /// Move a window into a zone of a layout (it counts as "maximized-like": the restore button returns it).
     pub fn snap_window(&mut self, i: usize, layout: usize, zone: usize) {
@@ -350,6 +352,7 @@ impl Desktop {
             self.windows[i].restore = Some(self.windows[i].rect);
         }
         self.windows[i].rect = target;
+        self.snapped.insert(self.windows[i].id, (layout, zone));
         self.notify_resized(i);
     }
     /// Track hovering the maximize button; opens/closes the flyout. Returns true while something is animating.

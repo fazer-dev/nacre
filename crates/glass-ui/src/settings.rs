@@ -94,6 +94,12 @@ pub struct Settings {
     pub win_radius: f32,
     pub win_border: f32,
     pub win_pad: f32,
+    /// Space around maximized and split windows: to the screen's edges, to the taskbar, and between split windows.
+    pub win_gap_edge: f32,
+    pub win_gap_bar: f32,
+    pub win_gap_split: f32,
+    /// Maximized and split windows have square corners.
+    pub win_square_snapped: bool,
     /// Window button size (px), title text size (px) and shadow strength (0 = none, 1 = normal).
     pub win_button_size: f32,
     pub win_title_size: f32,
@@ -251,6 +257,10 @@ impl Default for Settings {
             win_radius: 14.0,
             win_border: 0.3,
             win_pad: 4.0,
+            win_gap_edge: 6.0,
+            win_gap_bar: 6.0,
+            win_gap_split: 8.0,
+            win_square_snapped: false,
             win_button_size: 24.0,
             win_title_size: 15.0,
             win_shadow: 1.0,
@@ -445,6 +455,9 @@ impl Settings {
         self.bar_radius = fix(self.bar_radius, 0.0, 32.0, d.bar_radius);
         self.win_border = fix(self.win_border, 0.0, 1.0, d.win_border);
         self.win_pad = fix(self.win_pad, 0.0, 14.0, d.win_pad);
+        self.win_gap_edge = fix(self.win_gap_edge, 0.0, 64.0, d.win_gap_edge);
+        self.win_gap_bar = fix(self.win_gap_bar, 0.0, 64.0, d.win_gap_bar);
+        self.win_gap_split = fix(self.win_gap_split, 0.0, 64.0, d.win_gap_split);
         self.win_button_size = fix(self.win_button_size, 16.0, 36.0, d.win_button_size);
         self.win_title_size = fix(self.win_title_size, 11.0, 20.0, d.win_title_size);
         self.win_shadow = fix(self.win_shadow, 0.0, 2.0, d.win_shadow);
