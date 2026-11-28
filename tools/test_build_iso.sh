@@ -71,6 +71,16 @@ grep -qx 'htop-marker' "$A/usr/share/glass-installer/packages-target.txt" && gre
 tar -xOf "$A/usr/share/nacre/local/nacre-local.db.tar.gz" nacre-test-1-1/desc | grep -q nacre-test || fail "the local repository"
 ok "a flash image carries the defaults, packages and files"
 
+# every package an install or a medium can ask for still exists (when this computer has package lists to ask)
+if pacman -Si base >/dev/null 2>&1; then
+  missing=""
+  for p in $("$HERE/target/release/glass-installer" --offline-packages) $(sed 's/#.*//' "$HERE/tools/iso/packages.x86_64"); do
+    pacman -Si "$p" >/dev/null 2>&1 || missing="$missing $p"
+  done
+  [ -z "$missing" ] || fail "not in the Arch repositories:$missing"
+  ok "every package that can be asked for exists"
+fi
+
 # what must be refused
 for bad in "--type disk" "--name Bad_Name" "--recipe $T/nothing" "--aur bad;name"; do
   # shellcheck disable=SC2086

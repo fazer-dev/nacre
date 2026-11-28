@@ -353,14 +353,16 @@ class Test:
 
     def recovery(self):
         self.boot("recovery", False)
-        started = self.s.wait("Linux version", 120) >= 0
+        # the start-up image says what it runs; (this kernel is too quiet to announce itself)
+        started = self.s.wait(":: running early hook", 120) >= 0
         end = time.time() + 12
         while started and time.time() < end:
             # QEMU does not repeat a held key as a keyboard would
             self.q.key("esc", hold=30, pause=0.05)
         time.sleep(4)
         self.shot("18-recovery")
-        stayed = self.s.wait("login:", 8) < 0
+        # nothing after the recovery hook may have run yet
+        stayed = self.s.wait(":: running hook [plymouth]", 4) < 0
         self.ok("holding Esc stops at the recovery screens", started and stayed, "see 18-recovery.png")
         self.q.key("ret")  # Start Nacre
         self.unlock()

@@ -1238,7 +1238,7 @@ mod tests {
     #[test]
     fn an_offline_medium_carries_every_choice() {
         let all = offline_packages(&package_list("base\nfirefox"));
-        for want in ["base", "firefox", "nvidia-open", "broadcom-wl", "ufw", "cryptsetup", "qemu-guest-agent"] {
+        for want in ["base", "firefox", "nvidia-open", "broadcom-wl-dkms", "ufw", "cryptsetup", "qemu-guest-agent"] {
             assert!(all.iter().any(|p| p == want), "{want} missing from {all:?}");
         }
         assert!(all.windows(2).all(|w| w[0] < w[1]));

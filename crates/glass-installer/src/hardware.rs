@@ -71,7 +71,8 @@ impl Hardware {
             }
         }
         if self.broadcom_wireless() {
-            v.push(("broadcom-wl", "Broadcom wireless"));
+            // the driver is built on the computer, against the kernel it runs
+            v.extend([("broadcom-wl-dkms", "Broadcom wireless"), ("linux-headers", "Broadcom wireless")]);
         }
         if self.laptop() {
             v.extend([("power-profiles-daemon", "Laptop power modes"), ("upower", "Battery information"), ("iio-sensor-proxy", "Screen rotation and light sensors")]);
@@ -97,7 +98,7 @@ impl Hardware {
 }
 
 /// Every package any computer could get, for an installation medium that works without a network.
-pub const ALL_PACKAGES: [&str; 13] = ["bolt", "qemu-guest-agent", "spice-vdagent", "virtualbox-guest-utils", "open-vm-tools", "hyperv", "sof-firmware", "alsa-firmware", "fwupd", "broadcom-wl", "power-profiles-daemon", "upower", "iio-sensor-proxy"];
+pub const ALL_PACKAGES: [&str; 14] = ["bolt", "qemu-guest-agent", "spice-vdagent", "virtualbox-guest-utils", "open-vm-tools", "hyperv", "sof-firmware", "alsa-firmware", "fwupd", "broadcom-wl-dkms", "linux-headers", "power-profiles-daemon", "upower", "iio-sensor-proxy"];
 
 #[cfg(test)]
 mod tests {
@@ -106,7 +107,7 @@ mod tests {
     fn computers_get_what_they_need() {
         let laptop = Hardware { pci: vec![(0x14e4, 0x43a0, 2), (0x8086, 0x9a1b, 8)], vendor: "Dell Inc.".into(), product: "XPS 13".into(), chassis: 10 };
         let names: Vec<&str> = laptop.packages().iter().map(|p| p.0).collect();
-        for want in ["broadcom-wl", "sof-firmware", "power-profiles-daemon", "bolt"] {
+        for want in ["broadcom-wl-dkms", "linux-headers", "sof-firmware", "power-profiles-daemon", "bolt"] {
             assert!(names.contains(&want), "{want} in {names:?}");
         }
         assert!(laptop.services().contains(&"power-profiles-daemon") && laptop.laptop() && laptop.machine() == Machine::Real);
@@ -115,7 +116,7 @@ mod tests {
         assert_eq!(names, ["qemu-guest-agent", "spice-vdagent"]);
         assert!(vm.services().is_empty());
         let desktop = Hardware { vendor: "ASUS".into(), chassis: 3, ..Default::default() };
-        assert!(!desktop.packages().iter().any(|p| p.0 == "power-profiles-daemon" || p.0 == "broadcom-wl"));
+        assert!(!desktop.packages().iter().any(|p| p.0 == "power-profiles-daemon" || p.0 == "broadcom-wl-dkms"));
         for p in laptop.packages().iter().chain(vm.packages().iter()) {
             assert!(ALL_PACKAGES.contains(&p.0) || p.0 == "bolt", "{} must be on offline media", p.0);
         }

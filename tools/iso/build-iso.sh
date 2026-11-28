@@ -335,8 +335,8 @@ if [ "$OFFLINE" -eq 1 ]; then
   FETCH="$AS_ROOT pacman $SANDBOX --config $WORK/download.conf --dbpath $DB --cachedir $REPO --logfile $WORK/offline.log --noconfirm"
   $FETCH -Sy
   # what an earlier build or this computer already downloaded is taken from there (pacman checks each file)
-  mkdir -p "$WORK/pkgcache"
-  NEEDED="$($AS_ROOT pacman $SANDBOX --config "$WORK/download.conf" --dbpath "$DB" --cachedir "$DB/none" --logfile "$WORK/offline.log" -Sp --print-format '%f' $LIST)" || die "could not work out which packages are needed"
+  mkdir -p "$WORK/pkgcache" "$DB/empty"
+  NEEDED="$($AS_ROOT pacman $SANDBOX --config "$WORK/download.conf" --dbpath "$DB" --cachedir "$DB/empty" --logfile "$WORK/offline.log" -Sp --print-format '%f' $LIST)" || die "could not work out which packages are needed"
   for f in $NEEDED; do
     for from in "$WORK/pkgcache" /var/cache/pacman/pkg; do
       if [ -f "$from/$f" ]; then
