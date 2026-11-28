@@ -781,8 +781,14 @@ impl Setup {
         Ok(())
     }
 }
-/// What finishing setup does to the running system (`root` is "" on a real computer).
-pub fn setup_plan(s: &Setup, root: &str) -> Vec<Step> {
+/// Is the running system's disk encrypted? (Its start options name the encrypted partition.)
+pub fn encrypted(cmdline: &str) -> bool {
+    cmdline.split_whitespace().any(|w| w.starts_with("cryptdevice="))
+}
+/// What finishing setup does to the running system (`root` is "" on a real computer). On an encrypted computer the
+/// keyboard used before the disk is unlocked stays as it was when the passphrase was chosen: changing it could lock the
+/// owner out.
+pub fn setup_plan(s: &Setup, root: &str, encrypted: bool) -> Vec<Step> {
     let u = s.username.as_str();
     let home = format!("/home/{u}");
     let mut ops = vec![
@@ -792,10 +798,12 @@ pub fn setup_plan(s: &Setup, root: &str) -> Vec<Step> {
         Op::Write { path: "/etc/locale.conf".into(), content: format!("LANG={}\n", s.locale), mode: 0o644 },
         Op::Write { path: "/etc/hostname".into(), content: format!("{}\n", s.hostname), mode: 0o644 },
         Op::Write { path: "/etc/hosts".into(), content: format!("127.0.0.1 localhost\n::1 localhost\n127.0.1.1 {0}.localdomain {0}\n", s.hostname), mode: 0o644 },
-        Op::Write { path: "/etc/vconsole.conf".into(), content: format!("KEYMAP={}\nXKBLAYOUT={}\n", console_keymap(&s.keyboard), s.keyboard), mode: 0o644 },
         Op::Write { path: "/etc/X11/xorg.conf.d/00-keyboard.conf".into(), content: format!("Section \"InputClass\"\n    Identifier \"system-keyboard\"\n    MatchIsKeyboard \"on\"\n    Option \"XkbLayout\" \"{}\"\nEndSection\n", s.keyboard), mode: 0o644 },
         run("useradd", &["-m", "-G", "wheel,video,input,audio", "-s", "/bin/bash", u]),
     ];
+    if !encrypted {
+        ops.insert(0, Op::Write { path: "/etc/vconsole.conf".into(), content: format!("KEYMAP={}\nXKBLAYOUT={}\n", console_keymap(&s.keyboard), s.keyboard), mode: 0o644 });
+    }
     ops.push(Op::Run { prog: "chpasswd".into(), args: vec![], chroot: false, stdin: Some(format!("{}:{}\n", u, s.password)), stdout_append: None });
     if s.gaming_group {
         ops.push(run("sh", &["-c", &format!("getent group gamemode >/dev/null && usermod -aG gamemode {u}; true")]));
@@ -1198,7 +1206,10 @@ mod tests {
     fn setup_makes_the_account_and_hands_over_to_the_login_screen() {
         let s = Setup { hostname: "shore".into(), username: "ada".into(), password: "pearl123".into(), timezone: "Europe/London".into(), locale: "en_GB.UTF-8".into(), keyboard: "gb".into(), dark: true, autologin: false, gaming_group: false };
         assert!(s.validate().is_ok());
-        let p = setup_plan(&s, "");
+        let p = setup_plan(&s, "", false);
+        // on an encrypted computer the keyboard that types the passphrase is not changed
+        assert!(!describe(&setup_plan(&s, "", true)).contains("/etc/vconsole.conf"));
+        assert!(encrypted("root=/dev/mapper/nacre-root cryptdevice=UUID=1:nacre-root") && !encrypted("root=UUID=1 rw"));
         let text = describe(&p);
         assert!(!text.contains("pearl123"), "{text}");
         let at = |x: &str| text.find(x).unwrap_or_else(|| panic!("{x}\n{text}"));

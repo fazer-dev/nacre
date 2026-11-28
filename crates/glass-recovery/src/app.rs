@@ -107,6 +107,8 @@ pub struct App {
     pub hits: Vec<(Rect, Hit)>,
     order: Vec<Hit>,
     pub pointer: Option<(f32, f32)>,
+    /// The keyboard layout typing uses here.
+    pub layout: String,
     zoom: f32,
     pub since: Instant,
     backdrop: Option<(u32, u32, tiny_skia::Pixmap)>,
@@ -138,6 +140,7 @@ impl App {
             hits: vec![],
             order: vec![],
             pointer: None,
+            layout: "us".into(),
             zoom: 1.0,
             since: Instant::now(),
             backdrop: None,
@@ -431,6 +434,7 @@ impl App {
             Page::Unlock => {
                 self.title(c, x, y, "This computer is encrypted", "Enter its passphrase to reach the files.");
                 self.field(c, Rect::new(x, y + 72.0, cw, 50.0), PASSPHRASE, true);
+                c.text(x, y + 146.0, &format!("Keyboard layout here: {}", self.layout), 12.0, false, t.text_dim);
                 self.buttons(c, x, cw, foot, "Unlock", Hit::Unlock, mouse);
             }
             Page::Reset => {
@@ -451,6 +455,7 @@ impl App {
                 let at = y + 66.0 + shown.max(1) as f32 * 44.0 + 8.0;
                 self.field(c, Rect::new(x, at, cw, 50.0), PASS, true);
                 self.field(c, Rect::new(x, at + 60.0, cw, 50.0), PASS2, true);
+                c.text(x, at + 134.0, &format!("Keyboard layout here: {}", self.layout), 12.0, false, t.text_dim);
                 self.buttons(c, x, cw, foot, "Change password", Hit::SavePassword, mouse);
             }
             Page::Erase => {

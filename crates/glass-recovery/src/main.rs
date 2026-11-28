@@ -102,6 +102,7 @@ fn screens() -> Result<Outcome, String> {
     let vconsole = std::fs::read_to_string("/etc/vconsole.conf").unwrap_or_default();
     let mut input = input::Input::new(&vconsole);
     let mut app = App::new(glass_installer::disks::list);
+    app.layout = input::layout_of(&vconsole).0;
     let system = Arc::new(Mutex::new(system::System::new(cmdline())));
     let mut canvases: Vec<Canvas> = display.screens.iter().map(|s| Canvas::new(s.size.0, s.size.1)).collect();
     let size = display.screens[0].size;

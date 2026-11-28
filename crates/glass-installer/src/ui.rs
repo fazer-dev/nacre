@@ -94,6 +94,8 @@ pub struct Installer {
     pub focus: usize,
     pub error: String,
     firmware: Firmware,
+    /// (First start) the disk was encrypted when it was written.
+    pub encrypted_system: bool,
     dry_run: bool,
     rx: Option<Receiver<Event>>,
     step: (usize, usize, String),
@@ -155,6 +157,7 @@ impl Installer {
             focus: 0,
             error: String::new(),
             firmware: Firmware::detect(),
+            encrypted_system: std::fs::read_to_string("/proc/cmdline").is_ok_and(|c| encrypted(&c)),
             dry_run,
             rx: None,
             step: (0, 0, String::new()),
@@ -347,7 +350,7 @@ impl Installer {
                 self.error = e;
                 return;
             }
-            setup_plan(&s, "")
+            setup_plan(&s, "", self.encrypted_system)
         } else {
             let Some(cfg) = self.config() else {
                 self.error = "Choose where to install".into();
@@ -693,6 +696,10 @@ impl Installer {
                 self.title(c, x, y, "Language and region", "How dates look, which keys do what, and the time.");
                 for (k, i) in [LOCALE, KEYBOARD, ZONE].into_iter().enumerate() {
                     self.field(c, Rect::new(x, y + 70.0 + k as f32 * 62.0, cw, 50.0), i, false);
+                }
+                if self.mode == Mode::Setup && self.encrypted_system {
+                    let note = c.ellipsize("The disk passphrase is still typed with the layout it was chosen with.", 12.0, false, cw);
+                    c.text(x, y + 276.0, &note, 12.0, false, t.text_dim);
                 }
                 self.buttons(c, x, foot, cw, true, Some("Continue"), true);
             }
@@ -1178,6 +1185,7 @@ mod tests {
     #[test]
     fn the_first_start_sets_up_the_owner() {
         let mut i = installer(Mode::Setup);
+        i.encrypted_system = true;
         let mut c = Canvas::new(1280, 800);
         begin(&mut i, &mut c);
         assert_eq!(i.page, Page::Region);

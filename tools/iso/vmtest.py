@@ -5,7 +5,8 @@ signs in to the desktop, and holding Esc opens recovery.
 
   tools/iso/vmtest.py ISO [--flash] [--encrypt] [--out DIR] [--disk-size 24G] [--keep] [--no-kvm] [--stage live|install|all]
 
---flash expects an image built with `--type flash`. The image must have been built with --serial. Evidence (screenshots,
+--flash expects an image built with `--type flash`, --offline one built with `--offline` (the machine then has no
+network). The image must have been built with --serial. Evidence (screenshots,
 serial logs, results.json) goes to --out.
 """
 import argparse, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
@@ -149,7 +150,7 @@ class Test:
              "-drive", f"file={self.disk},if=virtio,format=qcow2",
              "-device", "virtio-vga", "-display", "none",
              "-device", "qemu-xhci", "-device", "usb-kbd", "-device", "usb-tablet",
-             "-nic", "user,model=virtio-net-pci",
+             "-nic", "none" if self.args.offline else "user,model=virtio-net-pci",
              "-serial", f"unix:{sd}/serial.sock,server,nowait", "-qmp", f"unix:{sd}/qmp.sock,server,nowait", "-no-reboot"]
         if not self.args.no_kvm:
             c += ["-enable-kvm", "-cpu", "host"]
@@ -322,6 +323,12 @@ class Test:
             self.ok("the system disk is encrypted", "cryptdevice=UUID=" in o)
         o = self.run("ls /usr/local/bin/ | tr '\\n' ' '; ls /usr/share/plymouth/themes/nacre /etc/initcpio/hooks; command -v mkarchiso; echo END-4")
         self.ok("the Nacre apps, theme, recovery hook and ISO tools are installed", all(w in o for w in ["glass-iso-builder", "glass-firewall", "glass-recovery", "nacre.script", "nacre-recovery", "mkarchiso"]), o.strip()[-500:])
+        for pair in a.check:
+            cmd, want = pair.split("::", 1)
+            o = self.run(cmd + "; echo END-C", 4)
+            # what the command printed, not the echo of the command itself
+            printed = o.split("\n", 1)[-1]
+            self.ok(f"{cmd} shows {want}", want in printed, printed.strip()[-300:])
         # sign in at the login screen with the keyboard
         self.q.type(a.password)
         self.q.key("ret")
@@ -381,6 +388,8 @@ def main():
     ap.add_argument("--password", default="glass-test")
     ap.add_argument("--passphrase", default="ocean pearl")
     ap.add_argument("--resume", help="work folder of an earlier run (--keep): start from its disk, without installing")
+    ap.add_argument("--offline", action="store_true", help="give the machine no network: the image must carry everything")
+    ap.add_argument("--check", action="append", default=[], metavar="COMMAND::TEXT", help="run on the installed system and expect TEXT")
     args = ap.parse_args()
     t = Test(args)
     try:
