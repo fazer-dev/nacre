@@ -26,13 +26,18 @@ Also asked for during the round: **Cloud Sync** (docs/CLOUD_SYNC.md).
 - Portal: the real `xdg-desktop-portal` on a private message bus, a GTK 3 file dialog (the interface Firefox uses) and
   the Files picker in a headless Nacre session.
 - VLC: reproduced and rechecked with a generated MP4 in a headless session on the GPU renderer.
+- Cloud Sync was then run with the real `rclone` 1.76.0 (from the image build's verified package cache) against
+  throwaway folders, with a local stand-in for the Drive connection. This found that two-way syncing always failed
+  (the other folder must exist first) and would have deleted files outright on this computer; both are fixed, and
+  copy, mirror and two-way runs then behaved as described. Its tests were rerun (4 passed).
+- Live and flash images rebuilt after that fix and boot-checked in virtual machines to the installer.
 - The owner's sound pack files were byte-for-byte unchanged afterwards.
 
 ## Not tested
 - Nothing was tried by hand in the owner's window or on physical hardware.
 - Real audio devices, real microphone switching, how sliders and sounds feel.
 - Firefox itself: its file dialog, notifications, clipboard and Google Slides.
-- Cloud Sync with a real Google account or real rclone; a real systemd timer firing (the unit files pass
+- Cloud Sync with a real Google account (sign-in and Drive itself); a real systemd timer firing (the unit files pass
   `systemd-analyze verify`, the schedules parse).
 - Screenshot videos from Flathub (the current catalogue lists none).
 

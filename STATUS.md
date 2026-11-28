@@ -59,7 +59,7 @@ Installing and booting ("installation and boot menus WAY more clean")
 - [x] 13 More window-drag animations
 - [x] 14 VLC: separate volume window and flashing windows
 - [x] 15 Flathub icons, pictures and descriptions in Software
-- [x] Added during the round (owner): Cloud Sync, a weekly Google Drive / folder sync (real Drive and rclone untested)
+- [x] Added during the round (owner): Cloud Sync, a weekly Google Drive / folder sync (real Google Drive untested; real rclone checked on local folders)
 
 ## Round 31 (2026-11-28) — owner: a power menu in the status area; a black-and-white loading logo
 - [x] Power button in the status area (not an app on the bar): lock, log out, sleep, hibernate, restart, firmware, shut down
@@ -68,7 +68,7 @@ Installing and booting ("installation and boot menus WAY more clean")
 ## Current (2026-11-28)
 Round 32 (the Feedback list #1-#15 and Cloud Sync) is built, tested and installed to ~/.local; all fifteen items are
 marked done in the Feedback app. Full run 408 passed, 11 ignored, 2 failures explained and passing since (see the round's
-release notes, which also list what was not tested). Release images are being rebuilt in build/iso/release/.
+release notes, which also list what was not tested). Release images in build/iso/release/ include it (boot-checked to the installer).
 The project is in maintenance.
 
 Needs the owner:

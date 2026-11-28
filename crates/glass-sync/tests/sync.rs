@@ -136,16 +136,24 @@ fn google_drive_goes_through_rclone() {
     assert_eq!(aside("/x/y/", "S"), "/x/y.removed-files/S");
     let down = Task { direction: Direction::Down, ..t.clone() };
     assert_eq!(rclone_args(&down, "S", false, false)[1..3], ["nacre-drive:Backups/Photos".to_string(), local]);
-    // two-way: joined on the first run only
+    // two-way: joined on the first run only; what either side loses is kept
     let both = Task { direction: Direction::Both, ..t.clone() };
+    let a = rclone_args(&both, "S", false, false);
+    assert!(a.windows(2).any(|w| w[0] == "--backup-dir1" && w[1].ends_with("Photos.removed-files/S")) && a.windows(2).any(|w| w == ["--backup-dir2", "nacre-drive:Nacre Sync removed files/Backups - Photos/S"]), "{a:?}");
+    std::fs::create_dir_all(base.join("config")).unwrap();
     let log = base.join("rclone.log");
-    let fake = script(&base.join("rclone"), &format!("echo \"$@\" >> {}\necho 'INFO  : a.jpg: Copied (new)' >&2\necho 'INFO  : old.jpg: Deleted' >&2", log.display()));
+    let fake = script(&base.join("rclone"), &format!("echo \"$@\" >> {}\n[ \"$1\" = mkdir ] && exit 0\necho 'INFO  : a.jpg: Copied (new)' >&2\necho 'INFO  : old.jpg: Deleted' >&2", log.display()));
     let tools = Tools { rclone: fake };
     for _ in 0..2 {
         assert_eq!(run(&tools, &both, &base.join("config"), false, &mut |_| {}).unwrap(), Report { copied: 1, removed: 1, failed: 0 });
     }
     let runs: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
-    assert!(runs[0].starts_with("bisync") && runs[0].contains("--resync") && !runs[1].contains("--resync"), "{runs:?}");
+    // the folder there is made before the two are first joined
+    assert!(runs[0] == "mkdir nacre-drive:Backups/Photos" && runs[1].starts_with("bisync") && runs[1].contains("--resync") && runs.len() == 3 && !runs[2].contains("--resync"), "{runs:?}");
+    // sides that lost track are joined again on the next run
+    let lost = Tools { rclone: script(&base.join("lost"), "case \"$1\" in bisync) echo 'ERROR : path1 listing missing' >&2; echo 'ERROR : \u{1b}[31mBisync aborted. Must run --resync to recover.\u{1b}[0m' >&2; exit 7;; esac") };
+    let e = run(&lost, &both, &base.join("config"), false, &mut |_| {}).unwrap_err();
+    assert!(e.contains("run it again") && e.contains("path1 listing missing") && !base.join("config/sync-joined-4").exists(), "{e}");
     // failures are reported in rclone's words; without rclone it says so
     let failing = Tools { rclone: script(&base.join("bad"), "echo 'ERROR : quota exceeded' >&2; exit 1") };
     assert!(run(&failing, &t, &base.join("config"), false, &mut |_| {}).unwrap_err().contains("quota exceeded"));

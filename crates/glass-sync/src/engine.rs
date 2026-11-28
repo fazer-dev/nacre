@@ -75,7 +75,9 @@ pub fn rclone_args(t: &Task, stamp: &str, dry: bool, first_two_way: bool) -> Vec
     let (from, to) = if t.direction == Direction::Down { (there.clone(), local.clone()) } else { (local.clone(), there.clone()) };
     let mut a: Vec<String> = match t.direction {
         Direction::Both => {
-            let mut v = vec!["bisync".into(), local, there, "--create-empty-src-dirs".into(), "--resilient".into(), "--conflict-resolve".into(), "newer".into()];
+            // what a change on one side removes or replaces on the other is kept aside there
+            let (keep_here, keep_there) = (aside(&local, stamp), aside(&there, stamp));
+            let mut v = vec!["bisync".into(), local, there, "--create-empty-src-dirs".into(), "--resilient".into(), "--conflict-resolve".into(), "newer".into(), "--backup-dir1".into(), keep_here, "--backup-dir2".into(), keep_there];
             // the first run joins the two sides: everything from both is kept
             if first_two_way {
                 v.push("--resync".into());
@@ -103,6 +105,46 @@ pub fn count(line: &str, r: &mut Report) {
     }
 }
 
+/// What rclone said went wrong, without its date, level and colours.
+fn plain_error(line: &str) -> String {
+    let mut bare = String::new();
+    let mut rest = line;
+    while let Some(at) = rest.find('\u{1b}') {
+        bare.push_str(&rest[..at]);
+        rest = rest[at..].find('m').map_or("", |m| &rest[at + m + 1..]);
+    }
+    bare.push_str(rest);
+    bare.split_once("ERROR : ").map_or(bare.as_str(), |x| x.1).trim().to_string()
+}
+
+/// One rclone command, its lines logged and counted.
+fn call(tools: &Tools, args: &[String], report: &mut Report, log: &mut dyn FnMut(&str)) -> Result<(), String> {
+    log(&format!("rclone {}", args.join(" ")));
+    let mut child = Command::new(&tools.rclone).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| format!("rclone: {e}"))?;
+    // the first complaint says why; later ones only that it gave up
+    let mut error: Option<String> = None;
+    let mut lost = false;
+    if let Some(err) = child.stderr.take() {
+        for line in BufReader::new(err).lines().map_while(Result::ok) {
+            count(&line, report);
+            if line.contains("ERROR") && error.is_none() {
+                error = Some(plain_error(&line));
+            }
+            lost |= line.contains("--resync to recover");
+            log(&line);
+        }
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(())
+    } else if lost {
+        Err(format!("{LOST}{}", error.map(|e| format!(" ({e})")).unwrap_or_default()))
+    } else {
+        Err(error.unwrap_or_else(|| format!("rclone ended with an error ({status})")))
+    }
+}
+const LOST: &str = "The two sides lost track of each other: run it again to join them (nothing is deleted)";
+
 fn rclone(tools: &Tools, t: &Task, stamp: &str, dry: bool, state: &Path, log: &mut dyn FnMut(&str)) -> Result<Report, String> {
     if !tools.has_rclone() {
         return Err("This needs rclone, which is not installed".into());
@@ -111,25 +153,30 @@ fn rclone(tools: &Tools, t: &Task, stamp: &str, dry: bool, state: &Path, log: &m
     let joined = state.join(format!("sync-joined-{}", t.id));
     let pair = format!("{}\n{}", t.local, t.there());
     let first = t.direction == Direction::Both && std::fs::read_to_string(&joined).ok().as_deref() != Some(pair.as_str());
-    let args = rclone_args(t, stamp, dry, first);
-    log(&format!("rclone {}", args.join(" ")));
-    let mut child = Command::new(&tools.rclone).args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| format!("rclone: {e}"))?;
     let mut report = Report::default();
-    let mut last_error = String::new();
-    if let Some(err) = child.stderr.take() {
-        for line in BufReader::new(err).lines().map_while(Result::ok) {
-            count(&line, &mut report);
-            if line.contains("ERROR") {
-                last_error = line.clone();
-            }
-            log(&line);
+    if first && dry {
+        // joining copies each way what the other lacks; looking must not create the folder there
+        let (local, there) = (expand(&t.local).display().to_string(), t.there());
+        let look = |from: &str, to: &str| -> Vec<String> { ["copy", from, to, "--ignore-existing", "--verbose", "--stats-one-line", "--dry-run"].iter().map(|s| s.to_string()).collect() };
+        call(tools, &look(&local, &there), &mut report, log)?;
+        if Command::new(&tools.rclone).args(["lsf", "--max-depth", "1", &there]).stdin(Stdio::null()).output().is_ok_and(|o| o.status.success()) {
+            call(tools, &look(&there, &local), &mut report, log)?;
         }
+        return Ok(report);
     }
-    let status = child.wait().map_err(|e| e.to_string())?;
-    if !status.success() {
-        return Err(if last_error.is_empty() { format!("rclone ended with an error ({status})") } else { last_error });
+    if first {
+        // joining needs both folders to be there
+        call(tools, &["mkdir".to_string(), t.there()], &mut report, log)?;
     }
-    if first && !dry {
+    let done = call(tools, &rclone_args(t, stamp, dry, first), &mut report, log);
+    if let Err(e) = done {
+        if e.starts_with(LOST) {
+            // the next run joins them afresh
+            let _ = std::fs::remove_file(&joined);
+        }
+        return Err(e);
+    }
+    if first {
         std::fs::write(joined, pair).map_err(|e| e.to_string())?;
     }
     Ok(report)

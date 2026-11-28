@@ -20,8 +20,8 @@ says how a run went.
 ## Safety
 
 * By default only new and changed files are copied; nothing is removed.
-* With **Remove what was removed at the source**, what the destination loses or has replaced is moved to a dated folder
-  beside it (`…​.removed-files/`, or `Nacre Sync removed files/` in Drive), not deleted. Nothing empties that folder.
+* With **Remove what was removed at the source**, and in two-way syncing, what a side loses or has replaced is moved to
+  a dated folder beside it (`…​.removed-files/`, or `Nacre Sync removed files/` in Drive), not deleted. Nothing empties that folder.
 * A source folder that is empty or missing never empties the other side; a destination on a disk that is not connected is
   not made up. A whole home folder or disk, or one folder inside the other, is refused.
 * Removing a sync removes its schedule and touches no files.

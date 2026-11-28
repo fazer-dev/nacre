@@ -374,7 +374,7 @@ impl App {
         self.button(c, "dir:down", Rect::new(x + 136.0, 274.0, 130.0, 30.0), "← Download", d == Direction::Down);
         self.button(c, "dir:both", Rect::new(x + 272.0, 274.0, 130.0, 30.0), "⇄ Both ways", d == Direction::Both);
         let note = match d {
-            Direction::Both => "Changes on either side travel to the other; the newer of two edits wins. Needs rclone.",
+            Direction::Both => "Changes travel both ways; the newer edit wins and what is removed is kept aside. Needs rclone.",
             _ if self.draft.mirror => "The destination is made to match. What it loses is moved aside, not deleted.",
             _ => "New and changed files are copied. Nothing is ever removed.",
         };
