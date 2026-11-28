@@ -5,4 +5,6 @@ edition = "2024"
 description = "Packages: pacman, the AUR and Flatpak, for the Software app and the updates page"
 
 [dependencies]
+roxmltree = "0.21"
+flate2 = "1"
 serde_json = "1.0.154"

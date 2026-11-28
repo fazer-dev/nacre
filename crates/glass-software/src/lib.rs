@@ -1,5 +1,10 @@
 //! The Software application. All reading happens on other threads; every change shows what will happen first.
+pub mod media;
+
 use glass_app::{Button, Program, Request};
+use glass_pkg::flathub::{App as Listing, Catalog};
+use std::collections::HashMap;
+use tiny_skia::Pixmap;
 use glass_pkg::{self as pkg, Change, Package, Source, System, Updates};
 use glass_ui::edit::{Key, Mods, Outcome};
 use glass_ui::field::{wrap, Field};
@@ -67,6 +72,8 @@ enum Msg {
     Details(String, Result<Vec<(String, String)>, String>),
     Prepared(Result<Confirm, String>),
     Updates(Updates),
+    Catalog(Arc<Catalog>),
+    Shot(String, Option<Arc<Pixmap>>),
 }
 
 /// A change waiting for a yes.
@@ -114,6 +121,13 @@ pub struct App {
     size: (f32, f32),
     hits: Vec<(String, Rect)>,
     requests: Vec<Request>,
+    /// The Flatpak catalogue, once read.
+    pub catalog: Option<Arc<Catalog>>,
+    catalog_asked: bool,
+    icons: HashMap<String, Option<Arc<Pixmap>>>,
+    /// Screenshots by address: `None` while on the way, `Some(None)` when it could not be had.
+    pub shots: HashMap<String, Option<Option<Arc<Pixmap>>>>,
+    pub shot: usize,
 }
 
 const ROW: f32 = 58.0;
@@ -121,7 +135,7 @@ const ROW: f32 = 58.0;
 impl App {
     pub fn new(system: Arc<dyn System>, runner: Runner) -> App {
         let (tx, rx) = channel();
-        App { system, runner, tx, rx, tab: Tab::Installed, search: Field::new("", false), list: vec![], listed: None, loading: false, error: None, selected: None, details: None, only_chosen: true, updates: None, checking: false, confirm: None, preparing: false, job: None, note: None, typed: None, scroll: 0.0, side_scroll: 0.0, tokens: Tokens::from_settings(&Settings::default()), mouse: (-1.0, -1.0), size: (1000.0, 680.0), hits: vec![], requests: vec![] }
+        App { system, runner, tx, rx, tab: Tab::Installed, search: Field::new("", false), list: vec![], listed: None, loading: false, error: None, selected: None, details: None, only_chosen: true, updates: None, checking: false, confirm: None, preparing: false, job: None, note: None, typed: None, scroll: 0.0, side_scroll: 0.0, tokens: Tokens::from_settings(&Settings::default()), mouse: (-1.0, -1.0), size: (1000.0, 680.0), hits: vec![], requests: vec![], catalog: None, catalog_asked: false, icons: HashMap::new(), shots: HashMap::new(), shot: 0 }
     }
     pub fn show(&mut self, tab: Tab) {
         if self.tab != tab {
@@ -147,6 +161,58 @@ impl App {
             let _ = tx.send(Msg::Updates(pkg::updates(s.as_ref(), &scratch)));
         });
     }
+    /// Read the Flatpak catalogue once, when something could use it.
+    fn read_catalogue(&mut self) {
+        if self.catalog_asked || !matches!(self.tab, Tab::Installed | Tab::Flatpak | Tab::Updates) || !self.system.has("flatpak") {
+            return;
+        }
+        self.catalog_asked = true;
+        let (s, tx) = (self.system.clone(), self.tx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::Catalog(Arc::new(Catalog::load(&s.catalogues()))));
+        });
+    }
+    /// What the catalogue says about a Flatpak application.
+    pub fn listing(&self, p: &Package) -> Option<&Listing> {
+        if p.source != Source::Flatpak {
+            return None;
+        }
+        self.catalog.as_ref()?.get(&p.name)
+    }
+    /// The Flatpak tab with nothing searched for: what is installed, then everything the catalogue offers.
+    fn add_discover(&mut self) {
+        let Some(c) = self.catalog.clone() else { return };
+        if self.tab != Tab::Flatpak || !self.search.text().trim().is_empty() {
+            return;
+        }
+        self.list.retain(|p| p.installed);
+        let have: std::collections::HashSet<String> = self.list.iter().map(|p| p.name.clone()).collect();
+        let mut more: Vec<Package> = c.apps.values().filter(|a| !have.contains(&a.id) && pkg::valid_name(&a.id)).map(|a| Package { source: Source::Flatpak, name: a.id.clone(), title: a.name.clone(), version: a.version.clone(), description: a.summary.clone(), origin: a.remote.clone(), ..Default::default() }).collect();
+        more.sort_by_key(|p| p.title.to_lowercase());
+        self.list.extend(more);
+    }
+    fn icon_of(&mut self, p: &Package) -> Option<Arc<Pixmap>> {
+        let path = self.listing(p)?.icon.clone()?;
+        self.icons.entry(p.name.clone()).or_insert_with(|| std::fs::read(path).ok().and_then(|b| media::decode(&b, 128)).map(Arc::new)).clone()
+    }
+    /// The chosen screenshot of an application, asking for it the first time.
+    fn want_shot(&mut self, url: &str) -> Option<Option<Arc<Pixmap>>> {
+        if let Some(have) = self.shots.get(url) {
+            return have.clone();
+        }
+        // keep what was looked at lately only
+        if self.shots.len() > 40 {
+            self.shots.retain(|_, v| v.is_none());
+        }
+        self.shots.insert(url.to_string(), None);
+        let (s, tx, url) = (self.system.clone(), self.tx.clone(), url.to_string());
+        std::thread::spawn(move || {
+            let picture = media::screenshot(s.as_ref(), &url);
+            let _ = tx.send(Msg::Shot(url, picture));
+        });
+        None
+    }
+
     /// Fetch the list the current tab and words call for, unless it is already shown.
     fn refresh(&mut self) {
         let q = self.search.text().trim().to_string();
@@ -191,7 +257,7 @@ impl App {
     }
     pub fn select(&mut self, i: usize) {
         let Some(p) = self.shown().get(i).cloned() else { return };
-        (self.selected, self.details, self.side_scroll, self.note) = (Some(i), None, 0.0, None);
+        (self.selected, self.details, self.side_scroll, self.note, self.shot) = (Some(i), None, 0.0, None, 0);
         if p.source != Source::Aur || p.installed {
             let (s, tx) = (self.system.clone(), self.tx.clone());
             if !(p.source == Source::Flatpak && !p.installed) {
@@ -265,7 +331,10 @@ impl App {
                     if self.listed.as_ref() == Some(&(tab, q)) {
                         self.loading = false;
                         match r {
-                            Ok(v) => self.list = v,
+                            Ok(v) => {
+                                self.list = v;
+                                self.add_discover();
+                            }
                             Err(e) => self.error = Some(e),
                         }
                     }
@@ -282,6 +351,16 @@ impl App {
                         Ok(c) => self.confirm = Some(c),
                         Err(e) => self.note = Some(e),
                     }
+                }
+                Msg::Catalog(c) => {
+                    self.catalog = Some(c);
+                    self.icons.clear();
+                    if !self.loading {
+                        self.add_discover();
+                    }
+                }
+                Msg::Shot(url, picture) => {
+                    self.shots.insert(url, Some(picture));
                 }
                 Msg::Updates(u) => {
                     self.checking = false;
@@ -351,6 +430,7 @@ impl App {
             Tab::Repositories if q.is_empty() => "Search the Arch repositories: type a name or what it does.".into(),
             Tab::Aur if q.chars().count() < 2 => "Search the Arch User Repository (at least two letters). Anyone can publish there: read the build script before installing.".into(),
             Tab::Flatpak if !self.system.has("flatpak") => "Flatpak is not installed.".into(),
+            Tab::Flatpak if q.is_empty() && self.catalog.is_none() && self.catalog_asked => "Reading the Flathub catalogue…".into(),
             Tab::Flatpak if q.is_empty() => "No Flatpak applications yet. Search Flathub above.".into(),
             Tab::Updates => "Everything is up to date.".into(),
             _ => "Nothing matches.".into(),
@@ -420,7 +500,10 @@ impl App {
             }
             top += 4.0;
         }
-        let side = if self.current().is_some() { if w >= 760.0 { (w * 0.4).min(420.0) } else { w - 28.0 } } else { 0.0 };
+        // an application with pictures gets more room
+        let rich = self.current().is_some_and(|p| self.listing(&p).is_some());
+        let (part, most) = if rich { (0.56, 780.0) } else { (0.4, 420.0) };
+        let side = if self.current().is_some() { if w >= 760.0 { (w * part).min(most) } else { w - 28.0 } } else { 0.0 };
         let narrow = side > 0.0 && w < 760.0;
         let list = Rect::new(14.0, top, if narrow { w - 28.0 } else { w - 28.0 - if side > 0.0 { side + 12.0 } else { 0.0 } }, if narrow { (h - top - 10.0) * 0.45 } else { h - top - 10.0 }.max(0.0));
         self.draw_list(c, list);
@@ -470,7 +553,11 @@ impl App {
             } else if hover {
                 c.fill_rrect(r, 10.0, t.wash(20));
             }
-            Self::tile(c, Rect::new(r.x + 8.0, r.y + 8.0, 38.0, 38.0), p);
+            let at = Rect::new(r.x + 8.0, r.y + 8.0, 38.0, 38.0);
+            match self.icon_of(p) {
+                Some(pm) => c.draw_image_fit(at, &pm),
+                None => Self::tile(c, at, p),
+            }
             let x = r.x + 58.0;
             let mut tag = match p.source {
                 Source::Flatpak => "Flatpak".to_string(),
@@ -515,12 +602,18 @@ impl App {
         let Some(p) = self.current() else { return };
         let t = self.tokens.clone();
         c.fill_rrect(r, 12.0, t.wash(14));
-        Self::tile(c, Rect::new(r.x + 14.0, r.y + 14.0, 44.0, 44.0), &p);
+        let listing = self.listing(&p).cloned();
+        let at = Rect::new(r.x + 14.0, r.y + 14.0, 44.0, 44.0);
+        match self.icon_of(&p) {
+            Some(pm) => c.draw_image_fit(at, &pm),
+            None => Self::tile(c, at, &p),
+        }
         let title = if p.title.is_empty() { p.name.clone() } else { p.title.clone() };
         let title = c.ellipsize(&title, 16.0, true, r.w - 110.0);
         c.text(r.x + 68.0, r.y + 32.0, &title, 16.0, true, t.text);
         let version = if p.version.is_empty() { p.update.clone() } else { p.version.clone() };
-        let sub = c.ellipsize(&format!("{}  {version}", p.name), 12.0, false, r.w - 84.0);
+        let by = listing.as_ref().map(|l| l.developer.clone()).filter(|d| !d.is_empty());
+        let sub = c.ellipsize(&by.map_or_else(|| format!("{}  {version}", p.name), |d| format!("{d}  ·  {version}")), 12.0, false, r.w - 84.0);
         c.text(r.x + 68.0, r.y + 51.0, &sub, 12.0, false, t.text_dim);
         self.button(c, "close-side", Rect::new(r.right() - 34.0, r.y + 8.0, 26.0, 24.0), "×", 0);
         let y = r.y + 68.0;
@@ -537,6 +630,9 @@ impl App {
             }
         }
         let area = Rect::new(r.x + 14.0, y + 40.0, r.w - 28.0, (r.bottom() - y - 48.0).max(0.0));
+        if let Some(l) = listing {
+            return self.draw_listing(c, area, &p, &l);
+        }
         let mut facts: Vec<(String, String)> = vec![];
         if !p.description.is_empty() {
             facts.push(("About".into(), p.description.clone()));
@@ -569,6 +665,96 @@ impl App {
         c.pop_clip();
         self.side_scroll = self.side_scroll.min((fy + self.side_scroll - area.y - area.h).max(0.0));
         self.hits.push(("side".into(), area));
+    }
+    /// Flathub's page for an application: pictures, video, words and facts, scrolled as one.
+    fn draw_listing(&mut self, c: &mut Canvas, area: Rect, p: &Package, l: &Listing) {
+        let t = self.tokens.clone();
+        c.push_clip(area);
+        let mut y = area.y - self.side_scroll;
+        let seen = |r: Rect| r.y >= area.y - 2.0 && r.bottom() <= area.bottom() + 2.0;
+        let words = |c: &mut Canvas, y: &mut f32, text: &str, size: f32, bold: bool, color: [u8; 4]| {
+            for (a, b) in wrap(text, area.w - 4.0, |ch| c.text_width(ch.encode_utf8(&mut [0; 4]), size, bold)).into_iter().take(60) {
+                if *y + size + 6.0 >= area.y && *y <= area.bottom() {
+                    c.text(area.x, *y + size + 1.0, &text[a..b], size, bold, color);
+                }
+                *y += size + 5.0;
+            }
+        };
+        words(c, &mut y, &l.summary, 13.5, true, t.text);
+        y += 8.0;
+        let mut buttons: Vec<(&str, Rect, &str)> = vec![];
+        if !l.screenshots.is_empty() {
+            let n = l.screenshots.len();
+            self.shot = self.shot.min(n - 1);
+            let shot = l.screenshots[self.shot].clone();
+            let picture = self.want_shot(&shot.url);
+            // its own shape, within the room there is
+            let tall = match &picture {
+                Some(Some(pm)) => (area.w * pm.height() as f32 / pm.width() as f32).min(430.0),
+                _ => (area.w * 0.62).min(300.0),
+            };
+            let frame = Rect::new(area.x, y, area.w, tall);
+            c.fill_rrect(frame, 10.0, t.wash(18));
+            match &picture {
+                Some(Some(pm)) => c.draw_image_fit(frame, pm),
+                other => {
+                    let text = if other.is_some() { "This picture could not be downloaded" } else { "Loading the picture…" };
+                    let text = c.ellipsize(text, 12.5, false, frame.w - 20.0);
+                    let tw = c.text_width(&text, 12.5, false);
+                    c.text(frame.x + (frame.w - tw) / 2.0, frame.y + frame.h / 2.0 + 4.0, &text, 12.5, false, t.text_dim);
+                }
+            }
+            y += tall + 8.0;
+            if n > 1 {
+                buttons.push(("shot-prev", Rect::new(area.x, y, 40.0, 28.0), "‹"));
+                buttons.push(("shot-next", Rect::new(area.x + 108.0, y, 40.0, 28.0), "›"));
+                let count = format!("{} / {n}", self.shot + 1);
+                let cw = c.text_width(&count, 12.0, false);
+                c.text(area.x + 74.0 - cw / 2.0, y + 19.0, &count, 12.0, false, t.text);
+            }
+            if !l.videos.is_empty() {
+                buttons.push(("video", Rect::new(area.x + if n > 1 { 160.0 } else { 0.0 }, y, 130.0, 28.0), "▶ Watch video"));
+            }
+            if n > 1 || !l.videos.is_empty() {
+                y += 36.0;
+            }
+            if !shot.caption.is_empty() {
+                words(c, &mut y, &shot.caption, 12.0, false, t.text_dim);
+            }
+            y += 6.0;
+        } else if !l.videos.is_empty() {
+            buttons.push(("video", Rect::new(area.x, y, 130.0, 28.0), "▶ Watch video"));
+            y += 38.0;
+        }
+        for paragraph in &l.description {
+            words(c, &mut y, paragraph, 12.5, false, t.text);
+            y += if paragraph.starts_with('•') { 1.0 } else { 8.0 };
+        }
+        y += 6.0;
+        let facts = [("Developer", l.developer.as_str()), ("Version", p.version.as_str()), ("Licence", l.license.as_str()), ("Identifier", l.id.as_str()), ("From", l.remote.as_str())];
+        for (k, v) in facts {
+            if !v.is_empty() {
+                words(c, &mut y, k, 11.5, true, t.text_dim);
+                words(c, &mut y, v, 12.5, false, t.text);
+                y += 6.0;
+            }
+        }
+        if !l.homepage.is_empty() {
+            buttons.push(("website", Rect::new(area.x, y, 100.0, 28.0), "Website"));
+            y += 36.0;
+        }
+        for (name, r, label) in buttons {
+            if r.bottom() > area.y && r.y < area.bottom() {
+                self.button(c, name, r, label, 0);
+                // only what is wholly in view can be pressed
+                if !seen(r) {
+                    self.hits.pop();
+                }
+            }
+        }
+        c.pop_clip();
+        self.side_scroll = self.side_scroll.min((y + self.side_scroll - area.y - area.h).max(0.0));
+        self.hits.insert(0, ("side".into(), area));
     }
     fn card(&mut self, c: &mut Canvas, wide: f32, tall: f32) -> Rect {
         let t = self.tokens.clone();
@@ -673,6 +859,17 @@ impl App {
                 self.reload();
             }
             "close-side" => (self.selected, self.details) = (None, None),
+            "shot-prev" | "shot-next" => {
+                if let Some(n) = self.current().and_then(|p| self.listing(&p).map(|l| l.screenshots.len())).filter(|n| *n > 0) {
+                    self.shot = (self.shot + if name == "shot-next" { 1 } else { n - 1 }) % n;
+                }
+            }
+            "video" | "website" => {
+                let address = self.current().and_then(|p| self.listing(&p).and_then(|l| if name == "video" { l.videos.first().cloned() } else { Some(l.homepage.clone()) }));
+                if let Some(a) = address.filter(|a| a.starts_with("https://")) {
+                    self.requests.push(Request::Spawn(vec!["xdg-open".into(), a]));
+                }
+            }
             "install" => {
                 if let Some(p) = self.current() {
                     self.ask(p, false);
@@ -725,6 +922,7 @@ impl Program for App {
             self.typed = None;
             self.refresh();
         }
+        self.read_catalogue();
         self.draw(c);
     }
     fn pointer_move(&mut self, x: f32, y: f32) {
@@ -822,7 +1020,7 @@ impl Program for App {
         if self.typed.is_some_and(|t| t.elapsed() >= Duration::from_millis(450)) {
             changed = true;
         }
-        let busy = self.loading || self.checking || self.preparing || self.typed.is_some() || self.job.as_ref().is_some_and(|j| j.done.is_none());
+        let busy = self.shots.values().any(Option::is_none) || (self.catalog_asked && self.catalog.is_none()) || self.loading || self.checking || self.preparing || self.typed.is_some() || self.job.as_ref().is_some_and(|j| j.done.is_none());
         (changed, Duration::from_millis(if busy { 80 } else { 900 }))
     }
     fn requests(&mut self) -> Vec<Request> {

@@ -24,3 +24,12 @@ Partial upgrades are unsupported on Arch, so there is no "update one repository 
 actual installing and removing has been tested only against a stand-in, not run on a real system by these tests.
 
 Command line: `glass-software [--updates | --flatpak | --aur [WORDS]]`.
+
+## Flathub
+
+The **Flatpak** tab reads the catalogue Flatpak keeps on the computer (AppStream, as Flathub publishes it): with nothing
+searched for it lists what is installed and then everything on offer, with icons and summaries. Choosing an application
+shows its developer, screenshots (‹ › to go through them), description, licence, version and website. Videos get a
+**Watch video** button where an application lists one (few do). Icons and words are read from disk; a screenshot is
+downloaded from Flathub over https when it is first looked at (with `curl`, identifying itself only as
+`nacre-software`) and kept in the cache folder. The catalogue refreshes when Flatpak updates it.

@@ -3,6 +3,7 @@
 //!
 //! Everything is asked through a [`System`], so tests answer with canned text and never touch the machine. Nothing here
 //! changes anything by itself: changes are [`Change`] values naming the exact command, which the caller shows and runs.
+pub mod flathub;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -12,10 +13,34 @@ pub trait System: Send + Sync {
     fn read(&self, argv: &[&str]) -> Result<String, String>;
     /// Is the program installed?
     fn has(&self, program: &str) -> bool;
+    /// Where the Flatpak catalogues are: (remote, folder).
+    fn catalogues(&self) -> Vec<(String, std::path::PathBuf)> {
+        vec![]
+    }
+    /// Download a picture from an https address into a file.
+    fn fetch(&self, _url: &str, _to: &std::path::Path) -> Result<(), String> {
+        Err("Nothing can be downloaded here".into())
+    }
 }
 
 pub struct Real;
 impl System for Real {
+    fn catalogues(&self) -> Vec<(String, std::path::PathBuf)> {
+        flathub::folders()
+    }
+    fn fetch(&self, url: &str, to: &std::path::Path) -> Result<(), String> {
+        if !url.starts_with("https://") {
+            return Err("Only secure addresses are fetched".into());
+        }
+        let part = to.with_extension("part");
+        // no redirect may leave https; the size and the time are bounded
+        let status = Command::new("curl").args(["--silent", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https", "--max-time", "30", "--max-filesize", "12000000", "--user-agent", "nacre-software", "--output"]).arg(&part).arg("--").arg(url).stdin(Stdio::null()).status().map_err(|e| format!("curl: {e}"))?;
+        if !status.success() {
+            let _ = std::fs::remove_file(&part);
+            return Err("It could not be downloaded".into());
+        }
+        std::fs::rename(part, to).map_err(|e| e.to_string())
+    }
     fn read(&self, argv: &[&str]) -> Result<String, String> {
         let (program, args) = argv.split_first().ok_or("nothing to run")?;
         let out = Command::new(program).args(args).env("LC_ALL", "C.UTF-8").stdin(Stdio::null()).output().map_err(|e| format!("{program}: {e}"))?;
@@ -393,6 +418,10 @@ pub mod fake {
         pub answers: HashMap<String, Result<String, String>>,
         pub programs: Vec<&'static str>,
         pub asked: Mutex<Vec<String>>,
+        /// Catalogue folders, pictures by address, and whether other pictures are really downloaded.
+        pub catalogues: Vec<(String, std::path::PathBuf)>,
+        pub pictures: HashMap<String, Vec<u8>>,
+        pub online: bool,
     }
     impl Fake {
         pub fn answer(mut self, command: &str, text: &str) -> Fake {
@@ -410,6 +439,17 @@ pub mod fake {
         }
         fn has(&self, program: &str) -> bool {
             self.programs.contains(&program)
+        }
+        fn catalogues(&self) -> Vec<(String, std::path::PathBuf)> {
+            self.catalogues.clone()
+        }
+        fn fetch(&self, url: &str, to: &std::path::Path) -> Result<(), String> {
+            self.asked.lock().unwrap().push(format!("fetch {url}"));
+            match self.pictures.get(url) {
+                Some(bytes) => std::fs::write(to, bytes).map_err(|e| e.to_string()),
+                None if self.online => super::Real.fetch(url, to),
+                None => Err("no such picture".into()),
+            }
         }
     }
 }

@@ -167,3 +167,92 @@ fn browse_install_remove_and_update() {
         }
     }
 }
+
+#[test]
+fn flathub_icons_pictures_and_words_are_shown() {
+    let base = std::env::temp_dir().join(format!("nacre-store-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let folder = base.join("active");
+    std::fs::create_dir_all(folder.join("icons/128x128")).unwrap();
+    // SAFETY: the only test of this program that sets it
+    unsafe { std::env::set_var("GLASS_CACHE_DIR", base.join("cache")) };
+    let png = |w: u32, h: u32, color: [u8; 4]| {
+        let mut c = Canvas::new(w, h);
+        c.fill_rrect(glass_ui::Rect::new(0.0, 0.0, w as f32, h as f32), 18.0, color);
+        c.pm.encode_png().unwrap()
+    };
+    std::fs::write(folder.join("icons/128x128/org.example.Music.png"), png(128, 128, [240, 120, 60, 255])).unwrap();
+    std::fs::write(folder.join("appstream.xml"), r#"<components>
+<component type="desktop-application"><id>org.example.Music</id><name>Music Box</name><summary>Plays your music</summary><developer><name>Example Makers</name></developer><project_license>MIT</project_license>
+<url type="homepage">https://example.org/music</url><description><p>A player for the music you own, with a long description that has to wrap over several lines in the side panel.</p><ul><li>Playlists</li><li>Gapless playback</li></ul></description>
+<icon type="cached" width="128" height="128">org.example.Music.png</icon><screenshots><screenshot><caption>The library</caption><image width="752">https://example.org/1.png</image></screenshot><screenshot><image width="752">https://example.org/2.png</image><video>https://example.org/tour.webm</video></screenshot><screenshot><image width="752">https://example.org/missing.png</image></screenshot></screenshots></component>
+<component type="desktop-application"><id>org.example.Atlas</id><name>Atlas</name><summary>Maps</summary></component>
+</components>"#).unwrap();
+    let mut f = computer();
+    f.catalogues = vec![("flathub".into(), folder.clone())];
+    f.pictures.insert("https://example.org/1.png".into(), png(752, 470, [60, 120, 220, 255]));
+    f.pictures.insert("https://example.org/2.png".into(), png(752, 470, [90, 180, 110, 255]));
+    let f = Arc::new(f);
+    let a = App::new(f.clone(), Box::new(|_, _| {}));
+    let mut t = T { a, c: Canvas::new(1180, 760), ran: Default::default() };
+    t.a.show(Tab::Flatpak);
+    t.settle();
+    // installed first, then everything on offer, by name
+    let names: Vec<String> = t.a.shown().iter().map(|p| p.name.clone()).collect();
+    assert_eq!(names, ["org.example.Paint", "org.example.Atlas", "org.example.Music"]);
+    assert!(!f.asked.lock().unwrap().iter().any(|a| a.starts_with("fetch")), "nothing is downloaded for a list");
+    t.click("row:2");
+    let p = t.a.current().unwrap();
+    assert!(!p.installed && p.origin == "flathub" && t.a.listing(&p).is_some_and(|l| l.developer == "Example Makers"));
+    assert!(t.a.shots.get("https://example.org/1.png").is_some_and(|s| matches!(s, Some(Some(_)))));
+    t.shot("149-software-flathub.png");
+    t.click("shot-next");
+    assert_eq!(t.a.shot, 1);
+    t.a.requests();
+    t.click("video");
+    assert_eq!(t.a.requests(), [Request::Spawn(vec!["xdg-open".into(), "https://example.org/tour.webm".into()])]);
+    // one that cannot be had says so, and going on wraps round
+    t.click("shot-next");
+    assert!(matches!(t.a.shots.get("https://example.org/missing.png"), Some(Some(None))));
+    t.shot("150-software-flathub-missing.png");
+    t.click("shot-next");
+    assert_eq!(t.a.shot, 0);
+    // each picture was fetched once
+    assert_eq!(f.asked.lock().unwrap().iter().filter(|a| *a == "fetch https://example.org/1.png").count(), 1);
+    // scrolled down: the words, and the website
+    t.a.pointer_move(1000.0, 500.0);
+    t.a.wheel(100.0, 0.0, Mods::default());
+    t.settle();
+    t.a.requests();
+    t.click("website");
+    assert_eq!(t.a.requests(), [Request::Spawn(vec!["xdg-open".into(), "https://example.org/music".into()])]);
+    t.shot("151-software-flathub-words.png");
+    // installing still asks first
+    t.click("install");
+    assert!(t.a.confirm.is_some());
+    std::fs::remove_dir_all(base).unwrap();
+}
+
+/// The real catalogue on this computer, with real pictures: `GLASS_SHOTS=dir cargo test ... -- --ignored`.
+#[test]
+#[ignore = "reads this computer's Flatpak catalogue and downloads pictures from Flathub"]
+fn this_computers_flathub() {
+    let mut f = computer();
+    f.catalogues = glass_pkg::flathub::folders();
+    f.online = true;
+    let a = App::new(Arc::new(f), Box::new(|_, _| {}));
+    let mut t = T { a, c: Canvas::new(1180, 760), ran: Default::default() };
+    t.a.show(Tab::Flatpak);
+    for _ in 0..4 {
+        t.settle();
+    }
+    assert!(t.a.shown().len() > 1000, "{}", t.a.shown().len());
+    t.shot("152-software-flathub-real-list.png");
+    let i = t.a.shown().iter().position(|p| p.name == "org.videolan.VLC").expect("VLC listed");
+    t.a.select(i);
+    for _ in 0..8 {
+        t.settle();
+    }
+    t.shot("153-software-flathub-real-vlc.png");
+    assert!(t.a.shots.values().any(|s| matches!(s, Some(Some(_)))), "a picture arrived");
+}
