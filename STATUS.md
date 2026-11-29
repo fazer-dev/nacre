@@ -67,6 +67,8 @@ Installing and booting ("installation and boot menus WAY more clean")
 - [x] SSH manager (tested with stand-ins; no real remote computer)
 - [x] Remote Desktop manager (Sunshine, Moonlight, Tailscale; tested with stand-ins, not between real computers)
 - [x] Firewall and network settings enhanced (tested with stand-ins; this computer's network and firewall untouched)
+Full run at e5f4ddc: 431 passed, 11 ignored; the one failure was the sound test with sound switched off.
+Images not rebuilt. **Done 2026-11-29.**
 
 ## Round 34 (2026-11-29) — owner: Nacre wallpaper and theme presets
 - [x] The owner's picture upscaled to 5K with 14 colour versions, default (older installs switched once)

@@ -48,3 +48,6 @@
 
 ## Round 34
 - [20261129T161646Z-34-nacre-wallpaper-themes](artifacts/releases/20261129T161646Z-34-nacre-wallpaper-themes/release-notes.md) — Nacre wallpaper in 15 colours, 38 theme presets
+
+## Round 35
+- [20261129T174344Z-35-fonts-remote-ssh-network](artifacts/releases/20261129T174344Z-35-fonts-remote-ssh-network/release-notes.md) — Google and widget fonts, SSH, Remote Desktop, firewall, networking
