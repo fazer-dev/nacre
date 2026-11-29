@@ -1,5 +1,6 @@
 //! Drawing the calendar and turning the pointer into actions.
-use crate::app::{App, Chosen, Dialog, Drag, Field, Form, View};
+use crate::app::{App, Chosen, Dialog, Drag, Field, Form, Row, View};
+use glass_ui::caret::Line;
 use crate::model::{from_local, Event, Occurrence, Repeat, When};
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime};
 use glass_ui::edit::Editor;
@@ -517,7 +518,8 @@ impl App {
     }
 
     // ------------------------------------------------------------------ dialogs
-    fn text_box(c: &mut Canvas, t: &Tokens, r: Rect, e: &Editor, placeholder: &str, focused: bool) {
+    fn text_box(c: &mut Canvas, t: &Tokens, r: Rect, e: &Editor, placeholder: &str, focused: bool) -> Vec<Row> {
+        let mut rows = vec![];
         c.fill_rrect(r, 7.0, if t.dark { [0, 0, 0, 80] } else { [255, 255, 255, 255] });
         c.stroke_rrect(r.inset(0.5), 7.0, 1.0, if focused { t.accent } else { t.wash(55) });
         c.push_clip(r.inset(3.0));
@@ -530,25 +532,26 @@ impl App {
             let base = if single { r.y + r.h / 2.0 + 4.5 } else { r.y + 18.0 + (k - first) as f32 * 18.0 };
             let (start, end) = (e.line_start(k), e.line_end(k));
             let caret = e.head().clamp(start, end) - start;
-            let before = c.text_width(&s[..caret], 13.0, false);
-            let shift = if k == line && focused { (before - (r.w - 20.0)).max(0.0) } else { 0.0 };
-            let x = r.x + 9.0 - shift;
+            let mut drawn = Line::default();
+            let x = drawn.place(c, s, 13.0, r.x + 9.0, r.w - 18.0, caret, k == line && focused, false);
             let sel = e.primary();
             if focused && !sel.is_empty() && sel.start() <= end && sel.end() >= start {
-                let a = c.text_width(&s[..sel.start().clamp(start, end) - start], 13.0, false);
-                let b = c.text_width(&s[..sel.end().clamp(start, end) - start], 13.0, false);
-                c.fill_rrect(Rect::new(x + a, base - 13.0, (b - a).max(2.0), 17.0), 2.0, alpha([t.accent[0], t.accent[1], t.accent[2]], 110));
+                let a = drawn.x_of(sel.start().clamp(start, end) - start);
+                let b = drawn.x_of(sel.end().clamp(start, end) - start);
+                c.fill_rrect(Rect::new(a, base - 13.0, (b - a).max(2.0), 17.0), 2.0, alpha([t.accent[0], t.accent[1], t.accent[2]], 110));
             }
             c.text(x, base, s, 13.0, false, t.text);
             if focused && k == line {
-                c.fill_rrect(Rect::new(x + before, base - 13.0, 1.5, 17.0), 0.7, t.text);
+                c.fill_rrect(Rect::new(drawn.x_of(caret), base - 13.0, 1.5, 17.0), 0.7, t.text);
             }
+            rows.push(Row { start, base, line: drawn });
         }
         if e.text().is_empty() {
             let y = if single { r.y + r.h / 2.0 + 4.5 } else { r.y + 18.0 };
             c.text(r.x + 9.0, y, placeholder, 13.0, false, t.wash(110));
         }
         c.pop_clip();
+        rows
     }
     fn card(&mut self, c: &mut Canvas, w: f32, h: f32) -> Rect {
         let t = self.tokens.clone();
@@ -624,7 +627,7 @@ impl App {
         let bh = (32.0 * k).max(22.0);
         let focus = |field: Field| f.focus == field;
         let title = Rect::new(x, at(0.0), w, bh + 4.0);
-        Self::text_box(c, &t, title, &f.title, "Add a title", focus(Field::Title));
+        self.boxes.insert("title", Self::text_box(c, &t, title, &f.title, "Add a title", focus(Field::Title)));
         self.hits.push(("field:title".into(), title));
         // all day
         let y = at(48.0);
@@ -646,12 +649,12 @@ impl App {
             let dw = if narrow { 100.0 } else { 140.0 };
             self.arrow(c, &format!("{name}:prev"), Rect::new(dx, y, 22.0, bh), false);
             let d = Rect::new(dx + 24.0, y, dw, bh);
-            Self::text_box(c, &t, d, date, "2026-11-27", focus(df));
+            self.boxes.insert(if row == 0 { "startdate" } else { "enddate" }, Self::text_box(c, &t, d, date, "2026-11-27", focus(df)));
             self.hits.push((format!("field:{name}date"), d));
             self.arrow(c, &format!("{name}:next"), Rect::new(d.right() + 2.0, y, 22.0, bh), true);
             if !f.all_day {
                 let b = Rect::new(d.right() + 30.0, y, (x + w - d.right() - 30.0).clamp(60.0, 110.0), bh);
-                Self::text_box(c, &t, b, time, "14:30", focus(tf));
+                self.boxes.insert(if row == 0 { "starttime" } else { "endtime" }, Self::text_box(c, &t, b, time, "14:30", focus(tf)));
                 self.hits.push((format!("field:{name}time"), b));
             }
             // the weekday helps to catch a wrong date
@@ -674,10 +677,10 @@ impl App {
         let repeat = f.repeat.label();
         self.button(c, "repeat", Rect::new(x + half + 8.0, y, half, bh), repeat, 0);
         let loc = Rect::new(x, at(206.0), w, bh);
-        Self::text_box(c, &t, loc, &f.location, "Location", focus(Field::Location));
+        self.boxes.insert("location", Self::text_box(c, &t, loc, &f.location, "Location", focus(Field::Location)));
         self.hits.push(("field:location".into(), loc));
         let notes = Rect::new(x, at(246.0), w, (r.bottom() - 62.0 - at(246.0)).clamp(24.0, 130.0));
-        Self::text_box(c, &t, notes, &f.notes, "Description", focus(Field::Notes));
+        self.boxes.insert("notes", Self::text_box(c, &t, notes, &f.notes, "Description", focus(Field::Notes)));
         self.hits.push(("field:notes".into(), notes));
         let y = r.bottom() - 46.0;
         if let Some(e) = &f.error {
@@ -721,12 +724,16 @@ impl App {
         let movable = e.repeat == Repeat::Never;
         Some((i, Chosen { calendar: e.calendar.clone(), id: e.id.clone(), day }, list[i].clone(), movable))
     }
-    pub(crate) fn pressed(&mut self, x: f32, y: f32) {
+    pub(crate) fn pressed(&mut self, x: f32, y: f32, shift: bool) {
         (self.mx, self.my) = (x, y);
         let Some((name, r)) = self.hit(x, y) else { return };
         let name = name.as_str();
         let day = |p: &str| name.strip_prefix(p).and_then(|d| d.parse::<NaiveDate>().ok());
         if self.dialog.is_some() {
+            const BOXES: [&str; 7] = ["title", "startdate", "starttime", "enddate", "endtime", "location", "notes"];
+            if let Some(b) = name.strip_prefix("field:").and_then(|n| BOXES.into_iter().find(|b| *b == n)) {
+                return self.press_box(b, x, y, shift);
+            }
             return self.dialog_press(name);
         }
         match name {
@@ -796,6 +803,9 @@ impl App {
     }
     pub(crate) fn moved(&mut self, x: f32, y: f32) {
         (self.mx, self.my) = (x, y);
+        if let Some(name) = self.in_box {
+            return self.point_box(name, x, y, true);
+        }
         let Some(drag) = self.drag else { return };
         let top = self.grid_top();
         // dragging near the edge scrolls
@@ -825,6 +835,7 @@ impl App {
         });
     }
     pub(crate) fn released(&mut self) {
+        self.in_box = None;
         let Some(drag) = self.drag.take() else { return };
         let midnight = |d: NaiveDate| d.and_hms_opt(0, 0, 0).expect("midnight");
         let (from, to) = self.range();
@@ -895,23 +906,7 @@ impl App {
             "start:next" => self.nudge(Field::StartDate, 1),
             "end:prev" => self.nudge(Field::EndDate, -1),
             "end:next" => self.nudge(Field::EndDate, 1),
-            _ => {
-                if let (Some(field), Some(Dialog::Event(f))) = (name.strip_prefix("field:"), &mut self.dialog) {
-                    let which = match field {
-                        "title" => Field::Title,
-                        "startdate" => Field::StartDate,
-                        "starttime" => Field::StartTime,
-                        "enddate" => Field::EndDate,
-                        "endtime" => Field::EndTime,
-                        "location" => Field::Location,
-                        _ => Field::Notes,
-                    };
-                    f.focus = which;
-                    if which != Field::Notes {
-                        f.field(which).select_all();
-                    }
-                }
-            }
+            _ => {}
         }
     }
 }

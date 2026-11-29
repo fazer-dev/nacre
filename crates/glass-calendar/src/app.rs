@@ -3,8 +3,10 @@ use crate::model::{self, from_local, Event, Occurrence, Repeat, When, LOCAL};
 use crate::store::{new_id, Store};
 use chrono::{Datelike, Duration, Local, Months, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use glass_app::{Button, Program, Request};
+use glass_ui::caret::Line;
 use glass_ui::edit::{self, Editor, Key, Mods, Outcome};
 use glass_ui::{Canvas, Rect, Settings, Tokens};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
@@ -122,6 +124,14 @@ pub fn parse_time(s: &str) -> Option<NaiveTime> {
     NaiveTime::from_hms_opt(h, m, 0)
 }
 
+/// One line of a box as it was drawn: where it starts in the words, its baseline, and its letters.
+#[derive(Clone)]
+pub(crate) struct Row {
+    pub start: usize,
+    pub base: f32,
+    pub line: Line,
+}
+
 pub fn field(text: &str) -> Editor {
     let mut e = Editor::new(text);
     e.auto_pairs = false;
@@ -165,13 +175,60 @@ pub struct App {
     pub(crate) drag: Option<Drag>,
     pub(crate) hits: Vec<(String, Rect)>,
     last_click: Option<(Instant, String)>,
+    /// The event form's boxes as last drawn, a row for each visible line, so that a click lands where it was aimed.
+    pub(crate) boxes: HashMap<&'static str, Vec<Row>>,
+    /// A box being selected in with the pointer held down.
+    pub(crate) in_box: Option<&'static str>,
+    pressed_box: Option<(Instant, &'static str, usize)>,
     pub(crate) requests: Vec<Request>,
+}
+
+impl App {
+    /// Put the cursor of a box of the event form where the pointer is.
+    pub(crate) fn point_box(&mut self, name: &'static str, x: f32, y: f32, extend: bool) {
+        let Some(rows) = self.boxes.get(name) else { return };
+        let Some(row) = rows.iter().min_by(|a, b| (a.base - 5.0 - y).abs().total_cmp(&(b.base - 5.0 - y).abs())) else { return };
+        let Some(Dialog::Event(f)) = &mut self.dialog else { return };
+        let e = f.field(box_field(name));
+        let end = e.text()[row.start.min(e.text().len())..].find('\n').map_or(e.text().len(), |i| row.start + i);
+        let Some(words) = e.text().get(row.start..end) else { return };
+        let at = row.start + row.line.at(words, x);
+        let anchor = if extend { e.primary().anchor } else { at };
+        e.select(anchor, at);
+    }
+    /// A press in a box: the cursor there, or the word when pressed twice.
+    pub(crate) fn press_box(&mut self, name: &'static str, x: f32, y: f32, extend: bool) {
+        let Some(Dialog::Event(f)) = &mut self.dialog else { return };
+        f.focus = box_field(name);
+        self.point_box(name, x, y, extend);
+        let Some(Dialog::Event(f)) = &mut self.dialog else { return };
+        let e = f.field(box_field(name));
+        let at = e.primary().head;
+        if !extend && self.pressed_box.is_some_and(|(t, n, p)| n == name && p == at && t.elapsed().as_millis() < 450) {
+            e.select_word(at);
+            self.pressed_box = None;
+        } else {
+            self.pressed_box = Some((Instant::now(), name, at));
+            self.in_box = Some(name);
+        }
+    }
+}
+fn box_field(name: &str) -> Field {
+    match name {
+        "title" => Field::Title,
+        "startdate" => Field::StartDate,
+        "starttime" => Field::StartTime,
+        "enddate" => Field::EndDate,
+        "endtime" => Field::EndTime,
+        "location" => Field::Location,
+        _ => Field::Notes,
+    }
 }
 
 impl App {
     pub fn new(store: Store, problem: Option<String>) -> App {
         let today = Local::now().date_naive();
-        App { store: Arc::new(Mutex::new(store)), view: View::Month, selected: today, today, chosen: None, dialog: problem.map(|p| Dialog::Notes(vec![p])), status: None, tokens: Tokens::from_settings(&Settings::default()), h24: false, w: 1100.0, h: 740.0, mx: -1.0, my: -1.0, scroll: 7.0 * crate::view::HOUR, drag: None, hits: vec![], last_click: None, requests: vec![] }
+        App { store: Arc::new(Mutex::new(store)), view: View::Month, selected: today, today, chosen: None, dialog: problem.map(|p| Dialog::Notes(vec![p])), status: None, tokens: Tokens::from_settings(&Settings::default()), h24: false, w: 1100.0, h: 740.0, mx: -1.0, my: -1.0, scroll: 7.0 * crate::view::HOUR, drag: None, hits: vec![], last_click: None, boxes: HashMap::new(), in_box: None, pressed_box: None, requests: vec![] }
     }
     pub fn lock(&self) -> MutexGuard<'_, Store> {
         self.store.lock().unwrap_or_else(|p| p.into_inner())
@@ -576,9 +633,9 @@ impl Program for App {
     fn pointer_move(&mut self, x: f32, y: f32) {
         self.moved(x, y);
     }
-    fn press(&mut self, button: Button, x: f32, y: f32, _mods: Mods) {
+    fn press(&mut self, button: Button, x: f32, y: f32, mods: Mods) {
         if button == Button::Left {
-            self.pressed(x, y);
+            self.pressed(x, y, mods.shift);
         } else if button == Button::Back {
             self.step(-1);
         } else if button == Button::Forward {

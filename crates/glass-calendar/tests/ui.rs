@@ -380,3 +380,34 @@ fn random_input_does_not_break_anything() {
         }
     }
 }
+
+#[test]
+fn a_click_moves_the_cursor_in_the_form() {
+    let mut c = Cal::new("cursor", 1100, 740);
+    c.a.select(friday());
+    c.draw();
+    c.ch('n');
+    c.typed("abcdef");
+    let x_in = |c: &mut Cal, name: &str, before: &str| {
+        let r = c.rect(name);
+        (r.x + 9.0 + c.c.text_width(before, 13.0, false), r.y + r.h / 2.0)
+    };
+    let (x, y) = x_in(&mut c, "field:title", "abc");
+    c.click_at(x, y);
+    c.ch('X');
+    let (from, y) = x_in(&mut c, "field:title", "a");
+    let (to, _) = x_in(&mut c, "field:title", "abcX");
+    c.drag((from, y), (to, y));
+    c.ch('-');
+    // the second line of the description
+    c.set_field("notes", "first line");
+    c.key(Key::Enter, NONE);
+    c.typed("second line");
+    let r = c.rect("field:notes");
+    let x = r.x + 9.0 + c.c.text_width("sec", 13.0, false);
+    c.click_at(x, r.y + 18.0 + 18.0 - 5.0);
+    c.ch('!');
+    let Some(Dialog::Event(f)) = &c.a.dialog else { panic!("the form closed") };
+    assert_eq!(f.title.text(), "a-def");
+    assert_eq!(f.notes.text(), "first line\nsec!ond line");
+}
