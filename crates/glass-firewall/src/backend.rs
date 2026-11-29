@@ -161,9 +161,21 @@ impl Fake {
             Cmd::Default(a, Dir::In) => self.facts.incoming = Some(*a),
             Cmd::Default(a, Dir::Out) => self.facts.outgoing = Some(*a),
             Cmd::Add(r) => {
-                let port = if r.proto == ufw::Proto::Any { r.port.clone() } else { format!("{}/{}", r.port, r.proto.word()) };
+                let mut port = match (r.port.is_empty(), r.proto) {
+                    (true, _) => "Anywhere".to_string(),
+                    (false, ufw::Proto::Any) => r.port.clone(),
+                    (false, p) => format!("{}/{}", r.port, p.word()),
+                };
+                if !r.on.is_empty() {
+                    port = format!("{port} on {}", r.on);
+                }
                 let from = if r.from == "any" { "Anywhere".to_string() } else { r.from.clone() };
-                self.rules.push(format!("{port:<27}{:<12}{from}", format!("{} {}", r.action.word().to_uppercase(), r.dir.word().to_uppercase())));
+                let line = format!("{port:<27}{:<12}{from}", format!("{} {}", r.action.word().to_uppercase(), r.dir.word().to_uppercase()));
+                if r.first {
+                    self.rules.insert(0, line);
+                } else {
+                    self.rules.push(line);
+                }
             }
             Cmd::Delete { number, .. } => {
                 self.rules.remove(*number as usize - 1);

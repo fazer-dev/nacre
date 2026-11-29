@@ -1,5 +1,6 @@
 //! glass-firewall: Nacre's firewall (ufw) and the state of the other protections.
 //!   glass-firewall            open the window
+//!   glass-firewall --allow NAME[-tailscale]   open it asking whether to let a service in (ssh, remote-desktop, …)
 //!   glass-firewall --status   print what anyone may read about the firewall
 //!   glass-firewall --helper   (started with pkexec by the window) answer checked firewall requests
 mod app;
@@ -15,16 +16,29 @@ fn main() {
             let f = ufw::facts(std::path::Path::new("/"));
             println!("installed: {}\nenabled: {}", f.installed, f.enabled);
         }
+        Some("--allow") => window(args.get(1).map(String::as_str)),
         Some(other) => {
             eprintln!("glass-firewall: unknown option {other}");
             std::process::exit(2);
         }
-        None => {
-            let backend: Box<dyn backend::Backend> = if std::env::var("GLASS_SERVICES").is_ok_and(|v| v == "fake") { Box::new(backend::Fake::new()) } else { Box::new(backend::Real::new()) };
-            if let Err(e) = glass_app::run(app::App::new(backend)) {
-                eprintln!("glass-firewall: {e}");
-                std::process::exit(1);
-            }
+        None => window(None),
+    }
+}
+
+fn window(allow: Option<&str>) {
+    let fake = std::env::var("GLASS_SERVICES").is_ok_and(|v| v == "fake");
+    let backend: Box<dyn backend::Backend> = if fake { Box::new(backend::Fake::new()) } else { Box::new(backend::Real::new()) };
+    let mut app = app::App::new(backend);
+    // a stand-in session reads nothing of this computer
+    app.use_tools(fake.then(|| std::path::PathBuf::from("/nonexistent")));
+    if let Some(name) = allow {
+        if !app.offer_service(name) {
+            eprintln!("glass-firewall: there is no service called {name}");
+            std::process::exit(2);
         }
+    }
+    if let Err(e) = glass_app::run(app) {
+        eprintln!("glass-firewall: {e}");
+        std::process::exit(1);
     }
 }

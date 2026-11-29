@@ -1,6 +1,6 @@
 //! The window: the firewall and its rules, and the state of the other protections.
 use crate::backend::Backend;
-use crate::ufw::{self, Action, Cmd, Dir, Facts, NewRule, PRESETS, Proto, Rule};
+use crate::ufw::{self, Action, Blocked, Cmd, Dir, Facts, Listener, NewRule, PRESETS, Proto, Rule, Scope};
 use glass_app::{Button, Program, Request};
 use glass_ui::edit::{Key, Mods};
 use glass_ui::{Canvas, Rect, Settings, Tokens};
@@ -12,8 +12,13 @@ use std::time::Duration;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tab {
     Firewall,
+    Ports,
+    Blocked,
     Protection,
 }
+/// The design size of the window.
+const SIZE: (f32, f32) = (760.0, 680.0);
+const LEVELS: [(&str, &str); 4] = [("off", "Off"), ("low", "Low"), ("medium", "Medium"), ("high", "High")];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit {
@@ -31,6 +36,26 @@ pub enum Hit {
     Add,
     Preset(usize),
     CheckNow,
+    /// Who services and ports are opened to.
+    Scope(Scope),
+    /// The answer to "let others use this service?".
+    Offer(Scope),
+    NotNow,
+    /// A listening program's port: open it, or close it.
+    OpenPort(usize),
+    ClosePort(usize),
+    /// A turned-away connection: block the address entirely, or let it reach that port.
+    BlockAddress(usize),
+    LetIn(usize),
+    Logging(usize),
+    Refresh,
+}
+
+/// What the open-ports and blocked pages read.
+enum Look {
+    Networks(Vec<String>),
+    Listeners(Vec<Listener>),
+    Blocked(Result<Vec<Blocked>, String>),
 }
 
 struct Done {
@@ -55,6 +80,16 @@ pub struct App {
     waiting: Option<Receiver<Done>>,
     /// Where the system is read from (tests give a folder of their own).
     pub root: PathBuf,
+    /// Where `ss`, `journalctl` and `ip` are (tests: a folder of stand-ins; none: the system's).
+    tools: Option<PathBuf>,
+    pub scope: Scope,
+    /// The private networks this computer is on.
+    pub networks: Vec<String>,
+    /// A service another program asked to open (index into `PRESETS`).
+    pub offer: Option<usize>,
+    pub listeners: Option<Vec<Listener>>,
+    pub blocked: Option<Result<Vec<Blocked>, String>>,
+    looking: Vec<Receiver<Look>>,
     /// Packages with known problems: none checked, checking, or the answer.
     pub audit: Option<Result<Vec<String>, String>>,
     auditing: Option<Receiver<Result<Vec<String>, String>>>,
@@ -75,7 +110,61 @@ impl App {
     pub fn new(backend: Box<dyn Backend>) -> App {
         let mut backend = backend;
         let facts = backend.facts();
-        App { backend: Arc::new(Mutex::new(backend)), tab: Tab::Firewall, facts, rules: None, action: Action::Allow, dir: Dir::In, proto: Proto::Tcp, port: String::new(), from: String::new(), error: String::new(), scroll: 0, waiting: None, root: PathBuf::from("/"), audit: None, auditing: None, focus: 0, hits: vec![], order: vec![], mouse: (-1.0, -1.0), zoom: 1.0, tokens: Tokens::from_settings(&Settings::default()) }
+        App { backend: Arc::new(Mutex::new(backend)), tab: Tab::Firewall, facts, rules: None, action: Action::Allow, dir: Dir::In, proto: Proto::Tcp, port: String::new(), from: String::new(), error: String::new(), scroll: 0, waiting: None, root: PathBuf::from("/"), tools: None, scope: Scope::Local, networks: vec![], offer: None, listeners: None, blocked: None, looking: vec![], audit: None, auditing: None, focus: 0, hits: vec![], order: vec![], mouse: (-1.0, -1.0), zoom: 1.0, tokens: Tokens::from_settings(&Settings::default()) }
+    }
+    /// Where the helper programs are, and read the local networks.
+    pub fn use_tools(&mut self, dir: Option<PathBuf>) {
+        self.tools = dir;
+        self.look(Tab::Firewall);
+    }
+    /// Ask to open a service by its word ("ssh", "remote-desktop-tailscale"). False if there is no such service.
+    pub fn offer_service(&mut self, word: &str) -> bool {
+        let (word, tailscale) = word.strip_suffix("-tailscale").map_or((word, false), |w| (w, true));
+        let Some(i) = PRESETS.iter().position(|p| p.0 == word) else { return false };
+        self.offer = Some(i);
+        if tailscale {
+            self.scope = Scope::Tailscale;
+        }
+        // Enter answers with the choice that is lit
+        self.focus = usize::from(self.scope == Scope::Tailscale);
+        true
+    }
+    fn look(&mut self, tab: Tab) {
+        let dir = self.tools.clone();
+        let program = move |name: &str| dir.as_ref().map_or_else(|| name.to_string(), |d| d.join(name).display().to_string());
+        let (tx, rx) = channel();
+        self.looking.push(rx);
+        std::thread::spawn(move || {
+            let run = |name: &str, args: &[&str]| std::process::Command::new(program(name)).args(args).env("LC_ALL", "C").stdin(std::process::Stdio::null()).output();
+            let nets = run("ip", &["-brief", "-4", "address"]).map(|o| ufw::local_networks(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default();
+            let _ = tx.send(Look::Networks(nets));
+            match tab {
+                Tab::Ports => {
+                    let list = run("ss", &["-H", "-tulnp"]).map(|o| ufw::parse_listeners(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default();
+                    let _ = tx.send(Look::Listeners(list));
+                }
+                Tab::Blocked => {
+                    let r = match run("journalctl", &["-k", "--no-pager", "-n", "5000", "-o", "short-iso"]) {
+                        // the journal says so when this user may not read the system's messages
+                        Ok(o) if o.status.success() && !String::from_utf8_lossy(&o.stderr).contains("not seeing messages") => Ok(ufw::parse_blocked(&String::from_utf8_lossy(&o.stdout))),
+                        Ok(_) => Err("The system log could not be read: your user needs to be in the \"systemd-journal\" or \"wheel\" group.".to_string()),
+                        Err(e) => Err(format!("The system log could not be read: {e}")),
+                    };
+                    let _ = tx.send(Look::Blocked(r));
+                }
+                _ => {}
+            }
+        });
+    }
+    /// Open a service's ports to a scope.
+    fn open_service(&mut self, preset: usize, scope: Scope) {
+        match ufw::open_rules(PRESETS[preset].2, scope, &self.networks) {
+            Ok(rules) => self.ask(rules.into_iter().map(Cmd::Add).collect()),
+            Err(e) => self.error = e,
+        }
+    }
+    pub fn looking(&self) -> bool {
+        !self.looking.is_empty()
     }
     pub fn busy(&self) -> bool {
         self.waiting.is_some()
@@ -125,7 +214,11 @@ impl App {
         });
     }
     pub fn add_rule(&self) -> NewRule {
-        NewRule { action: self.action, dir: self.dir, port: self.port.trim().to_string(), proto: self.proto, from: if self.from.trim().is_empty() { "any".into() } else { self.from.trim().to_string() } }
+        let port = self.port.trim().to_string();
+        let from = if self.from.trim().is_empty() { "any".to_string() } else { self.from.trim().to_string() };
+        // no port, but an address: the rule is about everything from there
+        let proto = if port.is_empty() { Proto::Any } else { self.proto };
+        NewRule { action: self.action, dir: self.dir, port, proto, from, on: String::new(), first: false }
     }
     pub fn activate(&mut self, h: Hit) {
         if self.busy() && !matches!(h, Hit::Tab(_)) {
@@ -133,9 +226,49 @@ impl App {
         }
         match h {
             Hit::Tab(t) => {
-                (self.tab, self.focus) = (t, 0);
+                (self.tab, self.focus, self.scroll) = (t, 0, 0);
                 self.error.clear();
+                if matches!(t, Tab::Ports | Tab::Blocked) {
+                    self.look(t);
+                }
             }
+            Hit::Scope(s) => self.scope = s,
+            Hit::Offer(s) => {
+                if let Some(i) = self.offer.take() {
+                    self.scope = s;
+                    self.open_service(i, s);
+                }
+            }
+            Hit::NotNow => self.offer = None,
+            Hit::OpenPort(i) | Hit::ClosePort(i) => {
+                if let Some(l) = self.listeners.as_ref().and_then(|l| l.get(i)).cloned() {
+                    let port = l.port.to_string();
+                    if matches!(h, Hit::OpenPort(_)) {
+                        match ufw::open_rules(&[(&port, l.proto)], self.scope, &self.networks) {
+                            Ok(rules) => self.ask(rules.into_iter().map(Cmd::Add).collect()),
+                            Err(e) => self.error = e,
+                        }
+                    } else {
+                        self.ask(vec![Cmd::Add(NewRule { action: Action::Deny, dir: Dir::In, port, proto: l.proto, from: "any".into(), on: String::new(), first: true })]);
+                    }
+                }
+            }
+            Hit::BlockAddress(i) | Hit::LetIn(i) => {
+                let Some(b) = self.blocked.as_ref().and_then(|b| b.as_ref().ok()).and_then(|b| b.get(i)).cloned() else { return };
+                let rule = if matches!(h, Hit::BlockAddress(_)) {
+                    NewRule { action: Action::Deny, dir: Dir::In, port: String::new(), proto: Proto::Any, from: b.from, on: String::new(), first: true }
+                } else {
+                    let proto = match b.proto.as_str() {
+                        "TCP" => Proto::Tcp,
+                        "UDP" => Proto::Udp,
+                        _ => return self.error = "Only TCP and UDP connections can be let in here".into(),
+                    };
+                    NewRule::allow(&b.port.to_string(), proto, &b.from, "")
+                };
+                self.ask(vec![Cmd::Add(rule)]);
+            }
+            Hit::Logging(k) => self.ask(vec![Cmd::Logging(LEVELS[k.min(3)].0.into())]),
+            Hit::Refresh => self.look(self.tab),
             Hit::Switch => self.ask(vec![if self.facts.enabled { Cmd::Disable } else { Cmd::Enable }]),
             Hit::Incoming(a) => self.ask(vec![Cmd::Default(a, Dir::In)]),
             Hit::Outgoing(a) => self.ask(vec![Cmd::Default(a, Dir::Out)]),
@@ -151,16 +284,13 @@ impl App {
             Hit::Port | Hit::From => {}
             Hit::Add => {
                 let r = self.add_rule();
-                if r.port.is_empty() {
-                    self.error = "Enter the port to make a rule for".into();
+                if r.port.is_empty() && r.from == "any" {
+                    self.error = "Enter the port to make a rule for (or an address, for everything from it)".into();
                 } else {
                     self.ask(vec![Cmd::Add(r)]);
                 }
             }
-            Hit::Preset(i) => {
-                let cmds = PRESETS[i].1.iter().map(|(port, proto)| Cmd::Add(NewRule { action: Action::Allow, dir: Dir::In, port: port.to_string(), proto: *proto, from: "any".into() })).collect();
-                self.ask(cmds);
-            }
+            Hit::Preset(i) => self.open_service(i, self.scope),
             Hit::CheckNow => self.check_audit(),
         }
     }
@@ -180,6 +310,22 @@ impl App {
                 Err(e) => self.error = e,
             }
             changed = true;
+        }
+        let mut seen = vec![];
+        self.looking.retain(|rx| loop {
+            match rx.try_recv() {
+                Ok(l) => seen.push(l),
+                Err(std::sync::mpsc::TryRecvError::Empty) => break true,
+                Err(_) => break false,
+            }
+        });
+        for l in seen {
+            changed = true;
+            match l {
+                Look::Networks(n) => self.networks = n,
+                Look::Listeners(l) => self.listeners = Some(l),
+                Look::Blocked(b) => self.blocked = Some(b),
+            }
         }
         if let Some(r) = self.auditing.as_ref().and_then(|r| r.try_recv().ok()) {
             self.auditing = None;
@@ -314,11 +460,116 @@ impl App {
         }
         self.input(c, Rect::new(x + 326.0, 454.0, cw - 326.0 - 90.0, 32.0), Hit::From, "From anywhere");
         self.control(c, Rect::new(x + cw - 82.0, 455.0, 82.0, 30.0), Hit::Add, "Add", true);
-        c.text(x, 516.0, "Let in a common service", 12.5, false, t.text_dim);
-        for (i, (name, _)) in PRESETS.iter().enumerate() {
+        c.text(x, 522.0, "Let in a common service, from", 12.5, false, t.text_dim);
+        self.scopes(c, x + cw - 330.0, 506.0);
+        for (i, (_, name, _)) in PRESETS.iter().enumerate() {
             let w = cw / 3.0;
-            self.control(c, Rect::new(x + (i % 3) as f32 * w, 524.0 + (i / 3) as f32 * 36.0, w - 8.0, 30.0), Hit::Preset(i), name, false);
+            self.control(c, Rect::new(x + (i % 3) as f32 * w, 544.0 + (i / 3) as f32 * 36.0, w - 8.0, 30.0), Hit::Preset(i), name, false);
         }
+    }
+    fn scopes(&mut self, c: &mut Canvas, x: f32, y: f32) {
+        let mut bx = x;
+        for (s, name, w) in [(Scope::Local, "Local network", 116.0), (Scope::Tailscale, "Tailscale", 96.0), (Scope::Anywhere, "Anywhere", 100.0)] {
+            self.control(c, Rect::new(bx, y, w, 28.0), Hit::Scope(s), name, self.scope == s);
+            bx += w + 9.0;
+        }
+    }
+    fn page_ports(&mut self, c: &mut Canvas, x: f32, cw: f32) {
+        let t = self.tokens.clone();
+        c.text(x, 40.0, "Open ports", 22.0, true, t.text);
+        c.text(x, 62.0, "Programs on this computer waiting for connections. The firewall decides who reaches them.", 12.5, false, t.text_dim);
+        self.control(c, Rect::new(x + cw - 96.0, 24.0, 96.0, 28.0), Hit::Refresh, if self.looking() { "Reading…" } else { "Refresh" }, false);
+        c.text(x, 94.0, "Open to", 12.5, false, t.text_dim);
+        self.scopes(c, x + 62.0, 78.0);
+        let list = Rect::new(x, 116.0, cw, 530.0);
+        c.fill_rrect(list, 12.0, t.wash(12));
+        let Some(all) = self.listeners.clone() else {
+            c.text(list.x + 16.0, list.y + 34.0, "Reading…", 13.0, false, t.text_dim);
+            return;
+        };
+        if all.is_empty() {
+            c.text(list.x + 16.0, list.y + 34.0, "Nothing is waiting for connections.", 13.0, false, t.text_dim);
+        }
+        let room = 11;
+        self.scroll = self.scroll.min(all.len().saturating_sub(room));
+        for (row, (i, l)) in all.iter().enumerate().skip(self.scroll).take(room).enumerate() {
+            let y = list.y + 8.0 + row as f32 * 47.0;
+            c.fill_circle(list.x + 18.0, y + 20.0, 4.5, if l.own_only { t.wash(90) } else { [230, 170, 70, 255] });
+            c.text(list.x + 34.0, y + 17.0, &format!("{} {}", l.port, l.proto.word().to_uppercase()), 13.5, true, t.text);
+            let who = if l.program.is_empty() { "A system or other user's program" } else { &l.program };
+            let what = format!("{who}  ·  {}", if l.own_only { "only this computer can reach it" } else { "listening to the network" });
+            let what = c.ellipsize(&what, 11.5, false, cw - if l.own_only { 60.0 } else { 220.0 });
+            c.text(list.x + 34.0, y + 35.0, &what, 11.5, false, t.text_dim);
+            if !l.own_only {
+                self.control(c, Rect::new(list.right() - 168.0, y + 6.0, 76.0, 28.0), Hit::OpenPort(i), "Open", false);
+                self.control(c, Rect::new(list.right() - 86.0, y + 6.0, 74.0, 28.0), Hit::ClosePort(i), "Close", false);
+            }
+        }
+        if all.len() > room {
+            c.text(x, 664.0, &format!("{} ports · scroll for more", all.len()), 11.0, false, t.text_dim);
+        }
+    }
+    fn page_blocked(&mut self, c: &mut Canvas, x: f32, cw: f32) {
+        let t = self.tokens.clone();
+        c.text(x, 40.0, "Turned away", 22.0, true, t.text);
+        c.text(x, 62.0, "Connections the firewall blocked, from the system log. Most are harmless background noise.", 12.5, false, t.text_dim);
+        self.control(c, Rect::new(x + cw - 96.0, 24.0, 96.0, 28.0), Hit::Refresh, if self.looking() { "Reading…" } else { "Refresh" }, false);
+        c.text(x, 94.0, "Logging", 12.5, false, t.text_dim);
+        for (k, (word, name)) in LEVELS.iter().enumerate() {
+            self.control(c, Rect::new(x + 62.0 + k as f32 * 82.0, 78.0, 76.0, 28.0), Hit::Logging(k), name, self.facts.logging == *word);
+        }
+        let list = Rect::new(x, 116.0, cw, 530.0);
+        c.fill_rrect(list, 12.0, t.wash(12));
+        let words = match &self.blocked {
+            None => Some("Reading…".to_string()),
+            Some(Err(e)) => Some(e.clone()),
+            Some(Ok(b)) if b.is_empty() => Some(if self.facts.logging == "off" { "Nothing is listed: logging is off." } else { "Nothing has been turned away in the log." }.to_string()),
+            Some(Ok(_)) => None,
+        };
+        if let Some(words) = words {
+            for (k, (a, b)) in glass_ui::field::wrap(&words, cw - 32.0, |ch| c.text_width(ch.encode_utf8(&mut [0; 4]), 13.0, false)).into_iter().enumerate() {
+                c.text(list.x + 16.0, list.y + 34.0 + k as f32 * 19.0, &words[a..b], 13.0, false, t.text_dim);
+            }
+            return;
+        }
+        let all = self.blocked.clone().and_then(Result::ok).unwrap_or_default();
+        let room = 11;
+        self.scroll = self.scroll.min(all.len().saturating_sub(room));
+        for (row, (i, b)) in all.iter().enumerate().skip(self.scroll).take(room).enumerate() {
+            let y = list.y + 8.0 + row as f32 * 47.0;
+            let from = c.ellipsize(&b.from, 13.5, true, cw - 260.0);
+            c.text(list.x + 16.0, y + 17.0, &from, 13.5, true, t.text);
+            let to = if b.port == 0 { b.proto.clone() } else { format!("port {} {}", b.port, b.proto) };
+            let what = c.ellipsize(&format!("{to}  ·  {} time{}  ·  {}", b.times, if b.times == 1 { "" } else { "s" }, b.last), 11.5, false, cw - 260.0);
+            c.text(list.x + 16.0, y + 35.0, &what, 11.5, false, t.text_dim);
+            self.control(c, Rect::new(list.right() - 218.0, y + 6.0, 120.0, 28.0), Hit::BlockAddress(i), "Block address", false);
+            if b.port != 0 {
+                self.control(c, Rect::new(list.right() - 90.0, y + 6.0, 78.0, 28.0), Hit::LetIn(i), "Let in", false);
+            }
+        }
+    }
+    fn draw_offer(&mut self, c: &mut Canvas, preset: usize) {
+        let t = self.tokens.clone();
+        let (w, h) = c.logical_size();
+        // only the question can be answered while it is shown
+        self.hits.clear();
+        self.order.clear();
+        c.fill_rrect(Rect::new(0.0, 0.0, w, h), 0.0, [0, 0, 0, 150]);
+        let r = Rect::new((w - 520.0) / 2.0, (h - 240.0) / 2.0, 520.0, 240.0);
+        c.fill_rrect(r, 16.0, [t.opaque_surface[0], t.opaque_surface[1], t.opaque_surface[2], 255]);
+        c.stroke_rrect(r.inset(0.5), 16.0, 1.0, t.accent);
+        c.text(r.x + 24.0, r.y + 40.0, &format!("Let other computers use {}?", PRESETS[preset].1), 17.0, true, t.text);
+        let mut ports: Vec<String> = PRESETS[preset].2.iter().map(|(p, proto)| if *proto == Proto::Any { p.to_string() } else { format!("{p}/{}", proto.word()) }).collect();
+        ports.dedup();
+        let ports = c.ellipsize(&format!("Opens {}", ports.join(", ")), 12.5, false, r.w - 48.0);
+        c.text(r.x + 24.0, r.y + 66.0, &ports, 12.5, false, t.text_dim);
+        let note = if self.facts.enabled { "Choose who may connect. Rules you can delete again are added." } else { "The firewall is off now; the rules apply when it is turned on." };
+        c.text(r.x + 24.0, r.y + 90.0, note, 12.5, false, t.text_dim);
+        let first = self.scope;
+        self.control(c, Rect::new(r.x + 24.0, r.y + 112.0, 230.0, 34.0), Hit::Offer(Scope::Local), "From my local network", first == Scope::Local);
+        self.control(c, Rect::new(r.x + 266.0, r.y + 112.0, 230.0, 34.0), Hit::Offer(Scope::Tailscale), "From Tailscale only", first == Scope::Tailscale);
+        self.control(c, Rect::new(r.x + 24.0, r.y + 156.0, 230.0, 34.0), Hit::Offer(Scope::Anywhere), "From anywhere", false);
+        self.control(c, Rect::new(r.x + 266.0, r.y + 156.0, 230.0, 34.0), Hit::NotNow, "Not now", false);
     }
     fn page_protection(&mut self, c: &mut Canvas, x: f32, cw: f32) {
         let t = self.tokens.clone();
@@ -376,7 +627,7 @@ impl Program for App {
         "Firewall".into()
     }
     fn initial_size(&self) -> (f32, f32) {
-        (760.0, 620.0)
+        SIZE
     }
     fn theme(&mut self, settings: &Settings) {
         self.tokens = Tokens::from_settings(settings);
@@ -386,8 +637,8 @@ impl Program for App {
         c.clear();
         let (w, h) = c.logical_size();
         c.fill_rrect(Rect::new(0.0, 0.0, w, h), 0.0, if t.opaque || t.high_contrast { t.opaque_surface } else { [0, 0, 0, 0] });
-        // designed for 760 x 620: scaled down when the window is smaller
-        self.zoom = (w / 760.0).min(h / 620.0).min(1.0).max(0.3);
+        // designed for one size: scaled down when the window is smaller
+        self.zoom = (w / SIZE.0).min(h / SIZE.1).min(1.0).max(0.3);
         let base = c.scale();
         c.set_scale(base * self.zoom);
         let (w, h) = c.logical_size();
@@ -395,8 +646,8 @@ impl Program for App {
         self.order.clear();
         let mouse = self.mouse;
         self.mouse = (mouse.0 / self.zoom, mouse.1 / self.zoom);
-        let left = ((w - 760.0) / 2.0).max(0.0);
-        for (i, (tab, name)) in [(Tab::Firewall, "Firewall"), (Tab::Protection, "Protection")].into_iter().enumerate() {
+        let left = ((w - SIZE.0) / 2.0).max(0.0);
+        for (i, (tab, name)) in [(Tab::Firewall, "Firewall"), (Tab::Ports, "Open ports"), (Tab::Blocked, "Turned away"), (Tab::Protection, "Protection")].into_iter().enumerate() {
             self.control(c, Rect::new(left + 14.0, 20.0 + i as f32 * 40.0, 126.0, 32.0), Hit::Tab(tab), name, self.tab == tab);
         }
         c.fill_rrect(Rect::new(left + 154.0, 16.0, 1.0, h - 32.0), 0.0, t.wash(30));
@@ -404,6 +655,8 @@ impl Program for App {
         let cw = 570.0;
         match self.tab {
             Tab::Firewall => self.page_firewall(c, x, cw),
+            Tab::Ports => self.page_ports(c, x, cw),
+            Tab::Blocked => self.page_blocked(c, x, cw),
             Tab::Protection => self.page_protection(c, x, cw),
         }
         if self.busy() {
@@ -411,6 +664,9 @@ impl Program for App {
         } else if !self.error.is_empty() {
             let e = c.ellipsize(&self.error, 12.5, true, cw);
             c.text(x, h - 10.0, &e, 12.5, true, t.danger);
+        }
+        if let Some(i) = self.offer {
+            self.draw_offer(c, i);
         }
         self.mouse = mouse;
         c.set_scale(base);
@@ -467,7 +723,7 @@ impl Program for App {
     }
     fn tick(&mut self) -> (bool, Duration) {
         let changed = self.poll();
-        (changed, Duration::from_millis(if self.busy() || self.auditing.is_some() { 80 } else { 900 }))
+        (changed, Duration::from_millis(if self.busy() || self.looking() || self.auditing.is_some() { 80 } else { 900 }))
     }
     fn requests(&mut self) -> Vec<Request> {
         vec![]
@@ -503,7 +759,7 @@ mod tests {
     #[test]
     fn rules_are_shown_added_and_deleted() {
         let mut a = App::new(Box::new(Fake::new()));
-        let mut c = Canvas::new(760, 620);
+        let mut c = Canvas::new(760, 680);
         a.theme(&Settings { theme: 1, ..Default::default() });
         a.render(&mut c);
         shot(&c, "1-locked");
@@ -527,7 +783,9 @@ mod tests {
         assert_eq!(a.rules.as_ref().unwrap().len(), 3);
         assert!(a.port.is_empty() && a.error.is_empty());
         assert!(a.rules.as_ref().unwrap()[2].line.contains("8080/tcp ALLOW IN 10.0.0.0/8"), "{:?}", a.rules);
-        press(&mut a, &mut c, Hit::Preset(1));
+        // a service from anywhere: its two rules
+        press(&mut a, &mut c, Hit::Scope(Scope::Anywhere));
+        press(&mut a, &mut c, Hit::Preset(2));
         assert_eq!(a.rules.as_ref().unwrap().len(), 5);
         shot(&c, "2-rules");
         press(&mut a, &mut c, Hit::Delete(0));
@@ -563,9 +821,9 @@ mod tests {
         a.render(&mut c);
         shot(&c, "4-protection");
         // everything stays inside smaller windows
-        for (w, h) in [(560u32, 460u32), (760, 620), (1400, 900)] {
+        for (w, h) in [(560u32, 460u32), (760, 680), (1400, 900)] {
             let mut c = Canvas::new(w, h);
-            for tab in [Tab::Firewall, Tab::Protection] {
+            for tab in [Tab::Firewall, Tab::Ports, Tab::Blocked, Tab::Protection] {
                 a.tab = tab;
                 a.render(&mut c);
                 for (r, hit) in &a.hits {
@@ -573,5 +831,81 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn services_ports_and_turned_away_connections() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("nacre-fw-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = |name: &str, body: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, format!("#!/bin/sh\ncat <<'END'\n{body}\nEND\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        script("ip", "lo UNKNOWN 127.0.0.1/8\nwlan0 UP 192.168.1.20/24");
+        script("ss", "tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=1,fd=3))\ntcp LISTEN 0 5 127.0.0.1:631 0.0.0.0:*");
+        script("journalctl", "2026-11-29T10:00:00+0000 box kernel: [UFW BLOCK] IN=wlan0 OUT= SRC=203.0.113.7 DST=192.168.1.20 PROTO=TCP SPT=5 DPT=3389");
+        let mut a = App::new(Box::new(Fake::new()));
+        a.use_tools(Some(dir.clone()));
+        a.theme(&Settings { theme: 1, ..Default::default() });
+        let mut c = Canvas::new(760, 680);
+        settle_looks(&mut a);
+        assert_eq!(a.networks, ["192.168.1.0/24"]);
+        // asked by another program: nothing happens until a choice is made, and nothing else can be pressed
+        assert!(a.offer_service("remote-desktop-tailscale") && !a.offer_service("telnet"));
+        a.render(&mut c);
+        shot(&c, "5-offer");
+        assert!(a.hits.iter().all(|h| matches!(h.1, Hit::Offer(_) | Hit::NotNow)));
+        press(&mut a, &mut c, Hit::NotNow);
+        assert!(a.offer.is_none() && a.rules.is_none());
+        press(&mut a, &mut c, Hit::Unlock);
+        a.offer_service("remote-desktop-tailscale");
+        press(&mut a, &mut c, Hit::Offer(Scope::Tailscale));
+        let lines: Vec<String> = a.rules.as_ref().unwrap().iter().map(|r| r.line.clone()).collect();
+        assert_eq!(lines.iter().filter(|l| l.contains("on tailscale0")).count(), 6, "{lines:?}");
+        // a service from the local network only
+        press(&mut a, &mut c, Hit::Scope(Scope::Local));
+        press(&mut a, &mut c, Hit::Preset(0));
+        assert!(a.rules.as_ref().unwrap().last().unwrap().line.contains("22/tcp ALLOW IN 192.168.1.0/24"));
+        press(&mut a, &mut c, Hit::Tab(Tab::Ports));
+        settle_looks(&mut a);
+        a.render(&mut c);
+        shot(&c, "6-ports");
+        assert!(a.hits.iter().any(|h| h.1 == Hit::OpenPort(0)) && !a.hits.iter().any(|h| h.1 == Hit::OpenPort(1)), "a port only this computer reaches has no buttons");
+        press(&mut a, &mut c, Hit::ClosePort(0));
+        assert!(a.rules.as_ref().unwrap()[0].line.starts_with("22/tcp DENY IN"), "a block goes first");
+        press(&mut a, &mut c, Hit::Tab(Tab::Blocked));
+        settle_looks(&mut a);
+        a.render(&mut c);
+        shot(&c, "7-blocked");
+        press(&mut a, &mut c, Hit::BlockAddress(0));
+        assert!(a.rules.as_ref().unwrap()[0].line.contains("DENY IN 203.0.113.7"));
+        press(&mut a, &mut c, Hit::LetIn(0));
+        assert!(a.rules.as_ref().unwrap().last().unwrap().line.contains("3389/tcp ALLOW IN 203.0.113.7"));
+        press(&mut a, &mut c, Hit::Logging(2));
+        assert_eq!(a.facts.logging, "medium");
+        // an unreadable log is said
+        script("journalctl", "");
+        std::fs::write(dir.join("journalctl"), "#!/bin/sh\necho 'Hint: You are currently not seeing messages from other users' >&2\n").unwrap();
+        press(&mut a, &mut c, Hit::Refresh);
+        settle_looks(&mut a);
+        assert!(matches!(&a.blocked, Some(Err(e)) if e.contains("systemd-journal")));
+        for tab in [Tab::Firewall, Tab::Ports, Tab::Blocked, Tab::Protection] {
+            a.tab = tab;
+            let mut c = Canvas::new(760, 680);
+            c.start_audit();
+            a.render(&mut c);
+            assert!(c.text_faults().is_empty(), "{tab:?}: {:?}", c.text_faults());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    fn settle_looks(a: &mut App) {
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while a.looking() && std::time::Instant::now() < end {
+            a.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!a.looking());
     }
 }
