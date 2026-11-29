@@ -35,3 +35,6 @@ SSH alone needs the other computer to be reachable. With both computers signed i
 
 Tests: `cargo test -p glass-ssh` runs against a temporary home folder with stand-ins for every program. Not tested
 against a real remote computer or a real server.
+
+Programs on the other computer that ask for the mouse (editors, monitors) receive clicks and the wheel; Shift keeps
+them for selecting text here.

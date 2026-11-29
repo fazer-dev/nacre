@@ -1,6 +1,8 @@
 //! The Task Manager: Processes (what is using the machine, and ending it), Performance (graphs and the hardware) and Startup
 //! (what starts when you sign in). Data comes from `sysmon` (sampled in the background while the window is open) and `startup`.
 use super::*;
+use glass_ui::picker;
+use glass_ui::caret::Style;
 use crate::startup::{self, Entry};
 use crate::sysmon::{self, bytes, Monitor, Proc, Snapshot};
 use std::collections::HashMap;
@@ -44,6 +46,8 @@ pub struct TaskState {
     entries_at: f32,
     pub new_name: String,
     pub new_command: String,
+    /// Its window is the one with the keyboard.
+    keyboard: bool,
     pub remove_armed: Option<String>,
     /// Set by tests: show this instead of sampling the machine.
     pub fixed: bool,
@@ -193,19 +197,7 @@ impl Desktop {
         }
         let body = Rect::new(content.x + 14.0, content.y + 50.0, content.w - 28.0, content.h - 60.0);
         // typing goes to the focused field of the front window
-        if is_top && self.tasks.focus != 0 {
-            let typed: String = std::mem::take(&mut self.ui.typed).chars().filter(|c| !c.is_control()).collect();
-            let back = std::mem::take(&mut self.ui.backspace);
-            let field = match self.tasks.focus {
-                1 => &mut self.tasks.query,
-                2 => &mut self.tasks.new_name,
-                _ => &mut self.tasks.new_command,
-            };
-            field.push_str(&typed);
-            if back {
-                field.pop();
-            }
-        }
+        self.tasks.keyboard = is_top;
         if self.ui.clicked && content.contains(self.ui.mx, self.ui.my) {
             self.tasks.focus = 0; // a field clicked below takes it back
         }
@@ -225,27 +217,19 @@ impl Desktop {
         let focused = self.tasks.focus == which;
         c.fill_rrect(r, 9.0, if t.opaque { t.opaque_field } else { t.wash(if focused { 26 } else { 16 }) });
         c.stroke_rrect(r.inset(0.5), 9.0, if focused { 2.0 } else { 1.0 }, if focused { t.accent } else { t.wash(34) });
-        let text = match which {
-            1 => self.tasks.query.clone(),
-            2 => self.tasks.new_name.clone(),
-            _ => self.tasks.new_command.clone(),
+        let slot = |d: &mut Desktop| match which {
+            1 => std::mem::take(&mut d.tasks.query),
+            2 => std::mem::take(&mut d.tasks.new_name),
+            _ => std::mem::take(&mut d.tasks.new_command),
         };
-        if text.is_empty() {
-            let p = c.ellipsize(placeholder, 13.0, false, r.w - 20.0);
-            c.text(r.x + 10.0, r.y + r.h / 2.0 + 4.5, &p, 13.0, false, t.text_dim);
-        } else {
-            // show the end of a long value, where typing happens
-            let mut shown = text.clone();
-            while c.text_width(&shown, 13.0, false) > r.w - 24.0 {
-                shown.remove(0);
-            }
-            let w = c.text(r.x + 10.0, r.y + r.h / 2.0 + 4.5, &shown, 13.0, false, t.text);
-            if focused && (self.clock_ms / 530.0) as u32 % 2 == 0 {
-                c.fill_rrect(Rect::new(r.x + 11.0 + w, r.y + 7.0, 1.6, r.h - 14.0), 0.8, t.text);
-            }
-        }
-        if focused {
-            self.settings_busy = true;
+        let mut text = slot(self);
+        let area = Rect::new(r.x + 10.0, r.y, r.w - 20.0, r.h);
+        let keyboard = focused && self.tasks.keyboard;
+        self.line_box(c, label, r, area, &mut text, keyboard, 400, Style::new(&t, 13.0, placeholder));
+        match which {
+            1 => self.tasks.query = text,
+            2 => self.tasks.new_name = text,
+            _ => self.tasks.new_command = text,
         }
     }
 
@@ -681,7 +665,14 @@ impl Desktop {
         c.fill_rrect(add, 12.0, t.wash(16));
         c.text(add.x + 12.0, add.y + 20.0, "Add", 12.0, true, t.accent);
         self.field(c, Rect::new(add.x + 12.0, add.y + 28.0, 170.0, 30.0), 2, "Name", "startup name");
-        self.field(c, Rect::new(add.x + 190.0, add.y + 28.0, add.w - 190.0 - 12.0 - 96.0, 30.0), 3, "Command, or the path of a script (~/startup.sh)", "startup command");
+        let command = Rect::new(add.x + 190.0, add.y + 28.0, add.w - 190.0 - 12.0 - 96.0 - 92.0, 30.0);
+        self.field(c, command, 3, "Command, or the path of a script (~/startup.sh)", "startup command");
+        let choose = Rect::new(command.right() + 8.0, add.y + 28.0, 84.0, 30.0);
+        self.reg_crop("startup choose", choose);
+        if self.ui.button(c, &t, base + 19, choose, "Choose…", false) {
+            let r = picker::Request::open("Choose a program or script to start").from_typed(&self.tasks.new_command);
+            self.browse_for(boxes::Asked::Startup, r);
+        }
         let go = Rect::new(add.right() - 96.0, add.y + 28.0, 84.0, 30.0);
         self.reg_crop("startup add", go);
         let submit = self.ui.button(c, &t, base + 20, go, "Add", true) || (self.tasks.focus == 3 && self.ui.activate);

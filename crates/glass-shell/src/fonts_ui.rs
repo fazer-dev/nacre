@@ -2,6 +2,7 @@
 //! the lettering of desktop widgets.
 use super::settings_ui::row_h;
 use super::*;
+use glass_ui::caret::Style;
 use glass_ui::fonts::{self, Family, KINDS};
 use std::sync::{Arc, Mutex};
 
@@ -238,20 +239,32 @@ impl Desktop {
 
     // ------------------------------------------------------------------ the picker
     pub(super) fn font_key_text(&mut self, s: &str) {
+        let Some(p) = self.font_ui.as_mut() else { return };
+        let mut query = std::mem::take(&mut p.query);
+        let before = query.len();
+        self.caret("font search").insert(&mut query, s, 60);
         if let Some(p) = self.font_ui.as_mut() {
-            for ch in s.chars().filter(|c| !c.is_control()) {
-                if p.query.len() < 60 {
-                    p.query.push(ch);
-                    p.scroll = 0;
-                }
+            if query.len() != before {
+                p.scroll = 0;
             }
+            p.query = query;
         }
     }
     pub(super) fn font_key_backspace(&mut self) {
+        self.font_edit(glass_ui::edit::Key::Backspace, Default::default());
+    }
+    pub(super) fn font_edit(&mut self, key: glass_ui::edit::Key, m: glass_ui::edit::Mods) {
+        let Some(p) = self.font_ui.as_mut() else { return };
+        let mut query = std::mem::take(&mut p.query);
+        let before = query.clone();
+        let o = self.caret("font search").key(&mut query, key, m, 60, false);
         if let Some(p) = self.font_ui.as_mut() {
-            p.query.pop();
-            p.scroll = 0;
+            if query != before {
+                p.scroll = 0;
+            }
+            p.query = query;
         }
+        self.clipboard_of(o);
     }
     pub(super) fn font_wheel(&mut self, lines: f32) -> bool {
         if let Some(p) = self.font_ui.as_mut() {
@@ -331,16 +344,11 @@ impl Desktop {
         let field = Rect::new(card.x + 26.0, card.y + 94.0, card.w - 52.0, 34.0);
         c.fill_rrect(field, 10.0, if t.opaque { t.opaque_field } else { t.wash(22) });
         c.stroke_rrect(field.inset(0.5), 10.0, 2.0, t.accent);
-        if query.is_empty() {
-            let hint = if tab == 1 { format!("Search {} Google families, or type any name", fonts::catalog().len()) } else { "Type to search fonts".to_string() };
-            c.text(field.x + 12.0, field.y + 22.0, &hint, 13.5, false, t.text_dim);
-        } else {
-            let shown = c.ellipsize(&query, 14.0, false, field.w - 30.0);
-            let w = c.text(field.x + 12.0, field.y + 22.0, &shown, 14.0, false, t.text);
-            if (self.clock_ms / 530.0) as u32 % 2 == 0 {
-                c.fill_rrect(Rect::new(field.x + 13.0 + w, field.y + 8.0, 1.6, 18.0), 0.8, t.text);
-            }
-        }
+        let hint = if tab == 1 { format!("Search {} Google families, or type any name", fonts::catalog().len()) } else { "Type to search fonts".to_string() };
+        let mut words = query.clone();
+        let area = Rect::new(field.x + 12.0, field.y, field.w - 24.0, field.h);
+        // its typing arrives through `font_key_text`
+        self.line_box(c, "font search", field, area, &mut words, true, 60, Style::new(&t, 14.0, &hint));
         let mut list_top = field.bottom() + 10.0;
         let mut new_kind = kind;
         if tab == 1 {

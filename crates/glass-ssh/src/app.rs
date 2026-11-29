@@ -880,6 +880,8 @@ impl Program for App {
         } else if let Some(i) = self.dragging {
             // dragging inside a field selects
             self.fields[i].point(x, y, true);
+        } else if let Some(s) = self.session_mut() {
+            s.term.pointer_moved(x, y);
         }
     }
     fn press(&mut self, button: Button, x: f32, y: f32, mods: Mods) {
@@ -898,8 +900,11 @@ impl Program for App {
                 }
                 if self.term_area.contains(x, y) {
                     if let Some(s) = self.session_mut() {
-                        s.term.select(x, y, false);
-                        self.selecting = true;
+                        // an editor or other program over there may take the mouse itself
+                        if !s.term.pointer_down(x, y, mods) {
+                            s.term.select(x, y, false);
+                            self.selecting = true;
+                        }
                     }
                 } else {
                     self.focus = None;
@@ -913,14 +918,21 @@ impl Program for App {
             _ => {}
         }
     }
-    fn release(&mut self, _button: Button, _x: f32, _y: f32) {
+    fn release(&mut self, button: Button, x: f32, y: f32) {
+        let (x, y) = (x / self.zoom, y / self.zoom);
+        if button == Button::Left {
+            if let Some(s) = self.session_mut() {
+                s.term.pointer_up(x, y);
+            }
+        }
         (self.selecting, self.dragging) = (false, None);
     }
-    fn wheel(&mut self, lines: f32, _sideways: f32, _mods: Mods) {
+    fn wheel(&mut self, lines: f32, _sideways: f32, mods: Mods) {
+        let (x, y) = self.mouse;
         if matches!(self.view, View::Session(_)) {
             if let Some(s) = self.session_mut() {
                 let n = if lines.abs() < 1.0 { lines.signum() as i32 } else { (lines * 3.0) as i32 };
-                s.term.scroll(n);
+                s.term.wheel(n, x, y, mods);
             }
         } else {
             self.scroll = (self.scroll + lines * 40.0).max(0.0);

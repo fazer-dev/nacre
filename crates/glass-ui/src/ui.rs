@@ -15,6 +15,13 @@ pub fn draw_slider(c: &mut Canvas, t: &Tokens, r: Rect, f: f32, amp: f32) {
     c.fill_circle(r.x + r.w * f, cy, 9.0 + 1.5 * amp, [255, 255, 255, 255]);
 }
 
+/// One thing done to a text box with the keyboard.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TextEdit {
+    Type(String),
+    Key(crate::edit::Key, crate::edit::Mods),
+}
+
 /// Pointer/keyboard state for one frame. Widgets read it and return interactions.
 #[derive(Clone, Debug, Default)]
 pub struct Ui {
@@ -25,6 +32,8 @@ pub struct Ui {
     pub released: bool,
     pub typed: String,
     pub backspace: bool,
+    /// The typing and editing keys, in the order they came, for the text box that has the keyboard.
+    pub edits: Vec<TextEdit>,
     pub focus: Option<u32>, // keyboard-focused widget id
     pub tab: bool,
     pub nav_up: bool,
@@ -52,6 +61,7 @@ impl Ui {
         self.released = false;
         self.typed.clear();
         self.backspace = false;
+        self.edits.clear();
         self.tab = false;
         self.nav_up = false;
         self.nav_down = false;

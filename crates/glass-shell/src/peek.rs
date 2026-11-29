@@ -84,6 +84,7 @@ impl Desktop {
         let (mx, my, clicked) = (self.ui.mx, self.ui.my, self.ui.clicked);
         let ids = std::mem::take(&mut self.ui.ids);
         let typed = std::mem::take(&mut self.ui.typed);
+        let edits = std::mem::take(&mut self.ui.edits);
         let rect = self.windows[i].rect;
         (self.ui.mx, self.ui.my, self.ui.clicked) = (-1000.0, -1000.0, false);
         self.windows[i].rect = Rect::new(0.0, 0.0, rect.w, rect.h);
@@ -100,6 +101,7 @@ impl Desktop {
         self.tokens = saved.7;
         self.ui.ids = ids;
         self.ui.typed = typed;
+        self.ui.edits = edits;
         (self.ui.mx, self.ui.my, self.ui.clicked) = (mx, my, clicked);
         Some(c.pm)
     }

@@ -647,7 +647,7 @@ impl App {
                     y += 40.0;
                 }
                 Self::heading(c, x, &mut y, "Keys");
-                Self::para(c, x, &mut y, w, "Ctrl+Shift+C copies the selection, Ctrl+Shift+V pastes. Shift+Enter starts a new line. Shift+PageUp scrolls back. Dropped files are typed as their paths.", DIM);
+                Self::para(c, x, &mut y, w, "Click in what you are typing to move the cursor there; hold Shift to select with this window instead. Ctrl+Shift+C copies the selection, Ctrl+Shift+V pastes. Shift+Enter starts a new line. Shift+PageUp scrolls back. Dropped files are typed as their paths.", DIM);
                 Self::para(c, x, &mut y, w, "This window is not made by Anthropic. It runs your own claude command.", DIM);
             }
         }
@@ -1098,6 +1098,11 @@ impl Program for App {
                 t.drag(x, y);
             }
         }
+        if !self.selecting && self.tab.is_none() && self.confirm.is_none() {
+            if let Some(t) = self.term.as_mut() {
+                t.pointer_moved(x, y);
+            }
+        }
         if let Some(f) = self.in_field.and_then(|which| self.field_of(which)) {
             f.point(x, y, true);
         }
@@ -1124,8 +1129,11 @@ impl Program for App {
                     let twice = self.last_click.is_some_and(|(t, px, py)| t.elapsed() < Duration::from_millis(500) && (px - x).abs() < 5.0 && (py - y).abs() < 5.0);
                     self.last_click = Some((Instant::now(), x, y));
                     if let Some(t) = self.term.as_mut() {
-                        t.select(x, y, twice);
-                        self.selecting = true;
+                        // Claude Code takes the mouse itself: a click moves its cursor
+                        if self.tab.is_some() || !t.pointer_down(x, y, mods) {
+                            t.select(x, y, twice);
+                            self.selecting = true;
+                        }
                     }
                 }
             }
@@ -1137,16 +1145,21 @@ impl Program for App {
             _ => {}
         }
     }
-    fn release(&mut self, _button: Button, _x: f32, _y: f32) {
+    fn release(&mut self, button: Button, x: f32, y: f32) {
+        if button == Button::Left {
+            if let Some(t) = self.term.as_mut() {
+                t.pointer_up(x, y);
+            }
+        }
         self.selecting = false;
         self.in_field = None;
     }
-    fn wheel(&mut self, lines: f32, _sideways: f32, _mods: Mods) {
+    fn wheel(&mut self, lines: f32, _sideways: f32, mods: Mods) {
         let (x, y) = self.mouse;
         if self.term_area.contains(x, y) {
             if let Some(t) = self.term.as_mut() {
                 let n = if lines.abs() < 1.0 { lines.signum() as i32 } else { (lines * 3.0) as i32 };
-                t.scroll(n);
+                t.wheel(n, x, y, mods);
             }
         } else if x < 310.0 {
             self.side_scroll = (self.side_scroll + lines * 40.0).max(0.0);

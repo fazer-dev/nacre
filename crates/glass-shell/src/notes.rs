@@ -526,6 +526,12 @@ impl Desktop {
     }
     /// The clipboard's text arrived (`None`: use what was copied from a note).
     pub fn paste_text(&mut self, text: Option<String>) {
+        if self.notes.editing.is_none() {
+            if let Some(text) = text {
+                self.paste_into_box(&text);
+            }
+            return;
+        }
         let own = self.notes.clip.clone();
         let Some(text) = text.or_else(|| own.as_ref().map(|c| c.0.clone())) else { return };
         let linewise = own.is_some_and(|c| c.1 && c.0 == text);

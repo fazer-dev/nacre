@@ -2,7 +2,7 @@
 //! them up or gives an application another icon.
 use super::*;
 use super::widgets::{Widget, WidgetAction, WidgetCtx};
-use glass_ui::edit::{Key, Mods};
+use glass_ui::edit::Key;
 use glass_ui::field::Field;
 use glass_ui::glyphs;
 
@@ -275,15 +275,17 @@ impl Desktop {
         }
     }
     pub(super) fn shortcut_key(&mut self, key: Key) {
+        let m = self.key_mods;
         let Some(d) = self.shortcut_dialog.as_mut() else { return };
         match key {
             Key::Enter => self.apply_shortcut_dialog(),
             Key::Tab => d.focus = 1 - d.focus,
             _ => {
                 let field = if d.focus == 1 { &mut d.name } else if d.draft.web { &mut d.url } else { &mut d.search };
-                field.key(key, Mods::default());
+                let out = field.key(key, m);
                 d.scroll = 0;
                 d.error = None;
+                self.clipboard_of(out);
             }
         }
     }
@@ -330,13 +332,12 @@ impl Desktop {
             if self.ui.clicked && field_rect.contains(self.ui.mx, self.ui.my) {
                 set_focus = Some(0);
             }
-            let (mx, my) = (self.ui.mx, self.ui.my);
-            let clicked = self.ui.clicked;
+            let (mx, my, clicked, down) = (self.ui.mx, self.ui.my, self.ui.clicked, self.ui.down);
             if let Some(d) = self.shortcut_dialog.as_mut() {
                 let field = if web { &mut d.url } else { &mut d.search };
                 field.draw(c, &t, field_rect, if web { "example.org/page" } else { "Search applications" }, focus == 0);
-                if clicked && field_rect.contains(mx, my) {
-                    field.point(mx, my, false);
+                if down && field_rect.contains(mx, my) {
+                    field.point(mx, my, !clicked);
                 }
             }
             y += 42.0;
@@ -370,8 +371,12 @@ impl Desktop {
             if self.ui.clicked && name_rect.contains(self.ui.mx, self.ui.my) {
                 set_focus = Some(1);
             }
+            let (mx, my, clicked, down) = (self.ui.mx, self.ui.my, self.ui.clicked, self.ui.down);
             if let Some(d) = self.shortcut_dialog.as_mut() {
                 d.name.draw(c, &t, name_rect, "Shown under the icon", focus == 1);
+                if down && name_rect.contains(mx, my) {
+                    d.name.point(mx, my, !clicked);
+                }
             }
             y += 60.0;
         }

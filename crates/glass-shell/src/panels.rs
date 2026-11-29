@@ -24,6 +24,7 @@ impl Desktop {
         changed |= self.poll_polkit();
         changed |= self.poll_screencast();
         changed |= self.poll_tasks();
+        changed |= self.poll_browse();
         // an idle desktop is not redrawn; once a second it is, for clocks, widgets and timers (the idle lock)
         if self.heartbeat.elapsed().as_millis() >= 1000 {
             self.heartbeat = std::time::Instant::now();

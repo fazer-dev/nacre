@@ -1,6 +1,6 @@
 //! The emoji picker (Super+Period): search or browse, click or press Enter, and the emoji is typed where you were.
 use super::*;
-use glass_ui::edit::{Key, Mods};
+use glass_ui::edit::Key;
 use glass_ui::emoji;
 use glass_ui::field::Field;
 
@@ -83,6 +83,7 @@ impl Desktop {
     }
     pub(super) fn emoji_key(&mut self, key: Key) {
         let n = self.emoji_shown().len();
+        let m = self.key_mods;
         let Some(p) = self.emoji.as_mut() else { return };
         match key {
             Key::Escape => self.emoji = None,
@@ -102,7 +103,7 @@ impl Desktop {
                 }
             }
             _ => {
-                p.search.key(key, Mods::default());
+                p.search.key(key, m);
                 (p.selected, p.scroll) = (0, 0);
             }
         }
@@ -143,7 +144,12 @@ impl Desktop {
         c.soft_shadow(card, 20.0, 24.0, 0.8);
         c.glass(card, t.rad(20.0), &t);
         let field = Rect::new(card.x + 14.0, card.y + 14.0, card.w - 28.0, 34.0);
+        let (px, py, clicked, down) = (self.ui.mx, self.ui.my, self.ui.clicked, self.ui.down);
         if let Some(p) = self.emoji.as_mut() {
+            // a press puts the cursor there; dragging selects
+            if down && field.contains(px, py) {
+                p.search.point(px, py, !clicked);
+            }
             p.search.draw(c, &t, field, "Search emoji", true);
         }
         // groups: the recent ones, then one picture for each group

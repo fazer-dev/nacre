@@ -2,6 +2,7 @@
 //! reacts to input, and the compositor keeps keyboard and pointer away from every client. The password is checked by PAM
 //! (see glass-auth) on a worker thread. Locking can be started by Super+L, the Lock button in Quick Settings, or the idle timer.
 use super::*;
+use glass_ui::caret::Style;
 use crate::services::Cmd;
 use chrono::Local;
 use glass_auth::accounts::Account;
@@ -143,18 +144,28 @@ impl Desktop {
         if self.lock.busy() || self.lock.wait_ms > 0.0 {
             return;
         }
-        for ch in s.chars() {
-            if ch == '\n' || ch == '\r' {
+        for (n, line) in s.split(['\n', '\r']).enumerate() {
+            if n > 0 {
                 self.lock_submit();
-            } else if !ch.is_control() && self.lock.typed_len() < MAX_PASSWORD_CHARS {
-                self.lock.pw.push(ch);
+            }
+            if !line.is_empty() && !self.lock.busy() {
+                let mut pw = std::mem::take(&mut self.lock.pw);
+                self.caret("lock").insert(&mut pw, line, MAX_PASSWORD_CHARS);
+                self.lock.pw = pw;
                 self.lock.msg = None;
             }
         }
     }
     pub(super) fn lock_key_backspace(&mut self) {
+        self.lock_edit(glass_ui::edit::Key::Backspace, Default::default());
+    }
+    /// A key that moves about in the password or takes from it.
+    pub(super) fn lock_edit(&mut self, key: glass_ui::edit::Key, m: glass_ui::edit::Mods) {
         if !self.lock.busy() {
-            self.lock.pw.pop();
+            let mut pw = std::mem::take(&mut self.lock.pw);
+            // a password never goes to the clipboard
+            self.caret("lock").key(&mut pw, key, m, MAX_PASSWORD_CHARS, true);
+            self.lock.pw = pw;
         }
     }
     pub(super) fn lock_key_escape(&mut self) {
@@ -311,13 +322,15 @@ impl Desktop {
                 let hw = c.text_width(hint, fs, false);
                 c.text(if st.lock_style == 0 { bx.x + (bx.w - hw) / 2.0 - 10.0 } else { bx.x + 22.0 }, bx.y + bh / 2.0 + 5.0, hint, fs, false, white(150));
             } else {
-                let shown = n.min(20);
-                for kx in 0..shown {
-                    c.fill_circle(bx.x + 24.0 + kx as f32 * 11.0, bx.y + bh / 2.0, 3.4, white(235));
-                }
-                if (self.lock.since_ms / 530.0) as u32 % 2 == 0 && !self.lock.busy() {
-                    c.fill_rrect(Rect::new(bx.x + 22.0 + shown as f32 * 11.0 - 2.0, bx.y + bh / 2.0 - 10.0, 1.6, 20.0), 0.8, white(220));
-                }
+                let area = Rect::new(bx.x + 22.0, bx.y, bx.w - bh - 24.0, bh);
+                let style = Style { size: 20.0, color: white(235), hint_color: white(150), ..Style::new(&t, 20.0, "").secret(true) };
+                let mut pw = std::mem::take(&mut self.lock.pw);
+                let busy = self.lock.busy();
+                // the box has the keyboard whenever it is shown; its typing arrives through `lock_key_text`
+                self.box_pointer("lock", bx, &pw);
+                let blink = (self.lock.since_ms / 530.0) as u32 % 2 == 0;
+                self.caret("lock").draw(c, area, &pw, &Style { blink, ..style }, !busy);
+                self.lock.pw = std::mem::take(&mut pw);
             }
             let btn = Rect::new(bx.right() - bh + 6.0, bx.y + 6.0, bh - 12.0, bh - 12.0);
             let hov = btn.contains(self.ui.mx, self.ui.my);

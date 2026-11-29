@@ -97,6 +97,7 @@ impl ApplicationHandler for App {
                 self.ctrl = m.state().control_key();
                 self.alt = m.state().alt_key();
                 self.shift = m.state().shift_key();
+                self.desktop.set_key_mods(Mods { ctrl: m.state().control_key(), shift: self.shift, alt: false });
             }
             WindowEvent::CursorMoved { position, .. } => self.desktop.pointer_move(position.x as f32, position.y as f32),
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => self.desktop.pointer_button(state == ElementState::Pressed),
@@ -123,6 +124,10 @@ impl ApplicationHandler for App {
                 self.desktop.wheel(lines);
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => match &event.logical_key {
+                Key::Character(c) if self.ctrl && matches!(c.to_ascii_lowercase().as_str(), "a" | "c" | "x" | "v") => {
+                    self.desktop.set_key_mods(Mods { ctrl: true, shift: self.shift, alt: false });
+                    self.desktop.key_chord(c.chars().next().unwrap_or('a'));
+                }
                 Key::Named(NamedKey::Backspace) => self.desktop.key_backspace(),
                 Key::Named(NamedKey::Tab) if !self.alt => self.desktop.key_tab(),
                 Key::Named(NamedKey::Enter) => self.desktop.key_enter(),
@@ -148,6 +153,7 @@ impl ApplicationHandler for App {
                 Key::Named(NamedKey::ArrowDown) => self.desktop.key_down(),
                 Key::Named(NamedKey::ArrowLeft) => self.desktop.key_left(),
                 Key::Named(NamedKey::ArrowRight) => self.desktop.key_right(),
+                Key::Named(NamedKey::Delete) => self.desktop.key_delete(),
                 Key::Named(NamedKey::Home) => self.desktop.key_home(),
                 Key::Named(NamedKey::End) => self.desktop.key_end(),
                 Key::Character(c) if self.ctrl && c.as_str().eq_ignore_ascii_case("s") => self.desktop.key_save(),

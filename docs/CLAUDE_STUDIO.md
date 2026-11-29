@@ -5,7 +5,9 @@ after the behaviour of the Claude panel in lukpednoi/Anserin. It is an original 
 from that project (which is AGPL-3.0) or from Anthropic is included. It is not made by Anthropic.
 
 - **Terminal** in the middle runs your own `claude`. Ctrl+Shift+C / Ctrl+Shift+V, Shift+Enter for a new line,
-  Shift+PageUp to scroll back, drop files to type their paths.
+  Shift+PageUp to scroll back, drop files to type their paths. Click in what you are typing to move the cursor there:
+  the terminal passes the mouse to programs that ask for it. Then dragging selects inside Claude Code (which copies
+  it); **Shift**+drag selects with the window instead.
 - **Left:** files it edited (open the changes in a tab), memory files, commands (pin the ones you use; they are typed
   into the session), recent sessions (resume), working folder and account.
 - **Right:** model and effort, context used, plan limits, its task list.
@@ -46,6 +48,6 @@ this window your own status line is replaced.
 It reads `~/.claude/projects` to list sessions and `~/.claude` / the project for command and memory files, and sends
 nothing anywhere itself.
 
-**Limits:** tested only against a stand-in script, **not yet run with the real `claude`** (so as not to use your
-account); if a model name or report field differs from the real tool, tell Glass Feedback. Needs Claude Code
-installed and signed in.
+**Limits:** the window is tested against a stand-in script, not with your account; if a model name or report field
+differs from the real tool, tell Glass Feedback. Clicking to move the cursor was checked once against Claude Code
+2.1.332 run with no network, an empty home and a made-up key. Needs Claude Code installed and signed in.

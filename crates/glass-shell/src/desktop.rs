@@ -105,6 +105,8 @@ pub mod themes_ui;
 pub mod net_ui;
 pub use wallpaper_ui::{AddPicker, CropEditor};
 pub use polkit_ui::PolkitDialog;
+#[path = "boxes.rs"]
+pub mod boxes;
 #[path = "accounts_ui.rs"]
 pub mod accounts_ui;
 pub use lock::LockState;
@@ -536,6 +538,12 @@ pub struct Desktop {
     pub search_goto: Option<(String, usize, bool)>,
     pub search_flash: (String, f32),
     pub settings_busy: bool,
+    /// The cursors of the text boxes, by name.
+    carets: std::collections::HashMap<String, glass_ui::caret::Caret>,
+    /// The modifiers held with the editing keys.
+    key_mods: glass_ui::edit::Mods,
+    /// The file picker; a session gives the desktop one.
+    pub browse: Option<glass_ui::picker::Browse<boxes::Asked>>,
     pub saves: u32,
     pub toasts: Vec<Toast>,
 }
@@ -828,6 +836,9 @@ impl Desktop {
             search_goto: None,
             search_flash: (String::new(), 0.0),
             settings_busy: false,
+            carets: Default::default(),
+            key_mods: Default::default(),
+            browse: None,
             saves: 0,
             toasts: vec![],
         }
@@ -924,6 +935,7 @@ impl Desktop {
             self.ui.activate = true;
         } else {
             self.ui.typed.push_str(s);
+            self.ui.edits.push(glass_ui::ui::TextEdit::Type(s.to_string()));
         }
     }
     pub fn key_backspace(&mut self) {
@@ -952,6 +964,8 @@ impl Desktop {
             return self.font_key_backspace();
         }
         self.ui.backspace = true;
+        let m = self.key_mods;
+        self.ui.edits.push(glass_ui::ui::TextEdit::Key(glass_ui::edit::Key::Backspace, m));
     }
     pub fn key_tab(&mut self) {
         if self.input_captured() || self.kiosk {
@@ -1007,6 +1021,7 @@ impl Desktop {
         }
         self.ui.activate = true;
         self.ui.typed.push('\n');
+        self.ui.edits.push(glass_ui::ui::TextEdit::Type("\n".into()));
     }
     /// F4: Quick Settings (Wi-Fi, sound, Bluetooth, power).
     pub fn key_quick_settings(&mut self) {
@@ -1194,6 +1209,9 @@ impl Desktop {
         self.ui.nav_down = true;
     }
     pub fn key_left(&mut self) {
+        if self.edit_key(glass_ui::edit::Key::Left) {
+            return;
+        }
         if self.input_captured() || self.kiosk {
             return;
         }
@@ -1209,6 +1227,9 @@ impl Desktop {
         self.ui.nav_left = true;
     }
     pub fn key_right(&mut self) {
+        if self.edit_key(glass_ui::edit::Key::Right) {
+            return;
+        }
         if self.input_captured() || self.kiosk {
             return;
         }
@@ -1224,6 +1245,9 @@ impl Desktop {
         self.ui.nav_right = true;
     }
     pub fn key_home(&mut self) {
+        if self.edit_key(glass_ui::edit::Key::Home) {
+            return;
+        }
         if self.input_captured() || self.kiosk {
             return;
         }
@@ -1239,6 +1263,9 @@ impl Desktop {
         self.ui.nav_home = true;
     }
     pub fn key_end(&mut self) {
+        if self.edit_key(glass_ui::edit::Key::End) {
+            return;
+        }
         if self.input_captured() || self.kiosk {
             return;
         }
@@ -2186,6 +2213,10 @@ impl Desktop {
         if self.launcher_open {
             let lr = self.launcher_rect();
             if lr.contains(mx, my) {
+                if Rect::new(lr.x + 24.0, lr.y + 24.0, lr.w - 48.0, 44.0).contains(mx, my) {
+                    let query = self.query.clone();
+                    self.caret("launcher").press(&query, mx, false);
+                }
                 let entries = self.launcher_entries();
                 let vis = self.launcher_visible(entries.len());
                 let bar = self.launcher_scrollbar();
@@ -2371,9 +2402,14 @@ impl Desktop {
         // keyboard routing for launcher
         if self.launcher_open {
             let before = self.query.clone();
-            self.query.push_str(&self.ui.typed.replace('\n', ""));
-            if self.ui.backspace {
-                self.query.pop();
+            for e in std::mem::take(&mut self.ui.edits) {
+                use glass_ui::edit::Key as K;
+                // the arrows, Home and End move among the applications
+                if matches!(&e, glass_ui::ui::TextEdit::Key(k, _) if !matches!(k, K::Backspace | K::Delete | K::Char(_))) {
+                    continue;
+                }
+                let o = boxes::apply(self.carets.entry("launcher".into()).or_default(), &mut self.query, e, 200, false);
+                self.clipboard_of(o);
             }
             if self.query != before {
                 self.launcher_sel = 0;
@@ -2827,12 +2863,16 @@ impl Desktop {
         let sf = Rect::new(r.x + 24.0, r.y + 24.0, r.w - 48.0, 44.0);
         c.fill_rrect(sf, 12.0, t.wash(30));
         c.stroke_rrect(sf.inset(0.5), 12.0, 1.0, if self.query.is_empty() { t.wash(40) } else { t.accent });
-        if self.query.is_empty() {
-            c.text(sf.x + 16.0, sf.y + 28.0, "Search applications", 16.0, false, t.text_dim);
+        let mut query = std::mem::take(&mut self.query);
+        let (down, x) = (self.ui.down, self.ui.mx);
+        let caret = self.caret("launcher");
+        if down {
+            caret.drag(&query, x);
         } else {
-            let w = c.text(sf.x + 16.0, sf.y + 28.0, &self.query, 16.0, false, t.text);
-            c.fill_rrect(Rect::new(sf.x + 18.0 + w, sf.y + 11.0, 2.0, 22.0), 1.0, t.accent);
+            caret.release();
         }
+        caret.draw(c, Rect::new(sf.x + 16.0, sf.y, sf.w - 32.0, sf.h), &query, &glass_ui::caret::Style::new(&t, 16.0, "Search applications"), true);
+        self.query = std::mem::take(&mut query);
         let entries = self.launcher_entries();
         let vis = self.launcher_visible(entries.len());
         for (slot, idx) in vis.clone().enumerate() {
@@ -3080,40 +3120,57 @@ impl Desktop {
             c.fill_rrect(pad, 12.0, if t.dark { [0, 0, 0, 46] } else { [255, 255, 255, 120] });
             c.stroke_rrect(pad.inset(0.5), 12.0, 1.0, t.wash(30));
         }
+        // a press in the text gives it the keyboard back, and puts the cursor there (found while it is laid out)
+        let clicked = self.ui.clicked && pad.contains(self.ui.mx, self.ui.my);
+        if clicked {
+            self.ui.focus = None;
+        }
         // editing goes to the text area when this window is on top and no button has focus
         if is_top && self.ui.focus.is_none() {
-            let typed = self.ui.typed.clone();
-            let (bs, left, right, home, end) = (self.ui.backspace, self.ui.nav_left, self.ui.nav_right, self.ui.nav_home, self.ui.nav_end);
+            use glass_ui::edit::Key as K;
+            use glass_ui::ui::TextEdit;
+            let edits = std::mem::take(&mut self.ui.edits);
+            if edits.iter().any(|e| matches!(e, TextEdit::Key(K::Char('v'), m) if m.ctrl)) {
+                self.events.push(ShellEvent::Paste);
+            }
             let w = &mut self.windows[i];
-            for ch in typed.chars().filter(|&ch| ch != '\r') {
-                let b = byte_at(&w.text, w.caret);
-                w.text.insert(b, ch);
-                w.caret += 1;
-                w.dirty = true;
-            }
-            if bs && w.caret > 0 {
-                let b = byte_at(&w.text, w.caret - 1);
-                w.text.remove(b);
-                w.caret -= 1;
-                w.dirty = true;
-            }
-            let len = w.text.chars().count();
-            if left {
-                w.caret = w.caret.saturating_sub(1);
-            }
-            if right {
-                w.caret = (w.caret + 1).min(len);
-            }
-            if home || end {
-                let chars: Vec<char> = w.text.chars().collect();
-                if home {
-                    while w.caret > 0 && chars[w.caret - 1] != '\n' {
+            for e in edits {
+                let len = w.text.chars().count();
+                match e {
+                    TextEdit::Type(typed) => {
+                        for ch in typed.chars().filter(|&ch| ch == '\n' || !ch.is_control()) {
+                            let b = byte_at(&w.text, w.caret);
+                            w.text.insert(b, ch);
+                            w.caret += 1;
+                            w.dirty = true;
+                        }
+                    }
+                    TextEdit::Key(K::Backspace, _) if w.caret > 0 => {
+                        let b = byte_at(&w.text, w.caret - 1);
+                        w.text.remove(b);
                         w.caret -= 1;
+                        w.dirty = true;
                     }
-                } else {
-                    while w.caret < len && chars[w.caret] != '\n' {
-                        w.caret += 1;
+                    TextEdit::Key(K::Delete, _) if w.caret < len => {
+                        let b = byte_at(&w.text, w.caret);
+                        w.text.remove(b);
+                        w.dirty = true;
                     }
+                    TextEdit::Key(K::Left, _) => w.caret = w.caret.saturating_sub(1),
+                    TextEdit::Key(K::Right, _) => w.caret = (w.caret + 1).min(len),
+                    TextEdit::Key(key @ (K::Home | K::End), _) => {
+                        let chars: Vec<char> = w.text.chars().collect();
+                        if key == K::Home {
+                            while w.caret > 0 && chars[w.caret - 1] != '\n' {
+                                w.caret -= 1;
+                            }
+                        } else {
+                            while w.caret < len && chars[w.caret] != '\n' {
+                                w.caret += 1;
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -3128,7 +3185,20 @@ impl Desktop {
             caret_xy = Some((x, y));
         }
         let mut idx = 0usize; // char index of the start of the current word
+        // the place nearest the press: first by line, then along it
+        let aim = clicked.then_some((self.ui.mx, self.ui.my + 5.0));
+        let mut nearest: Option<(f32, f32, usize)> = None;
+        let mut near = |x: f32, y: f32, at: usize| {
+            if let Some((px, py)) = aim {
+                let d = (((y - py).abs() / 24.0).round(), (x - px).abs(), at);
+                if nearest.is_none_or(|n| (d.0, d.1) < (n.0, n.1)) {
+                    nearest = Some(d);
+                }
+            }
+        };
+        near(x, y, 0);
         for line_part in text.split('\n') {
+            near(pad.x + 14.0, y, idx);
             for word in line_part.split_inclusive(' ') {
                 let wlen = word.chars().count();
                 let w = c.text_width(word, 16.0, false);
@@ -3140,6 +3210,12 @@ impl Desktop {
                     let prefix: String = word.chars().take(caret - idx).collect();
                     caret_xy = Some((x + c.text_width(&prefix, 16.0, false), y));
                 }
+                if aim.is_some() {
+                    for (n, (b, ch)) in word.char_indices().enumerate() {
+                        let edge = x + c.text_width(&word[..b + ch.len_utf8()], 16.0, false);
+                        near(edge, y, idx + n + 1);
+                    }
+                }
                 x += c.text(x, y, word, 16.0, false, t.text);
                 idx += wlen;
             }
@@ -3149,6 +3225,10 @@ impl Desktop {
             x = pad.x + 14.0;
             y += 24.0;
             idx += 1; // the newline
+        }
+        if let Some((_, _, at)) = nearest {
+            self.windows[i].caret = at;
+            self.settings_busy = true;
         }
         if let (true, Some((cx, cy))) = (is_top, caret_xy) {
             c.fill_rrect(Rect::new(cx, cy - 15.0, 2.0, 20.0), 1.0, t.accent);

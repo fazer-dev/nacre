@@ -986,6 +986,8 @@ impl Compositor {
         };
         let _ = (&state.output_manager_state, &state.tablet_state, &state.xdg_decoration_state, &state.relative_pointer_state, &state.constraints_state, &state.idle_inhibit_state, &state.cursor_shape_state);
         let mut desktop = Desktop::new(w, h, settings);
+        // Files, as the picker for the desktop's own settings, opens its window here
+        desktop.use_picker(glass_ui::picker::program(), vec![("WAYLAND_DISPLAY".to_string(), socket_name.clone())]);
         if std::env::var("GLASS_NO_WIDGETS").is_err() {
             desktop.load_widgets();
         }

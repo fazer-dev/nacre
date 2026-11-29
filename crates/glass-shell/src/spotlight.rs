@@ -4,7 +4,8 @@
 //! or the next).
 use super::*;
 use glass_search::score::{score, words as split_words};
-use glass_ui::edit::{Key, Mods};
+use glass_ui::edit::Key;
+use glass_ui::caret::Line;
 use glass_ui::field::Field;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
@@ -70,6 +71,8 @@ pub struct Spotlight {
 
 pub struct Open {
     pub field: Field,
+    /// The words as drawn, so a press lands between the letters pressed.
+    line: Line,
     pub selected: usize,
     pub rows: Vec<Row>,
     scroll: f32,
@@ -149,7 +152,7 @@ impl Desktop {
             e.refresh();
         }
         self.read_events();
-        self.spotlight.open = Some(Open { field: Field::new("", false), selected: 0, rows: vec![], scroll: 0.0, question: 0, files: None, armed: None, preview: None, pointer: (self.ui.mx, self.ui.my) });
+        self.spotlight.open = Some(Open { line: Default::default(), field: Field::new("", false), selected: 0, rows: vec![], scroll: 0.0, question: 0, files: None, armed: None, preview: None, pointer: (self.ui.mx, self.ui.my) });
     }
     fn read_events(&mut self) {
         let file = glass_ui::settings::config_dir().join("calendar/events.json");
@@ -371,6 +374,7 @@ impl Desktop {
         }
     }
     pub(super) fn spotlight_key(&mut self, key: Key) {
+        let m = self.key_mods;
         let Some(o) = self.spotlight.open.as_mut() else { return };
         let n = o.rows.len();
         match key {
@@ -395,10 +399,11 @@ impl Desktop {
             Key::Tab => self.spotlight_choose(true),
             _ => {
                 let before = o.field.text().to_string();
-                o.field.key(key, Mods::default());
+                let out = o.field.key(key, m);
                 if o.field.text() != before {
                     self.spotlight_changed();
                 }
+                self.clipboard_of(out);
             }
         }
     }
@@ -483,13 +488,29 @@ impl Desktop {
         let text = self.spotlight.open.as_ref().map(|o| o.field.text().to_string()).unwrap_or_default();
         let tx = card.x + 58.0;
         let ty = card.y + FIELD / 2.0 + 7.5;
-        if text.is_empty() {
-            c.text(tx, ty, "Spotlight Search", 22.0, false, t.text_dim);
-            c.fill_rrect(Rect::new(tx - 2.0, ty - 19.0, 2.0, 24.0), 1.0, t.accent);
-        } else {
-            let shown = c.ellipsize(&text, 22.0, false, card.w - 110.0);
-            let w = c.text(tx, ty, &shown, 22.0, false, t.text);
-            c.fill_rrect(Rect::new(tx + w + 2.0, ty - 19.0, 2.0, 24.0), 1.0, t.accent);
+        let (px, py, clicked, down) = (self.ui.mx, self.ui.my, self.ui.clicked, self.ui.down);
+        if let Some(o) = self.spotlight.open.as_mut() {
+            // a press in the words puts the cursor there; dragging selects
+            if down && Rect::new(tx - 8.0, card.y, card.right() - tx, FIELD - 4.0).contains(px, py) {
+                let at = o.line.at(&text, px);
+                let anchor = if clicked { at } else { o.field.ed.primary().anchor };
+                o.field.ed.select(anchor, at);
+            }
+            let sel = o.field.ed.primary();
+            let x = o.line.place(c, &text, 22.0, tx, card.w - 110.0, sel.head, true, false);
+            c.push_clip(Rect::new(tx - 3.0, ty - 24.0, card.w - 104.0, 34.0));
+            if !sel.is_empty() {
+                let (a, b) = (o.line.x_of(sel.start()), o.line.x_of(sel.end()));
+                c.fill_rrect(Rect::new(a, ty - 20.0, b - a, 27.0), 3.0, [t.accent[0], t.accent[1], t.accent[2], 110]);
+            }
+            if text.is_empty() {
+                c.text(tx, ty, "Spotlight Search", 22.0, false, t.text_dim);
+                c.fill_rrect(Rect::new(tx - 2.0, ty - 19.0, 2.0, 24.0), 1.0, t.accent);
+            } else {
+                c.text(x, ty, &text, 22.0, false, t.text);
+                c.fill_rrect(Rect::new(o.line.x_of(sel.head), ty - 19.0, 2.0, 24.0), 1.0, t.accent);
+            }
+            c.pop_clip();
         }
         let moved = self.spotlight.open.as_mut().is_some_and(|o| {
             let now = (self.ui.mx, self.ui.my);

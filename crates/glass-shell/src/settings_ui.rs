@@ -1,6 +1,7 @@
 //! The Settings app, macOS-style: a sidebar of categories (coloured icons, grouped) and pages made of cards of rows.
 //! A child module of `desktop`. Every control registers its rect under its label (`srect`) so tests and tools can find it.
 use super::*;
+use glass_ui::caret::Style;
 use crate::services::{Cmd, PowerAction};
 use glass_ui::icons::settings_icon;
 use glass_ui::tokens::{DARK_STYLES, LIGHT_STYLES};
@@ -516,23 +517,11 @@ impl Desktop {
                     self.net.focus = None;
                     self.ui.focus = None;
                 }
-                if self.net_input && is_top {
-                    for ch in self.ui.typed.clone().chars().filter(|ch| !ch.is_control()) {
-                        self.net_password.push(ch);
-                    }
-                    if self.ui.backspace {
-                        self.net_password.pop();
-                    }
-                }
-                if self.net_password.is_empty() && !self.net_input {
-                    c.text(f.x + 12.0, f.y + 22.0, "Password", 14.0, false, t.text_dim);
-                } else {
-                    let dots = "•".repeat(self.net_password.chars().count().min(24));
-                    let w = c.text(f.x + 12.0, f.y + 23.0, &dots, 14.0, false, t.text);
-                    if self.net_input {
-                        c.fill_rrect(Rect::new(f.x + 14.0 + w, f.y + 8.0, 2.0, 18.0), 1.0, t.accent);
-                    }
-                }
+                let mut password = std::mem::take(&mut self.net_password);
+                let area = Rect::new(f.x + 12.0, f.y, f.w - 24.0, f.h);
+                let style = Style::new(&t, 14.0, if self.net_input { "" } else { "Password" }).secret(true);
+                self.line_box(c, "wifi password", f, area, &mut password, self.net_input && is_top, 128, style);
+                self.net_password = password;
             }
             let label = if net.active { "Disconnect" } else { "Connect" };
             let r = self.row_begin(c, "", "", row_h());
@@ -1985,27 +1974,13 @@ impl Desktop {
             self.set_search_focus = hov;
         }
         if is_top && self.set_search_focus {
-            // typing, Backspace, Enter, Up/Down
-            let typed: String = self.ui.typed.chars().filter(|ch| !ch.is_control()).collect();
-            if !typed.is_empty() {
-                if self.set_query.is_empty() {
-                    self.search_index = None; // a fresh search sees the current labels
-                }
-                self.set_query.push_str(&typed);
-                self.search_sel = 0;
-            }
-            if self.ui.backspace {
-                self.set_query.pop();
-                self.search_sel = 0;
-            }
+            // Up and Down choose among the results
             if self.ui.nav_down {
                 self.search_sel += 1;
             }
             if self.ui.nav_up {
                 self.search_sel = self.search_sel.saturating_sub(1);
             }
-            self.ui.typed.clear();
-            self.ui.backspace = false;
         }
         let focused = self.set_search_focus;
         c.fill_rrect(r, 16.0, if t.opaque { t.opaque_field } else { t.wash(if focused { 26 } else { 16 }) });
@@ -2014,14 +1989,18 @@ impl Desktop {
         let (mx, my) = (r.x + 17.0, r.y + 15.0);
         c.stroke_rrect(Rect::new(mx - 5.5, my - 5.5, 11.0, 11.0), 5.5, 1.6, t.text_dim);
         c.line(mx + 4.0, my + 4.0, mx + 8.0, my + 8.0, 1.8, t.text_dim);
-        if self.set_query.is_empty() {
-            c.text(r.x + 34.0, r.y + 21.0, "Search settings", 13.5, false, t.text_dim);
-        } else {
-            let shown = c.ellipsize(&self.set_query, 13.5, false, r.w - 70.0);
-            let w = c.text(r.x + 34.0, r.y + 21.0, &shown, 13.5, false, t.text);
-            if focused && (self.clock_ms / 530.0) as u32 % 2 == 0 {
-                c.fill_rrect(Rect::new(r.x + 35.0 + w, r.y + 8.0, 1.6, 16.0), 0.8, t.text);
+        let was_empty = self.set_query.is_empty();
+        let mut query = std::mem::take(&mut self.set_query);
+        let area = Rect::new(r.x + 34.0, r.y, r.w - 64.0, r.h);
+        let changed = self.line_box(c, "settings search", r, area, &mut query, is_top && focused, 100, Style::new(&t, 13.5, "Search settings"));
+        self.set_query = query;
+        if changed {
+            if was_empty {
+                self.search_index = None; // a fresh search sees the current labels
             }
+            self.search_sel = 0;
+        }
+        if !self.set_query.is_empty() {
             // clear button
             let x = Rect::new(r.right() - 26.0, r.y + 6.0, 20.0, 20.0);
             let xh = x.contains(self.ui.mx, self.ui.my);
@@ -2229,23 +2208,13 @@ impl Desktop {
         self.top_index().is_some_and(|i| self.windows[i].app == AppKind::Settings)
     }
 
-    /// A one-line text box inside a settings row; returns true when it has the keyboard.
-    fn text_box(&mut self, c: &mut Canvas, r: Rect, text: &str, placeholder: &str, focus: bool) {
+    /// A one-line text box inside a settings row.
+    fn text_box(&mut self, c: &mut Canvas, id: &str, r: Rect, text: &mut String, placeholder: &str, focus: bool) {
         let t = self.tokens.clone();
         c.fill_rrect(r, 10.0, if t.opaque { t.opaque_field } else { t.wash(if focus { 26 } else { 16 }) });
         c.stroke_rrect(r.inset(0.5), 10.0, if focus { 2.0 } else { 1.0 }, if focus { t.accent } else if t.opaque { t.opaque_edge } else { t.wash(34) });
-        if text.is_empty() {
-            c.text(r.x + 12.0, r.y + r.h / 2.0 + 5.0, placeholder, 13.5, false, t.text_dim);
-        } else {
-            let shown = c.ellipsize(text, 14.0, false, r.w - 28.0);
-            let w = c.text(r.x + 12.0, r.y + r.h / 2.0 + 5.0, &shown, 14.0, false, t.text);
-            if focus && (self.clock_ms / 530.0) as u32 % 2 == 0 {
-                c.fill_rrect(Rect::new(r.x + 13.0 + w, r.y + 7.0, 1.6, r.h - 14.0), 0.8, t.text);
-            }
-        }
-        if focus {
-            self.settings_busy = true;
-        }
+        let area = Rect::new(r.x + 12.0, r.y, r.w - 24.0, r.h);
+        self.line_box(c, id, r, area, text, focus, 200, Style::new(&t, 14.0, placeholder));
     }
 
     pub(super) fn page_keyboard(&mut self, c: &mut Canvas) {
@@ -2331,21 +2300,10 @@ impl Desktop {
         if self.ui.clicked {
             self.kb_test_focus = self.ui.hover(box_r);
         }
-        if self.kb_test_focus && self.settings_has_keyboard() {
-            let typed: String = self.ui.typed.chars().filter(|ch| !ch.is_control()).collect();
-            self.kb_test.push_str(&typed);
-            if self.ui.backspace {
-                self.kb_test.pop();
-            }
-            if self.kb_test.chars().count() > 200 {
-                self.kb_test.clear();
-            }
-            self.ui.typed.clear();
-            self.ui.backspace = false;
-        }
-        let tx = self.kb_test.clone();
-        let f = self.kb_test_focus;
-        self.text_box(c, box_r, &tx, "Click here and type to try your layout and keys", f);
+        let mut words = std::mem::take(&mut self.kb_test);
+        let focus = self.kb_test_focus && self.settings_has_keyboard();
+        self.text_box(c, "layout test", box_r, &mut words, "Click here and type to try your layout and keys", focus);
+        self.kb_test = words;
     }
 
     pub(super) fn page_mouse(&mut self, c: &mut Canvas) {
@@ -2616,7 +2574,7 @@ pub(super) struct HeldInput {
     mx: f32,
     my: f32,
     input: glass_ui::dropdown::Input,
-    typed: String,
+    edits: Vec<glass_ui::ui::TextEdit>,
 }
 
 impl Desktop {
@@ -2674,8 +2632,9 @@ impl Desktop {
             mx: u.mx,
             my: u.my,
             input: glass_ui::dropdown::Input { mx: u.mx, my: u.my, clicked: u.clicked, wheel: std::mem::take(&mut self.dropdown_wheel), up: u.nav_up, down: u.nav_down, enter: u.activate, escape: false, backspace: u.backspace },
-            typed: std::mem::take(&mut u.typed),
+            edits: std::mem::take(&mut u.edits),
         };
+        u.typed.clear();
         (u.mx, u.my, u.clicked, u.activate, u.backspace, u.nav_up, u.nav_down, u.tab) = (-1000.0, -1000.0, false, false, false, false, false, false);
         Some(held)
     }
@@ -2690,8 +2649,16 @@ impl Desktop {
         let Some((key, d)) = self.dropdown.as_mut() else { return };
         let input = match &held {
             Some(h) => {
-                d.type_text(&h.typed);
-                h.input
+                let mut input = h.input;
+                for e in &h.edits {
+                    match e {
+                        glass_ui::ui::TextEdit::Type(s) => d.type_text(s),
+                        glass_ui::ui::TextEdit::Key(k, m) => d.key(*k, *m),
+                    }
+                }
+                // already applied, in order
+                input.backspace = false;
+                input
             }
             // opened this frame: the click that opened it is not a click in it
             None => glass_ui::dropdown::Input { mx: self.ui.mx, my: self.ui.my, ..Default::default() },

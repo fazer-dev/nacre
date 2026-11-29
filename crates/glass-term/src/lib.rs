@@ -65,6 +65,9 @@ pub struct Terminal {
     /// Where it was last drawn, and the size of one character there.
     area: Rect,
     cell: (f32, f32),
+    /// The button is down on a program that takes the mouse itself, and the character it was last told about.
+    held: bool,
+    told: Option<(usize, usize)>,
 }
 
 /// The colour of an indexed entry: the 16 named ones, the colour cube and the greys.
@@ -143,6 +146,40 @@ pub fn encode(key: Key, m: Mods, app_cursor: bool) -> Option<Vec<u8>> {
         Key::F(n @ 5..=12) => tilde([15, 17, 18, 19, 20, 21, 23, 24][n as usize - 5]).into_bytes(),
         _ => return None,
     })
+}
+
+/// What the mouse did, for a program that asked to be told.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pointer {
+    Press,
+    Release,
+    /// Moved with the button down.
+    Drag,
+    /// Moved with no button down.
+    Move,
+    WheelUp,
+    WheelDown,
+}
+
+/// The bytes that report the mouse at a character (counted from 0). `sgr`: the program asked for the modern form.
+pub fn mouse_report(what: Pointer, column: usize, row: usize, m: Mods, sgr: bool) -> Vec<u8> {
+    let button = match what {
+        Pointer::Press => 0,
+        // the old form does not say which button was let go
+        Pointer::Release => if sgr { 0 } else { 3 },
+        Pointer::Drag => 32,
+        Pointer::Move => 35,
+        Pointer::WheelUp => 64,
+        Pointer::WheelDown => 65,
+    } + 8 * u8::from(m.alt) + 16 * u8::from(m.ctrl);
+    if sgr {
+        let end = if what == Pointer::Release { 'm' } else { 'M' };
+        format!("\x1b[<{button};{};{}{end}", column + 1, row + 1).into_bytes()
+    } else {
+        // one byte each, so no further than the 223rd column or row
+        let at = |v: usize| 32 + (v + 1).min(223) as u8;
+        vec![0x1b, b'[', b'M', 32 + button, at(column), at(row)]
+    }
 }
 
 /// Lines and blocks drawn as shapes, so boxes join without gaps. Returns false for other characters.
@@ -224,7 +261,7 @@ impl Terminal {
         let reader = EventLoop::new(term.clone(), proxy, pty, true, false).map_err(|e| e.to_string())?;
         let sender = reader.channel();
         reader.spawn();
-        Ok(Terminal { term, tx: sender, rx, size, exited: None, copied: None, area: Rect::new(0.0, 0.0, 0.0, 0.0), cell: (8.0, 17.0) })
+        Ok(Terminal { term, tx: sender, rx, size, exited: None, copied: None, area: Rect::new(0.0, 0.0, 0.0, 0.0), cell: (8.0, 17.0), held: false, told: None })
     }
     pub fn write(&self, bytes: Vec<u8>) {
         if !bytes.is_empty() {
@@ -269,6 +306,58 @@ impl Terminal {
         let row = ((y - self.area.y) / self.cell.1).clamp(0.0, self.size.rows as f32 - 1.0) as i32;
         let offset = self.term.lock().grid().display_offset() as i32;
         (Point::new(Line(row - offset), Column(col as usize)), if col.fract() < 0.5 { Side::Left } else { Side::Right })
+    }
+    /// The program's own idea of the mouse, when it has asked for it and its screen is not scrolled back.
+    fn mouse_mode(&self) -> Option<TermMode> {
+        let t = self.term.lock();
+        let mode = *t.mode();
+        (self.exited.is_none() && mode.intersects(TermMode::MOUSE_MODE) && t.grid().display_offset() == 0).then_some(mode)
+    }
+    /// The character under a point of the window (column, row).
+    fn cell_at(&self, x: f32, y: f32) -> (usize, usize) {
+        let at = |v: f32, n: usize| (v.max(0.0) as usize).min(n - 1);
+        (at((x - self.area.x) / self.cell.0, self.size.cols), at((y - self.area.y) / self.cell.1, self.size.rows))
+    }
+    fn tell(&mut self, what: Pointer, x: f32, y: f32, m: Mods, mode: TermMode) {
+        let at = self.cell_at(x, y);
+        self.told = Some(at);
+        self.write(mouse_report(what, at.0, at.1, m, mode.contains(TermMode::SGR_MOUSE)));
+    }
+    /// The left button went down. A program that takes the mouse (Claude Code puts its cursor where it is clicked) is
+    /// told, and true is returned; otherwise, or with Shift held, it is the window's to select with.
+    pub fn pointer_down(&mut self, x: f32, y: f32, m: Mods) -> bool {
+        let Some(mode) = self.mouse_mode().filter(|_| !m.shift) else { return false };
+        self.term.lock().selection = None;
+        self.held = true;
+        self.tell(Pointer::Press, x, y, m, mode);
+        true
+    }
+    /// The pointer moved: passed on if the program wants to know, once for each character it comes to.
+    pub fn pointer_moved(&mut self, x: f32, y: f32) {
+        let Some(mode) = self.mouse_mode() else { return };
+        let wanted = if self.held { TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION } else { TermMode::MOUSE_MOTION };
+        if mode.intersects(wanted) && (self.held || self.area.contains(x, y)) && self.told != Some(self.cell_at(x, y)) {
+            self.tell(if self.held { Pointer::Drag } else { Pointer::Move }, x, y, Mods::default(), mode);
+        }
+    }
+    /// The button was let go.
+    pub fn pointer_up(&mut self, x: f32, y: f32) {
+        if std::mem::take(&mut self.held) {
+            if let Some(mode) = self.mouse_mode() {
+                self.tell(Pointer::Release, x, y, Mods::default(), mode);
+            }
+        }
+    }
+    /// The wheel over the terminal (`lines`, positive: down): the program's if it takes the mouse, else it scrolls.
+    pub fn wheel(&mut self, lines: i32, x: f32, y: f32, m: Mods) {
+        match self.mouse_mode().filter(|_| !m.shift) {
+            Some(mode) => {
+                for _ in 0..lines.unsigned_abs().min(10) {
+                    self.tell(if lines > 0 { Pointer::WheelDown } else { Pointer::WheelUp }, x, y, m, mode);
+                }
+            }
+            None => self.scroll(lines),
+        }
     }
     pub fn select(&mut self, x: f32, y: f32, words: bool) {
         let (point, side) = self.point_at(x, y);
@@ -438,6 +527,40 @@ impl Drop for Terminal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A program that asks for the mouse is told where it was clicked; Shift keeps the click for selecting.
+    #[test]
+    fn clicks_reach_a_program_that_asks_for_the_mouse() {
+        // asks for clicks and drags in the modern form, then shows what it is sent
+        let script = "stty raw -echo; printf '\\033[?1002h\\033[?1006hready'; exec cat -v";
+        let argv = ["sh".to_string(), "-c".into(), script.into()];
+        let mut t = Terminal::spawn(&argv, &std::env::temp_dir(), &[], 80, 24).unwrap();
+        let mut c = Canvas::new(700, 460);
+        let wait = |t: &mut Terminal, has: &str| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !t.screen().contains(has) {
+                assert!(std::time::Instant::now() < end, "no {has:?} in {:?}", t.screen());
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                t.poll();
+            }
+        };
+        wait(&mut t, "ready");
+        t.draw(&mut c, Rect::new(0.0, 0.0, 700.0, 460.0), true);
+        let (w, h) = t.cell;
+        let at = |col: f32, row: f32| (w * (col + 0.5), h * (row + 0.5));
+        let (x, y) = at(7.0, 3.0);
+        assert!(t.pointer_down(x, y, Mods::default()));
+        t.pointer_moved(x + 1.0, y);
+        let (x2, y2) = at(9.0, 3.0);
+        t.pointer_moved(x2, y2);
+        t.pointer_up(x2, y2);
+        t.wheel(1, x2, y2, Mods::default());
+        // one report for the press, one for the new character, one for letting go, one for the wheel
+        wait(&mut t, "^[[<0;8;4M^[[<32;10;4M^[[<0;10;4m^[[<65;10;4M");
+        // no button held: this program did not ask for mere movement
+        t.pointer_moved(x, y);
+        assert!(!t.pointer_down(x, y, Mods { shift: true, ..Default::default() }), "Shift selects here");
+        assert!(!t.screen().contains("^[[<35"));
+    }
     #[test]
     fn keys_become_what_programs_expect() {
         let none = Mods::default();
@@ -456,6 +579,11 @@ mod tests {
         assert_eq!(e(Key::F(1), none), b"\x1bOP");
         assert_eq!(e(Key::F(12), none), b"\x1b[24~");
         assert_eq!(e(Key::Char('b'), Mods { alt: true, ..none }), b"\x1bb");
+        assert_eq!(mouse_report(Pointer::Press, 4, 9, none, true), b"\x1b[<0;5;10M");
+        assert_eq!(mouse_report(Pointer::Release, 4, 9, none, true), b"\x1b[<0;5;10m");
+        assert_eq!(mouse_report(Pointer::Drag, 0, 0, ctrl, true), b"\x1b[<48;1;1M");
+        assert_eq!(mouse_report(Pointer::WheelDown, 0, 0, none, true), b"\x1b[<65;1;1M");
+        assert_eq!(mouse_report(Pointer::Release, 0, 500, none, false), [0x1b, b'[', b'M', 35, 33, 255]);
         assert_eq!(indexed(196), [255, 0, 0]);
         assert_eq!(indexed(232), [8, 8, 8]);
     }

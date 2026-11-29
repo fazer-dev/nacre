@@ -1,6 +1,8 @@
 //! Wallpapers beyond the built-in ones: the library (shipped + your own pictures and videos), automatic and manual cropping,
 //! animated wallpapers, the cropper and the "add a picture" browser.
 use super::*;
+use glass_ui::picker;
+use glass_ui::caret::Style;
 use glass_ui::library::{self, Entry, Kind};
 use glass_ui::video::Player;
 use glass_ui::wallpaper::{self, Crop};
@@ -77,6 +79,11 @@ impl Desktop {
     pub fn library_entry(&mut self, id: &str) -> Option<Entry> {
         self.ensure_library();
         let found = self.library.iter().find(|e| e.id == id).cloned();
+        // your pictures were once also listed as "pictures/…": a choice saved that way still finds its picture
+        let found = found.or_else(|| {
+            let mine = format!("mine/{}", id.strip_prefix("pictures/")?);
+            self.library.iter().find(|e| e.id == mine).cloned()
+        });
         found.or_else(|| library::generated().into_iter().find(|e| e.id == id))
     }
     /// The decoded picture behind a library entry (first frame for a video), kept so a resize does not decode it again.
@@ -386,29 +393,40 @@ impl Desktop {
         self.add_ui = Some(AddPicker { files, path: String::new(), msg: None, thumbs: Default::default() });
     }
     pub(super) fn add_key_text(&mut self, s: &str) {
-        if let Some(a) = self.add_ui.as_mut() {
-            for ch in s.chars() {
-                if ch == '\n' || ch == '\r' {
-                    self.add_submit_path();
-                    return;
-                } else if !ch.is_control() && a.path.len() < 1024 {
-                    a.path.push(ch);
-                    a.msg = None;
-                }
+        for (n, line) in s.split(['\n', '\r']).enumerate() {
+            if n > 0 {
+                return self.add_submit_path();
+            }
+            let Some(a) = self.add_ui.as_mut() else { return };
+            if line.is_empty() {
+                continue;
+            }
+            a.msg = None;
+            let mut path = std::mem::take(&mut a.path);
+            self.caret("wallpaper path").insert(&mut path, line, 1024);
+            if let Some(a) = self.add_ui.as_mut() {
+                a.path = path;
             }
         }
     }
     pub(super) fn add_key_backspace(&mut self) {
+        self.add_edit(glass_ui::edit::Key::Backspace, Default::default());
+    }
+    pub(super) fn add_edit(&mut self, key: glass_ui::edit::Key, m: glass_ui::edit::Mods) {
+        let Some(a) = self.add_ui.as_mut() else { return };
+        let mut path = std::mem::take(&mut a.path);
+        let o = self.caret("wallpaper path").key(&mut path, key, m, 1024, false);
         if let Some(a) = self.add_ui.as_mut() {
-            a.path.pop();
+            a.path = path;
         }
+        self.clipboard_of(o);
     }
     pub fn add_submit_path(&mut self) {
         let Some(a) = self.add_ui.as_ref() else { return };
         let p = PathBuf::from(a.path.trim().trim_matches('"').replace("~/", &format!("{}/", std::env::var("HOME").unwrap_or_default())));
         self.add_pick(&p);
     }
-    fn add_pick(&mut self, p: &std::path::Path) {
+    pub(super) fn add_pick(&mut self, p: &std::path::Path) {
         match self.import_wallpaper(p) {
             Ok(id) => {
                 self.add_ui = None;
@@ -432,21 +450,26 @@ impl Desktop {
         c.soft_shadow(card, 22.0, 28.0, 0.8);
         c.glass(card, t.rad(22.0), &t);
         c.text(card.x + 26.0, card.y + 38.0, "Add a wallpaper", 19.0, true, t.text);
-        c.text(card.x + 26.0, card.y + 58.0, "Choose from your folders, or type the path of any picture or video", 13.0, false, t.text_dim);
-        // path field + Add
-        let field = Rect::new(card.x + 26.0, card.y + 74.0, card.w - 52.0 - 96.0, 36.0);
+        c.text(card.x + 26.0, card.y + 58.0, "Choose from your folders, browse for a file, or type its path", 13.0, false, t.text_dim);
+        // path field + Browse + Add
+        let field = Rect::new(card.x + 26.0, card.y + 74.0, card.w - 52.0 - 196.0, 36.0);
         c.fill_rrect(field, 10.0, if t.opaque { t.opaque_field } else { t.wash(22) });
         c.stroke_rrect(field.inset(0.5), 10.0, 2.0, t.accent);
-        if path.is_empty() {
-            c.text(field.x + 12.0, field.y + 23.0, "/path/to/picture.jpg  or  ~/Videos/loop.mp4", 13.5, false, t.text_dim);
-        } else {
-            let shown = c.ellipsize(&path, 14.0, false, field.w - 26.0);
-            let w = c.text(field.x + 12.0, field.y + 23.0, &shown, 14.0, false, t.text);
-            if (self.clock_ms / 530.0) as u32 % 2 == 0 {
-                c.fill_rrect(Rect::new(field.x + 13.0 + w, field.y + 8.0, 1.6, 20.0), 0.8, t.text);
+        let mut words = path.clone();
+        let area = Rect::new(field.x + 12.0, field.y, field.w - 24.0, field.h);
+        // its typing arrives through `add_key_text`
+        self.line_box(c, "wallpaper path", field, area, &mut words, true, 1024, Style::new(&t, 14.0, "/path/to/picture.jpg  or  ~/Videos/loop.mp4"));
+        let browse = Rect::new(field.right() + 10.0, field.y, 90.0, 36.0);
+        self.reg_crop("add browse", browse);
+        if self.ui.button(c, &t, 9849, browse, "Browse…", false) {
+            let r = picker::Request::open("Choose a picture or video").with_filter("Pictures and videos", &["image/*", "video/*"]).with_filter("All files", &["*"]).from_typed(&path);
+            // the dialog covers the screen: it steps aside while the picker is open
+            if self.browse_for(boxes::Asked::Wallpaper, r) {
+                self.add_ui = None;
             }
+            return;
         }
-        let addb = Rect::new(field.right() + 10.0, field.y, 86.0, 36.0);
+        let addb = Rect::new(browse.right() + 10.0, field.y, 86.0, 36.0);
         self.reg_crop("add path", addb);
         if self.ui.button(c, &t, 9850, addb, "Add", true) {
             self.add_submit_path();

@@ -1,5 +1,6 @@
 //! The "Authentication required" dialog for polkit requests (see polkit.rs).
 use super::*;
+use glass_ui::caret::Style;
 use crate::polkit::{self, Event, Request};
 use std::sync::mpsc::{channel, Receiver};
 
@@ -78,26 +79,32 @@ impl Desktop {
         self.next_polkit();
     }
     pub(super) fn polkit_key_text(&mut self, s: &str) {
-        if let Some(d) = self.polkit_dialog.as_mut() {
-            if d.rx.is_some() || d.wait_ms > 0.0 {
-                return;
+        for (n, line) in s.split(['\n', '\r']).enumerate() {
+            if n > 0 {
+                return self.polkit_submit();
             }
-            for ch in s.chars() {
-                if ch == '\n' || ch == '\r' {
-                    self.polkit_submit();
-                    return;
-                } else if !ch.is_control() && d.pw.chars().count() < 256 {
-                    d.pw.push(ch);
-                    d.msg = None;
-                }
+            let Some(d) = self.polkit_dialog.as_mut() else { return };
+            if d.rx.is_some() || d.wait_ms > 0.0 || line.is_empty() {
+                continue;
+            }
+            d.msg = None;
+            let mut pw = std::mem::take(&mut d.pw);
+            self.caret("polkit").insert(&mut pw, line, 256);
+            if let Some(d) = self.polkit_dialog.as_mut() {
+                d.pw = pw;
             }
         }
     }
     pub(super) fn polkit_key_backspace(&mut self) {
+        self.polkit_edit(glass_ui::edit::Key::Backspace, Default::default());
+    }
+    /// A key that moves about in the password or takes from it.
+    pub(super) fn polkit_edit(&mut self, key: glass_ui::edit::Key, m: glass_ui::edit::Mods) {
+        let Some(d) = self.polkit_dialog.as_mut().filter(|d| d.rx.is_none()) else { return };
+        let mut pw = std::mem::take(&mut d.pw);
+        self.caret("polkit").key(&mut pw, key, m, 256, true);
         if let Some(d) = self.polkit_dialog.as_mut() {
-            if d.rx.is_none() {
-                d.pw.pop();
-            }
+            d.pw = pw;
         }
     }
     pub fn polkit_submit(&mut self) {
@@ -214,12 +221,13 @@ impl Desktop {
         c.stroke_rrect(bx.inset(0.5), 21.0, 1.5, if msg.as_ref().is_some_and(|m| m.1) { t.danger } else { t.accent });
         if n == 0 {
             c.text(bx.x + 20.0, bx.y + 26.0, if busy { "Checking…" } else { "Password" }, 15.0, false, t.text_dim);
-        } else {
-            for kx in 0..n.min(24) {
-                c.fill_circle(bx.x + 24.0 + kx as f32 * 11.0, bx.y + 21.0, 3.4, t.text);
-            }
-            if (since / 530.0) as u32 % 2 == 0 && !busy {
-                c.fill_rrect(Rect::new(bx.x + 22.0 + n.min(24) as f32 * 11.0 - 2.0, bx.y + 10.0, 1.6, 22.0), 0.8, t.text);
+        } else if let Some(mut pw) = self.polkit_dialog.as_mut().map(|d| std::mem::take(&mut d.pw)) {
+            self.box_pointer("polkit", bx, &pw);
+            let area = Rect::new(bx.x + 20.0, bx.y, bx.w - 40.0, bx.h);
+            let style = Style { blink: (since / 530.0) as u32 % 2 == 0, ..Style::new(&t, 20.0, "").secret(true) };
+            self.caret("polkit").draw(c, area, &pw, &style, !busy);
+            if let Some(d) = self.polkit_dialog.as_mut() {
+                d.pw = std::mem::take(&mut pw);
             }
         }
         if let Some((m, err)) = &msg {

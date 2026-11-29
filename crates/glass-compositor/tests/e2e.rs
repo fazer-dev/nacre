@@ -71,6 +71,9 @@ fn frames(c: &mut Compositor, n: usize) {
 fn setup(tag: &str) -> Compositor {
     let dir = std::env::temp_dir().join(format!("glass-e2e-cfg-{}-{tag}", std::process::id()));
     unsafe { std::env::set_var("GLASS_CONFIG_DIR", &dir) };
+    // the session writes helpers into its data folder: never the real one
+    unsafe { std::env::set_var("GLASS_DATA_DIR", dir.join("data")) };
+    unsafe { std::env::set_var("GLASS_CACHE_DIR", dir.join("cache")) };
     unsafe { std::env::set_var("GLASS_SERVICES", "fake") };
     unsafe { std::env::set_var("GLASS_NO_WIDGETS", "1") };
     let mut s = Settings::default();
@@ -993,6 +996,9 @@ fn vulkan_client_renders_through_linear_dmabuf() {
 fn hidpi_compositor(tag: &str, scale: f32) -> Compositor {
     let dir = std::env::temp_dir().join(format!("glass-e2e-cfg-{}-{tag}", std::process::id()));
     unsafe { std::env::set_var("GLASS_CONFIG_DIR", &dir) };
+    // the session writes helpers into its data folder: never the real one
+    unsafe { std::env::set_var("GLASS_DATA_DIR", dir.join("data")) };
+    unsafe { std::env::set_var("GLASS_CACHE_DIR", dir.join("cache")) };
     unsafe { std::env::set_var("GLASS_SERVICES", "fake") };
     unsafe { std::env::set_var("GLASS_NO_WIDGETS", "1") };
     let mut s = Settings::default();

@@ -14,7 +14,7 @@ pub enum Dec {
     /// Settings is waiting for a new shortcut: this is it.
     Record(Combo),
     /// Plain key for the shell's own widgets (launcher search, Notes, Tab navigation, ...).
-    Text { sym: u32, ch: Option<char>, ctrl: bool },
+    Text { sym: u32, ch: Option<char>, ctrl: bool, shift: bool },
     /// A key for the sticky note being edited.
     Edit { sym: u32, ch: Option<char>, ctrl: bool, shift: bool, alt: bool },
     /// A modifier or an unused combination: nothing to do.
@@ -107,7 +107,7 @@ fn decide(c: &Ctx, mods: &ModifiersState, sym: Keysym, plain: Keysym) -> FilterR
         return match action {
             Some((a, _)) if a.when_locked => shell(Dec::Action(a.id)),
             _ if is_mod || mods.alt || c.logo => shell(Dec::Nothing),
-            _ => shell(Dec::Text { sym: raw, ch: sym.key_char(), ctrl: false }),
+            _ => shell(Dec::Text { sym: raw, ch: sym.key_char(), ctrl: false, shift: mods.shift }),
         };
     }
     if let Some((a, combo)) = action {
@@ -126,7 +126,7 @@ fn decide(c: &Ctx, mods: &ModifiersState, sym: Keysym, plain: Keysym) -> FilterR
     } else if is_mod {
         shell(Dec::Nothing)
     } else {
-        shell(Dec::Text { sym: raw, ch: sym.key_char(), ctrl: mods.ctrl })
+        shell(Dec::Text { sym: raw, ch: sym.key_char(), ctrl: mods.ctrl, shift: mods.shift })
     }
 }
 
@@ -256,28 +256,35 @@ impl Compositor {
                     }
                 }
             }
-            Dec::Text { sym, ch, ctrl } => match sym {
-                ks::KEY_BackSpace => d.key_backspace(),
-                ks::KEY_Tab => d.key_tab(),
-                ks::KEY_Return | ks::KEY_KP_Enter => d.key_enter(),
-                ks::KEY_Escape => d.key_escape(),
-                ks::KEY_Up => d.key_up(),
-                ks::KEY_Down => d.key_down(),
-                ks::KEY_Left => d.key_left(),
-                ks::KEY_Right => d.key_right(),
-                ks::KEY_Home => d.key_home(),
-                ks::KEY_End => d.key_end(),
-                ks::KEY_space => d.key_text(" "),
-                _ => {
-                    if ctrl && ch.map(|c| c.eq_ignore_ascii_case(&'s')).unwrap_or(false) {
-                        d.key_save();
-                    } else if let Some(t) = typed.filter(|_| !ctrl) {
-                        d.key_text(t);
-                    } else if let Some(c) = ch.filter(|c| !c.is_control()) {
-                        d.key_text(&c.to_string());
+            Dec::Text { sym, ch, ctrl, shift } => {
+                d.set_key_mods(Mods { ctrl, shift, alt: false });
+                match sym {
+                    ks::KEY_BackSpace => d.key_backspace(),
+                    ks::KEY_Tab => d.key_tab(),
+                    ks::KEY_Return | ks::KEY_KP_Enter => d.key_enter(),
+                    ks::KEY_Escape => d.key_escape(),
+                    ks::KEY_Up => d.key_up(),
+                    ks::KEY_Down => d.key_down(),
+                    ks::KEY_Left => d.key_left(),
+                    ks::KEY_Right => d.key_right(),
+                    ks::KEY_Home => d.key_home(),
+                    ks::KEY_End => d.key_end(),
+                    ks::KEY_Delete | ks::KEY_KP_Delete => d.key_delete(),
+                    ks::KEY_space => d.key_text(" "),
+                    _ => {
+                        if ctrl && ch.map(|c| c.eq_ignore_ascii_case(&'s')).unwrap_or(false) {
+                            d.key_save();
+                        } else if let Some(c) = ch.filter(|c| ctrl && matches!(c.to_ascii_lowercase(), 'a' | 'c' | 'x' | 'v')) {
+                            // select all, copy, cut and paste in the desktop's own text boxes
+                            d.key_chord(c);
+                        } else if let Some(t) = typed.filter(|_| !ctrl) {
+                            d.key_text(t);
+                        } else if let Some(c) = ch.filter(|c| !c.is_control()) {
+                            d.key_text(&c.to_string());
+                        }
                     }
                 }
-            },
+            }
         }
     }
     fn run_action(&mut self, id: &str) {

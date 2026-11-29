@@ -3,6 +3,8 @@
 //! check. Everything goes through NetworkManager's `nmcli`, which asks for permission itself where it must.
 use super::settings_ui::row_h;
 use super::*;
+use glass_ui::picker;
+use glass_ui::caret::Style;
 use crate::services::split_terse;
 use glass_ui::tailnet::{self, Tailnet};
 use std::io::Write;
@@ -477,34 +479,11 @@ impl Desktop {
             self.net.focus = Some(which);
         }
         let on = self.net.focus == Some(which);
-        if on {
-            value.extend(self.ui.typed.chars().filter(|ch| !ch.is_control()));
-            if self.ui.backspace {
-                value.pop();
-            }
-            while value.len() > 200 {
-                value.pop();
-            }
-            self.settings_busy = true;
-        }
         c.fill_rrect(f, 10.0, t.wash(30));
         c.stroke_rrect(f.inset(0.5), 10.0, 1.0, if on { t.accent } else { t.wash(50) });
-        let secret = which == NetField::HiddenPassword;
-        let shown = if secret { "•".repeat(value.chars().count().min(28)) } else { value.clone() };
-        if shown.is_empty() && !on {
-            let hint = c.ellipsize(hint, 13.0, false, f.w - 24.0);
-            c.text(f.x + 12.0, f.y + 21.0, &hint, 13.0, false, t.text_dim);
-        } else {
-            // the end of a long entry stays in sight
-            let mut from = 0;
-            while c.text_width(&shown[from..], 13.5, false) > f.w - 28.0 {
-                from += shown[from..].chars().next().map_or(1, char::len_utf8);
-            }
-            let tw = c.text(f.x + 12.0, f.y + 21.0, &shown[from..], 13.5, false, t.text);
-            if on {
-                c.fill_rrect(Rect::new(f.x + 14.0 + tw, f.y + 7.0, 2.0, 18.0), 1.0, t.accent);
-            }
-        }
+        let area = Rect::new(f.x + 12.0, f.y, f.w - 24.0, f.h);
+        let style = Style::new(&t, 13.5, if on { "" } else { hint }).secret(which == NetField::HiddenPassword);
+        self.line_box(c, &format!("net:{label}"), f, area, value, on, 200, style);
     }
     /// A row with up to two buttons; returns which was pressed.
     fn net_row(&mut self, c: &mut Canvas, key: &str, label: &str, sub: &str, buttons: &[(&str, bool)]) -> Option<usize> {
@@ -746,10 +725,14 @@ impl Desktop {
             }
         }
         self.caption(c, "Add a WireGuard VPN");
-        self.card(c, row_h() * 2.0);
+        self.card(c, row_h() * 3.0);
         let mut path = std::mem::take(&mut self.net.import_path);
         self.net_text(c, "Configuration file", NetField::Import, &mut path, "~/Downloads/work.conf");
         self.net.import_path = path;
+        if self.net_row(c, "vpn file", "Choose the file", "Find the .conf file your VPN gave you", &[("Choose…", false)]).is_some() {
+            let r = picker::Request::open("Choose a VPN configuration").with_filter("WireGuard configuration", &["*.conf"]).with_filter("All files", &["*"]).from_typed(&self.net.import_path);
+            self.browse_for(boxes::Asked::Vpn, r);
+        }
         if self.net_row(c, "import", "Import", "The .conf file your VPN gave you", &[("Import", true)]).is_some() {
             let typed = self.net.import_path.trim().to_string();
             let file = typed.strip_prefix("~/").map_or_else(|| std::path::PathBuf::from(&typed), |rest| std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(rest));

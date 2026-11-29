@@ -508,6 +508,19 @@ impl Builder {
                 Key::Named(NamedKey::Backspace) => self.dd_input.backspace = true,
                 Key::Named(NamedKey::Space) => self.dd_typed.push(' '),
                 Key::Named(NamedKey::Tab) => self.dropdown = None,
+                Key::Named(n @ (NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::Home | NamedKey::End | NamedKey::Delete)) => {
+                    use glass_ui::edit::Key as E;
+                    let key = match n {
+                        NamedKey::ArrowLeft => E::Left,
+                        NamedKey::ArrowRight => E::Right,
+                        NamedKey::Home => E::Home,
+                        NamedKey::End => E::End,
+                        _ => E::Delete,
+                    };
+                    if let Some((_, d)) = self.dropdown.as_mut() {
+                        d.key(key, Mods::default());
+                    }
+                }
                 _ => self.dd_typed.extend(text.unwrap_or("").chars().filter(|c| !c.is_control())),
             }
             return;

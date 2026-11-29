@@ -98,7 +98,9 @@ pub fn scan(dirs: &[PathBuf]) -> Vec<Entry> {
     let mut out: Vec<Entry> = vec![];
     let user = user_dir();
     for d in dirs {
-        let mut stack = vec![(d.clone(), String::new())];
+        // your own pictures are the "mine" group however their folder is reached (the id a picture is added under)
+        let group = if *d == user { "mine".to_string() } else { String::new() };
+        let mut stack = vec![(d.clone(), group)];
         while let Some((dir, group)) = stack.pop() {
             let Ok(rd) = std::fs::read_dir(&dir) else { continue };
             for e in rd.flatten() {

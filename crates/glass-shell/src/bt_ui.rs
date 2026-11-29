@@ -1,6 +1,8 @@
 //! Bluetooth in the shell: the taskbar icon and its pop-up, pairing questions, and the parts of the Settings page that
 //! need BlueZ itself (finding new devices, visibility). A child module of `desktop`.
 use super::*;
+use glass_ui::edit::Key;
+use glass_ui::caret::Style;
 use crate::bluez::{Adapter, Answer, Bluetooth, Cmd as Bt, Device, Prompt, Question};
 use super::settings_ui::row_h;
 use crate::services::{BtDev, Cmd};
@@ -343,19 +345,27 @@ impl Desktop {
     }
     pub(super) fn bt_key_text(&mut self, s: &str) {
         let Some(q) = self.bt_ui.prompts.first().map(|p| p.question.clone()) else { return };
-        for ch in s.chars() {
-            let ok = match q {
-                Question::Pin => ch.is_ascii_alphanumeric() && self.bt_ui.input.len() < 16,
-                Question::Passkey => ch.is_ascii_digit() && self.bt_ui.input.len() < 6,
-                _ => false,
-            };
-            if ok {
-                self.bt_ui.input.push(ch);
-            }
-        }
+        let (max, typed): (usize, String) = match q {
+            Question::Pin => (16, s.chars().filter(char::is_ascii_alphanumeric).collect()),
+            Question::Passkey => (6, s.chars().filter(char::is_ascii_digit).collect()),
+            _ => return,
+        };
+        let mut input = std::mem::take(&mut self.bt_ui.input);
+        self.caret("bluetooth code").insert(&mut input, &typed, max);
+        self.bt_ui.input = input;
     }
     pub(super) fn bt_key_backspace(&mut self) {
-        self.bt_ui.input.pop();
+        self.bt_edit(Key::Backspace, Default::default());
+    }
+    pub(super) fn bt_edit(&mut self, key: Key, m: glass_ui::edit::Mods) {
+        let Some(q) = self.bt_ui.prompts.first().map(|p| p.question.clone()) else { return };
+        if !matches!(q, Question::Pin | Question::Passkey) {
+            return;
+        }
+        let mut input = std::mem::take(&mut self.bt_ui.input);
+        let o = self.caret("bluetooth code").key(&mut input, key, m, 16, false);
+        self.bt_ui.input = input;
+        self.clipboard_of(o);
     }
     pub(super) fn bt_key_enter(&mut self) {
         match self.bt_ui.prompts.first().map(|p| p.question.clone()) {
@@ -415,9 +425,10 @@ impl Desktop {
             let bx = Rect::new(r.x + 32.0, r.y + 128.0, w - 64.0, 42.0);
             c.fill_rrect(bx, 21.0, if t.opaque { t.opaque_field } else { t.wash(22) });
             c.stroke_rrect(bx.inset(0.5), 21.0, 1.5, t.accent);
-            let shown = self.bt_ui.input.clone();
-            let end = c.text(bx.x + 20.0, bx.y + 28.0, &shown, 18.0, true, t.text);
-            c.fill_rrect(Rect::new(bx.x + 22.0 + end, bx.y + 11.0, 1.6, 20.0), 0.8, t.text);
+            let mut input = std::mem::take(&mut self.bt_ui.input);
+            // its typing arrives through `bt_key_text`
+            self.line_box(c, "bluetooth code", bx, Rect::new(bx.x + 20.0, bx.y, bx.w - 40.0, bx.h), &mut input, true, 16, Style::new(&t, 18.0, ""));
+            self.bt_ui.input = input;
         }
         let ok = Rect::new(r.right() - 32.0 - 130.0, r.bottom() - 56.0, 130.0, 38.0);
         let cancel = Rect::new(ok.x - 12.0 - 130.0, ok.y, 130.0, 38.0);

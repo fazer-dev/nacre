@@ -1,5 +1,7 @@
 //! A drop-down list with type-to-search, used by Settings and the installer. The owner keeps a [`Dropdown`] while it is open,
 //! hides pointer and keys from the controls underneath, calls [`Dropdown::draw`] last and acts on the [`Outcome`].
+use crate::caret::{Caret, Style};
+use crate::edit::{Key, Mods};
 use crate::tokens::Tokens;
 use crate::{Canvas, Rect};
 
@@ -37,6 +39,7 @@ pub struct Dropdown {
     /// The control it drops from.
     pub anchor: Rect,
     pub query: String,
+    caret: Caret,
     highlight: usize,
     scroll: usize,
     fresh: bool,
@@ -50,7 +53,7 @@ pub struct Dropdown {
 impl Dropdown {
     pub fn new(options: Vec<String>, selected: usize, anchor: Rect) -> Dropdown {
         let selected = selected.min(options.len().saturating_sub(1));
-        Dropdown { options, selected, anchor, query: String::new(), highlight: selected, scroll: 0, fresh: true, always_search: false, pointer: None, rows: vec![] }
+        Dropdown { options, selected, anchor, query: String::new(), caret: Caret::default(), highlight: selected, scroll: 0, fresh: true, always_search: false, pointer: None, rows: vec![] }
     }
     pub fn searchable(&self) -> bool {
         self.always_search || self.options.len() > SEARCH_FROM
@@ -67,9 +70,25 @@ impl Dropdown {
     }
     pub fn type_text(&mut self, s: &str) {
         if self.searchable() {
-            self.query.extend(s.chars().filter(|c| !c.is_control()).take(40usize.saturating_sub(self.query.len())));
-            self.highlight = self.matches().first().copied().unwrap_or(0);
-            self.scroll = 0;
+            let before = self.query.len();
+            self.caret.insert(&mut self.query, s, 40);
+            if self.query.len() != before {
+                self.searched();
+            }
+        }
+    }
+    fn searched(&mut self) {
+        self.highlight = self.matches().first().copied().unwrap_or(0);
+        self.scroll = 0;
+    }
+    /// A key that moves about in the search, or takes from it.
+    pub fn key(&mut self, key: Key, m: Mods) {
+        if self.searchable() {
+            let before = self.query.clone();
+            self.caret.key(&mut self.query, key, m, 40, false);
+            if self.query != before {
+                self.searched();
+            }
         }
     }
     /// The popup's rectangle in a `w` x `h` screen: under the control, or above it when there is more room there.
@@ -100,7 +119,7 @@ impl Dropdown {
         }
         self.highlight = shown.get(pos).copied().unwrap_or(0);
         if i.backspace {
-            self.query.pop();
+            self.caret.backspace(&mut self.query, false);
             self.scroll = 0;
         }
         // keep the highlighted row visible after opening or moving with the keys; the wheel scrolls freely
@@ -124,12 +143,11 @@ impl Dropdown {
         if self.searchable() {
             let f = Rect::new(r.x + 8.0, y, r.w - 16.0, 30.0);
             c.fill_rrect(f, 8.0, t.wash(22));
-            if self.query.is_empty() {
-                c.text(f.x + 10.0, f.y + 20.0, "Type to search", 13.0, false, t.text_dim);
-            } else {
-                let q = c.ellipsize(&self.query, 13.5, false, f.w - 20.0);
-                c.text(f.x + 10.0, f.y + 20.0, &q, 13.5, false, t.text);
+            if i.clicked && f.contains(i.mx, i.my) {
+                self.caret.press(&self.query, i.mx, false);
+                self.caret.release();
             }
+            self.caret.draw(c, Rect::new(f.x + 10.0, f.y, f.w - 20.0, f.h), &self.query, &Style::new(t, 13.5, "Type to search"), true);
             y += 40.0;
         }
         let moved = self.pointer.is_some_and(|p| p != (i.mx, i.my));
@@ -209,6 +227,13 @@ mod tests {
         d.type_text("city 27");
         d.draw(&mut c, &t, 800.0, 600.0, Input::default());
         assert_eq!(d.matches(), vec![27]);
+        // a click in the search puts the cursor there, and the list stays open
+        let x = d.rows[0].1.x + 12.0 + c.text_width("city ", 13.5, false);
+        let y = d.rows[0].1.y - 25.0;
+        assert_eq!(d.draw(&mut c, &t, 800.0, 600.0, Input { mx: x, my: y, clicked: true, ..Default::default() }), Outcome::Open);
+        d.type_text("_");
+        assert_eq!(d.query, "city _27");
+        d.key(Key::Backspace, Mods::default());
         assert_eq!(d.draw(&mut c, &t, 800.0, 600.0, Input { enter: true, ..Default::default() }), Outcome::Pick(27));
         let mut d = list(5);
         d.draw(&mut c, &t, 800.0, 600.0, Input::default());

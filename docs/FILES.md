@@ -73,7 +73,21 @@ launcher or taskbar → **Change icon…**.
 
 Files is also the desktop's file chooser (`glass-files --pick open|save|folder`): the usual window with a bar that
 answers. Only folders and files of the selected kind are shown; a double click or Enter chooses; saving over an existing
-file asks for a second press; Escape cancels. Sound Studio uses it.
+file asks for a second press; Escape cancels.
+
+Wherever Nacre asks for a file or folder, it is offered:
+
+| Where | What is chosen |
+|---|---|
+| Editor and Markdown Editor | Open, Open Folder, Save As (the typed-path list remains only if the picker cannot start) |
+| Claude Studio | the working folder; Nacre's source folder |
+| ISO Creator | the output folder, Nacre programs, package folder, home files, system files |
+| Sound Studio, Cloud Sync | packs and sound files; the folders to sync |
+| SSH, Print | the private key file; the file to print |
+| Settings, Task Manager | a wallpaper picture or video; a VPN configuration file; a startup program or script |
+
+Typing a path still works in the boxes. The desktop's own buttons need a session (the compositor tells the picker which
+display to open on); the app-less `--demo` shell says so instead. The installers and recovery ask for no file paths.
 
 For other programs a Nacre session runs `glass-files --portal`, the `org.freedesktop.impl.portal.FileChooser` backend
 of `xdg-desktop-portal` (`glass-files.portal`, preferred in `glass-portals.conf`, GTK's dialog as fallback). The session
