@@ -4,11 +4,12 @@ use crate::model::{self, Action, Book, Host, KeyFile};
 use glass_app::{Button, Program, Request};
 use glass_term::Terminal;
 use glass_ui::edit::{Key, Mods, Outcome};
+use glass_ui::picker::{self, Browse};
 use glass_ui::field::{Field, wrap};
 use glass_ui::tailnet::{self, Tailnet};
 use glass_ui::{Canvas, Rect, Settings, Tokens};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
@@ -90,6 +91,10 @@ pub struct App {
     /// The computer being shown (id 0: not saved).
     pub draft: Host,
     fields: Vec<Field>,
+    /// The pointer is held down in this box, selecting.
+    dragging: Option<usize>,
+    /// The file picker, choosing a key file.
+    pub browse: Browse<()>,
     pub focus: Option<usize>,
     pub view: View,
     pub sessions: Vec<Session>,
@@ -117,7 +122,7 @@ impl App {
     pub fn new(config: PathBuf, home: PathBuf, tools: Tools) -> App {
         let (book, notice) = Book::load(&config);
         let config_hosts = model::from_ssh_config(&home);
-        let mut a = App { home, tools, config_hosts, tailnet: Tailnet::default(), draft: Host::default(), fields: (0..FIELDS).map(|i| Field::new("", i == FORWARDS)).collect(), focus: None, view: View::Computers, sessions: vec![], next_session: 1, keys: vec![], fingerprints: HashMap::new(), server: None, bad: notice.is_some(), message: notice.unwrap_or_default(), armed: None, waiting: vec![], scroll: 0.0, hits: vec![], mouse: (-1.0, -1.0), term_area: Rect::new(0.0, 0.0, 0.0, 0.0), selecting: false, zoom: 1.0, active: Instant::now(), tokens: Tokens::from_settings(&Settings::default()), requests: vec![], book };
+        let mut a = App { dragging: None, browse: Default::default(), home, tools, config_hosts, tailnet: Tailnet::default(), draft: Host::default(), fields: (0..FIELDS).map(|i| Field::new("", i == FORWARDS)).collect(), focus: None, view: View::Computers, sessions: vec![], next_session: 1, keys: vec![], fingerprints: HashMap::new(), server: None, bad: notice.is_some(), message: notice.unwrap_or_default(), armed: None, waiting: vec![], scroll: 0.0, hits: vec![], mouse: (-1.0, -1.0), term_area: Rect::new(0.0, 0.0, 0.0, 0.0), selecting: false, zoom: 1.0, active: Instant::now(), tokens: Tokens::from_settings(&Settings::default()), requests: vec![], book };
         let first = a.book.hosts.first().or(a.config_hosts.first()).cloned().unwrap_or_default();
         a.show(first);
         a.read_keys();
@@ -256,6 +261,13 @@ impl App {
             }
             if let Some(text) = s.term.copied.take() {
                 self.requests.push(Request::Copy(text));
+            }
+        }
+        if let Some((_, chosen)) = self.browse.poll() {
+            changed = true;
+            if let Some(path) = chosen.into_iter().next() {
+                let shown = path.strip_prefix(&self.home).map_or_else(|_| path.display().to_string(), |rest| format!("~/{}", rest.display()));
+                self.fields[KEY].set(&shown);
             }
         }
         let mut messages = vec![];
@@ -428,6 +440,15 @@ impl App {
                 if let Some(k) = self.keys.iter().find(|k| k.name == rest) {
                     let file = k.public.with_extension("").display().to_string();
                     self.open_session(format!("ssh-add {rest}"), vec!["ssh-add".into(), file]);
+                }
+            }
+            "choose-key" => {
+                let typed = self.fields[KEY].text().trim().to_string();
+                let mut r = picker::Request::open("Choose a private key file");
+                let at = if typed.is_empty() { self.home.join(".ssh") } else { model::expand(&typed, &self.home) };
+                r.dir = at.ancestors().find(|p| p.is_dir()).map(Path::to_path_buf);
+                if let Err(e) = self.browse.ask((), &r) {
+                    self.say(Err(e));
                 }
             }
             "use-key" => {
@@ -617,7 +638,8 @@ impl App {
             self.caption(c, x + cw - 104.0, 130.0, "PORT");
             self.field(c, PORT, Rect::new(x + cw - 104.0, 136.0, 104.0, 32.0), "22");
             self.caption(c, x, 190.0, "KEY FILE (EMPTY: SSH'S USUAL CHOICE)");
-            self.field(c, KEY, Rect::new(x, 196.0, (cw - 12.0) / 2.0, 32.0), "~/.ssh/id_ed25519");
+            self.field(c, KEY, Rect::new(x, 196.0, (cw - 12.0) / 2.0 - 90.0, 32.0), "~/.ssh/id_ed25519");
+            self.button(c, "choose-key", Rect::new(x + (cw - 12.0) / 2.0 - 82.0, 196.0, 82.0, 32.0), "Choose…", false);
             self.caption(c, x + (cw + 12.0) / 2.0, 190.0, "GO THROUGH (JUMP HOSTS)");
             self.field(c, JUMP, Rect::new(x + (cw + 12.0) / 2.0, 196.0, (cw - 12.0) / 2.0, 32.0), "user@gateway");
             self.caption(c, x, 250.0, "PORT FORWARDS, ONE PER LINE");
@@ -855,11 +877,9 @@ impl Program for App {
             if let Some(t) = self.session_mut() {
                 t.term.drag(x, y);
             }
-        } else if let Some(i) = self.focus {
+        } else if let Some(i) = self.dragging {
             // dragging inside a field selects
-            if self.hits.iter().any(|h| h.0 == format!("dragging:{i}")) {
-                self.fields[i].point(x, y, true);
-            }
+            self.fields[i].point(x, y, true);
         }
     }
     fn press(&mut self, button: Button, x: f32, y: f32, mods: Mods) {
@@ -872,6 +892,7 @@ impl Program for App {
                     self.press_on(&name);
                     if let Some(i) = name.strip_prefix("field:").and_then(|i| i.parse::<usize>().ok()) {
                         self.fields[i].point(x, y, mods.shift);
+                        self.dragging = Some(i);
                     }
                     return;
                 }
@@ -893,7 +914,7 @@ impl Program for App {
         }
     }
     fn release(&mut self, _button: Button, _x: f32, _y: f32) {
-        self.selecting = false;
+        (self.selecting, self.dragging) = (false, None);
     }
     fn wheel(&mut self, lines: f32, _sideways: f32, _mods: Mods) {
         if matches!(self.view, View::Session(_)) {
@@ -958,7 +979,7 @@ impl Program for App {
     fn tick(&mut self) -> (bool, Duration) {
         let changed = self.poll();
         let busy = self.active.elapsed() < Duration::from_millis(1500);
-        let idle = if self.sessions.is_empty() && self.waiting.is_empty() { 200 } else { 60 };
+        let idle = if self.sessions.is_empty() && self.waiting.is_empty() && !self.browse.busy() { 200 } else { 60 };
         (changed, Duration::from_millis(if busy { 15 } else { idle }))
     }
     fn requests(&mut self) -> Vec<Request> {

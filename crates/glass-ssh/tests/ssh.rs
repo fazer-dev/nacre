@@ -134,6 +134,26 @@ fn computers_keys_and_the_server() {
     assert_eq!(std::fs::metadata(config.join("ssh-hosts.json")).unwrap().permissions().mode() & 0o777, 0o600);
     t.shot("ssh-1-computers.png");
     t.audit();
+    // the key file is chosen in the file picker, and written the short way
+    let picker = bin.join("picker");
+    std::fs::write(&picker, format!("#!/bin/sh\necho '{{\"uris\":[\"{}\"],\"filter\":0}}'\n", glass_ui::mime::uri_of(&home.join(".ssh/id_ed25519")))).unwrap();
+    std::fs::set_permissions(&picker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    t.a.browse.program = picker;
+    t.click("choose-key");
+    t.wait("the key", |a| a.field_text(KEY) == "~/.ssh/id_ed25519");
+    t.a.render(&mut t.c);
+    // a click puts the cursor where it was aimed; dragging from there selects
+    let r = t.a.control(&format!("field:{KEY}")).unwrap();
+    let at = |c: &mut Canvas, before: &str| r.x + 10.0 + c.text_width_face(before, 14.0, glass_ui::Face::Regular);
+    let (from, to, y) = (at(&mut t.c, "~/"), at(&mut t.c, "~/.ssh"), r.y + r.h / 2.0);
+    t.a.press(Button::Left, from, y, Mods::default());
+    t.a.pointer_move(to, y);
+    t.a.release(Button::Left, to, y);
+    for ch in "keys".chars() {
+        t.a.key(Key::Char(ch), Mods::default());
+    }
+    assert_eq!(t.a.field_text(KEY), "~/keys/id_ed25519");
+    t.fill(KEY, "");
     // connecting opens a terminal that answers
     t.click("connect");
     t.wait("the connection", |a| a.session().is_some_and(|s| s.term.screen().contains("connected: -p 2200")));

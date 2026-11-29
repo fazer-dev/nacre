@@ -99,6 +99,8 @@ pub struct App {
     rx: Receiver<Msg>,
     pub tab: Tab,
     pub search: Field,
+    /// The pointer is held down in the search box, selecting.
+    dragging: bool,
     /// What the current list answers, and the list itself.
     pub list: Vec<Package>,
     listed: Option<(Tab, String)>,
@@ -135,7 +137,7 @@ const ROW: f32 = 58.0;
 impl App {
     pub fn new(system: Arc<dyn System>, runner: Runner) -> App {
         let (tx, rx) = channel();
-        App { system, runner, tx, rx, tab: Tab::Installed, search: Field::new("", false), list: vec![], listed: None, loading: false, error: None, selected: None, details: None, only_chosen: true, updates: None, checking: false, confirm: None, preparing: false, job: None, note: None, typed: None, scroll: 0.0, side_scroll: 0.0, tokens: Tokens::from_settings(&Settings::default()), mouse: (-1.0, -1.0), size: (1000.0, 680.0), hits: vec![], requests: vec![], catalog: None, catalog_asked: false, icons: HashMap::new(), shots: HashMap::new(), shot: 0 }
+        App { system, runner, tx, rx, tab: Tab::Installed, search: Field::new("", false), dragging: false, list: vec![], listed: None, loading: false, error: None, selected: None, details: None, only_chosen: true, updates: None, checking: false, confirm: None, preparing: false, job: None, note: None, typed: None, scroll: 0.0, side_scroll: 0.0, tokens: Tokens::from_settings(&Settings::default()), mouse: (-1.0, -1.0), size: (1000.0, 680.0), hits: vec![], requests: vec![], catalog: None, catalog_asked: false, icons: HashMap::new(), shots: HashMap::new(), shot: 0 }
     }
     pub fn show(&mut self, tab: Tab) {
         if self.tab != tab {
@@ -927,6 +929,9 @@ impl Program for App {
     }
     fn pointer_move(&mut self, x: f32, y: f32) {
         self.mouse = (x, y);
+        if self.dragging {
+            self.search.point(x, y, true);
+        }
     }
     fn press(&mut self, button: Button, x: f32, y: f32, mods: Mods) {
         self.mouse = (x, y);
@@ -935,6 +940,7 @@ impl Program for App {
                 let Some(name) = self.hits.iter().rev().find(|h| h.1.contains(x, y)).map(|h| h.0.clone()) else { return };
                 if name == "search" {
                     self.search.point(x, y, mods.shift);
+                    self.dragging = true;
                 } else {
                     self.press_on(&name);
                 }
@@ -948,7 +954,9 @@ impl Program for App {
             _ => {}
         }
     }
-    fn release(&mut self, _button: Button, _x: f32, _y: f32) {}
+    fn release(&mut self, _button: Button, _x: f32, _y: f32) {
+        self.dragging = false;
+    }
     fn wheel(&mut self, lines: f32, _sideways: f32, _mods: Mods) {
         if self.confirm.is_some() || self.control("side").is_some_and(|r| r.contains(self.mouse.0, self.mouse.1)) {
             self.side_scroll = (self.side_scroll + lines * 40.0).max(0.0);

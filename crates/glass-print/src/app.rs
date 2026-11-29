@@ -5,6 +5,7 @@ use crate::options::{MARGIN_NAMES, Options, PER_SHEET, QUALITY, SCALING, SIDES, 
 use glass_app::{Button, Program, Request};
 use glass_pkg::System;
 use glass_ui::edit::{Key, Mods, Outcome};
+use glass_ui::picker::{self, Browse};
 use glass_ui::field::{Field, wrap};
 use glass_ui::{Canvas, Rect, Settings, Tokens};
 use std::collections::{HashMap, HashSet};
@@ -53,6 +54,10 @@ pub struct App {
     pub save_dir: PathBuf,
     adding: bool,
     pub path_field: Field,
+    /// The file picker, choosing what to print.
+    pub browse: Browse<()>,
+    /// The pointer is held down in a box, selecting.
+    dragging: bool,
     pub range_field: Field,
     pub name_field: Field,
     pub address_field: Field,
@@ -84,7 +89,7 @@ fn free_name(dir: &Path, stem: &str) -> PathBuf {
 impl App {
     pub fn new(system: Arc<dyn System>) -> App {
         let (tx, rx) = channel();
-        let mut app = App { system, tx, rx, doc: None, path: None, service: None, printer: 0, chose_printer: false, opts: Options::default(), choices: vec![], sheet: 0, message: None, saved: None, busy: false, save_dir: home().join("Documents"), adding: false, path_field: Field::new("", false), range_field: Field::new("", false), name_field: Field::new("", false), address_field: Field::new("", false), focus: Focus::Path, pages: HashMap::new(), rendering: HashSet::new(), count: None, scroll: 0.0, tokens: Tokens::from_settings(&Settings::default()), mouse: (-1.0, -1.0), options_area: Rect::new(0.0, 0.0, 0.0, 0.0), hits: vec![], requests: vec![] };
+        let mut app = App { dragging: false, browse: Default::default(), system, tx, rx, doc: None, path: None, service: None, printer: 0, chose_printer: false, opts: Options::default(), choices: vec![], sheet: 0, message: None, saved: None, busy: false, save_dir: home().join("Documents"), adding: false, path_field: Field::new("", false), range_field: Field::new("", false), name_field: Field::new("", false), address_field: Field::new("", false), focus: Focus::Path, pages: HashMap::new(), rendering: HashSet::new(), count: None, scroll: 0.0, tokens: Tokens::from_settings(&Settings::default()), mouse: (-1.0, -1.0), options_area: Rect::new(0.0, 0.0, 0.0, 0.0), hits: vec![], requests: vec![] };
         app.look();
         app
     }
@@ -410,8 +415,9 @@ impl App {
         let t = self.tokens.clone();
         let width = (w - 48.0).min(620.0);
         c.text(24.0, 40.0, "Print", 20.0, true, t.text);
-        let y = 52.0 + Self::para(c, 24.0, 52.0, width, "Choose Print in an application or in Files, drop a file here, or type its path.", 13.0, t.text_dim);
-        self.field(c, Focus::Path, "field:path", Rect::new(24.0, y + 6.0, width - 92.0, 34.0), "/home/you/Documents/letter.pdf");
+        let y = 52.0 + Self::para(c, 24.0, 52.0, width, "Choose Print in an application or in Files, drop a file here, or browse for it.", 13.0, t.text_dim);
+        self.field(c, Focus::Path, "field:path", Rect::new(24.0, y + 6.0, width - 188.0, 34.0), "/home/you/Documents/letter.pdf");
+        self.button(c, "browse", Rect::new(24.0 + width - 178.0, y + 8.0, 90.0, 30.0), "Browse…", false);
         self.button(c, "open", Rect::new(24.0 + width - 82.0, y + 8.0, 82.0, 30.0), "Open", true);
         if let Some((m, _)) = self.message.clone() {
             Self::para(c, 24.0, y + 50.0, width, &m, 13.0, t.danger);
@@ -678,6 +684,12 @@ impl App {
                 }
             }
             "add" => self.add(),
+            "browse" => {
+                let r = picker::Request::open("Choose a file to print").with_filter("Documents and pictures", &["application/pdf", "image/*", "text/*"]).with_filter("All files", &["*"]).from_typed(self.path_field.text());
+                if let Err(e) = self.browse.ask((), &r) {
+                    self.message = Some((e, false));
+                }
+            }
             "setup" | "start" => {
                 let ch = cups::set_up(name == "start");
                 match glass_pkg::in_terminal(self.system.as_ref(), &ch) {
@@ -744,6 +756,11 @@ impl Program for App {
     }
     fn pointer_move(&mut self, x: f32, y: f32) {
         self.mouse = (x, y);
+        if self.dragging {
+            if let Some(f) = self.focused() {
+                f.point(x, y, true);
+            }
+        }
     }
     fn press(&mut self, button: Button, x: f32, y: f32, mods: Mods) {
         self.mouse = (x, y);
@@ -757,6 +774,7 @@ impl Program for App {
                 if name.starts_with("field:") {
                     if let Some(f) = self.focused() {
                         f.point(x, y, mods.shift);
+                        self.dragging = true;
                     }
                 }
             }
@@ -765,7 +783,9 @@ impl Program for App {
             _ => {}
         }
     }
-    fn release(&mut self, _button: Button, _x: f32, _y: f32) {}
+    fn release(&mut self, _button: Button, _x: f32, _y: f32) {
+        self.dragging = false;
+    }
     fn wheel(&mut self, lines: f32, _sideways: f32, _mods: Mods) {
         if self.options_area.contains(self.mouse.0, self.mouse.1) {
             self.scroll = (self.scroll + lines * ROW).max(0.0);
@@ -822,8 +842,14 @@ impl Program for App {
         }
     }
     fn tick(&mut self) -> (bool, Duration) {
-        let changed = self.poll();
-        let busy = self.busy || self.service.is_none() || !self.rendering.is_empty();
+        let mut changed = self.poll();
+        if let Some((_, chosen)) = self.browse.poll() {
+            changed = true;
+            if let Some(path) = chosen.into_iter().next() {
+                self.open(&path);
+            }
+        }
+        let busy = self.busy || self.browse.busy() || self.service.is_none() || !self.rendering.is_empty();
         (changed, Duration::from_millis(if busy { 60 } else { 900 }))
     }
     fn requests(&mut self) -> Vec<Request> {

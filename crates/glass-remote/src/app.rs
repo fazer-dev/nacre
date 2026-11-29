@@ -108,6 +108,8 @@ pub struct App {
     pub book: Book,
     pub draft: Computer,
     fields: Vec<Field>,
+    /// The pointer is held down in this box, selecting.
+    dragging: Option<usize>,
     pub focus: Option<usize>,
     pub view: View,
     pub tailnet: Tailnet,
@@ -140,7 +142,7 @@ impl App {
         let (book, notice) = Book::load(&config);
         let (tx, rx) = channel();
         let upnp = sunshine::upnp(&home);
-        let mut a = App { home, tools, draft: Computer::default(), fields: (0..FIELDS).map(|_| Field::new("", false)).collect(), focus: None, view: View::Control, tailnet: Tailnet::default(), host: None, moonlight: None, pin: None, apps: vec![], streaming: None, devices: None, sign_in_page: None, busy: vec![], upnp, bad: notice.is_some(), message: notice.unwrap_or_default(), armed: None, tx, rx, looked: Instant::now(), hits: vec![], mouse: (-1.0, -1.0), zoom: 1.0, tokens: Tokens::from_settings(&Settings::default()), requests: vec![], book };
+        let mut a = App { dragging: None, home, tools, draft: Computer::default(), fields: (0..FIELDS).map(|i| { let mut f = Field::new("", false); f.secret = i == PASSWORD; f }).collect(), focus: None, view: View::Control, tailnet: Tailnet::default(), host: None, moonlight: None, pin: None, apps: vec![], streaming: None, devices: None, sign_in_page: None, busy: vec![], upnp, bad: notice.is_some(), message: notice.unwrap_or_default(), armed: None, tx, rx, looked: Instant::now(), hits: vec![], mouse: (-1.0, -1.0), zoom: 1.0, tokens: Tokens::from_settings(&Settings::default()), requests: vec![], book };
         let first = a.book.computers.first().cloned().unwrap_or_default();
         a.show(first);
         a.fields[USER].set("");
@@ -597,25 +599,7 @@ impl App {
     }
     fn field(&mut self, c: &mut Canvas, i: usize, r: Rect, hint: &str) {
         let t = self.tokens.clone();
-        if i == PASSWORD {
-            // dots, never the password
-            let focused = self.focus == Some(i);
-            c.fill_rrect(r, 8.0, if t.opaque { t.opaque_field } else { t.wash(22) });
-            c.stroke_rrect(r.inset(0.5), 8.0, if focused { 2.0 } else { 1.0 }, if focused { t.accent } else { t.wash(50) });
-            let n = self.fields[i].text().chars().count();
-            if n == 0 && !focused {
-                c.text(r.x + 10.0, r.y + r.h / 2.0 + 5.0, hint, 14.0, false, t.text_dim);
-            }
-            let shown = n.min(((r.w - 24.0) / 9.0) as usize);
-            for k in 0..shown {
-                c.fill_circle(r.x + 14.0 + k as f32 * 9.0, r.y + r.h / 2.0, 3.0, t.text);
-            }
-            if focused {
-                c.fill_rrect(Rect::new(r.x + 11.0 + shown as f32 * 9.0, r.y + 8.0, 1.6, r.h - 16.0), 0.8, t.text);
-            }
-        } else {
-            self.fields[i].draw(c, &t, r, hint, self.focus == Some(i));
-        }
+        self.fields[i].draw(c, &t, r, hint, self.focus == Some(i));
         self.hits.push((format!("field:{i}"), r));
     }
     fn paragraph(c: &mut Canvas, x: f32, y: &mut f32, w: f32, text: &str, color: [u8; 4]) {
@@ -913,6 +897,9 @@ impl Program for App {
     }
     fn pointer_move(&mut self, x: f32, y: f32) {
         self.mouse = (x / self.zoom, y / self.zoom);
+        if let Some(i) = self.dragging {
+            self.fields[i].point(self.mouse.0, self.mouse.1, true);
+        }
     }
     fn press(&mut self, button: Button, x: f32, y: f32, mods: Mods) {
         let (x, y) = (x / self.zoom, y / self.zoom);
@@ -923,14 +910,17 @@ impl Program for App {
         match self.hits.iter().rev().find(|h| h.1.contains(x, y)).map(|h| h.0.clone()) {
             Some(name) => {
                 self.press_on(&name);
-                if let Some(i) = name.strip_prefix("field:").and_then(|i| i.parse::<usize>().ok()).filter(|&i| i != PASSWORD) {
+                if let Some(i) = name.strip_prefix("field:").and_then(|i| i.parse::<usize>().ok()) {
                     self.fields[i].point(x, y, mods.shift);
+                    self.dragging = Some(i);
                 }
             }
             None => self.focus = None,
         }
     }
-    fn release(&mut self, _button: Button, _x: f32, _y: f32) {}
+    fn release(&mut self, _button: Button, _x: f32, _y: f32) {
+        self.dragging = None;
+    }
     fn wheel(&mut self, _lines: f32, _sideways: f32, _mods: Mods) {}
     fn key(&mut self, key: Key, mods: Mods) {
         let Some(i) = self.focus else {
@@ -952,24 +942,6 @@ impl Program for App {
             }
             Key::Enter if self.view == View::Control => self.connect(),
             Key::Enter if i == PIN || i == DEVICE => self.press_on("accept"),
-            // the password is only ever added to or taken from at its end, and never copied
-            _ if i == PASSWORD => {
-                if let Key::Char(ch) = key {
-                    if !mods.ctrl && !mods.alt && !ch.is_control() {
-                        let mut s = self.fields[i].text().to_string();
-                        s.push(ch);
-                        self.fields[i].set(&s);
-                    } else if mods.ctrl && ch.eq_ignore_ascii_case(&'v') {
-                        self.requests.push(Request::Paste);
-                    } else if mods.ctrl && ch.eq_ignore_ascii_case(&'a') {
-                        self.fields[i].set("");
-                    }
-                } else if key == Key::Backspace {
-                    let mut s = self.fields[i].text().to_string();
-                    s.pop();
-                    self.fields[i].set(&s);
-                }
-            }
             _ => match self.fields[i].key(key, mods) {
                 Outcome::Copy(t, _) => self.requests.push(Request::Copy(t)),
                 Outcome::Paste => self.requests.push(Request::Paste),
@@ -979,12 +951,7 @@ impl Program for App {
     }
     fn paste(&mut self, text: Option<String>) {
         let (Some(text), Some(i)) = (text, self.focus) else { return };
-        if i == PASSWORD {
-            let s = format!("{}{}", self.fields[i].text(), text.chars().filter(|c| !c.is_control()).collect::<String>());
-            self.fields[i].set(&s);
-        } else {
-            self.fields[i].paste(&text);
-        }
+        self.fields[i].paste(&text);
     }
     fn tick(&mut self) -> (bool, Duration) {
         (self.poll(), Duration::from_millis(80))

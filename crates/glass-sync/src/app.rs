@@ -47,6 +47,8 @@ pub struct App {
     signing: bool,
     installing: bool,
     pub confirm_delete: bool,
+    /// The pointer is held down in this box, selecting.
+    dragging: Option<usize>,
     picking: Option<(usize, Picking)>,
     pub picker: PathBuf,
     pub hits: Vec<(String, Rect)>,
@@ -63,7 +65,7 @@ impl App {
             Err(e) => (Book::default(), Some(e)),
         };
         let rclone = tools.has_rclone();
-        let mut a = App { config, cache, tools, scheduler, draft: Task::default(), book, fields: [Field::new("", false), Field::new("", false), Field::new("", false)], focus: None, message: bad.clone().unwrap_or_default(), bad: bad.is_some(), running: None, lines: vec![], rx: None, other: vec![], rclone, signed_in: false, signing: false, installing: false, confirm_delete: false, picking: None, picker: picker::program(), hits: vec![], mouse: (-1.0, -1.0), zoom: 1.0, tokens: Tokens::from_settings(&Settings::default()), requests: vec![] };
+        let mut a = App { config, cache, tools, scheduler, draft: Task::default(), book, fields: [Field::new("", false), Field::new("", false), Field::new("", false)], focus: None, message: bad.clone().unwrap_or_default(), bad: bad.is_some(), running: None, lines: vec![], rx: None, other: vec![], rclone, signed_in: false, signing: false, installing: false, confirm_delete: false, dragging: None, picking: None, picker: picker::program(), hits: vec![], mouse: (-1.0, -1.0), zoom: 1.0, tokens: Tokens::from_settings(&Settings::default()), requests: vec![] };
         let first = a.book.tasks.first().cloned().unwrap_or_default();
         a.edit(first);
         a.ask_whether_signed_in();
@@ -457,6 +459,9 @@ impl Program for App {
     }
     fn pointer_move(&mut self, x: f32, y: f32) {
         self.mouse = (x, y);
+        if let Some(i) = self.dragging {
+            self.fields[i].point(x / self.zoom, y / self.zoom, true);
+        }
     }
     fn press(&mut self, button: Button, x: f32, y: f32, mods: Mods) {
         if button != Button::Left {
@@ -470,13 +475,16 @@ impl Program for App {
                 Some(i) => {
                     self.focus = Some(i);
                     self.fields[i].point(x, y, mods.shift);
+                    self.dragging = Some(i);
                 }
                 None => self.press_on(&h),
             },
             None => self.confirm_delete = false,
         }
     }
-    fn release(&mut self, _button: Button, _x: f32, _y: f32) {}
+    fn release(&mut self, _button: Button, _x: f32, _y: f32) {
+        self.dragging = None;
+    }
     fn wheel(&mut self, _lines: f32, _sideways: f32, _mods: Mods) {}
     fn key(&mut self, key: Key, mods: Mods) {
         match key {

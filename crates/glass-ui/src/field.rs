@@ -12,6 +12,8 @@ const PAD: f32 = 10.0;
 pub struct Field {
     pub ed: Editor,
     pub multiline: bool,
+    /// A password: dots are drawn, and the words never reach the clipboard.
+    pub secret: bool,
     scroll: (f32, f32),
     /// Rows on screen as byte ranges (as last drawn).
     rows: Vec<(usize, usize)>,
@@ -53,13 +55,13 @@ impl Field {
         ed.auto_pairs = false;
         let end = ed.text().len();
         ed.select(end, end);
-        Field { ed, multiline, scroll: (0.0, 0.0), rows: vec![], widths: HashMap::new(), area: Rect::new(0.0, 0.0, 0.0, 0.0), follow: true, pressed: None }
+        Field { ed, multiline, secret: false, scroll: (0.0, 0.0), rows: vec![], widths: HashMap::new(), area: Rect::new(0.0, 0.0, 0.0, 0.0), follow: true, pressed: None }
     }
     pub fn text(&self) -> &str {
         self.ed.text()
     }
     pub fn set(&mut self, text: &str) {
-        *self = Field { area: self.area, widths: std::mem::take(&mut self.widths), ..Field::new(text, self.multiline) };
+        *self = Field { area: self.area, secret: self.secret, widths: std::mem::take(&mut self.widths), ..Field::new(text, self.multiline) };
     }
     /// A key for the field. The caller deals with `Outcome::Copy` / `Paste`, and with keys it keeps for itself (Enter
     /// in a one-line field, Tab, Escape).
@@ -69,6 +71,10 @@ impl Field {
         }
         if matches!(key, Key::Tab | Key::Escape) {
             return Outcome::Ignored;
+        }
+        let copies = m.ctrl && matches!(key, Key::Char('c' | 'C' | 'x' | 'X') | Key::Insert) || m.shift && key == Key::Delete;
+        if self.secret && copies {
+            return Outcome::Handled;
         }
         (self.follow, self.pressed) = (true, None);
         // up and down follow the rows on screen
@@ -130,6 +136,8 @@ impl Field {
             self.pressed = Some((now, at));
             if twice {
                 let w = crate::caret::word_at(self.ed.text(), at);
+                // the words of a password are not to be seen: all of it
+                let w = if self.secret { 0..self.ed.text().len() } else { w };
                 return self.ed.select(w.start, w.end);
             }
         }
@@ -144,8 +152,11 @@ impl Field {
         c.stroke_rrect(r.inset(0.5), 9.0, if focused { 2.0 } else { 1.0 }, if focused { t.accent } else { t.wash(46) });
         let area = Rect::new(r.x + PAD, r.y + if self.multiline { 7.0 } else { (r.h - ROW) / 2.0 }, (r.w - 2.0 * PAD).max(1.0), if self.multiline { (r.h - 14.0).max(ROW) } else { ROW });
         self.area = area;
+        let dot = self.secret.then(|| c.text_width_face("•", SIZE, Face::Regular));
         for ch in self.ed.text().chars() {
-            if !self.widths.contains_key(&ch) && ch != '\n' {
+            if let Some(w) = dot {
+                self.widths.insert(ch, w);
+            } else if !self.widths.contains_key(&ch) && ch != '\n' {
                 let w = if ch == '\t' { c.text_width_face("    ", SIZE, Face::Regular) } else { c.text_width_face(ch.encode_utf8(&mut [0; 4]), SIZE, Face::Regular) };
                 self.widths.insert(ch, w);
             }
@@ -176,7 +187,8 @@ impl Field {
                 let (a, b) = (self.x_of(k, sel.start()), self.x_of(k, sel.end()) + if sel.end() > row.1 { 5.0 } else { 0.0 });
                 c.fill_rrect(Rect::new(x + a, y + 1.0, (b - a).max(2.0), ROW - 2.0), 3.0, [t.accent[0], t.accent[1], t.accent[2], 110]);
             }
-            let line = self.ed.text()[row.0..row.1].replace('\t', "    ");
+            let words = &self.ed.text()[row.0..row.1];
+            let line = if self.secret { "•".repeat(words.chars().count()) } else { words.replace('\t', "    ") };
             c.text_face(x, y + 15.0, &line, SIZE, Face::Regular, t.text);
         }
         if focused {

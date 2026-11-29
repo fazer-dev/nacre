@@ -270,3 +270,21 @@ fn without_cups_and_adding_a_printer() {
     t.shot("155-add-printer.png");
     let _ = std::fs::remove_dir_all(d);
 }
+
+#[test]
+fn the_file_to_print_is_chosen_in_the_picker() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = folder("browse");
+    let text = d.join("note.txt");
+    std::fs::write(&text, "A note.\n").unwrap();
+    let picker = d.join("picker");
+    std::fs::write(&picker, format!("#!/bin/sh\necho '{{\"uris\":[\"{}\"],\"filter\":0}}'\n", glass_ui::mime::uri_of(&text))).unwrap();
+    std::fs::set_permissions(&picker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut a = App::new(Arc::new(Cups { fake: service(), printed: Default::default() }));
+    a.browse.program = picker;
+    let mut t = T { a, c: Canvas::new(920, 660) };
+    t.settle();
+    t.click("browse");
+    assert_eq!(t.a.path, Some(text));
+    let _ = std::fs::remove_dir_all(&d);
+}

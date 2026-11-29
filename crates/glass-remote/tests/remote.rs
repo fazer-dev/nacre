@@ -238,6 +238,19 @@ fn controlling_sharing_and_reaching_each_other() {
     assert!(t.log().contains("systemctl [--user] [start] [app-dev.lizardbyte.app.Sunshine.service]"));
     t.fill(USER, "ada");
     t.fill(PASSWORD, "s3cret\"pw");
+    // a click in the password box moves the cursor, dots and all; nothing of it can be copied
+    t.a.render(&mut t.c);
+    let r = t.a.control(&format!("field:{PASSWORD}")).unwrap();
+    let x = r.x + 10.0 + 2.0 * t.c.text_width_face("•", 14.0, glass_ui::Face::Regular);
+    t.a.press(Button::Left, x, r.y + r.h / 2.0, Mods::default());
+    t.a.release(Button::Left, x, r.y + r.h / 2.0);
+    t.a.key(Key::Char('!'), Mods::default());
+    assert_eq!(t.a.field_text(PASSWORD), "s3!cret\"pw");
+    t.a.key(Key::Backspace, Mods::default());
+    t.a.requests();
+    t.a.key(Key::Char('a'), Mods { ctrl: true, ..Default::default() });
+    t.a.key(Key::Char('c'), Mods { ctrl: true, ..Default::default() });
+    assert!(!t.a.requests().iter().any(|r| matches!(r, Request::Copy(_))));
     t.click("set-login");
     t.wait("the sign-in", |a| a.message.contains("sign-in is set"));
     t.fill(PIN, "1111");
