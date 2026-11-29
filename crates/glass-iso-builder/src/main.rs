@@ -4,10 +4,14 @@
 //!   glass-iso-builder --check        print the preflight checklist and exit (exit code 1 if something is missing)
 //!   glass-iso-builder --stage DIR    prepare a build of the saved choices into DIR and print the command that builds it
 //!   glass-iso-builder --dry-run      the full interface with a simulated build (no root, nothing written)
+//! Folders are chosen with the file picker (Browse) or typed.
 //! Keys: Tab / Shift+Tab move, Space toggles, Enter activates, Esc cancels a running build.
 use glass_installer::choices;
 use glass_iso_builder::recipe::{INCLUDED, OPTIONAL, count_files, expand, package_files};
 use glass_iso_builder::*;
+use glass_ui::caret::{Caret, Style};
+use glass_ui::edit::{Mods, Outcome};
+use glass_ui::picker::{self, Browse};
 use glass_ui::{Canvas, Rect, Settings, Tokens};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -53,6 +57,8 @@ enum Flag {
 enum Hit {
     Tab(Tab),
     Field(usize),
+    /// Choose this field's folder in the file picker.
+    Browse(usize),
     Type(bool),
     Included(usize),
     Optional(usize),
@@ -79,6 +85,8 @@ const SYSFILES: usize = 12;
 const PASSWORD: usize = 13;
 const LABELS: [&str; 14] = ["Image name", "Save the image in", "Nacre programs", "More packages (space separated)", "AUR packages", "Folder of package files (*.pkg.tar.zst)", "Flatpak apps (IDs such as org.gimp.GIMP)", "Computer name (empty: nacre)", "Language", "Keyboard layout", "Time zone", "Folder copied into every new user's home", "Folder copied over the system (laid out like /)", "Administrator password"];
 const DROPDOWNS: [usize; 3] = [LOCALE, KEYBOARD, ZONE];
+/// The fields that name a folder.
+const PATHS: [usize; 5] = [OUT, SRC, PKGDIR, HOMEFILES, SYSFILES];
 const ASK: &str = "Let the person installing choose";
 
 enum Msg {
@@ -118,6 +126,11 @@ struct Builder {
     dropdown: Option<(usize, glass_ui::dropdown::Dropdown)>,
     dd_input: glass_ui::dropdown::Input,
     dd_typed: String,
+    carets: [Caret; 14],
+    /// The pointer is held down in this field, selecting.
+    held: Option<usize>,
+    shift: bool,
+    browse: Browse<usize>,
 }
 
 fn uid_gid() -> (u32, u32) {
@@ -173,6 +186,10 @@ impl Builder {
             dropdown: None,
             dd_input: Default::default(),
             dd_typed: String::new(),
+            carets: Default::default(),
+            held: None,
+            shift: false,
+            browse: Default::default(),
         };
         b.refresh();
         b
@@ -361,6 +378,14 @@ impl Builder {
                 }
             }
         }
+        if let Some((i, chosen)) = self.browse.poll() {
+            if let Some(path) = chosen.into_iter().next().filter(|_| !self.running) {
+                self.fields[i] = path.display().to_string();
+                self.carets[i].reset();
+                self.refresh();
+            }
+            return true;
+        }
         if !self.running && self.checked.elapsed() > Duration::from_secs(4) {
             self.refresh();
             return true;
@@ -463,6 +488,13 @@ impl Builder {
             Hit::Folder => return self.open_folder(),
             Hit::Field(i) if DROPDOWNS.contains(&i) => return self.open_dropdown(i),
             Hit::Field(_) => return,
+            Hit::Browse(i) => {
+                let r = picker::Request::folder(LABELS[i]).from_typed(&self.fields[i]);
+                if let Err(e) = self.browse.ask(i, &r) {
+                    (self.status, self.status_ok) = (e, false);
+                }
+                return;
+            }
         }
         self.refresh();
     }
@@ -510,18 +542,19 @@ impl Builder {
                 }
             }
             Some(Hit::Field(i)) if !self.running => {
-                match k {
-                    Key::Named(NamedKey::Backspace) => {
-                        self.fields[i].pop();
-                    }
-                    Key::Named(NamedKey::Space) => self.fields[i].push(' '),
-                    _ => {
-                        if let Some(t) = text {
-                            if self.fields[i].len() < 400 {
-                                self.fields[i].extend(t.chars().filter(|c| !c.is_control()));
+                let m = Mods { ctrl: mods.control_key(), alt: mods.alt_key(), shift: mods.shift_key() };
+                if let Some(key) = glass_app::translate(k, text, m) {
+                    match self.carets[i].key(&mut self.fields[i], key, m, 400, i == PASSWORD) {
+                        Outcome::Copy(t, _) => drop(glass_app::clipboard::copy(&t)),
+                        Outcome::Paste => {
+                            if let Some(t) = glass_app::clipboard::paste() {
+                                self.carets[i].insert(&mut self.fields[i], t.lines().next().unwrap_or(""), 400);
                             }
                         }
+                        _ => {}
                     }
+                } else if let Some(t) = text {
+                    self.carets[i].insert(&mut self.fields[i], t, 400);
                 }
                 if i != PASSWORD {
                     self.refresh();
@@ -541,7 +574,26 @@ impl Builder {
             if let Some(p) = self.order.iter().position(|o| *o == h) {
                 self.focus = p;
             }
+            if let Hit::Field(i) = h {
+                if !DROPDOWNS.contains(&i) {
+                    // the cursor goes where the box was clicked
+                    self.carets[i].press(&self.fields[i], x, self.shift);
+                    self.held = Some(i);
+                }
+            }
             self.activate(h);
+        }
+    }
+    /// The pointer moved (in window units).
+    fn moved(&mut self, x: f32, y: f32) {
+        self.mouse = (x, y);
+        if let Some(i) = self.held {
+            self.carets[i].drag(&self.fields[i], x / self.zoom);
+        }
+    }
+    fn release(&mut self) {
+        if let Some(i) = self.held.take() {
+            self.carets[i].release();
         }
     }
 
@@ -681,7 +733,7 @@ impl Builder {
         self.head(c, x, cw, "Files", "Copy your own files into every system installed from this image.");
         self.field(c, Rect::new(x, 82.0, cw, 50.0), HOMEFILES, false);
         let note = self.folder_notes[1].clone();
-        self.note(c, x, 152.0, cw, if note.is_empty() { "For example documents, wallpapers or app settings. Type a path such as ~/to-copy" } else { &note }, note.starts_with("This"));
+        self.note(c, x, 152.0, cw, if note.is_empty() { "For example documents, wallpapers or app settings. Browse for it, or type a path such as ~/to-copy" } else { &note }, note.starts_with("This"));
         self.field(c, Rect::new(x, 180.0, cw, 50.0), SYSFILES, false);
         let note = self.folder_notes[2].clone();
         self.note(c, x, 250.0, cw, if note.is_empty() { "For example etc/hosts or usr/local/bin/tool inside the folder. These replace system files." } else { &note }, note.starts_with("This"));
@@ -761,9 +813,11 @@ impl Builder {
         let hit = Hit::Field(i);
         self.order.push(hit);
         let focused = self.order.len() - 1 == self.focus;
-        self.hits.push((r, hit));
+        // a folder has its Browse button beside it
+        let w = if PATHS.contains(&i) { r.w - 96.0 } else { r.w };
+        self.hits.push((Rect::new(r.x, r.y, w, r.h), hit));
         c.text(r.x + 2.0, r.y + 13.0, LABELS[i], 12.0, false, t.text_dim);
-        let b = Rect::new(r.x, r.y + 18.0, r.w, 30.0);
+        let b = Rect::new(r.x, r.y + 18.0, w, 30.0);
         if DROPDOWNS.contains(&i) {
             let label = self.choices[i - LOCALE].iter().find(|(v, _)| *v == self.fields[i]).map(|(_, l)| l.clone()).unwrap_or_else(|| self.fields[i].clone());
             let hov = b.contains(self.mouse.0, self.mouse.1);
@@ -772,15 +826,11 @@ impl Builder {
         }
         c.fill_rrect(b, 9.0, t.wash(if self.running { 10 } else { 20 }));
         c.stroke_rrect(b.inset(0.5), 9.0, if focused { 2.0 } else { 1.0 }, if focused { t.accent } else { t.wash(34) });
-        let shown = if mask { "•".repeat(self.fields[i].chars().count()) } else { self.fields[i].clone() };
-        // the end of a long path is the part being typed
-        let mut start = 0;
-        while c.text_width(&shown[start..], 13.5, false) > b.w - 28.0 {
-            start += shown[start..].chars().next().map_or(1, char::len_utf8);
-        }
-        let wd = c.text(b.x + 12.0, b.y + 20.0, &shown[start..], 13.5, false, t.text);
-        if focused {
-            c.fill_rrect(Rect::new(b.x + 13.0 + wd, b.y + 6.0, 2.0, 18.0), 1.0, t.accent);
+        let area = Rect::new(b.x + 12.0, b.y, b.w - 24.0, b.h);
+        self.carets[i].draw(c, area, &self.fields[i], &Style::new(&t, 13.5, "").secret(mask), focused);
+        if PATHS.contains(&i) {
+            let enabled = !self.running;
+            self.button(c, Rect::new(r.x + r.w - 88.0, b.y, 88.0, 30.0), "Browse…", false, Hit::Browse(i), enabled);
         }
     }
     fn check(&mut self, c: &mut Canvas, r: Rect, label: &str, on: bool, hit: Hit) {
@@ -875,8 +925,12 @@ impl ApplicationHandler for App {
                     winit::event::MouseScrollDelta::PixelDelta(p) => -(p.y as f32) / 40.0,
                 };
             }
-            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
-            WindowEvent::CursorMoved { position, .. } => self.b.mouse = (position.x as f32, position.y as f32),
+            WindowEvent::ModifiersChanged(m) => {
+                self.mods = m.state();
+                self.b.shift = self.mods.shift_key();
+            }
+            WindowEvent::CursorMoved { position, .. } => self.b.moved(position.x as f32, position.y as f32),
+            WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => self.b.release(),
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
                 let (x, y) = self.b.mouse;
                 self.b.click(x, y);
@@ -891,7 +945,18 @@ impl ApplicationHandler for App {
             w.request_redraw();
         }
     }
-    fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        // while the picker is open, look for its answer now and then
+        if self.b.browse.busy() && !self.b.running {
+            if self.b.poll() {
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
+            el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(80)));
+        } else {
+            el.set_control_flow(ControlFlow::Wait);
+        }
         if self.b.running {
             if let Some(w) = &self.window {
                 w.request_redraw();
@@ -1022,6 +1087,47 @@ mod tests {
         press(&mut b, &mut c, Hit::Tab(Tab::Build));
         shot(&mut b, &mut c, "6-building");
         b.cancel();
+    }
+
+    #[test]
+    fn folders_are_browsed_for_and_a_click_moves_the_cursor() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("nacre-iso-boxes-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("to copy")).unwrap();
+        let picker = d.join("picker");
+        std::fs::write(&picker, format!("#!/bin/sh\necho '{{\"uris\":[\"{}\"],\"filter\":0}}'\n", glass_ui::mime::uri_of(&d.join("to copy")))).unwrap();
+        std::fs::set_permissions(&picker, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut b = Builder::new(true);
+        b.browse.program = picker;
+        let mut c = Canvas::new(860, 640);
+        for (tab, i) in [(Tab::Image, OUT), (Tab::Image, SRC), (Tab::Apps, PKGDIR), (Tab::Files, HOMEFILES), (Tab::Files, SYSFILES)] {
+            b.goto(tab);
+            b.fields[i].clear();
+            press(&mut b, &mut c, Hit::Browse(i));
+            let end = Instant::now() + Duration::from_secs(5);
+            while b.browse.busy() && Instant::now() < end {
+                b.poll();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(b.fields[i], d.join("to copy").display().to_string(), "{}", LABELS[i]);
+        }
+        // typed, then clicked in the middle
+        b.goto(Tab::Apps);
+        b.fields[PACKAGES].clear();
+        typed(&mut b, &mut c, PACKAGES, "htop vim");
+        let r = b.hits.iter().find(|(_, h)| *h == Hit::Field(PACKAGES)).unwrap().0;
+        let x = r.x + 12.0 + c.text_width("htop", 13.5, false);
+        b.click(x * b.zoom, (r.y + 33.0) * b.zoom);
+        b.release();
+        for ch in " btop".chars() {
+            b.key(&Key::Character(ch.to_string().into()), Some(&ch.to_string()), ModifiersState::empty());
+        }
+        assert_eq!(b.fields[PACKAGES], "htop btop vim");
+        b.render(&mut c);
+        b.moved(0.0, 0.0);
+        b.key(&Key::Named(NamedKey::Delete), None, ModifiersState::empty());
+        assert_eq!(b.fields[PACKAGES], "htop btopvim");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
