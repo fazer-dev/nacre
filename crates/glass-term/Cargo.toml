@@ -1,0 +1,9 @@
+[package]
+name = "glass-term"
+version = "0.1.0"
+edition = "2024"
+description = "A terminal for Nacre applications: a program on a pseudo-terminal and its screen"
+
+[dependencies]
+glass-ui = { version = "0.1.0", path = "../glass-ui" }
+alacritty_terminal = "0.26"

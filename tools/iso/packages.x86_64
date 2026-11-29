@@ -73,6 +73,10 @@ vlc-plugins-extra
 firefox
 curl
 rclone
+# remote work: SSH, Remote Desktop (Moonlight shows another computer) and Tailscale to reach it from anywhere
+openssh
+moonlight-qt
+tailscale
 fontconfig
 noto-fonts-cjk
 noto-fonts-emoji

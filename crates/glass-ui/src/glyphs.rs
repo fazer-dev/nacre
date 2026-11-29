@@ -689,7 +689,7 @@ mod tests {
             tile(&mut c, Rect::new((i % 12) as f32 * 72.0 + 8.0, (i / 12) as f32 * 72.0 + 8.0, 56.0, 56.0), &format!("{name}:{color}"));
         }
         c.save_png(&Path::new(&dir).join("glyph-sheet.png")).unwrap();
-        let apps = [Icon::Launcher, Icon::Settings, Icon::Notes, Icon::Files, Icon::Tasks, Icon::Photos, Icon::Viewer, Icon::Reader, Icon::Editor, Icon::Calendar, Icon::Markdown, Icon::Feedback, Icon::Software, Icon::Printer, Icon::Studio, Icon::Shield, Icon::Wave, Icon::Disc, Icon::Clipboard, Icon::Sync, Icon::Generic];
+        let apps = [Icon::Launcher, Icon::Settings, Icon::Notes, Icon::Files, Icon::Tasks, Icon::Photos, Icon::Viewer, Icon::Reader, Icon::Editor, Icon::Calendar, Icon::Markdown, Icon::Feedback, Icon::Software, Icon::Printer, Icon::Studio, Icon::Shield, Icon::Wave, Icon::Disc, Icon::Clipboard, Icon::Sync, Icon::Ssh, Icon::Remote, Icon::Generic];
         let mut c = Canvas::new(10 * 108, 3 * 108);
         c.fill_rrect(Rect::new(0.0, 0.0, 1080.0, 324.0), 0.0, [30, 32, 44, 255]);
         for (i, a) in apps.into_iter().enumerate() {

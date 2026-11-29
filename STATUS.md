@@ -64,7 +64,7 @@ Installing and booting ("installation and boot menus WAY more clean")
 ## Round 35 (2026-11-29) — owner: fonts, Remote Desktop, SSH, firewall and networking
 - [x] Font settings for widgets (font, size, bold; all or each)
 - [x] Any Google font as the system font (full catalogue; real downloads checked into a temporary folder)
-- [ ] SSH manager
+- [x] SSH manager (tested with stand-ins; no real remote computer)
 - [ ] Remote Desktop manager (Sunshine and Moonlight, working across networks)
 - [ ] Firewall and network settings enhanced
 

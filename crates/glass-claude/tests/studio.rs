@@ -53,6 +53,9 @@ for line in sys.stdin:
     sys.stdout.write("> "); sys.stdout.flush()
 "##;
 
+/// The tests that set the environment take turns.
+static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 struct T {
     a: App,
     c: Canvas,
@@ -103,6 +106,7 @@ impl T {
 
 #[test]
 fn the_studio_follows_a_session() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     // a folder with a space and a quote: the commands given to the session must survive it
     let d = std::env::temp_dir().join(format!("glass studio's {}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -250,6 +254,7 @@ for line in sys.stdin:
 #[test]
 fn improving_the_desktop_saves_the_build_tells_claude_how_and_can_go_back() {
     use glass_claude::improve::{self, Freedom, Task};
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let d = std::env::temp_dir().join(format!("nacre improve's {}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     let (source, prefix, config, run) = (d.join("source"), d.join("prefix"), d.join("config"), d.join("run"));
@@ -275,7 +280,7 @@ fn improving_the_desktop_saves_the_build_tells_claude_how_and_can_go_back() {
     let fake = d.join("claude-recorder");
     std::fs::write(&fake, RECORDER).unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // SAFETY: the tests in this file that set the environment run one after the other
+    // SAFETY: the tests in this file that set the environment take turns
     unsafe {
         std::env::set_var("GLASS_CONFIG_DIR", &config);
         std::env::set_var("CLAUDE_CONFIG_DIR", d.join("claude"));

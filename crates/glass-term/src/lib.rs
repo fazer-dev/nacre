@@ -16,6 +16,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+/// The terminal's own dark background.
 pub const BACKGROUND: [u8; 4] = [16, 14, 13, 242];
 const FOREGROUND: [u8; 3] = [226, 221, 214];
 const ANSI: [[u8; 3]; 16] = [[40, 36, 34], [226, 100, 90], [134, 190, 110], [222, 180, 92], [110, 160, 230], [196, 130, 214], [90, 190, 190], [206, 200, 192], [118, 110, 104], [244, 130, 116], [164, 216, 136], [244, 206, 120], [140, 186, 248], [222, 162, 236], [122, 214, 212], [246, 242, 236]];

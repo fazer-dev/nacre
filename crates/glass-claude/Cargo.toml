@@ -15,5 +15,5 @@ serde_json = "1.0.154"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 glass-ui = { version = "0.1.0", path = "../glass-ui" }
 glass-app = { version = "0.1.0", path = "../glass-app" }
-alacritty_terminal = "0.26"
+glass-term = { version = "0.1.0", path = "../glass-term" }
 serde_json = "1.0.154"

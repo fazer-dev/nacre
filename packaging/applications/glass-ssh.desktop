@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=SSH
+Comment=Saved computers, SSH keys and terminals
+Exec=@BINDIR@/glass-ssh
+Icon=glass-ssh
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=ssh;sftp;server;terminal;key;tunnel;
+StartupWMClass=glass-ssh

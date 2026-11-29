@@ -156,3 +156,4 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 10.6 | Settings search | ✅ | live index of every setting |
 | 10.7 | Wallpaper pack, colour tint, solid-mode palettes | ✅ | |
 
+| 10.8 | SSH manager | 🟡 | saved and configured computers, tabs with terminals, keys, this computer's server (docs/SSH.md; tested with stand-ins only) |
