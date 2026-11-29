@@ -81,6 +81,9 @@ pub fn nav(code: u16, shift: bool) -> Key {
         108 => Key::Down,
         105 => Key::Left,
         106 => Key::Right,
+        102 => Key::Home,
+        107 => Key::End,
+        111 => Key::Delete,
         _ => Key::Other,
     }
 }

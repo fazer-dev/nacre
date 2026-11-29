@@ -3,6 +3,8 @@
 //! (glass-auth::greetd). It never sees anything but the password you type, and only hands it to greetd.
 use glass_auth::accounts::Account;
 use glass_auth::greetd::{Login, Step};
+use glass_ui::caret::{Caret, Style};
+use glass_ui::edit::{Key, Mods};
 use glass_ui::{Canvas, Rect, Settings, Tokens};
 use std::io;
 use std::os::unix::net::UnixStream;
@@ -23,6 +25,7 @@ pub enum Hit {
     User(usize),
     Session,
     Submit,
+    Password,
     Restart,
     ShutDown,
 }
@@ -36,6 +39,9 @@ pub struct Greeter {
     pub sessions: Vec<(String, String)>,
     pub sess: usize,
     pw: String,
+    caret: Caret,
+    /// Shift is held (a click then selects up to there).
+    pub shift: bool,
     pub msg: Option<(String, bool)>,
     rx: Option<Receiver<Outcome>>,
     pub done: bool,
@@ -88,7 +94,7 @@ impl Greeter {
         // prefer the Nacre session as the default choice
         // the desktop's own session (older installations still call it Glass)
         let sess = sessions.iter().position(|(n, _)| n.eq_ignore_ascii_case("nacre") || n.eq_ignore_ascii_case("glass")).unwrap_or(0);
-        Greeter { users, sel: 0, sessions, sess, pw: String::new(), msg: None, rx: None, done: false, fails: 0, wait_ms: 0.0, shake: 0.0, since_ms: 0.0, connect, mouse: (0.0, 0.0), hits: vec![], tokens: Tokens::from_settings(&Settings::default()), wallpaper: None, power_request: None }
+        Greeter { users, sel: 0, sessions, sess, pw: String::new(), caret: Caret::default(), shift: false, msg: None, rx: None, done: false, fails: 0, wait_ms: 0.0, shake: 0.0, since_ms: 0.0, connect, mouse: (0.0, 0.0), hits: vec![], tokens: Tokens::from_settings(&Settings::default()), wallpaper: None, power_request: None }
     }
     pub fn typed_len(&self) -> usize {
         self.pw.chars().count()
@@ -105,17 +111,34 @@ impl Greeter {
         if self.busy() || self.wait_ms > 0.0 {
             return;
         }
-        for ch in s.chars().filter(|c| !c.is_control()) {
-            if self.typed_len() < 256 {
-                self.pw.push(ch);
-                self.msg = None;
-            }
+        if s.chars().any(|c| !c.is_control()) {
+            self.caret.insert(&mut self.pw, s, 256);
+            self.msg = None;
         }
     }
     pub fn backspace(&mut self) {
-        if !self.busy() {
-            self.pw.pop();
+        self.edit(Key::Backspace, Mods::default());
+    }
+    /// A key that moves about in the password or takes from it. With nothing typed, Left and Right change who is
+    /// signing in.
+    pub fn edit(&mut self, key: Key, m: Mods) {
+        if self.busy() {
+            return;
         }
+        match key {
+            Key::Left if self.pw.is_empty() => self.next_user(-1),
+            Key::Right if self.pw.is_empty() => self.next_user(1),
+            // a password never goes to, or comes from, a clipboard here
+            _ => drop(self.caret.key(&mut self.pw, key, m, 256, true)),
+        }
+    }
+    /// The pointer moved.
+    pub fn moved(&mut self, x: f32, y: f32) {
+        self.mouse = (x, y);
+        self.caret.drag(&self.pw, x);
+    }
+    pub fn release(&mut self) {
+        self.caret.release();
     }
     pub fn clear(&mut self) {
         if !self.busy() {
@@ -131,6 +154,7 @@ impl Greeter {
             }
         }
         self.pw.clear();
+        self.caret.reset();
     }
     pub fn select_user(&mut self, i: usize) {
         if i < self.users.len() && i != self.sel && !self.busy() {
@@ -209,6 +233,7 @@ impl Greeter {
             Some(Hit::User(i)) => self.select_user(i),
             Some(Hit::Session) => self.next_session(),
             Some(Hit::Submit) => self.submit(),
+            Some(Hit::Password) => self.caret.press(&self.pw, x, self.shift),
             Some(Hit::Restart) => self.power_request = Some("reboot"),
             Some(Hit::ShutDown) => self.power_request = Some("poweroff"),
             None => {}
@@ -259,14 +284,12 @@ impl Greeter {
         if n == 0 {
             c.text(bx.x + 22.0, bx.y + 30.0, if self.busy() { "Signing in…" } else { "Password" }, 15.0, false, [255, 255, 255, 140]);
         } else {
-            let shown = n.min(22);
-            for k in 0..shown {
-                c.fill_circle(bx.x + 26.0 + k as f32 * 12.0, bx.y + 24.0, 3.6, [255, 255, 255, 235]);
-            }
-            if (self.since_ms / 530.0) as u32 % 2 == 0 && !self.busy() {
-                c.fill_rrect(Rect::new(bx.x + 24.0 + shown as f32 * 12.0 - 2.0, bx.y + 13.0, 1.6, 22.0), 0.8, [255, 255, 255, 220]);
-            }
+            let area = Rect::new(bx.x + 22.0, bx.y + 8.0, bx.w - 72.0, 32.0);
+            let style = Style { size: 22.0, color: [255, 255, 255, 235], accent: t.accent, hint: "", hint_color: [255, 255, 255, 140], secret: true, blink: (self.since_ms / 530.0) as u32 % 2 == 0 };
+            let busy = self.busy();
+            self.caret.draw(c, area, &self.pw, &style, !busy);
         }
+        self.hits.push((bx, Hit::Password));
         let btn = Rect::new(bx.right() - 40.0, bx.y + 8.0, 32.0, 32.0);
         let ready = n > 0 && !self.busy() && self.wait_ms <= 0.0;
         let hov = btn.contains(self.mouse.0, self.mouse.1);
@@ -428,6 +451,25 @@ mod tests {
         g.submit();
         wait(&mut g);
         assert!(!g.done && g.msg.as_ref().is_some_and(|m| m.1 && m.0.contains("Cannot reach")), "{:?}", g.msg);
+    }
+    #[test]
+    fn a_click_moves_the_cursor_in_the_password() {
+        let mut g = Greeter::new(vec![acct("ada", "Ada"), acct("bob", "Bob")], vec![("A".into(), "a".into())], Arc::new(|| Err(io::Error::other("x"))));
+        let mut c = Canvas::new(1280, 800);
+        g.type_text("abcdef");
+        g.draw(&mut c);
+        let r = g.hits.iter().find(|(_, h)| *h == Hit::Password).unwrap().0;
+        g.click(r.x + 22.0 + 3.0 * c.text_width("•", 22.0, false), r.y + r.h / 2.0);
+        g.release();
+        g.type_text("-");
+        assert_eq!(g.pw, "abc-def");
+        // Left and Right move in the words rather than changing who signs in
+        g.edit(Key::Left, Mods::default());
+        g.edit(Key::Delete, Mods::default());
+        assert_eq!((g.pw.as_str(), g.sel), ("abcdef", 0));
+        g.clear();
+        g.edit(Key::Right, Mods::default());
+        assert_eq!(g.sel, 1);
     }
     #[test]
     fn users_and_sessions_can_be_switched_and_switching_clears_the_password() {

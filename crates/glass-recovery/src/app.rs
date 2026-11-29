@@ -2,6 +2,8 @@
 //! Drawing and input only; everything that touches the system is a `Job` the caller runs.
 use glass_installer::partition_ui::Editor;
 use glass_installer::valid_password;
+use glass_ui::caret::{Caret, Style};
+use glass_ui::edit::Mods;
 use glass_ui::{Canvas, Rect, Tokens};
 use std::time::{Duration, Instant};
 
@@ -60,6 +62,9 @@ pub enum Key {
     Down,
     Left,
     Right,
+    Home,
+    End,
+    Delete,
     Other,
 }
 
@@ -91,6 +96,7 @@ pub struct App {
     pub page: Page,
     goal: Goal,
     pub fields: [String; 4],
+    carets: [Caret; 4],
     pub users: Vec<String>,
     pub user: usize,
     pub error: String,
@@ -125,6 +131,7 @@ impl App {
             page: Page::Loading,
             goal: Goal::Terminal,
             fields: Default::default(),
+            carets: Default::default(),
             users: vec![],
             user: 0,
             error: String::new(),
@@ -324,16 +331,26 @@ impl App {
                 Some(h) => self.activate(h),
                 None => {}
             },
-            Key::Backspace => {
+            Key::Backspace | Key::Delete | Key::Left | Key::Right | Key::Home | Key::End => {
                 if let Some(Hit::Field(i)) = self.order.get(self.focus).copied() {
-                    self.fields[i].pop();
+                    use glass_ui::edit::Key as Edit;
+                    let key = match key {
+                        Key::Backspace => Edit::Backspace,
+                        Key::Delete => Edit::Delete,
+                        Key::Left => Edit::Left,
+                        Key::Right => Edit::Right,
+                        Key::Home => Edit::Home,
+                        _ => Edit::End,
+                    };
+                    let secret = i != WORD;
+                    self.carets[i].key(&mut self.fields[i], key, Mods::default(), 256, secret);
                     self.error.clear();
                 }
             }
             _ => {
                 if let Some(Hit::Field(i)) = self.order.get(self.focus).copied() {
-                    if self.fields[i].chars().count() < 256 {
-                        self.fields[i].extend(text.chars().filter(|c| !c.is_control()));
+                    if text.chars().any(|c| !c.is_control()) {
+                        self.carets[i].insert(&mut self.fields[i], text, 256);
                         self.error.clear();
                     }
                 } else if text == " " {
@@ -353,6 +370,11 @@ impl App {
         if let Some(h) = self.hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|h| h.1) {
             if let Some(p) = self.order.iter().position(|o| *o == h) {
                 self.focus = p;
+            }
+            if let Hit::Field(i) = h {
+                // the cursor goes where the box was clicked
+                self.carets[i].press(&self.fields[i], x, false);
+                self.carets[i].release();
             }
             self.activate(h);
         }
@@ -548,12 +570,9 @@ impl App {
         let b = Rect::new(r.x, r.y + 18.0, r.w, 32.0);
         c.fill_rrect(b, 9.0, t.wash(20));
         c.stroke_rrect(b.inset(0.5), 9.0, if focused { 2.0 } else { 1.0 }, if focused { t.accent } else { t.wash(34) });
-        let shown = if mask { "•".repeat(self.fields[i].chars().count()) } else { self.fields[i].clone() };
-        let shown = c.ellipsize(&shown, 14.0, false, b.w - 28.0);
-        let w = c.text(b.x + 12.0, b.y + 21.0, &shown, 14.0, false, t.text);
-        if focused {
-            c.fill_rrect(Rect::new(b.x + 13.0 + w, b.y + 7.0, 2.0, 18.0), 1.0, t.accent);
-        }
+        let area = Rect::new(b.x + 12.0, b.y, b.w - 24.0, b.h);
+        let style = Style::new(t, 14.0, "").secret(mask);
+        self.carets[i].draw(c, area, &self.fields[i], &style, focused);
     }
 }
 
@@ -637,6 +656,29 @@ mod tests {
         for ch in text.chars() {
             a.key(Key::Other, &ch.to_string());
         }
+    }
+
+    #[test]
+    fn a_click_moves_the_cursor_in_a_box() {
+        let mut c = Canvas::new(1280, 800);
+        let mut a = App::new(disks);
+        a.since = Instant::now() - LOADING * 2;
+        a.tick();
+        a.goto(Page::Unlock);
+        press(&mut a, &mut c, Hit::Field(PASSPHRASE));
+        typed(&mut a, "abcdef");
+        a.render(&mut c);
+        let r = a.hits.iter().find(|(_, h)| *h == Hit::Field(PASSPHRASE)).unwrap().0;
+        let x = r.x + 12.0 + 3.0 * c.text_width("•", 14.0, false);
+        a.click(x * a.zoom, (r.y + 34.0) * a.zoom);
+        typed(&mut a, "-");
+        assert_eq!(a.fields[PASSPHRASE], "abc-def");
+        a.key(Key::Home, "");
+        a.key(Key::Delete, "");
+        a.key(Key::End, "");
+        a.key(Key::Left, "");
+        a.key(Key::Backspace, "");
+        assert_eq!(a.fields[PASSPHRASE], "bc-df");
     }
 
     #[test]

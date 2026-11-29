@@ -7,6 +7,7 @@ use glass_greeter::*;
 use glass_ui::Canvas;
 use std::sync::Arc;
 use std::time::Instant;
+use glass_ui::edit::{Key as Edit, Mods};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -39,6 +40,7 @@ struct App {
     window: Option<Arc<Window>>,
     surface: Option<softbuffer::Surface<Arc<Window>, Arc<Window>>>,
     last: Instant,
+    mods: Mods,
 }
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
@@ -84,7 +86,12 @@ impl ApplicationHandler for App {
                 win.request_redraw(); // the clock and caret keep moving
                 return;
             }
-            WindowEvent::CursorMoved { position, .. } => self.g.mouse = (position.x as f32, position.y as f32),
+            WindowEvent::ModifiersChanged(m) => {
+                self.mods = Mods { ctrl: m.state().control_key(), alt: m.state().alt_key(), shift: m.state().shift_key() };
+                self.g.shift = self.mods.shift;
+            }
+            WindowEvent::CursorMoved { position, .. } => self.g.moved(position.x as f32, position.y as f32),
+            WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => self.g.release(),
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
                 let (x, y) = self.g.mouse;
                 self.g.click(x, y);
@@ -93,8 +100,12 @@ impl ApplicationHandler for App {
                 Key::Named(NamedKey::Enter) => self.g.submit(),
                 Key::Named(NamedKey::Backspace) => self.g.backspace(),
                 Key::Named(NamedKey::Escape) => self.g.clear(),
-                Key::Named(NamedKey::ArrowLeft) => self.g.next_user(-1),
-                Key::Named(NamedKey::ArrowRight) => self.g.next_user(1),
+                Key::Named(NamedKey::ArrowLeft) => self.g.edit(Edit::Left, self.mods),
+                Key::Named(NamedKey::ArrowRight) => self.g.edit(Edit::Right, self.mods),
+                Key::Named(NamedKey::Home) => self.g.edit(Edit::Home, self.mods),
+                Key::Named(NamedKey::End) => self.g.edit(Edit::End, self.mods),
+                Key::Named(NamedKey::Delete) => self.g.edit(Edit::Delete, self.mods),
+                Key::Character(c) if self.mods.ctrl && c.as_str().eq_ignore_ascii_case("a") => self.g.edit(Edit::Char('a'), self.mods),
                 Key::Named(NamedKey::Tab) => self.g.next_session(),
                 _ => {
                     if let Some(t) = event.text.as_ref() {
@@ -135,7 +146,7 @@ fn main() {
     }
     let el = EventLoop::new().expect("event loop (needs a Wayland display)");
     el.set_control_flow(ControlFlow::Wait);
-    let mut app = App { g: build(demo), canvas: Canvas::new(1280, 800), window: None, surface: None, last: Instant::now() };
+    let mut app = App { g: build(demo), canvas: Canvas::new(1280, 800), window: None, surface: None, last: Instant::now(), mods: Mods::default() };
     // the display going away (the session ending) is a normal way to finish, not a crash
     if let Err(e) = el.run_app(&mut app) {
         eprintln!("glass-greeter: {e}");
