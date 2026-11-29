@@ -3,6 +3,7 @@
 use crate::edit::{self, Editor, Key, Mods, Outcome, Sel};
 use crate::{Canvas, Face, Rect, Tokens};
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 const SIZE: f32 = 14.0;
 const ROW: f32 = 21.0;
@@ -17,6 +18,7 @@ pub struct Field {
     widths: HashMap<char, f32>,
     area: Rect,
     follow: bool,
+    pressed: Option<(Instant, usize)>,
 }
 
 /// Break text into rows no wider than `width`, at spaces where possible. Every character is on exactly one row.
@@ -51,7 +53,7 @@ impl Field {
         ed.auto_pairs = false;
         let end = ed.text().len();
         ed.select(end, end);
-        Field { ed, multiline, scroll: (0.0, 0.0), rows: vec![], widths: HashMap::new(), area: Rect::new(0.0, 0.0, 0.0, 0.0), follow: true }
+        Field { ed, multiline, scroll: (0.0, 0.0), rows: vec![], widths: HashMap::new(), area: Rect::new(0.0, 0.0, 0.0, 0.0), follow: true, pressed: None }
     }
     pub fn text(&self) -> &str {
         self.ed.text()
@@ -68,7 +70,7 @@ impl Field {
         if matches!(key, Key::Tab | Key::Escape) {
             return Outcome::Ignored;
         }
-        self.follow = true;
+        (self.follow, self.pressed) = (true, None);
         // up and down follow the rows on screen
         if self.multiline && !m.ctrl && !m.alt && matches!(key, Key::Up | Key::Down) && !self.rows.is_empty() {
             let head = self.ed.head();
@@ -89,7 +91,7 @@ impl Field {
     pub fn paste(&mut self, text: &str) {
         let text = if self.multiline { text.to_string() } else { text.lines().next().unwrap_or("").to_string() };
         self.ed.paste(&text, false);
-        self.follow = true;
+        (self.follow, self.pressed) = (true, None);
     }
     fn advance(&self, c: char) -> f32 {
         self.widths.get(&c).copied().unwrap_or(SIZE * 0.55)
@@ -120,9 +122,19 @@ impl Field {
         }
         let row = if self.multiline { ((y - self.area.y + self.scroll.1) / ROW).floor().max(0.0) as usize } else { 0 };
         let at = self.at_x(row.min(self.rows.len() - 1), x - self.area.x + self.scroll.0);
+        self.follow = true;
+        if !extend {
+            // pressed twice in one place: the word there
+            let now = Instant::now();
+            let twice = self.pressed.is_some_and(|(t, p)| p == at && now.duration_since(t) < Duration::from_millis(450));
+            self.pressed = Some((now, at));
+            if twice {
+                let w = crate::caret::word_at(self.ed.text(), at);
+                return self.ed.select(w.start, w.end);
+            }
+        }
         let anchor = if extend { self.ed.primary().anchor } else { at };
         self.ed.select(anchor, at);
-        self.follow = true;
     }
     pub fn scroll_by(&mut self, lines: f32) {
         self.scroll.1 = (self.scroll.1 + lines * ROW).max(0.0);
@@ -144,7 +156,9 @@ impl Field {
         if std::mem::take(&mut self.follow) {
             let y = head_row as f32 * ROW;
             self.scroll.1 = self.scroll.1.clamp((y + ROW - area.h).max(0.0), y);
-            self.scroll.0 = if self.multiline { 0.0 } else { self.scroll.0.clamp((head_x + 3.0 - area.w).max(0.0), head_x) };
+            // never scrolled further than the words reach (a long path replaced by a short one)
+            let most = (self.rows.first().map_or(0.0, |r| self.x_of(0, r.1)) + 3.0 - area.w).max(0.0);
+            self.scroll.0 = if self.multiline { 0.0 } else { self.scroll.0.clamp((head_x + 3.0 - area.w).max(0.0), head_x).min(most) };
         }
         self.scroll.1 = self.scroll.1.min((self.rows.len() as f32 * ROW - area.h).max(0.0));
         c.push_clip(Rect::new(area.x - 2.0, area.y, area.w + 4.0, area.h));

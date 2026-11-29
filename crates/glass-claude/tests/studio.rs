@@ -368,3 +368,72 @@ fn improving_the_desktop_saves_the_build_tells_claude_how_and_can_go_back() {
     }
     let _ = std::fs::remove_dir_all(&t.d);
 }
+
+#[test]
+fn a_click_moves_the_cursor_in_every_box_and_the_working_folder_can_be_chosen() {
+    use glass_ui::Face;
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let d = std::env::temp_dir().join(format!("nacre studio boxes {}", std::process::id()));
+    let chosen = d.join("chosen");
+    std::fs::create_dir_all(&chosen).unwrap();
+    let picker = d.join("picker");
+    std::fs::write(&picker, format!("#!/bin/sh\necho \"$@\" > '{}'\necho '{{\"uris\":[\"{}\"],\"filter\":0}}'\n", d.join("asked").display(), glass_ui::mime::uri_of(&chosen))).unwrap();
+    std::fs::set_permissions(&picker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // SAFETY: the tests in this file that set the environment take turns
+    unsafe {
+        std::env::set_var("GLASS_CONFIG_DIR", d.join("config"));
+        std::env::set_var("CLAUDE_CONFIG_DIR", d.join("claude"));
+        std::env::set_var("GLASS_SOUNDS", "off");
+    }
+    let mut a = App::new("no-such-claude".into(), PathBuf::from("/bin/false"), d.join("run"), Some(d.clone()));
+    a.picker = picker;
+    a.source = None;
+    let mut t = T { a, c: Canvas::new(1240, 740), d: d.clone() };
+    let press = |t: &mut T, x: f32, y: f32, mods: Mods| {
+        t.a.press(Button::Left, x, y, mods);
+        t.a.release(Button::Left, x, y);
+        t.a.render(&mut t.c);
+    };
+    for (pane, name) in [("pane:Commands", "field:filter"), ("pane:Settings", "field:folder"), ("pane:Improve", "field:wish")] {
+        t.click(pane);
+        // Improve shows its box only when it knows the source
+        if name == "field:wish" {
+            t.a.source = Some(d.clone());
+        }
+        t.a.render(&mut t.c);
+        let r = t.a.control(name).unwrap();
+        let text = |a: &App| match name {
+            "field:filter" => a.filter.text().to_string(),
+            "field:folder" => a.folder_field.text().to_string(),
+            _ => a.wish.text().to_string(),
+        };
+        t.click(name);
+        t.a.key(Key::Char('a'), Mods { ctrl: true, ..Default::default() });
+        for ch in "abcdef".chars() {
+            t.a.key(Key::Char(ch), Mods::default());
+        }
+        t.a.render(&mut t.c);
+        // click between the c and the d
+        let x = r.x + 10.0 + t.c.text_width_face("abc", 14.0, Face::Regular);
+        let y = r.y + if name == "field:wish" { 17.0 } else { r.h / 2.0 };
+        press(&mut t, x, y, Mods::default());
+        t.a.key(Key::Char('X'), Mods::default());
+        assert_eq!(text(&t.a), "abcXdef", "{name}");
+        // drag from there to the start and type over it
+        t.a.render(&mut t.c);
+        t.a.press(Button::Left, x, y, Mods::default());
+        t.a.pointer_move(r.x + 2.0, y);
+        t.a.release(Button::Left, r.x + 2.0, y);
+        t.a.key(Key::Char('Z'), Mods::default());
+        assert_eq!(text(&t.a), "ZXdef", "{name}");
+        t.a.pointer_move(r.x + 200.0, y);
+        assert_eq!(text(&t.a), "ZXdef");
+    }
+    t.click("pane:Settings");
+    t.click("browse-folder");
+    let want = chosen.display().to_string();
+    t.wait("the chosen folder", move |a| a.folder_field.text() == want);
+    let asked = std::fs::read_to_string(d.join("asked")).unwrap();
+    assert!(asked.starts_with("--pick folder"), "{asked}");
+    let _ = std::fs::remove_dir_all(&t.d);
+}

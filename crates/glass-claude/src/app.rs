@@ -94,6 +94,8 @@ pub struct App {
     side_scroll: f32,
     right_scroll: f32,
     selecting: bool,
+    /// The pointer is held down in a text box, selecting.
+    in_field: Option<Focus>,
     last_click: Option<(Instant, f32, f32)>,
     mouse: (f32, f32),
     term_area: Rect,
@@ -107,7 +109,8 @@ pub struct App {
     pub improving: Option<Improving>,
     pub feedback_open: usize,
     pub notice: Option<String>,
-    choosing: Option<Picking>,
+    /// The picker is open: choosing the source, or (true) the working folder.
+    choosing: Option<(bool, Picking)>,
     /// The file picker (tests use a stand-in).
     pub picker: PathBuf,
 }
@@ -159,7 +162,7 @@ impl App {
         let saved: serde_json::Value = std::fs::read_to_string(prefs_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let pinned = saved["pinned"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_else(|| ["/compact", "/plan", "/context", "/usage"].map(String::from).to_vec());
         let folder = folder.or_else(|| saved["folder"].as_str().map(PathBuf::from)).filter(|f| f.is_dir()).unwrap_or_else(home);
-        let mut app = App { command, program, run, folder, term: None, error: None, live: Live::default(), polled: Instant::now(), pane: Pane::Files, tabs: vec![], tab: None, sessions: None, listing: None, commands: vec![], memory: vec![], pinned, signed_in: None, auth: None, confirm: None, closing: false, filter: Field::new("", false), folder_field: Field::new("", false), focus: Focus::Terminal, models_open: false, pending: None, active: Instant::now(), diff_scroll: 0.0, side_scroll: 0.0, right_scroll: 0.0, selecting: false, last_click: None, mouse: (-1.0, -1.0), term_area: Rect::new(0.0, 0.0, 0.0, 0.0), hits: vec![], requests: vec![], wish: Field::new("", true), freedom: Freedom::from_word(saved["freedom"].as_str().unwrap_or("")), source: None, prefix: improve::prefix(&home()), improving: None, feedback_open: 0, notice: None, choosing: None, picker: picker::program() };
+        let mut app = App { command, program, run, folder, term: None, error: None, live: Live::default(), polled: Instant::now(), pane: Pane::Files, tabs: vec![], tab: None, sessions: None, listing: None, commands: vec![], memory: vec![], pinned, signed_in: None, auth: None, confirm: None, closing: false, filter: Field::new("", false), folder_field: Field::new("", false), focus: Focus::Terminal, models_open: false, pending: None, active: Instant::now(), diff_scroll: 0.0, side_scroll: 0.0, right_scroll: 0.0, selecting: false, in_field: None, last_click: None, mouse: (-1.0, -1.0), term_area: Rect::new(0.0, 0.0, 0.0, 0.0), hits: vec![], requests: vec![], wish: Field::new("", true), freedom: Freedom::from_word(saved["freedom"].as_str().unwrap_or("")), source: None, prefix: improve::prefix(&home()), improving: None, feedback_open: 0, notice: None, choosing: None, picker: picker::program() };
         app.source = improve::find_source(saved["source"].as_str().map(Path::new), &app.prefix, &home());
         app.look();
         app.check_sign_in();
@@ -315,7 +318,14 @@ impl App {
     fn choose_source(&mut self) {
         let r = picker::Request { mode: picker::Mode::Folder, title: "Where is Nacre's source?".into(), accept: "Choose".into(), dir: self.source.clone().or_else(|| Some(home())), ..Default::default() };
         match Picking::start_with(&self.picker, &r) {
-            Ok(p) => self.choosing = Some(p),
+            Ok(p) => self.choosing = Some((false, p)),
+            Err(e) => self.notice = Some(e),
+        }
+    }
+    fn choose_folder(&mut self) {
+        let r = picker::Request::folder("Choose the working folder").from_typed(self.folder_field.text());
+        match Picking::start_with(&self.picker, &r) {
+            Ok(p) => (self.choosing, self.notice) = (Some((true, p)), None),
             Err(e) => self.notice = Some(e),
         }
     }
@@ -376,11 +386,14 @@ impl App {
             self.auth = None;
             changed = true;
         }
-        if let Some(answer) = self.choosing.as_mut().and_then(Picking::poll) {
-            self.choosing = None;
+        if let Some(answer) = self.choosing.as_mut().and_then(|c| c.1.poll()) {
+            let folder = self.choosing.take().is_some_and(|c| c.0);
             changed = true;
             if let Some(p) = answer.and_then(|a| a.paths().into_iter().next()) {
-                if improve::is_source(&p) {
+                if folder {
+                    self.folder_field.set(&p.display().to_string());
+                    self.focus = Focus::Folder;
+                } else if improve::is_source(&p) {
                     self.source = Some(p);
                     self.notice = None;
                     self.save();
@@ -618,6 +631,8 @@ impl App {
                 self.folder_field.draw(c, &t, field, "/path/to/project", self.focus == Focus::Folder);
                 self.hits.push(("field:folder".into(), field));
                 y += 38.0;
+                self.button(c, "browse-folder", Rect::new(x, y, w, 30.0), "Choose a folder…", false);
+                y += 36.0;
                 self.button(c, "open-folder", Rect::new(x, y, w, 30.0), "Start a session there", false);
                 y += 44.0;
                 Self::heading(c, x, &mut y, "Account");
@@ -954,6 +969,14 @@ impl App {
             }
         }
     }
+    fn field_of(&mut self, which: Focus) -> Option<&mut Field> {
+        match which {
+            Focus::Filter => Some(&mut self.filter),
+            Focus::Folder => Some(&mut self.folder_field),
+            Focus::Wish => Some(&mut self.wish),
+            Focus::Terminal => None,
+        }
+    }
     fn press_on(&mut self, name: &str) {
         let (kind, rest) = name.split_once(':').unwrap_or((name, ""));
         match kind {
@@ -1040,6 +1063,7 @@ impl App {
                 self.save();
             }
             "source" => self.choose_source(),
+            "browse-folder" => self.choose_folder(),
             "restore" => {
                 // never while a session may be building
                 if self.running() && self.live.state == State::Working {
@@ -1074,14 +1098,26 @@ impl Program for App {
                 t.drag(x, y);
             }
         }
+        if let Some(f) = self.in_field.and_then(|which| self.field_of(which)) {
+            f.point(x, y, true);
+        }
     }
-    fn press(&mut self, button: Button, x: f32, y: f32, _mods: Mods) {
+    fn press(&mut self, button: Button, x: f32, y: f32, mods: Mods) {
         self.mouse = (x, y);
         let hit = self.hits.iter().rev().find(|h| h.1.contains(x, y)).map(|h| h.0.clone());
         match button {
             Button::Left => {
                 if let Some(name) = hit {
-                    return self.press_on(&name);
+                    self.press_on(&name);
+                    // in a text box the cursor goes where it was clicked
+                    if name.starts_with("field:") {
+                        let which = self.focus;
+                        if let Some(f) = self.field_of(which) {
+                            f.point(x, y, mods.shift);
+                            self.in_field = Some(which);
+                        }
+                    }
+                    return;
                 }
                 if self.confirm.is_none() && self.term_area.contains(x, y) {
                     self.focus = Focus::Terminal;
@@ -1103,6 +1139,7 @@ impl Program for App {
     }
     fn release(&mut self, _button: Button, _x: f32, _y: f32) {
         self.selecting = false;
+        self.in_field = None;
     }
     fn wheel(&mut self, lines: f32, _sideways: f32, _mods: Mods) {
         let (x, y) = self.mouse;

@@ -203,7 +203,11 @@ pub struct Picking {
 impl Picking {
     /// Open the picker. `program` is normally [`program`].
     pub fn start_with(program: &Path, r: &Request) -> Result<Picking, String> {
-        let child = Command::new(program).args(r.args()).stdin(Stdio::null()).stdout(Stdio::piped()).spawn().map_err(|e| format!("The file picker could not be opened: {e}"))?;
+        Picking::start_in(program, r, &[])
+    }
+    /// As [`Picking::start_with`], with these variables set (the display its window should open on).
+    pub fn start_in(program: &Path, r: &Request, env: &[(String, String)]) -> Result<Picking, String> {
+        let child = Command::new(program).args(r.args()).envs(env.iter().map(|(k, v)| (k, v))).stdin(Stdio::null()).stdout(Stdio::piped()).spawn().map_err(|e| format!("The file picker could not be opened: {e}"))?;
         Ok(Picking { child })
     }
     pub fn start(r: &Request) -> Result<Picking, String> {
@@ -234,6 +238,85 @@ impl Drop for Picking {
         self.cancel();
     }
 }
+/// A path as someone typed it: `~` at the front stands for the home folder.
+pub fn expand(typed: &str, home: &Path) -> PathBuf {
+    let typed = typed.trim().trim_matches('"');
+    match typed.strip_prefix('~') {
+        Some("") => home.to_path_buf(),
+        Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
+        _ => PathBuf::from(typed),
+    }
+}
+fn home() -> PathBuf {
+    std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
+}
+impl Request {
+    /// Start where a box's words point: that folder, else the nearest folder above it that exists (and, saving, with
+    /// the file name typed), else the home folder.
+    pub fn from_typed(mut self, typed: &str) -> Request {
+        let home = home();
+        if typed.trim().is_empty() {
+            self.dir = Some(home);
+            return self;
+        }
+        let path = expand(typed, &home);
+        if self.mode == Mode::Save && !path.is_dir() {
+            if let Some(name) = path.file_name() {
+                self.name = name.to_string_lossy().into_owned();
+            }
+        }
+        self.dir = path.ancestors().find(|p| p.is_absolute() && p.is_dir()).map(Path::to_path_buf).or(Some(home));
+        self
+    }
+    /// Choose a file that exists.
+    pub fn open(title: &str) -> Request {
+        Request { title: title.into(), accept: "Choose".into(), ..Default::default() }
+    }
+    /// Choose a folder.
+    pub fn folder(title: &str) -> Request {
+        Request { mode: Mode::Folder, ..Request::open(title) }
+    }
+    /// Say where to write, suggesting `name`.
+    pub fn save(title: &str, name: &str) -> Request {
+        Request { mode: Mode::Save, title: title.into(), accept: "Save".into(), name: name.into(), ..Default::default() }
+    }
+    pub fn with_filter(mut self, name: &str, patterns: &[&str]) -> Request {
+        self.filters.push(Filter::new(name, patterns));
+        self
+    }
+}
+
+/// The picker as a form uses it: one question open at a time, remembering what it was asked for.
+pub struct Browse<T> {
+    /// The picker program (tests use a stand-in).
+    pub program: PathBuf,
+    /// Variables for it (set by a program that is itself the display).
+    pub env: Vec<(String, String)>,
+    open: Option<(T, Picking)>,
+}
+impl<T> Default for Browse<T> {
+    fn default() -> Self {
+        Browse { program: program(), env: vec![], open: None }
+    }
+}
+impl<T> Browse<T> {
+    /// Ask. A question still open is withdrawn.
+    pub fn ask(&mut self, what: T, r: &Request) -> Result<(), String> {
+        self.open = None;
+        self.open = Some((what, Picking::start_in(&self.program, r, &self.env)?));
+        Ok(())
+    }
+    pub fn busy(&self) -> bool {
+        self.open.is_some()
+    }
+    /// Once answered: what it was for, and the paths chosen (none: cancelled).
+    pub fn poll(&mut self) -> Option<(T, Vec<PathBuf>)> {
+        let answer = self.open.as_mut()?.1.poll()?;
+        let (what, _) = self.open.take()?;
+        Some((what, answer.map(|a| a.paths()).unwrap_or_default()))
+    }
+}
+
 /// Files, beside the running program (or what `GLASS_PICKER` names).
 pub fn program() -> PathBuf {
     std::env::var_os("GLASS_PICKER").map_or_else(|| crate::beside_program("glass-files").into(), PathBuf::from)
@@ -253,6 +336,31 @@ mod tests {
         let back = Answer::of(&paths, 0);
         assert!(back.uris[0].starts_with("file:///tmp/a%20b%23%3F"), "{:?}", back.uris);
         assert_eq!(back.paths(), paths);
+    }
+    #[test]
+    fn forms_start_the_picker_where_the_box_points() {
+        let d = std::env::temp_dir().join(format!("nacre-picker-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("sub")).unwrap();
+        let typed = d.join("sub/missing/a.txt").display().to_string();
+        let r = Request::save("Save", "x.pdf").from_typed(&typed);
+        assert_eq!((r.dir.clone(), r.name.as_str()), (Some(d.join("sub")), "a.txt"));
+        assert_eq!(Request::folder("F").from_typed(&d.display().to_string()).dir, Some(d.clone()));
+        assert_eq!(expand("~/a b", Path::new("/h")), PathBuf::from("/h/a b"));
+        assert_eq!(expand(" ~ ", Path::new("/h")), PathBuf::from("/h"));
+        assert_eq!(expand("~other/x", Path::new("/h")), PathBuf::from("~other/x"));
+        // a stand-in answers; what was asked for comes back with it
+        let script = d.join("stand-in");
+        std::fs::write(&script, "#!/bin/sh\necho \"{\\\"uris\\\":[\\\"file://$ANSWER\\\"],\\\"filter\\\":0}\"\n").unwrap();
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let mut b: Browse<u8> = Browse { program: script, env: vec![("ANSWER".into(), "/tmp/chosen".into())], open: None };
+        b.ask(7, &Request::open("Choose")).unwrap();
+        let answer = (0..500).find_map(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            b.poll()
+        });
+        assert_eq!(answer, Some((7, vec![PathBuf::from("/tmp/chosen")])));
+        assert!(!b.busy());
+        std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]
     fn kinds_of_file_are_recognised() {
