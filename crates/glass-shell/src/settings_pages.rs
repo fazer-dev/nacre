@@ -37,7 +37,10 @@ pub const P_UPDATES: usize = 30;
 pub const P_PRINTERS: usize = 31;
 pub const P_DRIVES: usize = 32;
 pub const P_THEMES: usize = 33;
-pub const N_PAGES: usize = 34;
+pub const P_NET_DETAILS: usize = 34;
+pub const P_NET_SAVED: usize = 35;
+pub const P_NET_VPN: usize = 36;
+pub const N_PAGES: usize = 37;
 
 pub struct PageDef {
     pub id: usize,
@@ -92,6 +95,9 @@ pub static PAGES: &[PageDef] = pages![
     P_PRINTERS, "Printers", "Printers, their settings and the queue", Printer, None, |d, c, _| d.page_printers(c);
     P_DRIVES, "Drives", "Sticks, cards and external disks", Software, None, |d, c, _| d.page_drives(c);
     P_THEMES, "Themes", "One choice for wallpaper, glass, taskbar, font and widgets", Appearance, Some(P_APPEARANCE), |d, c, _| d.page_themes(c);
+    P_NET_DETAILS, "Connection Details", "Addresses, DNS, metering and private hardware address", Network, Some(P_NETWORK), |d, c, _| d.page_net_details(c);
+    P_NET_SAVED, "Saved Networks", "Forget a network or join a hidden one", Network, Some(P_NETWORK), |d, c, _| d.page_net_saved(c);
+    P_NET_VPN, "VPN", "WireGuard, other VPNs and Tailscale", Network, Some(P_NETWORK), |d, c, _| d.page_net_vpn(c);
 ];
 
 /// The sidebar, grouped like macOS System Settings: connectivity, attention, the system and its look, people, input.

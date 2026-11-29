@@ -996,6 +996,7 @@ impl Compositor {
         desktop.media_enabled = std::env::var("GLASS_SERVICES").map_or(true, |v| v != "fake");
         if desktop.media_enabled {
             desktop.set_package_system(std::sync::Arc::new(glass_pkg::Real));
+            desktop.net.enabled = true;
             // Spotlight's file index, built and kept fresh in the background
             if let Some(home) = std::env::var_os("HOME") {
                 desktop.start_search(home.into());

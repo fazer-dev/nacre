@@ -101,6 +101,8 @@ pub(crate) mod fonts_ui;
 pub(crate) mod wallpaper_ui;
 #[path = "themes_ui.rs"]
 pub mod themes_ui;
+#[path = "net_ui.rs"]
+pub mod net_ui;
 pub use wallpaper_ui::{AddPicker, CropEditor};
 pub use polkit_ui::PolkitDialog;
 #[path = "accounts_ui.rs"]
@@ -397,6 +399,8 @@ pub struct Desktop {
     pub font_ui: Option<fonts_ui::FontPicker>,
     pub font_job: Option<fonts_ui::Job>,
     pub font_msg: Option<String>,
+    /// Network details beyond Wi-Fi (Settings), off until a real session switches it on.
+    pub net: net_ui::Net,
     /// A theme's font waiting for another download to finish.
     pub wanted_font: Option<String>,
     /// Google's font list being fetched.
@@ -713,6 +717,7 @@ impl Desktop {
             font_ui: None,
             font_job: None,
             font_msg: None,
+            net: Default::default(),
             fonts_cache: None,
             wanted_font: None,
             font_list_job: None,
@@ -2265,6 +2270,7 @@ impl Desktop {
     }
     fn draw_frame(&mut self, dt_ms: f32, c: &mut Canvas) -> bool {
         self.poll_font_job();
+        self.poll_net();
         self.poll_screencast();
         self.poll_tasks();
         self.poll_drives();

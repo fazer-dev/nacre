@@ -158,3 +158,4 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 
 | 10.8 | SSH manager | 🟡 | saved and configured computers, tabs with terminals, keys, this computer's server (docs/SSH.md; tested with stand-ins only) |
 | 10.9 | Remote Desktop | 🟡 | Moonlight client, Sunshine host and pairing, Tailscale for other networks (docs/REMOTE_DESKTOP.md; tested with stand-ins only) |
+| 10.10 | Networking settings and firewall | 🟡 | connection details and DNS, saved/hidden networks, WireGuard, hotspot, airplane mode, check; firewall scopes, open ports, blocked log (docs/NETWORKING.md, docs/FIREWALL.md; stand-ins only) |

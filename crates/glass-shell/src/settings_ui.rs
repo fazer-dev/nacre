@@ -446,7 +446,7 @@ impl Desktop {
             self.row_info(c, "Wi-Fi", "No adapter found");
             c.text(self.sp.x + 4.0, self.sp.y, "Wired connections are managed by NetworkManager.", 12.0, false, t.text_dim);
             self.sp.y += 20.0;
-            return;
+            return self.network_extras(c);
         }
         self.card(c, row_h());
         let v = self.row_toggle(c, "Wi-Fi", &s.busy.clone().unwrap_or_else(|| s.wifi_status()), s.wifi_on);
@@ -454,7 +454,7 @@ impl Desktop {
             self.svc(Cmd::WifiPower(v));
         }
         if !s.wifi_on {
-            return;
+            return self.network_extras(c);
         }
         self.caption(c, "Networks");
         let n = s.wifi_list.len();
@@ -513,6 +513,7 @@ impl Desktop {
                 c.stroke_rrect(f.inset(0.5), 10.0, 1.0, if self.net_input { t.accent } else { t.wash(50) });
                 if self.ui.hover(f) && self.ui.clicked {
                     self.net_input = true;
+                    self.net.focus = None;
                     self.ui.focus = None;
                 }
                 if self.net_input && is_top {
@@ -566,6 +567,7 @@ impl Desktop {
             }
         }
         self.error_line(c);
+        self.network_extras(c);
     }
 
     pub(super) fn page_bluetooth(&mut self, c: &mut Canvas) {
