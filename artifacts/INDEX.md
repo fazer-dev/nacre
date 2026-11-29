@@ -51,3 +51,6 @@
 
 ## Round 35
 - [20261129T174344Z-35-fonts-remote-ssh-network](artifacts/releases/20261129T174344Z-35-fonts-remote-ssh-network/release-notes.md) — Google and widget fonts, SSH, Remote Desktop, firewall, networking
+
+## Round 36
+- [20261129T211915Z-36-picker-and-cursor](artifacts/releases/20261129T211915Z-36-picker-and-cursor/release-notes.md) — cursor placement in every text box, Claude Code prompt clicks, file picker wherever a path is set

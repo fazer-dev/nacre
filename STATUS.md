@@ -61,6 +61,14 @@ Installing and booting ("installation and boot menus WAY more clean")
 - [x] 15 Flathub icons, pictures and descriptions in Software
 - [x] Added during the round (owner): Cloud Sync, a weekly Google Drive / folder sync (real Google Drive untested; real rclone checked on local folders)
 
+## Round 36 (2026-11-29) — owner: the file picker everywhere a path is set; click to place the cursor in text boxes
+- [x] File picker wherever a file or folder path is set (table in docs/FILES.md; buttons tested with a stand-in)
+- [x] Text boxes place the cursor where clicked (shared `glass_ui::caret` / `field`)
+- [x] Claude Code's prompt in Claude Studio takes clicks (checked against Claude Code 2.1.332, isolated)
+Code 77ab149. Full serial run: 452 passed, 11 ignored. Built and installed. Not tried by hand in the installed
+session; images not rebuilt. Evidence: artifacts/releases/20261129T211915Z-36-picker-and-cursor. **Done 2026-11-29.**
+Next: nothing pending; the owner closes and reopens Nacre. Run full suites with `-- --test-threads=1`.
+
 ## Round 35 (2026-11-29) — owner: fonts, Remote Desktop, SSH, firewall and networking
 - [x] Font settings for widgets (font, size, bold; all or each)
 - [x] Any Google font as the system font (full catalogue; real downloads checked into a temporary folder)
