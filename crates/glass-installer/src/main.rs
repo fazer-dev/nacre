@@ -101,8 +101,12 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::PixelDelta(p) => -(p.y as f32) / 40.0,
                 });
             }
-            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
-            WindowEvent::CursorMoved { position, .. } => self.inst.mouse = (position.x as f32, position.y as f32),
+            WindowEvent::ModifiersChanged(m) => {
+                self.mods = m.state();
+                self.inst.shift = self.mods.shift_key();
+            }
+            WindowEvent::CursorMoved { position, .. } => self.inst.moved(position.x as f32, position.y as f32),
+            WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => self.inst.release(),
             // the mouse's back button is the Back button (it does nothing while installing)
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Back, .. } => self.inst.back(),
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {

@@ -3,6 +3,8 @@
 use glass_installer::choices;
 use glass_installer::partition_ui::Editor;
 use glass_installer::*;
+use glass_ui::caret::{Caret, Style};
+use glass_ui::edit::{Mods, Outcome};
 use glass_ui::{Canvas, Rect, Settings, Tokens, hello};
 use std::io::Write;
 use std::sync::mpsc::{Receiver, channel};
@@ -104,6 +106,11 @@ pub struct Installer {
     pub hits: Vec<(Rect, Hit)>,
     pub order: Vec<Hit>,
     pub mouse: (f32, f32),
+    /// Shift is held (a click then selects up to there).
+    pub shift: bool,
+    /// The cursors of the text fields, and the one the pointer is selecting in.
+    carets: [Caret; 9],
+    held: Option<usize>,
     pub zoom: f32,
     timezones: Vec<(String, String)>,
     locales: Vec<(String, String)>,
@@ -142,6 +149,9 @@ impl Installer {
             editor,
             editor_hits: vec![],
             fields,
+            shift: false,
+            carets: Default::default(),
+            held: None,
             encrypt: preset.encrypt.unwrap_or(false),
             autologin: preset.autologin.unwrap_or(false),
             login_screen: preset.login_screen.unwrap_or(true),
@@ -581,26 +591,41 @@ impl Installer {
             _ => {}
         }
         match self.order.get(self.focus).copied() {
-            Some(Hit::Field(i)) => match k {
-                Key::Named(NamedKey::Backspace) => {
-                    self.fields[i].pop();
-                    self.error.clear();
-                }
-                Key::Named(NamedKey::Space) => {
-                    self.fields[i].push(' ');
-                    self.error.clear();
-                }
-                _ => {
-                    if let Some(t) = text {
-                        if self.fields[i].chars().count() < 128 {
-                            self.fields[i].extend(t.chars().filter(|c| !c.is_control()));
-                            self.error.clear();
+            Some(Hit::Field(i)) => {
+                let m = Mods { ctrl: mods.control_key(), alt: mods.alt_key(), shift: mods.shift_key() };
+                let secret = matches!(i, PASS | PASS2 | PHRASE | PHRASE2);
+                let before = self.fields[i].clone();
+                if let Some(key) = glass_app::translate(k, text, m) {
+                    match self.carets[i].key(&mut self.fields[i], key, m, 128, secret) {
+                        Outcome::Copy(t, _) => drop(glass_app::clipboard::copy(&t)),
+                        Outcome::Paste => {
+                            if let Some(t) = glass_app::clipboard::paste() {
+                                self.carets[i].insert(&mut self.fields[i], t.lines().next().unwrap_or(""), 128);
+                            }
                         }
+                        _ => {}
                     }
+                } else if let Some(t) = text {
+                    self.carets[i].insert(&mut self.fields[i], t, 128);
                 }
-            },
+                if self.fields[i] != before {
+                    self.error.clear();
+                }
+            }
             Some(h) if matches!(k, Key::Named(NamedKey::Space)) => self.activate(h),
             _ => {}
+        }
+    }
+    /// The pointer moved (in window units).
+    pub fn moved(&mut self, x: f32, y: f32) {
+        self.mouse = (x, y);
+        if let Some(i) = self.held {
+            self.carets[i].drag(&self.fields[i], x / self.zoom);
+        }
+    }
+    pub fn release(&mut self) {
+        if let Some(i) = self.held.take() {
+            self.carets[i].release();
         }
     }
     pub fn click(&mut self, x: f32, y: f32) {
@@ -616,6 +641,13 @@ impl Installer {
             return;
         }
         let hit = self.hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, h)| *h);
+        if let Some(Hit::Field(i)) = hit {
+            if !DROPDOWNS.contains(&i) {
+                // the cursor goes where the box was clicked
+                self.carets[i].press(&self.fields[i], x, self.shift);
+                self.held = Some(i);
+            }
+        }
         if let Some(h) = hit {
             if let Some(p) = self.order.iter().position(|o| *o == h) {
                 self.focus = p;
@@ -995,12 +1027,8 @@ impl Installer {
         }
         c.fill_rrect(box_r, 9.0, t.wash(20));
         c.stroke_rrect(box_r.inset(0.5), 9.0, if focused { 2.0 } else { 1.0 }, if focused { t.accent } else { t.wash(34) });
-        let shown = if mask { "•".repeat(self.fields[i].chars().count()) } else { self.fields[i].clone() };
-        let shown = c.ellipsize(&shown, 14.0, false, box_r.w - 28.0);
-        let wd = c.text(box_r.x + 12.0, box_r.y + 21.0, &shown, 14.0, false, t.text);
-        if focused {
-            c.fill_rrect(Rect::new(box_r.x + 13.0 + wd, box_r.y + 7.0, 2.0, 18.0), 1.0, t.accent);
-        }
+        let area = Rect::new(box_r.x + 12.0, box_r.y, box_r.w - 24.0, box_r.h);
+        self.carets[i].draw(c, area, &self.fields[i], &Style::new(&t, 14.0, "").secret(mask), focused);
     }
     fn check(&mut self, c: &mut Canvas, r: Rect, label: &str, on: bool, hit: Hit) {
         let t = self.tokens.clone();
@@ -1180,6 +1208,41 @@ mod tests {
         finish(&mut i);
         i.render(&mut c);
         shot(&c, "inst-flash-5-done.png");
+    }
+
+    #[test]
+    fn a_click_moves_the_cursor_in_the_boxes() {
+        let mut i = installer(Mode::Live);
+        let mut c = Canvas::new(940, 660);
+        begin(&mut i, &mut c);
+        press(&mut i, &mut c, Hit::Next);
+        press(&mut i, &mut c, Hit::Next);
+        press(&mut i, &mut c, Hit::Disk(0));
+        press(&mut i, &mut c, Hit::Next);
+        press(&mut i, &mut c, Hit::Next);
+        assert_eq!(i.page, Page::Account);
+        i.fields[HOST].clear();
+        typed(&mut i, &mut c, HOST, "nacrebox");
+        let r = i.hits.iter().find(|(_, h)| *h == Hit::Field(HOST)).unwrap().0;
+        let x = r.x + 12.0 + c.text_width("nacre", 14.0, false);
+        i.click(x * i.zoom, (r.y + 34.0) * i.zoom);
+        i.release();
+        let key = |i: &mut Installer, s: &str| i.key(&Key::Character(s.into()), Some(s), ModifiersState::empty());
+        key(&mut i, "-");
+        assert_eq!(i.fields[HOST], "nacre-box");
+        // dots take clicks too
+        typed(&mut i, &mut c, PASS, "pearl123");
+        let r = i.hits.iter().find(|(_, h)| *h == Hit::Field(PASS)).unwrap().0;
+        let x = r.x + 12.0 + 5.0 * c.text_width("•", 14.0, false);
+        i.click(x * i.zoom, (r.y + 34.0) * i.zoom);
+        i.release();
+        key(&mut i, "!");
+        assert_eq!(i.fields[PASS], "pearl!123");
+        i.render(&mut c);
+        i.key(&Key::Named(NamedKey::Backspace), None, ModifiersState::empty());
+        i.key(&Key::Named(NamedKey::Home), None, ModifiersState::empty());
+        i.key(&Key::Named(NamedKey::Delete), None, ModifiersState::empty());
+        assert_eq!(i.fields[PASS], "earl123");
     }
 
     #[test]
