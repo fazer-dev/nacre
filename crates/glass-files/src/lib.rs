@@ -824,6 +824,9 @@ impl Files {
     pub fn mouse_move(&mut self, x: f32, y: f32) {
         self.mx = x;
         self.my = y;
+        for f in self.text_fields() {
+            f.drag(x);
+        }
         match self.drag.clone() {
             Some(Drag::Pending { x: sx, y: sy, band: true, .. }) if (x - sx).hypot(y - sy) > 6.0 => {
                 self.last_click = None;
@@ -897,18 +900,31 @@ impl Files {
         self.drag = None;
         self.pending_single = None;
         if self.dialog.is_some() {
-            return self.dialog_click(x, y);
+            return self.dialog_click(x, y, m.shift);
         }
         if self.overlay_click(x, y) {
             return;
         }
         let hit = self.hit_at(x, y);
+        let editing_address = self.focus == Focus::Address;
         let keeps = |h: &str| matches!(h, "address" | "search") || (self.focus == Focus::Name && h.starts_with("choose-"));
         if self.focus != Focus::List && !hit.as_deref().is_some_and(keeps) {
             self.focus = Focus::List;
         }
         if let Some(h) = hit {
-            return self.control(&h, m);
+            self.control(&h, m);
+            // in a text box the cursor goes where it was clicked (a first click on the path selects all of it)
+            match h.as_str() {
+                "address" if editing_address => self.address.press(x, m.shift),
+                "search" => self.search_text.press(x, m.shift),
+                "choose-name" => {
+                    if let Some(c) = self.choosing.as_mut() {
+                        c.name.press(x, m.shift);
+                    }
+                }
+                _ => {}
+            }
+            return;
         }
         let l = self.list_rect();
         if !l.contains(x, y) {
@@ -957,6 +973,9 @@ impl Files {
     pub fn release(&mut self, x: f32, y: f32, m: Mods) {
         self.mx = x;
         self.my = y;
+        for f in self.text_fields() {
+            f.release();
+        }
         self.name_from_selection();
         match self.drag.take() {
             Some(Drag::Items { paths, .. }) => self.drop_on(paths, x, y, m),
@@ -1143,7 +1162,8 @@ impl Files {
                 self.focus = Focus::Search;
                 if self.search_text.text.is_empty() && !self.b().filter.is_empty() {
                     let f = self.b().filter.clone();
-                    self.search_text.set(&f);
+                    // the words as they were drawn: the press that follows lands where it was aimed
+                    self.search_text.text = f;
                 }
             }
             "search clear" => {

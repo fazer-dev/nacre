@@ -163,8 +163,7 @@ impl Files {
         // the address bar: breadcrumbs, or the path as text while editing
         self.hits.push(("address".into(), address));
         if self.focus == Focus::Address {
-            let field = self.address.clone();
-            field.draw(c, address, &t, true, "Path");
+            self.address.draw(c, address, &t, true, "Path");
         } else {
             c.fill_rrect(address, 9.0, t.wash(14));
             c.stroke_rrect(address.inset(0.5), 9.0, 1.0, t.wash(30));
@@ -219,6 +218,7 @@ impl Files {
             field.set(&f);
         }
         field.draw(c, search, &t, self.focus == Focus::Search, "Search");
+        self.search_text.caret = field.caret.clone();
         if !field.text.is_empty() {
             let x = Rect::new(search.right() - 28.0, search.y + 4.0, 24.0, 24.0);
             c.fill_rrect(x, 6.0, if t.opaque { t.opaque_field } else { t.wash(18) });

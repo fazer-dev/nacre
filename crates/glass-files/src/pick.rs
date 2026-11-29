@@ -197,7 +197,7 @@ impl Files {
     }
     pub(crate) fn draw_choosing(&mut self, c: &mut Canvas) {
         let Some(ch) = &self.choosing else { return };
-        let (name, mode) = (ch.name.clone(), ch.request.mode);
+        let mode = ch.request.mode;
         let kind = (ch.request.filters.len() > 0).then(|| (ch.request.filters[ch.filter.min(ch.request.filters.len() - 1)].name.clone(), ch.request.filters.len()));
         let t = self.tokens.clone();
         let (sw, top) = (self.sidebar_w(), self.h - crate::STATUS_H - BAR_H);
@@ -233,7 +233,10 @@ impl Files {
             let w = c.text(left, y + 22.0, "Name", 12.5, true, t.text_dim);
             left += w + 10.0;
             let field = Rect::new(left, y, (right - left).max(60.0), 34.0);
-            name.draw(c, field, &t, self.focus == Focus::Name, "File name");
+            let focused = self.focus == Focus::Name;
+            if let Some(ch) = self.choosing.as_mut() {
+                ch.name.draw(c, field, &t, focused, "File name");
+            }
             self.hits.push(("choose-name".into(), field));
         } else {
             let words = match mode {

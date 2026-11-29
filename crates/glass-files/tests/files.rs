@@ -1346,3 +1346,63 @@ fn files_is_the_file_picker() {
     f.key(Key::Escape, Mods::default());
     assert_eq!(answer(&f), None);
 }
+
+#[test]
+fn clicking_in_a_text_box_moves_the_cursor_there() {
+    use glass_ui::picker::{Mode, Request};
+    let fix = fixture("boxes");
+    let root = fix.root.as_path();
+    // where the boundary after `before` is, in a box whose words start 12 in from its left
+    let at = |f: &mut Files, hit: &str, before: &str| {
+        let mut c = draw(f);
+        let r = f.hit(hit).unwrap_or_else(|| panic!("no control {hit}"));
+        (r.x + 12.0 + c.text_width(before, 14.0, false), r.y + r.h / 2.0)
+    };
+    // saving: the name box
+    let (mut f, _) = app(root);
+    f.choose(Request { mode: Mode::Save, name: "report.txt".into(), dir: Some(root.join("Documents")), ..Default::default() });
+    let (x, y) = at(&mut f, "choose-name", "rep");
+    f.click(x, y, 1000.0);
+    ch(&mut f, "X");
+    assert_eq!(f.choosing.as_ref().unwrap().name.text, "repXort.txt");
+    // a drag selects; typing replaces what was selected
+    let (a, y) = at(&mut f, "choose-name", "");
+    let (b, _) = at(&mut f, "choose-name", "repX");
+    f.press(a, y, 9000.0, Mods::default());
+    f.mouse_move(b, y);
+    f.release(b, y, Mods::default());
+    ch(&mut f, "My ");
+    assert_eq!(f.choosing.as_ref().unwrap().name.text, "My ort.txt");
+    // the path bar: the first click selects all of it, the next one places the cursor
+    let (mut f, _) = app(root);
+    press(&mut f, "address");
+    let path = root.display().to_string();
+    assert_eq!(f.address.text, path);
+    // the end of a long path is in view; typing at the end of the cursor's place goes there
+    f.key(Key::Home, Mods::default());
+    let (x, y) = at(&mut f, "address", "/tm");
+    f.click(x, y, 20_000.0);
+    ch(&mut f, "Q");
+    assert_eq!(f.address.text, format!("/tmQ{}", &path[3..]));
+    k(&mut f, Key::Escape);
+    // search
+    press(&mut f, "search");
+    ch(&mut f, "abcd");
+    let (x, y) = at(&mut f, "search", "ab");
+    f.click(x, y, 30_000.0);
+    ch(&mut f, "Z");
+    assert_eq!(f.search_text.text, "abZcd");
+    k(&mut f, Key::Escape);
+    // renaming
+    let (mut f, _) = app(root);
+    f.navigate(root.to_path_buf());
+    draw(&mut f);
+    pick(&mut f, "Alpha");
+    k(&mut f, Key::F2);
+    draw(&mut f);
+    let (x, y) = at(&mut f, "dialog:field", "Al");
+    f.click(x, y, 40_000.0);
+    ch(&mut f, "-");
+    k(&mut f, Key::Enter);
+    assert!(root.join("Al-pha").is_dir(), "{:?}", names(&f));
+}

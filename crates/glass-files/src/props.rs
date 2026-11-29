@@ -516,7 +516,7 @@ impl Files {
         self.hits.push((format!("dialog:{hit}"), r));
     }
     /// Draw the window's contents inside `r`; returns the bottom buttons (label, hit, primary).
-    pub(crate) fn draw_props(&mut self, c: &mut Canvas, r: Rect, p: &Properties) -> Vec<(String, String, bool)> {
+    pub(crate) fn draw_props(&mut self, c: &mut Canvas, r: Rect, p: &mut Properties) -> Vec<(String, String, bool)> {
         let t = self.tokens.clone();
         let x = r.x + 20.0;
         let inner = r.w - 40.0;

@@ -2,111 +2,62 @@
 use super::*;
 use crate::ops::{Answer, Job, Resolve};
 use glass_ui::Canvas;
+use glass_ui::caret::{Caret, Style};
 use crate::props::Properties;
 
 /// A one-line text field.
 #[derive(Clone, Debug, Default)]
 pub struct TextField {
     pub text: String,
-    /// Byte position of the cursor.
-    pub cursor: usize,
-    /// Selected from the start up to here (typing replaces it).
-    pub selected: usize,
+    pub caret: Caret,
     /// Show dots (passwords).
     pub secret: bool,
 }
 impl TextField {
     pub fn set(&mut self, s: &str) {
         self.text = s.to_string();
-        self.cursor = s.len();
-        self.selected = 0;
+        self.caret.reset();
     }
     pub fn select_all(&mut self) {
-        self.selected = self.text.len();
-        self.cursor = self.text.len();
+        self.caret.select_all(&self.text);
     }
     /// Select the name without its extension (what renaming usually changes).
     pub fn select_stem(&mut self) {
         let end = self.text.rfind('.').filter(|&i| i > 0).unwrap_or(self.text.len());
-        self.selected = end;
-        self.cursor = end;
-    }
-    fn replace_selection(&mut self) -> bool {
-        if self.selected == 0 {
-            return false;
-        }
-        self.text.replace_range(..self.selected.min(self.text.len()), "");
-        self.cursor = 0;
-        self.selected = 0;
-        true
-    }
-    fn prev(&self) -> usize {
-        self.text[..self.cursor].char_indices().next_back().map(|(i, _)| i).unwrap_or(0)
-    }
-    fn next(&self) -> usize {
-        self.text[self.cursor..].chars().next().map(|c| self.cursor + c.len_utf8()).unwrap_or(self.cursor)
+        self.caret.select(&self.text, 0, end);
     }
     pub fn key(&mut self, k: &Key, m: Mods) {
-        match k {
-            Key::Char(s) if m.ctrl && s.eq_ignore_ascii_case("a") => self.select_all(),
-            Key::Char(s) if !m.ctrl && !m.alt => {
-                self.replace_selection();
-                let s: String = s.chars().filter(|c| !c.is_control()).collect();
-                if self.text.len() + s.len() <= 4096 {
-                    self.text.insert_str(self.cursor, &s);
-                    self.cursor += s.len();
-                }
-            }
-            Key::Backspace => {
-                if !self.replace_selection() && self.cursor > 0 {
-                    let p = self.prev();
-                    self.text.replace_range(p..self.cursor, "");
-                    self.cursor = p;
-                }
-            }
-            Key::Delete => {
-                if !self.replace_selection() && self.cursor < self.text.len() {
-                    let n = self.next();
-                    self.text.replace_range(self.cursor..n, "");
-                }
-            }
-            Key::Left => {
-                self.cursor = if self.selected > 0 { 0 } else { self.prev() };
-                self.selected = 0;
-            }
-            Key::Right => {
-                self.cursor = if self.selected > 0 { self.selected } else { self.next() };
-                self.selected = 0;
-            }
-            Key::Home => (self.cursor, self.selected) = (0, 0),
-            Key::End => (self.cursor, self.selected) = (self.text.len(), 0),
-            _ => {}
-        }
+        use glass_ui::edit::Key as E;
+        let key = match k {
+            Key::Char(s) if m.ctrl && s.eq_ignore_ascii_case("a") => return self.select_all(),
+            Key::Char(s) if !m.ctrl && !m.alt => return self.caret.insert(&mut self.text, s, 4096),
+            Key::Backspace => E::Backspace,
+            Key::Delete => E::Delete,
+            Key::Left => E::Left,
+            Key::Right => E::Right,
+            Key::Home => E::Home,
+            Key::End => E::End,
+            _ => return,
+        };
+        // Shift+Delete only deletes here
+        let shift = m.shift && key != E::Delete;
+        self.caret.key(&mut self.text, key, glass_ui::edit::Mods { ctrl: m.ctrl, alt: m.alt, shift }, 4096, self.secret);
     }
-    pub fn draw(&self, c: &mut Canvas, r: Rect, t: &Tokens, focused: bool, placeholder: &str) {
+    /// The pointer went down in the box at `x`: the cursor goes there.
+    pub fn press(&mut self, x: f32, extend: bool) {
+        self.caret.press(&self.text, x, extend);
+    }
+    pub fn drag(&mut self, x: f32) {
+        self.caret.drag(&self.text, x);
+    }
+    pub fn release(&mut self) {
+        self.caret.release();
+    }
+    pub fn draw(&mut self, c: &mut Canvas, r: Rect, t: &Tokens, focused: bool, placeholder: &str) {
         c.fill_rrect(r, 8.0, if t.opaque { t.opaque_field } else { t.wash(24) });
         c.stroke_rrect(r.inset(0.5), 8.0, if focused { 1.8 } else { 1.0 }, if focused { t.accent } else { t.wash(48) });
-        c.push_clip(Rect::new(r.x + 6.0, r.y, r.w - 12.0, r.h));
-        let shown = if self.secret { "•".repeat(self.text.chars().count()) } else { self.text.clone() };
-        let before = if self.secret { "•".repeat(self.text[..self.cursor].chars().count()) } else { self.text[..self.cursor].to_string() };
-        // scroll so the cursor stays in view
-        let cw = c.text_width(&before, 14.0, false);
-        let shift = (cw - (r.w - 28.0)).max(0.0);
-        let x = r.x + 12.0 - shift;
-        if focused && self.selected > 0 {
-            let sel = if self.secret { "•".repeat(self.text[..self.selected].chars().count()) } else { self.text[..self.selected].to_string() };
-            let w = c.text_width(&sel, 14.0, false);
-            c.fill_rrect(Rect::new(x - 1.0, r.y + 6.0, w + 2.0, r.h - 12.0), 3.0, [t.accent[0], t.accent[1], t.accent[2], 120]);
-        }
-        if shown.is_empty() {
-            c.text(r.x + 12.0, r.y + r.h / 2.0 + 5.0, placeholder, 13.0, false, t.text_dim);
-        } else {
-            c.text(x, r.y + r.h / 2.0 + 5.0, &shown, 14.0, false, t.text);
-        }
-        if focused && self.selected == 0 {
-            c.fill_rrect(Rect::new(x + cw + 0.5, r.y + 7.0, 1.5, r.h - 14.0), 0.7, t.text);
-        }
-        c.pop_clip();
+        let area = Rect::new(r.x + 12.0, r.y, (r.w - 24.0).max(1.0), r.h);
+        self.caret.draw(c, area, &self.text, &Style::new(t, 14.0, placeholder).secret(self.secret), focused);
     }
 }
 
@@ -244,9 +195,35 @@ impl Files {
             },
         }
     }
-    pub(crate) fn dialog_click(&mut self, x: f32, y: f32) {
+    pub(crate) fn dialog_click(&mut self, x: f32, y: f32, extend: bool) {
         let Some(h) = self.hits.iter().rev().find(|(l, r)| l.starts_with("dialog:") && r.contains(x, y)).map(|(l, _)| l["dialog:".len()..].to_string()) else { return };
-        self.dialog_button(&h);
+        // the first click on the name in Properties selects it; after that clicks move the cursor
+        let typing = matches!(&self.dialog, Some(Dialog::Props(p)) if p.typing == crate::props::Typing::Name);
+        if !(h == "name" && typing) {
+            self.dialog_button(&h);
+            if h == "name" {
+                return;
+            }
+        }
+        match (&mut self.dialog, h.as_str()) {
+            (Some(Dialog::Name { field, .. } | Dialog::Password { field, .. }), "field") => field.press(x, extend),
+            (Some(Dialog::Props(p)), "name") => p.name.press(x, extend),
+            (Some(Dialog::Props(p)), "compare") => p.compare.press(x, extend),
+            _ => {}
+        }
+    }
+    /// Every text field there is just now.
+    pub(crate) fn text_fields(&mut self) -> Vec<&mut TextField> {
+        let mut all = vec![&mut self.address, &mut self.search_text];
+        if let Some(c) = self.choosing.as_mut() {
+            all.push(&mut c.name);
+        }
+        match self.dialog.as_mut() {
+            Some(Dialog::Name { field, .. } | Dialog::Password { field, .. }) => all.push(field),
+            Some(Dialog::Props(p)) => all.extend([&mut p.name, &mut p.compare]),
+            _ => {}
+        }
+        all
     }
     /// A button (or box) of the open dialog.
     pub fn dialog_button(&mut self, label: &str) {
@@ -406,7 +383,7 @@ impl Files {
 
     // ------------------------------------------------------------------ drawing
     pub(crate) fn draw_dialog(&mut self, c: &mut Canvas) {
-        let Some(d) = self.dialog.take() else { return };
+        let Some(mut d) = self.dialog.take() else { return };
         let t = self.tokens.clone();
         let (w, h) = (self.w, self.h);
         c.fill_rrect(Rect::new(0.0, 0.0, w, h), 0.0, [0, 0, 0, 120]);
@@ -432,10 +409,12 @@ impl Files {
             let s = c.ellipsize(s, 16.0, true, inner);
             c.text(x, r.y + 32.0, &s, 16.0, true, t.text);
         };
-        match &d {
+        match &mut d {
             Dialog::Name { title: head, field, action, error, format } => {
                 title(c, head);
-                field.draw(c, Rect::new(x, r.y + 48.0, inner, 34.0), &t, true, "Name");
+                let box_r = Rect::new(x, r.y + 48.0, inner, 34.0);
+                field.draw(c, box_r, &t, true, "Name");
+                self.hits.push(("dialog:field".into(), box_r));
                 if let NameAction::Compress(_) = action {
                     let mut bx = x;
                     for f in archive::Format::ALL {
@@ -495,7 +474,9 @@ impl Files {
                 title(c, "Password needed");
                 let line = c.ellipsize(&format!("“{}” is encrypted.", name_of(archive)), 13.0, false, inner);
                 c.text(x, r.y + 56.0, &line, 13.0, false, t.text);
-                field.draw(c, Rect::new(x, r.y + 70.0, inner, 34.0), &t, true, "Password");
+                let box_r = Rect::new(x, r.y + 70.0, inner, 34.0);
+                field.draw(c, box_r, &t, true, "Password");
+                self.hits.push(("dialog:field".into(), box_r));
                 if *wrong {
                     c.text(x, r.y + 124.0, "That password did not work.", 12.0, false, t.danger);
                 }
