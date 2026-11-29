@@ -1,6 +1,7 @@
 //! Reader: a Markdown document formatted, with contents, links, find and live reload. It never changes the file.
+use glass_ui::caret::{self, Caret};
 use glass_app::{Button, Program, Request};
-use glass_ui::edit::{Key, Mods};
+use glass_ui::edit::{Key, Mods, Outcome};
 use glass_ui::markdown::{self, Doc, Style};
 use glass_ui::{Canvas, Rect, Settings, Tokens};
 use serde::{Deserialize, Serialize};
@@ -34,6 +35,7 @@ impl Default for Prefs {
 
 struct Find {
     query: String,
+    caret: Caret,
     /// Matches in the laid-out document.
     hits: Vec<Vec<Rect>>,
     current: usize,
@@ -297,7 +299,7 @@ impl Reader {
         self.save_prefs();
     }
     fn open_find(&mut self) {
-        let f = self.find.get_or_insert(Find { query: String::new(), hits: vec![], current: 0, stale: true });
+        let f = self.find.get_or_insert(Find { query: String::new(), caret: Caret::default(), hits: vec![], current: 0, stale: true });
         f.stale = true;
     }
     fn step_find(&mut self, back: bool) {
@@ -519,16 +521,11 @@ impl Reader {
         c.soft_shadow(r, 12.0, 14.0, 0.5);
         c.fill_rrect(r, 12.0, [t.opaque_surface[0], t.opaque_surface[1], t.opaque_surface[2], 255]);
         c.stroke_rrect(r.inset(0.5), 12.0, 1.0, t.wash(60));
-        c.push_clip(Rect::new(r.x + 8.0, r.y, r.w - 170.0, r.h));
-        if query.is_empty() {
-            c.text(r.x + 14.0, r.y + 25.0, "Find in document", 13.5, false, t.text_dim);
+        let words = Rect::new(r.x + 14.0, r.y + 5.0, (r.w - 186.0).max(20.0), 30.0);
+        self.hits.push(("find-box".into(), words));
+        if let Some(f) = self.find.as_mut() {
+            f.caret.draw(c, words, &query, &caret::Style::new(&t, 13.5, "Find in document"), true);
         }
-        let qw = c.text_width(&query, 13.5, false);
-        // long searches show their end
-        let shift = (qw - (r.w - 186.0)).max(0.0);
-        c.text(r.x + 14.0 - shift, r.y + 25.0, &query, 13.5, false, t.text);
-        c.fill_rrect(Rect::new(r.x + 15.0 - shift + qw, r.y + 11.0, 1.6, 18.0), 0.8, t.accent);
-        c.pop_clip();
         let count = if query.is_empty() { String::new() } else if n == 0 { "none".into() } else { format!("{} of {n}", k + 1) };
         let cw = c.text_width(&count, 12.0, false);
         c.text(r.right() - 112.0 - cw, r.y + 25.0, &count, 12.0, false, t.text_dim);
@@ -685,6 +682,9 @@ impl Program for Reader {
     }
     fn pointer_move(&mut self, x: f32, y: f32) {
         (self.mx, self.my) = (x, y);
+        if let Some(f) = self.find.as_mut() {
+            f.caret.drag(&f.query, x);
+        }
         if let Some(grab) = self.bar_grab {
             if let (Some(b), v) = (self.scrollbar(), self.view()) {
                 let travel = (v.h - 4.0 - b.h).max(1.0);
@@ -692,7 +692,7 @@ impl Program for Reader {
             }
         }
     }
-    fn press(&mut self, button: Button, x: f32, y: f32, _mods: Mods) {
+    fn press(&mut self, button: Button, x: f32, y: f32, mods: Mods) {
         (self.mx, self.my) = (x, y);
         match button {
             Button::Back => return self.go_back(),
@@ -702,6 +702,12 @@ impl Program for Reader {
         }
         // the find box lies over the page: its controls come first
         if let Some(name) = self.hits.iter().rev().find(|h| h.1.contains(x, y)).map(|h| h.0.clone()) {
+            if name == "find-box" {
+                if let Some(f) = self.find.as_mut() {
+                    f.caret.press(&f.query, x, mods.shift);
+                }
+                return;
+            }
             return self.act(&name);
         }
         if let Some(b) = self.scrollbar() {
@@ -722,6 +728,9 @@ impl Program for Reader {
         }
     }
     fn release(&mut self, _button: Button, _x: f32, _y: f32) {
+        if let Some(f) = self.find.as_mut() {
+            f.caret.release();
+        }
         self.bar_grab = None;
     }
     fn wheel(&mut self, lines: f32, _sideways: f32, mods: Mods) {
@@ -736,6 +745,29 @@ impl Program for Reader {
     }
     fn key(&mut self, key: Key, m: Mods) {
         let page = (self.view().h - 50.0).max(60.0);
+        // the keys of the find box while it is open
+        let editing = match key {
+            Key::Left | Key::Right => !m.alt,
+            Key::Home | Key::End | Key::Delete => !m.ctrl && !m.alt,
+            Key::Backspace => !m.alt,
+            Key::Char(c) => !m.alt && (!m.ctrl && !c.is_control() || m.ctrl && matches!(c.to_ascii_lowercase(), 'a' | 'c' | 'x' | 'v') ),
+            _ => false,
+        };
+        if let Some(f) = self.find.as_mut().filter(|_| editing) {
+            // with nothing selected Ctrl+C still copies the document
+            if !(m.ctrl && matches!(key, Key::Char('c')) && f.caret.selection(&f.query).is_empty()) {
+                let before = f.query.clone();
+                match f.caret.key(&mut f.query, key, m, 200, false) {
+                    Outcome::Copy(t, _) => self.requests.push(Request::Copy(t)),
+                    Outcome::Paste => self.requests.push(Request::Paste),
+                    _ => {}
+                }
+                if let Some(f) = self.find.as_mut() {
+                    f.stale |= f.query != before;
+                }
+                return;
+            }
+        }
         if m.ctrl {
             match key {
                 Key::Char('f') => self.open_find(),
@@ -773,23 +805,11 @@ impl Program for Reader {
             }
             return;
         }
-        if let Some(f) = self.find.as_mut() {
+        if self.find.is_some() {
             match key {
                 Key::Escape => return self.find = None,
                 Key::Enter => return self.step_find(m.shift),
                 Key::F(3) => return self.step_find(m.shift),
-                Key::Backspace => {
-                    f.query.pop();
-                    f.stale = true;
-                    return;
-                }
-                Key::Char(c) if !c.is_control() => {
-                    if f.query.chars().count() < 200 {
-                        f.query.push(c);
-                        f.stale = true;
-                    }
-                    return;
-                }
                 _ => {}
             }
         }
@@ -813,7 +833,7 @@ impl Program for Reader {
     }
     fn paste(&mut self, text: Option<String>) {
         if let (Some(f), Some(t)) = (self.find.as_mut(), text) {
-            f.query.extend(t.lines().next().unwrap_or("").chars().filter(|c| !c.is_control()).take(200));
+            f.caret.insert(&mut f.query, t.lines().next().unwrap_or(""), 200);
             f.stale = true;
         }
     }

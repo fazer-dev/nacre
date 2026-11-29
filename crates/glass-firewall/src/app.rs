@@ -2,7 +2,8 @@
 use crate::backend::Backend;
 use crate::ufw::{self, Action, Blocked, Cmd, Dir, Facts, Listener, NewRule, PRESETS, Proto, Rule, Scope};
 use glass_app::{Button, Program, Request};
-use glass_ui::edit::{Key, Mods};
+use glass_ui::caret::{Caret, Style};
+use glass_ui::edit::{Key, Mods, Outcome};
 use glass_ui::{Canvas, Rect, Settings, Tokens};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
@@ -75,6 +76,8 @@ pub struct App {
     pub proto: Proto,
     pub port: String,
     pub from: String,
+    /// The cursors of those two boxes.
+    carets: [Caret; 2],
     pub error: String,
     scroll: usize,
     waiting: Option<Receiver<Done>>,
@@ -99,6 +102,7 @@ pub struct App {
     mouse: (f32, f32),
     zoom: f32,
     tokens: Tokens,
+    requests: Vec<Request>,
 }
 
 /// Lines of `arch-audit` as "package: what is wrong".
@@ -110,7 +114,7 @@ impl App {
     pub fn new(backend: Box<dyn Backend>) -> App {
         let mut backend = backend;
         let facts = backend.facts();
-        App { backend: Arc::new(Mutex::new(backend)), tab: Tab::Firewall, facts, rules: None, action: Action::Allow, dir: Dir::In, proto: Proto::Tcp, port: String::new(), from: String::new(), error: String::new(), scroll: 0, waiting: None, root: PathBuf::from("/"), tools: None, scope: Scope::Local, networks: vec![], offer: None, listeners: None, blocked: None, looking: vec![], audit: None, auditing: None, focus: 0, hits: vec![], order: vec![], mouse: (-1.0, -1.0), zoom: 1.0, tokens: Tokens::from_settings(&Settings::default()) }
+        App { backend: Arc::new(Mutex::new(backend)), tab: Tab::Firewall, facts, rules: None, action: Action::Allow, dir: Dir::In, proto: Proto::Tcp, port: String::new(), from: String::new(), carets: Default::default(), error: String::new(), scroll: 0, waiting: None, root: PathBuf::from("/"), tools: None, scope: Scope::Local, networks: vec![], offer: None, listeners: None, blocked: None, looking: vec![], audit: None, auditing: None, focus: 0, hits: vec![], order: vec![], mouse: (-1.0, -1.0), zoom: 1.0, tokens: Tokens::from_settings(&Settings::default()), requests: vec![] }
     }
     /// Where the helper programs are, and read the local networks.
     pub fn use_tools(&mut self, dir: Option<PathBuf>) {
@@ -371,13 +375,16 @@ impl App {
         self.hits.push((r, hit));
         c.fill_rrect(r, 9.0, t.wash(20));
         c.stroke_rrect(r.inset(0.5), 9.0, if focused { 2.0 } else { 1.0 }, if focused { t.accent } else { t.wash(36) });
-        let value = if hit == Hit::Port { &self.port } else { &self.from };
-        let (shown, col) = if value.is_empty() { (placeholder.to_string(), t.text_dim) } else { (value.clone(), t.text) };
-        let shown = c.ellipsize(&shown, 13.0, false, r.w - 22.0);
-        let w = c.text(r.x + 10.0, r.y + r.h / 2.0 + 4.5, &shown, 13.0, false, col);
-        if focused {
-            let at = if value.is_empty() { 0.0 } else { w };
-            c.fill_rrect(Rect::new(r.x + 11.0 + at, r.y + 6.0, 2.0, r.h - 12.0), 1.0, t.accent);
+        let area = Rect::new(r.x + 10.0, r.y, (r.w - 22.0).max(1.0), r.h);
+        let (caret, value) = if hit == Hit::Port { (&mut self.carets[0], &self.port) } else { (&mut self.carets[1], &self.from) };
+        caret.draw(c, area, value, &Style::new(&t, 13.0, placeholder), focused);
+    }
+    /// A box, its cursor, how long its words may be and which characters belong in it.
+    fn box_of(&mut self, hit: Hit) -> Option<(&mut Caret, &mut String, usize, fn(char) -> bool)> {
+        match hit {
+            Hit::Port => Some((&mut self.carets[0], &mut self.port, 11, |c| c.is_ascii_digit() || c == ':')),
+            Hit::From => Some((&mut self.carets[1], &mut self.from, 50, |c| c.is_ascii_hexdigit() || ".:/".contains(c))),
+            _ => None,
         }
     }
     fn page_firewall(&mut self, c: &mut Canvas, x: f32, cw: f32) {
@@ -673,8 +680,11 @@ impl Program for App {
     }
     fn pointer_move(&mut self, x: f32, y: f32) {
         self.mouse = (x, y);
+        let x = x / self.zoom;
+        self.carets[0].drag(&self.port, x);
+        self.carets[1].drag(&self.from, x);
     }
-    fn press(&mut self, button: Button, x: f32, y: f32, _mods: Mods) {
+    fn press(&mut self, button: Button, x: f32, y: f32, mods: Mods) {
         if button != Button::Left {
             return;
         }
@@ -683,10 +693,15 @@ impl Program for App {
             if let Some(p) = self.order.iter().position(|o| *o == h) {
                 self.focus = p;
             }
+            if let Some((caret, value, ..)) = self.box_of(h) {
+                caret.press(value, x, mods.shift);
+            }
             self.activate(h);
         }
     }
-    fn release(&mut self, _button: Button, _x: f32, _y: f32) {}
+    fn release(&mut self, _button: Button, _x: f32, _y: f32) {
+        self.carets.iter_mut().for_each(Caret::release);
+    }
     fn wheel(&mut self, lines: f32, _sideways: f32, _mods: Mods) {
         let step = lines.abs().ceil() as usize;
         self.scroll = if lines > 0.0 { self.scroll + step } else { self.scroll.saturating_sub(step) };
@@ -701,32 +716,42 @@ impl Program for App {
                 Some(h) => self.activate(h),
                 None => {}
             },
-            Key::Backspace => {
-                match at {
-                    Some(Hit::Port) => drop(self.port.pop()),
-                    Some(Hit::From) => drop(self.from.pop()),
-                    _ => {}
+            Key::Char(' ') if !mods.ctrl && !mods.alt && !matches!(at, Some(Hit::Port | Hit::From)) => {
+                if let Some(h) = at {
+                    self.activate(h);
                 }
                 self.error.clear();
             }
-            Key::Char(ch) if !mods.ctrl && !mods.alt => {
-                match at {
-                    Some(Hit::Port) if self.port.len() < 11 && (ch.is_ascii_digit() || ch == ':') => self.port.push(ch),
-                    Some(Hit::From) if self.from.len() < 50 && (ch.is_ascii_hexdigit() || ".:/".contains(ch)) => self.from.push(ch),
-                    Some(h) if ch == ' ' => self.activate(h),
-                    _ => {}
+            _ => {
+                if let Some((caret, value, max, allowed)) = at.and_then(|h| self.box_of(h)) {
+                    let outcome = match key {
+                        // only what belongs there is typed
+                        Key::Char(ch) if !mods.ctrl && !allowed(ch) => Outcome::Ignored,
+                        _ => caret.key(value, key, mods, max, false),
+                    };
+                    match outcome {
+                        Outcome::Copy(text, _) => self.requests.push(Request::Copy(text)),
+                        Outcome::Paste => self.requests.push(Request::Paste),
+                        Outcome::Handled => self.error.clear(),
+                        Outcome::Ignored => {}
+                    }
                 }
-                self.error.clear();
             }
-            _ => {}
         }
     }
     fn tick(&mut self) -> (bool, Duration) {
         let changed = self.poll();
         (changed, Duration::from_millis(if self.busy() || self.looking() || self.auditing.is_some() { 80 } else { 900 }))
     }
+    fn paste(&mut self, text: Option<String>) {
+        let Some(h) = self.order.get(self.focus).copied() else { return };
+        if let (Some(text), Some((caret, value, max, allowed))) = (text, self.box_of(h)) {
+            let kept: String = text.trim().chars().filter(|c| allowed(*c)).collect();
+            caret.insert(value, &kept, max);
+        }
+    }
     fn requests(&mut self) -> Vec<Request> {
-        vec![]
+        std::mem::take(&mut self.requests)
     }
 }
 
@@ -756,6 +781,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_click_moves_the_cursor_in_the_boxes() {
+        let mut a = App::new(Box::new(Fake::new()));
+        let mut c = Canvas::new(760, 680);
+        a.theme(&Settings { theme: 1, ..Default::default() });
+        press(&mut a, &mut c, Hit::Unlock);
+        press(&mut a, &mut c, Hit::Port);
+        for ch in "8090".chars() {
+            a.key(Key::Char(ch), Mods::default());
+        }
+        a.render(&mut c);
+        let r = a.hits.iter().find(|(_, h)| *h == Hit::Port).unwrap().0;
+        let x = r.x + 10.0 + c.text_width("80", 13.0, false);
+        a.press(Button::Left, x * a.zoom, (r.y + r.h / 2.0) * a.zoom, Mods::default());
+        a.release(Button::Left, 0.0, 0.0);
+        a.key(Key::Char('x'), Mods::default());
+        a.key(Key::Char('7'), Mods::default());
+        assert_eq!(a.port, "80790");
+        a.key(Key::Delete, Mods::default());
+        assert_eq!(a.port, "8070");
+        a.paste(Some(" 12ab ".into()));
+        assert_eq!(a.port, "807120");
+    }
     #[test]
     fn rules_are_shown_added_and_deleted() {
         let mut a = App::new(Box::new(Fake::new()));

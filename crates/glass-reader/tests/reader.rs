@@ -210,3 +210,24 @@ fn where_links_lead() {
     std::fs::write(d.join("a b.md"), "x").unwrap();
     assert_eq!(resolve(&base, "a%20b.md"), Target::Document(d.join("a b.md"), None));
 }
+
+#[test]
+fn a_click_moves_the_cursor_in_the_find_box() {
+    let d = folder("cursor");
+    let mut v = View::new(None, 900, 600, true);
+    v.r.open(&d.join("README.md"));
+    v.draw();
+    v.key(Key::Char('f'), Mods { ctrl: true, ..Default::default() });
+    v.typed("gass");
+    assert_eq!(v.r.found(), (0, 0));
+    let r = v.r.control("find-box").unwrap();
+    let x = r.x + v.c.text_width("g", 13.5, false);
+    v.click(x, r.y + r.h / 2.0);
+    v.typed("l");
+    assert!(v.r.found().1 >= 10, "the letter went in where the click was: {:?}", v.r.found());
+    // Home, Delete: "lass" still matches; the box keeps its keys while it is open
+    v.key(Key::Home, Mods::default());
+    v.key(Key::Delete, Mods::default());
+    assert!(v.r.found().1 >= 10);
+    let _ = std::fs::remove_dir_all(&d);
+}
