@@ -87,7 +87,7 @@ const fn c(cmd: Cmd, title: &'static str, keys: &'static str) -> Command {
 }
 pub static COMMANDS: [Command; 68] = [
     c(Cmd::New, "File: New File", "Ctrl+N"),
-    c(Cmd::Open, "File: Open File or Folder…", "Ctrl+O"),
+    c(Cmd::Open, "File: Open File…", "Ctrl+O"),
     c(Cmd::OpenFolder, "File: Open Folder…", "Ctrl+K O"),
     c(Cmd::Save, "File: Save", "Ctrl+S"),
     c(Cmd::SaveAs, "File: Save As…", "Ctrl+Shift+S"),
@@ -228,8 +228,8 @@ impl App {
         }
         match cmd {
             Cmd::New => self.new_file(),
-            Cmd::Open => self.open_palette(Mode::Open),
-            Cmd::OpenFolder => self.open_palette(Mode::Open),
+            Cmd::Open => self.choose_path(Mode::Open, false),
+            Cmd::OpenFolder => self.choose_path(Mode::Open, true),
             Cmd::Print => self.print(),
             Cmd::Save => {
                 if let Some(id) = id {
@@ -238,7 +238,7 @@ impl App {
             }
             Cmd::SaveAs => {
                 if let Some(id) = id {
-                    self.open_palette(Mode::SaveAs(id));
+                    self.choose_path(Mode::SaveAs(id), false);
                 }
             }
             Cmd::SaveAll => self.save_all(),

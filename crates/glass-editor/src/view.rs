@@ -3,6 +3,7 @@ use crate::syntax::Kind;
 use crate::tab::advance;
 use crate::{commands, Ask, App, Cmd, Drag, Focus, Menu, Mode, Side};
 use glass_app::Button;
+use glass_ui::caret::Line;
 use glass_ui::edit::{Editor, Mods, Sel};
 use glass_ui::{Canvas, Face, Rect, Tokens};
 use std::time::{Duration, Instant};
@@ -427,26 +428,24 @@ impl App {
         c.line(plus.x + 8.0, plus.y + 13.0, plus.x + 18.0, plus.y + 13.0, 1.6, col);
         c.line(plus.x + 13.0, plus.y + 8.0, plus.x + 13.0, plus.y + 18.0, 1.6, col);
     }
-    fn draw_field(c: &mut Canvas, t: &Tokens, r: Rect, e: &Editor, placeholder: &str, focused: bool, error: bool) {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_field(c: &mut Canvas, t: &Tokens, line: &mut Line, r: Rect, e: &Editor, placeholder: &str, focused: bool, error: bool) {
         c.fill_rrect(r, 6.0, if t.dark { [0, 0, 0, 90] } else { [255, 255, 255, 255] });
         c.stroke_rrect(r.inset(0.5), 6.0, 1.0, if error { t.danger } else if focused { t.accent } else { t.wash(55) });
         c.push_clip(r.inset(4.0));
         let base = r.y + r.h / 2.0 + 4.5;
         let sel = e.primary();
-        let before = c.text_width(&e.text()[..sel.head], 13.0, false);
-        let shift = (before - (r.w - 20.0)).max(0.0);
-        let x = r.x + 8.0 - shift;
+        let x = line.place(c, e.text(), 13.0, r.x + 8.0, r.w - 18.0, sel.head, focused, false);
         if e.text().is_empty() {
             c.text(x, base, placeholder, 13.0, false, t.text_dim);
         }
         if focused && !sel.is_empty() {
-            let a = c.text_width(&e.text()[..sel.start()], 13.0, false);
-            let b = c.text_width(&e.text()[..sel.end()], 13.0, false);
-            c.fill_rrect(Rect::new(x + a, r.y + 5.0, b - a, r.h - 10.0), 2.0, solid(t.accent, 110));
+            let (a, b) = (line.x_of(sel.start()), line.x_of(sel.end()));
+            c.fill_rrect(Rect::new(a, r.y + 5.0, b - a, r.h - 10.0), 2.0, solid(t.accent, 110));
         }
         c.text(x, base, e.text(), 13.0, false, t.text);
         if focused {
-            c.fill_rrect(Rect::new(x + before, r.y + 6.0, 1.5, r.h - 12.0), 0.7, t.text);
+            c.fill_rrect(Rect::new(line.x_of(sel.head), r.y + 6.0, 1.5, r.h - 12.0), 0.7, t.text);
         }
         c.pop_clip();
     }
@@ -582,7 +581,8 @@ impl App {
         let t = self.tokens.clone();
         let top = TABS_H;
         let input = Rect::new(10.0, top + 10.0, side - 20.0, 30.0);
-        Self::draw_field(c, &t, input, &self.search.what, "Search in files (Enter)", self.focus == Focus::Search && !self.blocked(), self.search.error.is_some());
+        let focused = self.focus == Focus::Search && !self.blocked();
+        Self::draw_field(c, &t, self.boxes.entry("searchbox").or_default(), input, &self.search.what, "Search in files (Enter)", focused, self.search.error.is_some());
         self.hits.push(("searchbox".into(), input));
         for (k, (name, label, on)) in [("stoggle:case", "Aa", self.search.case), ("stoggle:word", "ab", self.search.word), ("stoggle:regex", ".*", self.search.regex)].into_iter().enumerate() {
             let b = Rect::new(10.0 + k as f32 * 32.0, top + 46.0, 28.0, 22.0);
@@ -702,7 +702,7 @@ impl App {
         let count_x = buttons_x - if wide { 70.0 } else { 0.0 };
         let toggles_x = count_x - 80.0;
         let input = Rect::new(r.x + 30.0, r.y + 7.0, (toggles_x - r.x - 36.0).max(60.0), 28.0);
-        Self::draw_field(c, &t, input, &f.what, "Find", focused && self.focus == Focus::Find, f.error.is_some() || (!f.what.text().is_empty() && f.matches.is_empty()));
+        Self::draw_field(c, &t, self.boxes.entry("find:what").or_default(), input, &f.what, "Find", focused && self.focus == Focus::Find, f.error.is_some() || (!f.what.text().is_empty() && f.matches.is_empty()));
         self.hits.push(("find:what".into(), input));
         for (k, (name, label, on)) in [("find:case", "Aa", f.case), ("find:word", "ab", f.word), ("find:regex", ".*", f.regex)].into_iter().enumerate() {
             let b = Rect::new(toggles_x + k as f32 * 26.0, r.y + 10.0, 24.0, 22.0);
@@ -739,7 +739,7 @@ impl App {
         }
         if f.replacing {
             let with = Rect::new(input.x, r.y + 40.0, input.w, 28.0);
-            Self::draw_field(c, &t, with, &f.with, "Replace", focused && self.focus == Focus::Replace, false);
+            Self::draw_field(c, &t, self.boxes.entry("find:with").or_default(), with, &f.with, "Replace", focused && self.focus == Focus::Replace, false);
             self.hits.push(("find:with".into(), with));
             let mut x = with.right() + 6.0;
             for (name, label) in [("find:one", "Replace"), ("find:all", "All")] {
@@ -826,7 +826,8 @@ impl App {
             c.text(r.x + 14.0, r.y + 20.0, hint, 12.0, true, t.text_dim);
         }
         let input = Rect::new(r.x + 10.0, r.y + 10.0 + head, r.w - 20.0, 34.0);
-        Self::draw_field(c, &t, input, &p.input, hint, true, false);
+        Self::draw_field(c, &t, self.boxes.entry("palette:input").or_default(), input, &p.input, hint, true, false);
+        self.hits.push(("palette:input".into(), input));
         let rows = ((r.bottom() - input.bottom() - 6.0) / PICK_ROW).floor().max(0.0) as usize;
         if rows > 0 {
             p.scroll = p.scroll.min(p.items.len().saturating_sub(rows)).clamp((p.selected + 1).saturating_sub(rows), p.selected.max((p.selected + 1).saturating_sub(rows)));
@@ -930,6 +931,9 @@ impl App {
     pub(crate) fn moved(&mut self, x: f32, y: f32) {
         (self.mx, self.my) = (x, y);
         let Some(drag) = self.drag else { return };
+        if let Drag::Field(name) = drag {
+            return self.point_box(name, x, true);
+        }
         self.sync_layout();
         let area = self.editor_area();
         match drag {
@@ -963,6 +967,7 @@ impl App {
                 };
                 t.ed.set_selections(sels, i);
             }
+            Drag::Field(_) => {}
             Drag::VBar(grab) => {
                 let max = self.max_scroll().1;
                 if let Some(b) = self.vbar() {
@@ -983,6 +988,39 @@ impl App {
                     }
                 }
             }
+        }
+    }
+    /// Put the cursor of a one-line box where the pointer is (`extend`: keep the other end of the selection).
+    fn point_box(&mut self, name: &'static str, x: f32, extend: bool) {
+        let Some(line) = self.boxes.get(name).cloned() else { return };
+        let e = match name {
+            "searchbox" => Some(&mut self.search.what),
+            "find:what" => self.find.as_mut().map(|f| &mut f.what),
+            "find:with" => self.find.as_mut().map(|f| &mut f.with),
+            _ => self.palette.as_mut().map(|p| &mut p.input),
+        };
+        let Some(e) = e else { return };
+        let at = line.at(e.text(), x);
+        let anchor = if extend { e.primary().anchor } else { at };
+        e.select(anchor, at);
+    }
+    /// A press in a one-line box: the cursor there, or the word when pressed twice.
+    fn press_box(&mut self, name: &'static str, x: f32, y: f32, m: Mods) {
+        let twice = self.click_count(x, y) > 1;
+        self.point_box(name, x, m.shift);
+        if twice {
+            let e = match name {
+                "searchbox" => Some(&mut self.search.what),
+                "find:what" => self.find.as_mut().map(|f| &mut f.what),
+                "find:with" => self.find.as_mut().map(|f| &mut f.with),
+                _ => self.palette.as_mut().map(|p| &mut p.input),
+            };
+            if let Some(e) = e {
+                let at = e.primary().head;
+                e.select_word(at);
+            }
+        } else {
+            self.drag = Some(Drag::Field(name));
         }
     }
     /// Which click of a series this is (1, 2 or 3).
@@ -1031,6 +1069,8 @@ impl App {
                     p.selected = k;
                 }
                 self.accept();
+            } else if name == "palette:input" {
+                self.press_box("palette:input", x, y, m);
             } else if name != "palette" {
                 self.palette = None;
             }
@@ -1098,7 +1138,7 @@ impl App {
             "tree:collapse" => return self.run(Cmd::CollapseFolders),
             "searchbox" => {
                 self.focus = Focus::Search;
-                return;
+                return self.press_box("searchbox", x, y, m);
             }
             "stoggle:case" | "stoggle:word" | "stoggle:regex" => {
                 self.focus = Focus::Search;
@@ -1120,11 +1160,11 @@ impl App {
             }
             "find:what" => {
                 self.focus = Focus::Find;
-                return;
+                return self.press_box("find:what", x, y, m);
             }
             "find:with" => {
                 self.focus = Focus::Replace;
-                return;
+                return self.press_box("find:with", x, y, m);
             }
             "find:case" | "find:word" | "find:regex" => {
                 self.focus = Focus::Find;

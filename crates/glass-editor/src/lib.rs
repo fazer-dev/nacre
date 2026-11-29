@@ -10,7 +10,9 @@ mod view;
 
 use files::{FileHits, Stamp};
 use glass_app::{Button, Program, Request};
+use glass_ui::caret::Line;
 use glass_ui::edit::{self, Editor, Key, Mods, Outcome, Query};
+use glass_ui::picker::{self, Picking};
 use glass_ui::{Canvas, Rect, Settings, Tokens};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -181,6 +183,8 @@ pub(crate) enum Drag {
     Lines(usize),
     VBar(f32),
     HBar(f32),
+    /// Selecting in a one-line box (named as it was drawn).
+    Field(&'static str),
 }
 
 pub struct TreeRow {
@@ -253,6 +257,11 @@ pub struct App {
     pub synchronous: bool,
     /// Set in the Markdown Editor.
     pub md: Option<md::Markdown>,
+    /// The one-line boxes as last drawn, so that a click lands between the letters clicked.
+    pub(crate) boxes: std::collections::HashMap<&'static str, Line>,
+    /// The file picker; without it (tests set a stand-in) paths are typed into the palette.
+    pub picker: Option<PathBuf>,
+    browsing: Option<(Mode, Picking)>,
 }
 
 impl App {
@@ -260,7 +269,7 @@ impl App {
     pub fn new(prefs_file: Option<PathBuf>, backups: Option<PathBuf>) -> App {
         let prefs: Prefs = prefs_file.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let search = Search { what: field(""), case: false, word: false, regex: false, results: vec![], cut: false, error: None, running: None, generation: Arc::new(AtomicU64::new(0)), due: None, done_for: None, collapsed: BTreeSet::new(), scroll: 0.0 };
-        App { tabs: vec![], places: Default::default(), here: None, active: 0, closed: vec![], root: None, expanded: BTreeSet::new(), tree: vec![], tree_selected: None, tree_scroll: 0.0, side: Side::Explorer, focus: Focus::Text, find: None, search, palette: None, dialog: None, menu: None, prefs, prefs_file, backups, tokens: Tokens::from_settings(&Settings::default()), w: 1100.0, h: 740.0, mx: -1.0, my: -1.0, drag: None, hits: vec![], cell: (8.0, 20.0), last_click: None, clip: None, paste_into: Focus::Text, chord: false, status: None, requests: vec![], tab_scroll: 0.0, next_id: 1, untitled: 0, checked: Instant::now(), synchronous: false, md: None }
+        App { tabs: vec![], places: Default::default(), here: None, active: 0, closed: vec![], root: None, expanded: BTreeSet::new(), tree: vec![], tree_selected: None, tree_scroll: 0.0, side: Side::Explorer, focus: Focus::Text, find: None, search, palette: None, dialog: None, menu: None, prefs, prefs_file, backups, tokens: Tokens::from_settings(&Settings::default()), w: 1100.0, h: 740.0, mx: -1.0, my: -1.0, drag: None, hits: vec![], cell: (8.0, 20.0), last_click: None, clip: None, paste_into: Focus::Text, chord: false, status: None, requests: vec![], tab_scroll: 0.0, next_id: 1, untitled: 0, checked: Instant::now(), synchronous: false, md: None, boxes: Default::default(), picker: None, browsing: None }
     }
     pub(crate) fn say(&mut self, s: impl Into<String>) {
         self.status = Some((s.into(), Instant::now()));
@@ -452,7 +461,7 @@ impl App {
             return false;
         }
         let Some(path) = self.tabs[i].path.clone() else {
-            self.open_palette(Mode::SaveAs(id));
+            self.choose_path(Mode::SaveAs(id), false);
             return false;
         };
         let now = files::stamp(&path);
@@ -600,7 +609,7 @@ impl App {
                             self.activate(i);
                         }
                         if unnamed {
-                            self.open_palette(Mode::SaveAs(id));
+                            self.choose_path(Mode::SaveAs(id), false);
                         }
                     } else {
                         self.clear_backups();
@@ -973,6 +982,55 @@ impl App {
             t.follow = true;
         }
         self.focus = Focus::Text;
+    }
+
+    // ---- the file picker ----
+    /// Open a file (`Mode::Open`), a folder (`folder`) or choose where a tab is saved: in the file picker, or by
+    /// typing the path when there is none.
+    pub(crate) fn choose_path(&mut self, mode: Mode, folder: bool) {
+        let Some(program) = self.picker.clone() else { return self.open_palette(mode) };
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let mut r = match &mode {
+            Mode::SaveAs(id) => {
+                let Some(i) = self.index_of(*id) else { return };
+                let tab = &self.tabs[i];
+                let mut r = picker::Request::save("Save as", &tab.name());
+                r.dir = tab.path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf);
+                r
+            }
+            _ if folder => picker::Request::folder("Open a folder"),
+            _ => picker::Request { accept: "Open".into(), ..picker::Request::open("Open a file") },
+        };
+        r.dir = r.dir.or_else(|| self.base()).or(home);
+        match Picking::start_with(&program, &r) {
+            Ok(p) => {
+                (self.palette, self.browsing) = (None, Some((mode, p)));
+                self.say("Choose in the window that opened");
+            }
+            Err(e) => {
+                self.open_palette(mode);
+                self.say(e);
+            }
+        }
+    }
+    /// The picker answered.
+    fn browsed(&mut self) -> bool {
+        let Some(answer) = self.browsing.as_mut().and_then(|b| b.1.poll()) else { return false };
+        let Some((mode, _)) = self.browsing.take() else { return false };
+        self.status = None;
+        let Some(path) = answer.and_then(|a| a.paths().into_iter().next()) else { return true };
+        match mode {
+            // the picker has already asked about replacing what is there
+            Mode::SaveAs(id) => {
+                if let Some(i) = self.index_of(id) {
+                    self.activate(i);
+                }
+                self.save_as(id, path);
+            }
+            _ if path.is_dir() => self.open_folder(&path),
+            _ => self.open(&path),
+        }
+        true
     }
 
     // ---- the palette ----
@@ -1559,7 +1617,7 @@ impl Program for App {
         }
     }
     fn tick(&mut self) -> (bool, Duration) {
-        let mut changed = false;
+        let mut changed = self.browsed();
         if let Some(rx) = &self.search.running {
             if let Ok(r) = rx.try_recv() {
                 self.search.running = None;
@@ -1583,7 +1641,7 @@ impl Program for App {
             self.status = None;
             changed = true;
         }
-        let busy = self.search.running.is_some() || self.search.due.is_some() || self.drag.is_some();
+        let busy = self.search.running.is_some() || self.search.due.is_some() || self.drag.is_some() || self.browsing.is_some();
         (changed, Duration::from_millis(if busy { 40 } else { 900 }))
     }
     fn close(&mut self) -> bool {

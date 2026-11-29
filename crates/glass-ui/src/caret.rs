@@ -47,6 +47,39 @@ impl Stops {
     }
 }
 
+/// One line as it is drawn: scrolled just enough to keep the cursor in sight, remembering where the letters are.
+#[derive(Clone, Debug, Default)]
+pub struct Line {
+    stops: Stops,
+    scroll: f32,
+}
+impl Line {
+    /// Place `text` in a space `w` wide starting at `left`, the cursor before byte `head`. Returns where to start
+    /// drawing the words.
+    #[allow(clippy::too_many_arguments)]
+    pub fn place(&mut self, c: &mut Canvas, text: &str, size: f32, left: f32, w: f32, head: usize, focused: bool, secret: bool) -> f32 {
+        let stops = Stops::measure(c, text, size, false, 0.0, secret);
+        let hx = stops.x_of(head);
+        let most = (stops.width() + 2.0 - w).max(0.0);
+        // (a space narrower than the cursor itself must not upset the sums)
+        self.scroll = if focused { self.scroll.min(hx.max(0.0)).max((hx + 2.0 - w).max(0.0)).min(most) } else { 0.0 };
+        let x = left - self.scroll;
+        self.stops = Stops(stops.0.iter().map(|s| (s.0, s.1 + x)).collect());
+        x
+    }
+    /// Where the cursor before byte `i` is.
+    pub fn x_of(&self, i: usize) -> f32 {
+        self.stops.x_of(i)
+    }
+    pub fn width(&self) -> f32 {
+        self.stops.width()
+    }
+    /// The boundary in `text` nearest to `x`; the end if other words were drawn.
+    pub fn at(&self, text: &str, x: f32) -> usize {
+        if self.stops.0.last().is_some_and(|s| s.0 == text.len()) { floor(text, self.stops.at(x)) } else { text.len() }
+    }
+}
+
 /// The word (or the run of other marks) around byte `at`.
 pub fn word_at(text: &str, at: usize) -> Range<usize> {
     let kind = |c: char| if c.is_alphanumeric() || c == '_' { 0 } else if c.is_whitespace() { 1 } else { 2 };
@@ -107,8 +140,7 @@ pub struct Caret {
     sel: Option<(usize, usize)>,
     /// The length of the words the cursor was placed in: other words put it back at the end.
     len: usize,
-    stops: Stops,
-    scroll: f32,
+    line: Line,
     held: bool,
     pressed: Option<(Instant, usize)>,
 }
@@ -116,8 +148,7 @@ pub struct Caret {
 impl Caret {
     /// Back to the end (the box now holds something else).
     pub fn reset(&mut self) {
-        (self.sel, self.scroll, self.held, self.pressed) = (None, 0.0, false, None);
-        self.stops = Stops::default();
+        *self = Caret::default();
     }
     fn ends(&self, text: &str) -> (usize, usize) {
         match self.sel {
@@ -141,8 +172,7 @@ impl Caret {
 
     /// The pointer went down at `x` (`extend`: with Shift).
     pub fn press(&mut self, text: &str, x: f32, extend: bool) {
-        // the letters as last drawn are only good for words of the same length
-        let at = if self.stops.0.last().is_some_and(|s| s.0 == text.len()) { self.stops.at(x) } else { text.len() };
+        let at = self.line.at(text, x);
         let now = Instant::now();
         let twice = !extend && self.pressed.is_some_and(|(t, p)| p == at && now.duration_since(t) < TWICE);
         self.pressed = Some((now, at));
@@ -161,7 +191,7 @@ impl Caret {
         if !self.held {
             return false;
         }
-        let at = self.stops.at(x);
+        let at = self.line.at(text, x);
         let (a, h) = self.ends(text);
         if at == h {
             return false;
@@ -264,17 +294,12 @@ impl Caret {
     pub fn draw(&mut self, c: &mut Canvas, area: Rect, text: &str, style: &Style, focused: bool) {
         let size = style.size;
         let base = area.y + area.h / 2.0 + size * 0.36;
-        let stops = Stops::measure(c, text, size, false, 0.0, style.secret);
         let head = self.head(text);
-        let hx = stops.x_of(head);
-        let most = (stops.width() + 2.0 - area.w).max(0.0);
-        self.scroll = if focused { self.scroll.clamp((hx + 2.0 - area.w).max(0.0), hx.max(0.0)).min(most) } else { 0.0 };
-        let x = area.x - self.scroll;
-        self.stops = Stops(stops.0.iter().map(|s| (s.0, s.1 + x)).collect());
+        let x = self.line.place(c, text, size, area.x, area.w, head, focused, style.secret);
         c.push_clip(Rect::new(area.x - 1.0, area.y - 2.0, area.w + 3.0, area.h + 4.0));
         let r = self.selection(text);
         if focused && !r.is_empty() {
-            let (a, b) = (self.stops.x_of(r.start), self.stops.x_of(r.end));
+            let (a, b) = (self.line.x_of(r.start), self.line.x_of(r.end));
             c.fill_rrect(Rect::new(a, base - size, (b - a).max(2.0), size * 1.35), 3.0, [style.accent[0], style.accent[1], style.accent[2], 110]);
         }
         if text.is_empty() {
@@ -284,7 +309,7 @@ impl Caret {
             }
         } else {
             let shown = if style.secret { DOT.to_string().repeat(text.chars().count()) } else { text.to_string() };
-            if !focused && stops.width() > area.w {
+            if !focused && self.line.width() > area.w {
                 let cut = c.ellipsize(&shown, size, false, area.w);
                 c.text(x, base, &cut, size, false, style.color);
             } else {
@@ -292,7 +317,7 @@ impl Caret {
             }
         }
         if focused && style.blink {
-            c.fill_rrect(Rect::new(self.stops.x_of(head) - 0.3, base - size, 1.6, size * 1.35), 0.8, style.color);
+            c.fill_rrect(Rect::new(self.line.x_of(head) - 0.3, base - size, 1.6, size * 1.35), 0.8, style.color);
         }
         c.pop_clip();
     }

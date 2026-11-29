@@ -13,6 +13,7 @@ fn main() {
     let first_time = !prefs.exists();
     let mut app = glass_editor::App::new(Some(prefs), Some(config.join("markdown-backups")));
     app.markdown_mode();
+    app.picker = Some(glass_ui::picker::program());
     // writing wants the room; Ctrl+Shift+B brings the side bar, and the choice is remembered
     if first_time {
         app.prefs.sidebar = false;

@@ -1,6 +1,6 @@
 //! glass-editor: a small code and text editor with the keys of VS Code.
 //!   glass-editor [FILE[:LINE[:COLUMN]]...] [FOLDER]
-//! Ctrl+Shift+P lists every command with its keys; Ctrl+P opens files; Ctrl+O opens by path.
+//! Ctrl+Shift+P lists every command with its keys; Ctrl+P opens files; Ctrl+O opens with the file picker.
 //! Unsaved text is kept in the Nacre configuration folder and comes back if the editor or the session ends.
 use std::path::PathBuf;
 
@@ -28,6 +28,7 @@ fn main() {
     }
     let config = glass_ui::settings::config_dir();
     let mut app = glass_editor::App::new(Some(config.join("editor.json")), Some(config.join("editor-backups")));
+    app.picker = Some(glass_ui::picker::program());
     app.restore_backups();
     for a in args.iter().filter(|a| !a.starts_with("--")) {
         let (p, at) = place(a);

@@ -640,3 +640,75 @@ fn the_side_buttons_go_back_to_where_the_cursor_was() {
     e.key(Key::Right, Mods { alt: true, ..NONE });
     assert_eq!(line(&e), 200, "forward (button or Alt+Right) goes ahead again");
 }
+
+#[test]
+fn boxes_take_clicks_and_files_are_chosen_in_the_picker() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut e = Ed::new("boxes");
+    let x_in = |e: &mut Ed, name: &str, before: &str| {
+        e.draw();
+        let r = e.a.control(name).unwrap_or_else(|| panic!("no control {name}"));
+        (r.x + 8.0 + e.c.text_width(before, 13.0, false), r.y + r.h / 2.0)
+    };
+    // find: the cursor goes where the click lands; a drag selects
+    e.a.open(&e.root.join("README.md"));
+    e.draw();
+    e.ctrl('f');
+    e.typed("abcdef");
+    let (x, y) = x_in(&mut e, "find:what", "abc");
+    e.click_at(x, y, Button::Left, NONE);
+    e.typed("X");
+    assert_eq!(e.a.find.as_ref().unwrap().what.text(), "abcXdef");
+    let (a, y) = x_in(&mut e, "find:what", "a");
+    let (b, _) = x_in(&mut e, "find:what", "abcX");
+    e.a.press(Button::Left, a, y, NONE);
+    e.a.pointer_move(b, y);
+    e.a.release(Button::Left, b, y);
+    e.typed("-");
+    assert_eq!(e.a.find.as_ref().unwrap().what.text(), "a-def");
+    e.key(Key::Escape, NONE);
+    // the palette's own box
+    e.ctrl('p');
+    e.typed("main");
+    let (x, y) = x_in(&mut e, "palette:input", "ma");
+    e.click_at(x, y, Button::Left, NONE);
+    e.typed("Q");
+    assert_eq!(e.a.palette.as_ref().unwrap().input.text(), "maQin");
+    e.key(Key::Escape, NONE);
+    // with a picker, Open, Open Folder and Save As use it
+    let answer = e.base.join("answer");
+    let asked = e.base.join("asked");
+    let picker = e.base.join("picker");
+    std::fs::write(&picker, format!("#!/bin/sh\necho \"$@\" >> '{}'\nprintf '{{\"uris\":[\"file://%s\"],\"filter\":0}}\\n' \"$(cat '{}')\"\n", asked.display(), answer.display())).unwrap();
+    std::fs::set_permissions(&picker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    e.a.picker = Some(picker);
+    let wait = |e: &mut Ed, what: &str, done: &dyn Fn(&App) -> bool| {
+        for _ in 0..1000 {
+            e.a.tick();
+            if done(&e.a) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("timed out: {what}");
+    };
+    let menu = e.root.join("src/menu.rs");
+    std::fs::write(&answer, menu.display().to_string()).unwrap();
+    e.ctrl('o');
+    assert!(e.a.palette.is_none(), "no typed path when there is a picker");
+    wait(&mut e, "open", &|a| a.tab().is_some_and(|t| t.path.as_ref() == Some(&menu)));
+    let copy = e.root.join("src/copy.rs");
+    std::fs::write(&answer, copy.display().to_string()).unwrap();
+    e.key(Key::Char('s'), CTRL_SHIFT);
+    wait(&mut e, "save as", &|a| a.tab().is_some_and(|t| t.path.as_ref() == Some(&copy)));
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), std::fs::read_to_string(&menu).unwrap());
+    std::fs::write(&answer, e.root.join("src").display().to_string()).unwrap();
+    let src = e.root.join("src");
+    e.ctrl('k');
+    e.key(Key::Char('o'), NONE);
+    wait(&mut e, "folder", &|a| a.root.as_ref() == Some(&src));
+    let asked = std::fs::read_to_string(&asked).unwrap();
+    let kinds: Vec<&str> = asked.lines().map(|l| l.split(' ').nth(1).unwrap_or("")).collect();
+    assert_eq!(kinds, ["open", "save", "folder"], "{asked}");
+    assert!(asked.contains("--name menu.rs"));
+}
