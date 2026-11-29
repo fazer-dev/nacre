@@ -222,7 +222,11 @@ impl Greeter {
         self.hits.clear();
         let key = (c.pm.width(), c.pm.height());
         if self.wallpaper.as_ref().map(|(k, _)| *k) != Some(key) {
-            self.wallpaper = Some((key, glass_ui::wallpaper::silk(key.0, key.1, true, 0)));
+            let picture = glass_ui::library::shipped(glass_ui::library::DEFAULT).and_then(|p| glass_ui::library::load(&p, key.0.max(key.1))).map(|src| {
+                let crop = glass_ui::wallpaper::auto_crop(&src, key.0 as f32 / key.1 as f32);
+                glass_ui::wallpaper::render_crop(&src, key.0, key.1, crop)
+            });
+            self.wallpaper = Some((key, picture.unwrap_or_else(|| glass_ui::wallpaper::silk(key.0, key.1, true, 0))));
         }
         if let Some((_, wp)) = &self.wallpaper {
             c.pm.draw_pixmap(0, 0, wp.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);

@@ -25,6 +25,14 @@ pub struct Entry {
 pub const STILL_EXT: [&str; 5] = ["jpg", "jpeg", "png", "webp", "bmp"];
 pub const ANIMATED_EXT: [&str; 7] = ["mp4", "webm", "mkv", "mov", "gif", "apng", "m4v"];
 
+/// The picture a new installation shows.
+pub const DEFAULT: &str = "nacre/00-nacre.jpg";
+
+/// A shipped picture by its id, wherever it is installed.
+pub fn shipped(id: &str) -> Option<PathBuf> {
+    dirs().into_iter().rev().map(|d| d.join(id)).find(|p| p.is_file())
+}
+
 /// Where wallpapers are looked for, lowest priority first.
 pub fn dirs() -> Vec<PathBuf> {
     if let Ok(v) = std::env::var("GLASS_WALLPAPER_DIRS") {
@@ -127,7 +135,12 @@ fn pretty_group(g: &str) -> String {
     s
 }
 fn group_rank(g: &str) -> (u8, String) {
-    (if g == "Mine" { 9 } else { 0 }, g.to_string())
+    let rank = match g {
+        "Nacre" => 0,
+        "Mine" => 9,
+        _ => 1,
+    };
+    (rank, g.to_string())
 }
 pub fn groups(entries: &[Entry]) -> Vec<String> {
     let mut g: Vec<String> = vec![];

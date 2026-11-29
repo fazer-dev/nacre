@@ -36,7 +36,8 @@ pub const P_SHORTCUTS: usize = 29;
 pub const P_UPDATES: usize = 30;
 pub const P_PRINTERS: usize = 31;
 pub const P_DRIVES: usize = 32;
-pub const N_PAGES: usize = 33;
+pub const P_THEMES: usize = 33;
+pub const N_PAGES: usize = 34;
 
 pub struct PageDef {
     pub id: usize,
@@ -90,6 +91,7 @@ pub static PAGES: &[PageDef] = pages![
     P_UPDATES, "Software Updates", "New versions of the system and applications", Software, None, |d, c, _| d.page_updates(c);
     P_PRINTERS, "Printers", "Printers, their settings and the queue", Printer, None, |d, c, _| d.page_printers(c);
     P_DRIVES, "Drives", "Sticks, cards and external disks", Software, None, |d, c, _| d.page_drives(c);
+    P_THEMES, "Themes", "One choice for wallpaper, glass, taskbar, font and widgets", Appearance, Some(P_APPEARANCE), |d, c, _| d.page_themes(c);
 ];
 
 /// The sidebar, grouped like macOS System Settings: connectivity, attention, the system and its look, people, input.
@@ -116,7 +118,7 @@ pub fn page_children(p: usize) -> impl Iterator<Item = &'static PageDef> {
     let mut v: Vec<&'static PageDef> = PAGES.iter().filter(|d| d.parent == Some(p)).collect();
     // the order on the parent page where it differs from the order of the list
     v.sort_by_key(|d| match d.id {
-        P_ABOUT => 0,
+        P_ABOUT | P_THEMES => 0,
         P_SOFTWARE => 1,
         id => id + 2,
     });

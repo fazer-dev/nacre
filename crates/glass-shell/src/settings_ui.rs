@@ -958,12 +958,22 @@ impl Desktop {
             self.settings.theme = 0;
         }
         self.caption(c, "Accent colour");
-        self.card(c, row_h());
-        let r = self.row_begin(c, "Accent colour", ACCENTS[self.settings.accent.min(3)].0, row_h());
+        // beside the label when they all fit there, else on lines of their own below it
+        const STEP: f32 = 30.0;
+        let beside = self.sp.w - 170.0 >= ACCENTS.len() as f32 * STEP;
+        let per_line = if beside { ACCENTS.len() } else { (((self.sp.w - 28.0) / STEP) as usize).max(1) };
+        let below = if beside { 0.0 } else { ACCENTS.len().div_ceil(per_line) as f32 * 34.0 + 6.0 };
+        self.card(c, row_h() + below);
+        let r = self.row_begin(c, "Accent colour", ACCENTS[self.settings.accent.min(ACCENTS.len() - 1)].0, row_h());
+        self.sp.ry += below;
         for (k, (name, col)) in ACCENTS.iter().enumerate() {
             let id = self.nid();
             self.ui.ids.push(id);
-            let sw = Rect::new(r.right() - 16.0 - 4.0 * 36.0 + k as f32 * 36.0, r.y + (r.h - 28.0) / 2.0, 28.0, 28.0);
+            let sw = if beside {
+                Rect::new(r.right() - 16.0 - (ACCENTS.len() - k) as f32 * STEP, r.y + (r.h - 28.0) / 2.0, 28.0, 28.0)
+            } else {
+                Rect::new(r.x + 14.0 + (k % per_line) as f32 * STEP, r.bottom() + (k / per_line) as f32 * 34.0, 28.0, 28.0)
+            };
             self.reg(&format!("accent:{name}"), sw);
             c.fill_circle(sw.x + 14.0, sw.y + 14.0, 11.0, *col);
             let hov = self.ui.hover(sw);
@@ -1176,7 +1186,10 @@ impl Desktop {
         self.caption(c, "Wallpaper");
         self.card(c, row_h());
         let wp = self.settings.wallpaper.min(3);
-        if let Some(k) = self.row_segmented(c, "Wallpaper", ["Silk, follows the palette", "Soft colour blobs", "One palette colour", glass_ui::wallpaper::PICTURES[self.settings.wallpaper_pic.min(15)].0][wp], &["Silk", "Aurora", "Solid", "Picture"], wp) {
+        // the chosen picture by name (a built-in one when none is chosen from the library)
+        let id = self.settings.wallpaper_id.clone();
+        let picture = self.library_entry(&id).map(|e| format!("{}: {}", e.group, e.name)).unwrap_or_else(|| glass_ui::wallpaper::PICTURES[self.settings.wallpaper_pic.min(15)].0.to_string());
+        if let Some(k) = self.row_segmented(c, "Wallpaper", ["Silk, follows the palette", "Soft colour blobs", "One palette colour", picture.as_str()][wp], &["Silk", "Aurora", "Solid", "Picture"], wp) {
             self.settings.wallpaper = k;
         }
         self.wallpaper_library_ui(c);

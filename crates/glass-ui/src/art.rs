@@ -521,7 +521,7 @@ type Family = (&'static str, &'static str, fn(&Scene, f32, f32) -> Rgb);
 pub const FAMILIES: [(&str, &str); 16] = [("tide", "Tide"), ("bloom", "Bloom"), ("satin", "Satin"), ("mesh", "Mesh"), ("peaks", "Peaks"), ("dunes", "Dunes"), ("aurora", "Aurora"), ("horizon", "Horizon"), ("nebula", "Nebula"), ("orbs", "Glass orbs"), ("prism", "Prism"), ("marble", "Marble"), ("waves", "Waves"), ("bokeh", "Bokeh"), ("contour", "Contour"), ("glow", "Glow")];
 const RENDERERS: [Family; 16] = [("tide", "Tide", tide), ("bloom", "Bloom", bloom), ("satin", "Satin", satin), ("mesh", "Mesh", mesh), ("peaks", "Peaks", peaks), ("dunes", "Dunes", dunes), ("aurora", "Aurora", aurora), ("horizon", "Horizon", horizon), ("nebula", "Nebula", nebula), ("orbs", "Glass orbs", orbs), ("prism", "Prism", prism), ("marble", "Marble", marble), ("waves", "Waves", waves), ("bokeh", "Bokeh", bokeh), ("contour", "Contour", contour), ("glow", "Glow", glow)];
 
-/// The picture a new installation shows.
+/// The picture earlier versions started with (new installations show `library::DEFAULT`).
 pub const RELEASE: &str = "art/tide/first-light";
 /// Its seed was chosen by eye; the others come from their names.
 const RELEASE_SEED: u32 = 41;

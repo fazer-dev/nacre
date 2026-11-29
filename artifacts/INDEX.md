@@ -45,3 +45,6 @@
 
 ## Round 33
 - [20261128T233647Z-33-improve-nacre](artifacts/releases/20261128T233647Z-33-improve-nacre/release-notes.md) — Claude Studio can improve Nacre itself
+
+## Round 34
+- [20261129T161646Z-34-nacre-wallpaper-themes](artifacts/releases/20261129T161646Z-34-nacre-wallpaper-themes/release-notes.md) — Nacre wallpaper in 15 colours, 38 theme presets

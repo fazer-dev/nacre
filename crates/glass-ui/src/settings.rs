@@ -105,7 +105,7 @@ pub struct Settings {
     pub wallpaper_pic: usize,
     /// The chosen wallpaper in the library ("colors/08-blue.jpg"); empty = the built-in picture `wallpaper_pic`.
     pub wallpaper_id: String,
-    /// 1 once the release wallpaper has been offered to an older installation.
+    /// Which release wallpaper has been offered to an older installation (see `LOOK`).
     pub look_version: u8,
     /// Crops the user set, by wallpaper id (no entry = automatic).
     pub wallpaper_crops: std::collections::BTreeMap<String, crate::wallpaper::Crop>,
@@ -314,8 +314,8 @@ impl Default for Settings {
             light_style: 0,
             wallpaper: 3,
             wallpaper_pic: 8,
-            wallpaper_id: crate::art::RELEASE.into(),
-            look_version: 1,
+            wallpaper_id: crate::library::DEFAULT.into(),
+            look_version: LOOK,
             wallpaper_crops: Default::default(),
             wallpaper_fps: 24,
             font_family: String::new(),
@@ -417,6 +417,9 @@ impl Default for Settings {
         }
     }
 }
+
+/// Raised when the release wallpaper changes.
+pub const LOOK: u8 = 2;
 
 pub const BAR_STYLES: [&str; 5] = ["Glass", "Windows", "macOS", "GNOME", "Ubuntu"];
 
@@ -536,7 +539,7 @@ impl Settings {
         self.chromatic = fix(self.chromatic, 0.0, 1.0, d.chromatic);
         self.glass_opacity = fix(self.glass_opacity, 0.0, 1.0, d.glass_opacity);
         self.bezel = fix(self.bezel, 4.0, 32.0, d.bezel);
-        self.accent = self.accent.min(3);
+        self.accent = self.accent.min(crate::tokens::ACCENTS.len() - 1);
         self.text_scale = self.text_scale.min(2);
         self.dock_pos = self.dock_pos.min(3);
         self.specular = fix(self.specular, 0.0, 1.0, d.specular);
@@ -654,11 +657,11 @@ impl Settings {
                     s.dock_pins.splice(0..0, ["glass:settings".to_string(), "glass:notes".to_string()]);
                 }
                 s.dock_version = 1;
-                // an installation still on the old default look moves to the release picture, once
-                if serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|v| v.get("look_version").is_none()) && s.wallpaper == 0 && s.wallpaper_id.is_empty() {
-                    (s.wallpaper, s.wallpaper_id) = (3, crate::art::RELEASE.into());
+                // a new release wallpaper is put up once on an older installation; whatever is chosen afterwards stays
+                if serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|v| v.get("look_version").and_then(|n| n.as_u64()).unwrap_or(0) < u64::from(LOOK)) {
+                    (s.wallpaper, s.wallpaper_id) = (3, crate::library::DEFAULT.into());
                 }
-                s.look_version = 1;
+                s.look_version = LOOK;
                 s.sanitize();
                 Loaded { settings: s, notice: None }
             }
@@ -703,10 +706,12 @@ mod tests {
         std::fs::write(dir.join("settings.json"), r#"{"dock_pins":["glass-files.desktop","firefox.desktop"]}"#).unwrap();
         let s = Settings::load_checked_in(&dir).settings;
         assert_eq!(s.dock_pins, ["glass:settings", "glass:notes", "glass-files.desktop", "firefox.desktop"]);
-        // the old default look moves to the release wallpaper, a chosen one is kept
-        assert_eq!((s.wallpaper, s.wallpaper_id.as_str()), (3, crate::art::RELEASE));
-        std::fs::write(dir.join("old.json"), "").unwrap();
-        std::fs::write(dir.join("settings.json"), r#"{"wallpaper":2,"dock_pins":["glass-files.desktop","firefox.desktop"]}"#).unwrap();
+        // an older installation is shown the release wallpaper once; a choice made afterwards is kept
+        assert_eq!((s.wallpaper, s.wallpaper_id.as_str()), (3, crate::library::DEFAULT));
+        std::fs::write(dir.join("settings.json"), r#"{"wallpaper":3,"wallpaper_id":"art/contour/sunset","look_version":1}"#).unwrap();
+        let moved = Settings::load_checked_in(&dir).settings;
+        assert_eq!((moved.wallpaper_id.as_str(), moved.look_version), (crate::library::DEFAULT, LOOK));
+        std::fs::write(dir.join("settings.json"), format!(r#"{{"wallpaper":2,"look_version":{LOOK},"dock_pins":["glass-files.desktop","firefox.desktop"]}}"#)).unwrap();
         assert_eq!(Settings::load_checked_in(&dir).settings.wallpaper, 2);
         // after the user unpins them they stay gone
         let mut s = s;
@@ -773,7 +778,7 @@ mod tests {
         let d = tmpdir("clamp");
         std::fs::write(d.join("settings.json"), r#"{"blur":9999,"dock_icon":-5,"accent":99,"text_scale":7,"refraction":3.5,"bezel":0,"dock_pos":5,"glass_opacity":-1}"#).unwrap();
         let s = Settings::load_checked_in(&d).settings;
-        assert_eq!((s.blur, s.dock_icon, s.accent, s.text_scale, s.refraction, s.bezel, s.dock_pos, s.glass_opacity), (40.0, 28.0, 3, 2, 1.0, 4.0, 3, 0.0));
+        assert_eq!((s.blur, s.dock_icon, s.accent, s.text_scale, s.refraction, s.bezel, s.dock_pos, s.glass_opacity), (40.0, 28.0, crate::tokens::ACCENTS.len() - 1, 2, 1.0, 4.0, 3, 0.0));
         let mut n = Settings { blur: f32::NAN, chromatic: f32::INFINITY, ..Default::default() };
         n.sanitize();
         let dflt = Settings::default();

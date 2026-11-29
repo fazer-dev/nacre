@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 type Slot = Arc<Mutex<Option<Result<Family, String>>>>;
 pub struct Job {
     pub name: String,
-    apply: bool,
+    pub(super) apply: bool,
     slot: Slot,
 }
 pub struct FontPicker {
@@ -18,6 +18,14 @@ pub struct FontPicker {
     pub widget: Option<usize>,
 }
 const ROW: f32 = 32.0;
+
+#[cfg(test)]
+impl Job {
+    /// A download that never finishes: tests use it so that nothing is fetched.
+    pub(super) fn idle(name: &str) -> Job {
+        Job { name: name.to_string(), apply: false, slot: Arc::new(Mutex::new(None)) }
+    }
+}
 
 impl Desktop {
     pub fn installed_fonts(&mut self) -> Vec<Family> {
@@ -43,6 +51,25 @@ impl Desktop {
         self.font_msg = None;
         self.font_job = Some(Job { name: name.to_string(), apply, slot });
     }
+    /// A theme's family ("" = the built-in one): used now if it is here, fetched first (one download at a time) if not.
+    /// Whatever an earlier choice was still waiting for is no longer wanted.
+    pub(super) fn want_font(&mut self, name: &str) {
+        if let Some(j) = self.font_job.as_mut() {
+            j.apply = false;
+        }
+        (self.wanted_font, self.font_msg) = (None, None);
+        if name.is_empty() || self.font_installed(name) {
+            self.settings.font_family = name.to_string();
+        } else {
+            self.settings.font_family = String::new();
+            match self.font_job.as_mut() {
+                Some(j) if j.name == name => j.apply = true,
+                Some(_) => self.wanted_font = Some(name.to_string()),
+                None => self.install_font(name, true),
+            }
+        }
+        self.settings_dirty = true;
+    }
     pub(super) fn poll_font_job(&mut self) {
         let done = self.font_job.as_ref().and_then(|j| j.slot.lock().unwrap().take());
         let Some(r) = done else { return };
@@ -57,8 +84,12 @@ impl Desktop {
             }
             Err(e) => self.font_msg = Some(format!("{}: {e}", job.name)),
         }
+        if let Some(next) = self.wanted_font.take() {
+            self.want_font(&next);
+        }
     }
     pub fn use_font(&mut self, name: &str) {
+        self.wanted_font = None;
         self.settings.font_family = name.to_string();
         self.settings_dirty = true;
     }

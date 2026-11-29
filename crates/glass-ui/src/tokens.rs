@@ -133,11 +133,20 @@ fn mix3(a: [u8; 3], b: [u8; 4], t: f32) -> [u8; 3] {
     [m(a[0], b[0]), m(a[1], b[1]), m(a[2], b[2])]
 }
 
-pub const ACCENTS: [(&str, Rgba); 4] = [
+/// New ones go at the end: settings remember an accent by its place. All are light enough for dark text on top.
+pub const ACCENTS: [(&str, Rgba); 12] = [
     ("Azure", [64, 156, 255, 255]),
     ("Violet", [150, 110, 255, 255]),
     ("Mint", [52, 199, 160, 255]),
     ("Amber", [255, 176, 64, 255]),
+    ("Rose", [255, 130, 162, 255]),
+    ("Coral", [255, 128, 92, 255]),
+    ("Crimson", [244, 86, 100, 255]),
+    ("Emerald", [62, 196, 112, 255]),
+    ("Cyan", [40, 196, 228, 255]),
+    ("Gold", [232, 190, 72, 255]),
+    ("Magenta", [232, 100, 220, 255]),
+    ("Silver", [182, 194, 214, 255]),
 ];
 
 impl Tokens {

@@ -268,7 +268,7 @@ impl WidgetLayer {
         }
         l
     }
-    fn parse(&mut self, text: &str) {
+    pub(crate) fn parse(&mut self, text: &str) {
         for line in text.lines() {
             let p: Vec<&str> = line.split_whitespace().collect();
             // "kind col row width height [choices]"; older layouts: "kind col row size-number"
@@ -300,14 +300,17 @@ impl WidgetLayer {
             self.items.push(Placed { kind: p[0].into(), col: col.clamp(0, 200), row: row.clamp(0, 200), width, height, w });
         }
     }
-    pub fn save(&self) {
+    /// The layout as it is saved: a line per widget.
+    pub fn text(&self) -> String {
         let choices = |i: &Placed| Some(i.w.config()).filter(|c| !c.is_empty()).map_or(String::new(), |c| format!(" {}", encode(&c)));
-        let text: String = self.items.iter().map(|i| format!("{} {} {} {:.0} {:.0}{}\n", i.kind, i.col, i.row, i.width, i.height, choices(i))).collect();
+        self.items.iter().map(|i| format!("{} {} {} {:.0} {:.0}{}\n", i.kind, i.col, i.row, i.width, i.height, choices(i))).collect()
+    }
+    pub fn save(&self) {
         let p = Self::path();
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = std::fs::write(p, text);
+        let _ = std::fs::write(p, self.text());
     }
     fn dims(p: &Placed) -> (i32, i32) {
         (span(p.width), span(p.height))
@@ -320,7 +323,7 @@ impl WidgetLayer {
         (p.col, p.row, w, h)
     }
     /// Is this cell box inside the grid (`cols` x `rows`) and free of every widget except `skip`?
-    fn free(&self, b: (i32, i32, i32, i32), skip: Option<usize>, cols: i32, rows: i32) -> bool {
+    pub(crate) fn free(&self, b: (i32, i32, i32, i32), skip: Option<usize>, cols: i32, rows: i32) -> bool {
         b.0 >= 0 && b.1 >= 0 && b.0 + b.2 <= cols && b.1 + b.3 <= rows && !self.items.iter().enumerate().any(|(i, p)| Some(i) != skip && Self::overlaps(b, Self::cells(p)))
     }
     /// First free spot for a box of `w` x `h` cells (top-right first, going down, then left).
@@ -346,7 +349,7 @@ impl WidgetLayer {
 
 impl Desktop {
     /// Grid size (cells across, down) available in the work area.
-    fn widget_grid(&self) -> (i32, i32) {
+    pub(crate) fn widget_grid(&self) -> (i32, i32) {
         let wb = self.work_bounds();
         ((((wb.w - 2.0 * MARGIN + GAP) / STEP).floor() as i32).max(1), (((wb.h - 2.0 * MARGIN + GAP) / STEP).floor() as i32).max(1))
     }

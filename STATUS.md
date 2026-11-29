@@ -61,6 +61,10 @@ Installing and booting ("installation and boot menus WAY more clean")
 - [x] 15 Flathub icons, pictures and descriptions in Software
 - [x] Added during the round (owner): Cloud Sync, a weekly Google Drive / folder sync (real Google Drive untested; real rclone checked on local folders)
 
+## Round 34 (2026-11-29) — owner: Nacre wallpaper and theme presets
+- [x] The owner's picture upscaled to 5K with 14 colour versions, default (older installs switched once)
+- [x] Settings > Appearance > Themes: 38 presets, restore of your own look, 12 accents (tested with simulated services)
+
 ## Round 33 (2026-11-28) — owner: self-improvement from inside the Claude app
 - [x] Claude Studio "Improve Nacre" and Feedback "Fix with Claude": saves the build, runs Claude Code on the source,
       tests/commits/installs, restore a saved build (tested with a stand-in; no real session run)

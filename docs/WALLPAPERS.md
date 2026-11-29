@@ -3,6 +3,17 @@
 ## What ships
 Beside the generated ones (see WALLPAPERS_GENERATED.md), 52 pictures in `assets/wallpapers/<group>/` (installed to `share/glass-desktop/wallpapers`): **Colors** (16: every colour family + 3 grays), **Minimal** (gradients and glowing orbs), **Mesh glass** (mesh gradients and frosted glass shapes), **Scenes** (dunes, mountains, clouds, forest), **Abstract** (silk ribbons, marble, contours, nebula, crystals). The designs were generated with **ChatGPT** (through the signed-in Codex CLI, one generic prompt, no personal data) and made **4K (3840×2160)** with **Real-ESRGAN x4** (AI upscaling on the GPU, Lanczos down from 4× so edges stay crisp, with a whisper of dither against banding). To add more: drop JPEG/PNG/WebP files in a group folder under `assets/wallpapers/` (or in `~/.local/share/glass-desktop/wallpapers/<group>/`); they appear in Settings → Appearance → Wallpaper → Picture.
 
+## Nacre (the default)
+The **Nacre** group (first in the picker) is a nautilus of light supplied by the owner (1672×941), the default for new
+installations and the login screen, in 15 versions: Nacre, Aurora, Ember, Gold, Rose, Ultraviolet, Emerald, Lagoon,
+Crimson, Sunset, Glacier, Candy, Solar, Pearl, Graphite. Made **5120×2880** on this computer by
+`tools/art/nacre_upscale.py` (Real-ESRGAN averaged over eight flips and turns, mixed with a sharpened Lanczos and
+corrected against the original, which avoids the wavy streaks a single pass produced), then recoloured by
+`tools/art/nacre_colors.py` (each colour family turned to a new hue; black, highlights and brightness kept).
+Detail beyond the original's resolution is reconstructed, not recovered.
+
+An installation from before this release is switched to it once; any wallpaper chosen afterwards stays.
+
 ## Fit and cropping
 - **Automatic**: any screen shape works. A picture that does not match the screen is trimmed to the **most detailed part** (not just the middle), so a landscape picture on a portrait or ultrawide monitor keeps its subject. Pictures that already fit are shown whole.
 - **Crop…** opens the cropper: drag the window, wheel or slider to zoom (up to 8×), preview other shapes (16:9, 16:10, 21:9, 4:3, 9:16), Save / Reset / Automatic. The crop is stored per picture as a centre and a zoom, independent of the screen's shape, so it follows you to any display.

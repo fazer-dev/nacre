@@ -99,6 +99,8 @@ mod share_ui;
 pub(crate) mod fonts_ui;
 #[path = "wallpaper_ui.rs"]
 pub(crate) mod wallpaper_ui;
+#[path = "themes_ui.rs"]
+pub mod themes_ui;
 pub use wallpaper_ui::{AddPicker, CropEditor};
 pub use polkit_ui::PolkitDialog;
 #[path = "accounts_ui.rs"]
@@ -395,6 +397,8 @@ pub struct Desktop {
     pub font_ui: Option<fonts_ui::FontPicker>,
     pub font_job: Option<fonts_ui::Job>,
     pub font_msg: Option<String>,
+    /// A theme's font waiting for another download to finish.
+    pub wanted_font: Option<String>,
     pub fonts_cache: Option<Vec<glass_ui::fonts::Family>>,
     pub wp_remove_armed: Option<String>,
     polkit_rects_extra: Vec<(String, Rect)>,
@@ -706,6 +710,7 @@ impl Desktop {
             font_job: None,
             font_msg: None,
             fonts_cache: None,
+            wanted_font: None,
             wp_remove_armed: None,
             polkit_rects_extra: vec![],
             polkit: None,
