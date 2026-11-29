@@ -65,7 +65,7 @@ Installing and booting ("installation and boot menus WAY more clean")
 - [x] Font settings for widgets (font, size, bold; all or each)
 - [x] Any Google font as the system font (full catalogue; real downloads checked into a temporary folder)
 - [x] SSH manager (tested with stand-ins; no real remote computer)
-- [ ] Remote Desktop manager (Sunshine and Moonlight, working across networks)
+- [x] Remote Desktop manager (Sunshine, Moonlight, Tailscale; tested with stand-ins, not between real computers)
 - [ ] Firewall and network settings enhanced
 
 ## Round 34 (2026-11-29) — owner: Nacre wallpaper and theme presets

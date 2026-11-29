@@ -1,0 +1,15 @@
+[package]
+name = "glass-remote"
+version = "0.1.0"
+edition = "2024"
+description = "Remote Desktop: show another computer with Moonlight, share this one with Sunshine, across networks"
+
+[[bin]]
+name = "glass-remote"
+path = "src/main.rs"
+
+[dependencies]
+glass-ui = { version = "0.1.0", path = "../glass-ui" }
+glass-app = { version = "0.1.0", path = "../glass-app" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.154"

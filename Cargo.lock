@@ -1371,6 +1371,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "glass-remote"
+version = "0.1.0"
+dependencies = [
+ "glass-app",
+ "glass-ui",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "glass-search"
 version = "0.1.0"
 

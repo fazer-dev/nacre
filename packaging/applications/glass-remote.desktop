@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Remote Desktop
+Comment=Use another computer, share this one, and reach each other from anywhere
+Exec=@BINDIR@/glass-remote
+Icon=glass-remote
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=remote;desktop;moonlight;sunshine;tailscale;stream;
+StartupWMClass=glass-remote
