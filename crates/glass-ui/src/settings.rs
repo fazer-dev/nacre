@@ -113,6 +113,10 @@ pub struct Settings {
     pub wallpaper_fps: u32,
     /// Interface font family (empty = the built-in Noto Sans). Any installed family or a downloaded Google font.
     pub font_family: String,
+    /// Desktop widgets: their font ("" = the interface's), text size (1 = normal) and heavier letters.
+    pub widget_font: String,
+    pub widget_text: f32,
+    pub widget_bold: bool,
     pub wallpaper_pause_battery: bool,
     /// Window frame: corner radius px, border strength 0..1, padding between frame and app content px.
     pub win_radius: f32,
@@ -319,6 +323,9 @@ impl Default for Settings {
             wallpaper_crops: Default::default(),
             wallpaper_fps: 24,
             font_family: String::new(),
+            widget_font: String::new(),
+            widget_text: 1.0,
+            widget_bold: false,
             wallpaper_pause_battery: true,
             win_radius: 14.0,
             win_border: 0.3,
@@ -417,6 +424,9 @@ impl Default for Settings {
         }
     }
 }
+
+/// How small and how large widget text can be made.
+pub const WIDGET_TEXT: (f32, f32) = (0.8, 1.3);
 
 /// Raised when the release wallpaper changes.
 pub const LOOK: u8 = 2;
@@ -540,6 +550,8 @@ impl Settings {
         self.glass_opacity = fix(self.glass_opacity, 0.0, 1.0, d.glass_opacity);
         self.bezel = fix(self.bezel, 4.0, 32.0, d.bezel);
         self.accent = self.accent.min(crate::tokens::ACCENTS.len() - 1);
+        self.widget_font.retain(|c| !c.is_control());
+        self.widget_text = fix(self.widget_text, WIDGET_TEXT.0, WIDGET_TEXT.1, d.widget_text);
         self.text_scale = self.text_scale.min(2);
         self.dock_pos = self.dock_pos.min(3);
         self.specular = fix(self.specular, 0.0, 1.0, d.specular);

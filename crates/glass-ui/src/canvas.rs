@@ -28,6 +28,14 @@ const FACE_FILES: [[&str; 2]; 5] = [
     ["/usr/share/fonts/noto/NotoSansMono-Bold.ttf", "/usr/share/fonts/TTF/DejaVuSansMono-Bold.ttf"],
 ];
 
+/// A different lettering for the interface's regular and medium text, for one part of the screen (a widget).
+#[derive(Clone, Copy)]
+struct Lettering {
+    regular: Face,
+    medium: Face,
+    scale: f32,
+}
+
 /// One glyph of a shaped line, relative to the line's start on the baseline.
 enum Item {
     Mask { x: f32, y: f32, w: usize, h: usize, data: Vec<u8> },
@@ -170,6 +178,7 @@ pub struct Canvas {
     /// For the layout check (`GLASS_TEXT_AUDIT=report.txt`): where text is showing, on the screen.
     audit: Option<Vec<(Rect, String)>>,
     glyphs: HashMap<(char, u32, Face), (fontdue::Metrics, Vec<u8>)>,
+    lettering: Option<Lettering>,
     /// Shaped lines, for text that needs other fonts.
     lines: HashMap<(String, u32, Face), std::rc::Rc<Line>>,
     clip: Vec<(i32, i32, i32, i32, f32)>,
@@ -214,7 +223,7 @@ fn paint_color(c: Rgba) -> Paint<'static> {
 
 impl Canvas {
     pub fn new(w: u32, h: u32) -> Canvas {
-        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], cur: None, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), lines: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0, icon_tint: None, icon_style: 0, pool: vec![], audit: std::env::var_os("GLASS_TEXT_AUDIT").map(|_| vec![]) }
+        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], cur: None, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), lettering: None, lines: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0, icon_tint: None, icon_style: 0, pool: vec![], audit: std::env::var_os("GLASS_TEXT_AUDIT").map(|_| vec![]) }
     }
     pub fn width(&self) -> f32 {
         self.pm.width() as f32
@@ -849,20 +858,52 @@ impl Canvas {
     }
     /// A face drawing with an installed family; the interface's own medium face when the family cannot be loaded.
     pub fn custom_face(&mut self, family: &str) -> Face {
+        self.family_face(family, false).unwrap_or(Face::Medium)
+    }
+    /// The family's regular (or medium) file as a face, if it can be loaded.
+    fn family_face(&mut self, family: &str, medium: bool) -> Option<Face> {
         if family.is_empty() {
-            return Face::Medium;
+            return None;
         }
-        if let Some(i) = self.fonts.custom.iter().position(|(n, _)| n == family) {
-            return if self.fonts.custom[i].1.is_some() { Face::Custom(i as u8) } else { Face::Medium };
+        let key = if medium { format!("{family}\u{1}medium") } else { family.to_string() };
+        if let Some(i) = self.fonts.custom.iter().position(|(n, _)| *n == key) {
+            return self.fonts.custom[i].1.is_some().then_some(Face::Custom(i as u8));
         }
         if self.fonts.custom.len() >= 64 {
             self.fonts.custom.clear();
             self.glyphs.clear();
             self.lines.clear();
         }
-        let font = crate::fonts::find(family).and_then(|f| std::fs::read(f.regular).ok()).and_then(|b| fontdue::Font::from_bytes(b, fontdue::FontSettings::default()).ok());
-        self.fonts.custom.push((family.to_string(), font));
-        self.custom_face(family)
+        let font = crate::fonts::find(family).and_then(|f| std::fs::read(if medium { f.medium.unwrap_or(f.regular) } else { f.regular }).ok()).and_then(|b| fontdue::Font::from_bytes(b, fontdue::FontSettings::default()).ok());
+        let found = font.is_some();
+        self.fonts.custom.push((key, font));
+        found.then_some(Face::Custom(self.fonts.custom.len() as u8 - 1))
+    }
+    /// Until `end_lettering`, draw regular and medium text in `family` ("" = the interface's), `scale` times the size,
+    /// and everything in the heavier weight when `bold`.
+    pub fn begin_lettering(&mut self, family: &str, scale: f32, bold: bool) {
+        // both faces are loaded first, so that loading the second cannot move the first
+        let _ = (self.family_face(family, false), self.family_face(family, true));
+        let medium = self.family_face(family, true).unwrap_or(Face::Medium);
+        let regular = if bold { medium } else { self.family_face(family, false).unwrap_or(Face::Regular) };
+        self.lettering = Some(Lettering { regular, medium, scale: if scale.is_finite() { scale.clamp(0.5, 2.0) } else { 1.0 } });
+    }
+    pub fn end_lettering(&mut self) {
+        self.lettering = None;
+    }
+    /// The size factor in force: layouts that fit text to a box divide by it.
+    pub fn lettering_scale(&self) -> f32 {
+        self.lettering.map_or(1.0, |l| l.scale)
+    }
+    fn lettered(&self, size: f32, face: Face) -> (f32, Face) {
+        match self.lettering {
+            Some(l) => (size * l.scale, match face {
+                Face::Regular => l.regular,
+                Face::Medium => l.medium,
+                other => other,
+            }),
+            None => (size, face),
+        }
     }
     fn font(&mut self, face: Face, ch: char) -> &fontdue::Font {
         if let Face::Custom(i) = face {
@@ -1034,7 +1075,7 @@ impl Canvas {
         }
     }
     fn width_face_p(&mut self, s: &str, size: f32, face: Face) -> f32 {
-        let size = size * self.text_scale;
+        let (size, face) = self.lettered(size * self.text_scale, face);
         if self.needs_intl(s, face) {
             return self.intl_line(s, size, face).width;
         }
@@ -1045,7 +1086,7 @@ impl Canvas {
         self.text_face_p(x, y, s, size, if medium { Face::Medium } else { Face::Regular }, c)
     }
     fn text_face_p(&mut self, x: f32, y: f32, s: &str, size: f32, face: Face, c: Rgba) -> f32 {
-        let size = size * self.text_scale;
+        let (size, face) = self.lettered(size * self.text_scale, face);
         let (x, y) = (x - self.origin.0, y - self.origin.1);
         let (ocx, ocy) = (self.origin.0 as i32, self.origin.1 as i32);
         let (w, h) = (self.pm.width() as i32, self.pm.height() as i32);
@@ -1738,3 +1779,24 @@ mod scale_tests {
 }
 
 
+
+#[cfg(test)]
+mod lettering_tests {
+    use super::*;
+    #[test]
+    fn lettering_changes_size_and_weight_only_while_it_lasts() {
+        let mut c = Canvas::new(400, 80);
+        let plain = c.text_width("Nacre widgets", 14.0, false);
+        let mono = c.text_width_face("Nacre widgets", 14.0, Face::Mono);
+        c.begin_lettering("", 1.2, false);
+        assert!((c.text_width("Nacre widgets", 14.0, false) - plain * 1.2).abs() < 1.5);
+        assert_eq!(c.lettering_scale(), 1.2);
+        c.begin_lettering("", 1.0, true);
+        assert!(c.text_width("Nacre widgets", 14.0, false) > plain, "bold is wider");
+        assert_eq!(c.text_width_face("Nacre widgets", 14.0, Face::Mono), mono, "code keeps its face");
+        c.begin_lettering("No Such Family", 1.0, false);
+        assert_eq!(c.text_width("Nacre widgets", 14.0, false), plain);
+        c.end_lettering();
+        assert_eq!((c.text_width("Nacre widgets", 14.0, false), c.lettering_scale()), (plain, 1.0));
+    }
+}

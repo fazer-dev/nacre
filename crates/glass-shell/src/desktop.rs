@@ -399,6 +399,10 @@ pub struct Desktop {
     pub font_msg: Option<String>,
     /// A theme's font waiting for another download to finish.
     pub wanted_font: Option<String>,
+    /// Google's font list being fetched.
+    pub font_list_job: Option<fonts_ui::ListJob>,
+    /// Families whose names the picker has already drawn in their own letters.
+    pub font_previews: std::collections::HashSet<String>,
     pub fonts_cache: Option<Vec<glass_ui::fonts::Family>>,
     pub wp_remove_armed: Option<String>,
     polkit_rects_extra: Vec<(String, Rect)>,
@@ -711,6 +715,8 @@ impl Desktop {
             font_msg: None,
             fonts_cache: None,
             wanted_font: None,
+            font_list_job: None,
+            font_previews: Default::default(),
             wp_remove_armed: None,
             polkit_rects_extra: vec![],
             polkit: None,

@@ -564,8 +564,18 @@ impl Desktop {
         if p.w.shortcut().is_some() {
             items.insert(0, ("Edit shortcut…".into(), CtxAct::EditShortcut(i)));
         }
-        if p.w.font_choice().is_some() {
-            items.push(("Font…".into(), CtxAct::WidgetFont(i)));
+        let bold = p.letters.bold.unwrap_or(self.settings.widget_bold);
+        let size = p.letters.size.unwrap_or(self.settings.widget_text);
+        items.push(("Font…".into(), CtxAct::WidgetFont(i)));
+        if size < glass_ui::settings::WIDGET_TEXT.1 - 0.01 {
+            items.push(("Larger text".into(), CtxAct::WidgetText(i, true)));
+        }
+        if size > glass_ui::settings::WIDGET_TEXT.0 + 0.01 {
+            items.push(("Smaller text".into(), CtxAct::WidgetText(i, false)));
+        }
+        items.push((if bold { "Normal weight".into() } else { "Bold text".into() }, CtxAct::WidgetBold(i)));
+        if !p.letters.is_default() {
+            items.push(("Default lettering".into(), CtxAct::WidgetLettersReset(i)));
         }
         match p.w.note() {
             // a note's own actions come first

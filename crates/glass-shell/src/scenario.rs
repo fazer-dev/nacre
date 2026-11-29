@@ -3324,7 +3324,7 @@ mod focused {
         let (x, y) = center(s.d.ctx_item_rect(item(s, "Font…").unwrap()).unwrap());
         s.click(x, y);
         s.settle();
-        s.check("the font picker opens for the widget", s.d.font_ui.as_ref().is_some_and(|f| f.widget == Some(0)), "picker".into());
+        s.check("the font picker opens for the widget", s.d.font_ui.as_ref().is_some_and(|f| f.target == crate::desktop::fonts_ui::FontFor::Widget(0)), "picker".into());
         let pick = s.d.installed_fonts().into_iter().map(|f| f.name).find(|n| n.contains("Serif")).or_else(|| s.d.installed_fonts().first().map(|f| f.name.clone())).expect("an installed font");
         for ch in pick.chars() {
             s.d.key_text(&ch.to_string());
@@ -3334,7 +3334,7 @@ mod focused {
         s.click(row.x + 20.0, row.y + row.h / 2.0);
         s.settle();
         let system = s.d.settings.font_family.clone();
-        s.check("the widget uses it, the desktop does not", s.d.widgets.items[0].w.font_choice().as_deref() == Some(pick.as_str()) && system.is_empty(), format!("{pick} / {system}"));
+        s.check("the widget uses it, the desktop does not", s.d.widgets.items[0].letters.font == pick && system.is_empty(), format!("{pick} / {system}"));
         s.d.key_escape();
         s.settle();
         s.mv(1200.0, 700.0);
@@ -3344,7 +3344,7 @@ mod focused {
         s.shot(shots_dir.as_deref(), "133-clock-card.png");
         // the choices survive a restart, spaces and all
         let again = crate::desktop::widgets::WidgetLayer::load();
-        s.check("saved with the layout", again.items.len() == 1 && again.items[0].w.font_choice().as_deref() == Some(pick.as_str()) && !again.items[0].w.bare(), std::fs::read_to_string(crate::desktop::widgets::WidgetLayer::path()).unwrap_or_default());
+        s.check("saved with the layout", again.items.len() == 1 && again.items[0].letters.font == pick && !again.items[0].w.bare(), std::fs::read_to_string(crate::desktop::widgets::WidgetLayer::path()).unwrap_or_default());
         assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
     }
 

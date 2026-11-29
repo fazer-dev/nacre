@@ -92,7 +92,7 @@ Rows marked ▶ are the working queue; the list is ordered roughly by how much i
 | 6.10 | Gaming: game mode, VRR, tearing | W K | ▶ | |
 | 6.11 | Colour tint for glass and solid surfaces, tinted icons | — | ✅ | Settings → Appearance → Colour tint (13 colours, strength, saturation); luminance-matched so text stays AA on every hue |
 | 6.12 | Wallpaper library | M K W | ✅ | 52 ChatGPT designs upscaled to 4K with Real-ESRGAN (colours, minimal, mesh/glass, scenes, abstract), group chips + thumbnails; smart automatic crop for any aspect ratio; interactive cropper (drag, zoom, shapes); add your own pictures and videos; animated wallpapers (ffmpeg, pause when hidden/locked/on battery). docs/WALLPAPERS.md. Not: per-monitor, slideshow, time-of-day |
-| 6.13 | Fonts | M K W | ✅ | system font picker, 7 font themes, Google Fonts download (40 families), glyph fallback. docs/FONTS.md. Not: hosted apps' fonts, weights/sizes, variable axes |
+| 6.13 | Fonts | M K W | ✅ | system font picker, 7 font themes, any Google font, per-widget font/size/bold, glyph fallback. docs/FONTS.md. Not: hosted apps' fonts, weights/sizes, variable axes |
 | 6.15 | Task Manager | K M W | ✅ | Processes (sort, search, end task), Performance graphs + hardware, Startup manager. docs/TASK_MANAGER.md |
 | 6.16 | Settings tree, drop-downs, icon styles, animation packs | K M W | ✅ | docs/SETTINGS.md |
 | 6.17 | Taskbar window previews | M W | ✅ | hover an app: name + live thumbnails, click to focus, close button |

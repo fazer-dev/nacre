@@ -1,6 +1,7 @@
 //! Settings > Themes: the presets as little pictures of the desktop, applying one (with its widget layout and font),
 //! and the way back to a look you made yourself.
 use super::*;
+use super::fonts_ui::FontFor;
 use super::settings_ui::row_h;
 use super::widgets::{Placed, WidgetLayer, preset};
 use glass_ui::presets::{self, Preset, Side, Spot};
@@ -40,7 +41,7 @@ impl Desktop {
         let sizes = w.sizes();
         let (cw, ch) = sizes[(spot.size as usize).min(sizes.len() - 1)];
         let (width, height) = preset((cw, ch));
-        Some((Placed { kind: spot.kind.into(), col: 0, row: 0, width, height, w }, (cw as i32, ch as i32)))
+        Some((Placed { kind: spot.kind.into(), col: 0, row: 0, width, height, w, letters: Default::default() }, (cw as i32, ch as i32)))
     }
     fn theme_widgets(&mut self, spots: &[Spot]) {
         self.widgets.grab = None;
@@ -79,7 +80,7 @@ impl Desktop {
     }
     /// Does the desktop look like this preset now? (A font still on its way counts.)
     pub fn theme_is_on(&self, p: &Preset) -> bool {
-        if self.wanted_font.as_deref() == Some(p.font) || self.font_job.as_ref().is_some_and(|j| j.apply && j.name == p.font) {
+        if self.wanted_font.as_deref() == Some(p.font) || self.font_job.as_ref().is_some_and(|j| j.apply == Some(FontFor::Interface) && j.name == p.font) {
             let mut s = self.settings.clone();
             s.font_family = p.font.into();
             return p.matches(&s);

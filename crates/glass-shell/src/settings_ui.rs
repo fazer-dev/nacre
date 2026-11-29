@@ -352,7 +352,7 @@ impl Desktop {
         self.reg(label, sl);
         self.ui.slider(c, &t, id, sl, value, min, max)
     }
-    fn row_segmented(&mut self, c: &mut Canvas, label: &str, sub: &str, opts: &[&str], sel: usize) -> Option<usize> {
+    pub(super) fn row_segmented(&mut self, c: &mut Canvas, label: &str, sub: &str, opts: &[&str], sel: usize) -> Option<usize> {
         let t = self.tokens.clone();
         // every choice gets room around its word; all shrink together if the row cannot hold them
         let base = if opts.len() > 4 { 84.0 } else if opts.len() > 3 { 76.0 } else { 78.0 };
@@ -1374,6 +1374,7 @@ impl Desktop {
         if self.row_button(c, "Arrange widgets", "Drag, resize and add on the desktop (Super+W)", "Edit", false) {
             self.toggle_widget_edit();
         }
+        self.widget_lettering_ui(c);
         self.caption(c, "Add a widget");
         let kinds = self.widgets.registry.kinds();
         self.card(c, kinds.len() as f32 * row_h());

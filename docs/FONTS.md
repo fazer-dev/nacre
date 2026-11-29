@@ -1,12 +1,32 @@
 # Fonts
 
-Settings → Appearance → **Font**.
-- **Font themes** (one click): Glass (built-in Noto Sans), Modern (Inter), Friendly (Nunito), Geometric (Poppins), Humanist (Open Sans), Technical (IBM Plex Sans), Editorial (Source Serif 4). A theme whose family is not installed is **downloaded from Google Fonts first** and applied when it arrives.
-- **Choose…** opens the picker: *On this computer* lists every installed family (from fontconfig plus the folder below) with live search; clicking one applies it immediately everywhere in Glass and saves it. *Google Fonts* lists 40 popular families (fixed list, so it works offline); **Install** downloads the Regular and Medium weights (static TTFs through Google's public CSS API, no key, via `curl`) into `~/.local/share/glass-desktop/fonts/<Family>/`.
-- Characters a family does not have (arrows, symbols, other scripts) fall back to the built-in Noto Sans, so nothing turns into boxes.
-- Downloaded fonts are plain files: delete the folder to remove them. A chosen family that disappears falls back to the built-in font.
+## The system font
+Settings → Appearance → **Fonts**.
+- **Font themes** (one click): Glass (built-in Noto Sans), Modern (Inter), Friendly (Nunito), Geometric (Poppins),
+  Humanist (Open Sans), Technical (IBM Plex Sans), Editorial (Source Serif 4).
+- **Choose…** opens the picker. *On this computer* lists every installed family with live search. *Google Fonts*
+  searches **the whole catalogue** (1,961 families in the bundled list), filtered by kind (sans serif, serif, display,
+  handwriting, monospace); pressing a family downloads it and uses it. **Update list** fetches Google's current list.
+  A family newer than the list can be fetched by typing its exact name.
+- Downloads use Google's public CSS service with `curl` (no key, no account): the weight nearest regular and, where the
+  family has one, a medium or bolder one; italic-only families give their italic. Files go to
+  `~/.local/share/glass-desktop/fonts/<Family>/`; delete the folder to remove one.
+- Families without Latin letters are marked. Characters a family lacks fall back to Noto Sans.
+
+## Widget fonts
+Settings → Desktop & Taskbar → **Widgets**.
+- **All widgets:** a font of their own (or the same as the system), text size (80–130%) and bold.
+- **Each widget:** its own font from the same page, or right-click it: **Font…**, **Larger text**, **Smaller text**,
+  **Bold text / Normal weight**, **Default lettering**. Sticky notes follow too (their bold, italic and code text keep
+  the standard faces). Choices are saved with the widget layout.
+
+Themes set their own system font and reset widget lettering (your look can be restored; see THEMES.md).
 
 ## Limits
-Variable fonts use their default weight (no Medium); Bold/italic are not used by the interface. Apps hosted in Glass draw with their own fonts (only Glass's own UI and Glass apps change). No per-element font choice, no size/weight sliders, no font preview in the picker list (names are drawn in the interface font), no uninstall button. Needs `curl` and a network only for downloading.
+Variable fonts use their default weight. Apart from widget bold, the interface uses only regular and medium. Apps hosted
+in Nacre draw with their own fonts. The big clock cannot grow past its box, so a larger text size does not enlarge it
+(resize the widget instead). No uninstall button.
 
-Tests: `fonts::` unit tests; `focused::fonts_system_google_and_themes` (picker, live apply, persistence, fallback, theme back to default); `cargo test -p glass-ui -- --ignored google_download` downloads real Inter and uses it (needs a network).
+Tests: `fonts::` and `lettering_tests` in glass-ui; `desktop::fonts_ui::tests` (picker, downloads through a stand-in,
+widget lettering, saved layout); `cargo test -p glass-ui -- --ignored google_download` downloads real families (needs a
+network).

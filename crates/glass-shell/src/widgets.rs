@@ -110,10 +110,6 @@ pub trait Widget {
     fn card_choice(&self) -> bool {
         false
     }
-    /// The font it draws with can be chosen.
-    fn font_choice(&self) -> Option<String> {
-        None
-    }
     /// Looks it can take on, and the one in use.
     fn styles(&self) -> &'static [&'static str] {
         &[]
@@ -158,6 +154,12 @@ fn scale_for(r: Rect, base: (f32, f32)) -> f32 {
     (r.w / base.0).min(r.h / base.1).clamp(0.8, 2.6)
 }
 
+/// The font family, text size and weight a widget is drawn with.
+fn lettering<'a>(s: &'a glass_ui::Settings, own: &'a Letters) -> (&'a str, f32, bool) {
+    let font = if own.font.is_empty() { &s.widget_font } else { &own.font };
+    (font, own.size.unwrap_or(s.widget_text), own.bold.unwrap_or(s.widget_bold))
+}
+
 type Factory = fn() -> Box<dyn Widget>;
 /// The widgets that can be added. Apps add theirs with `register`.
 pub struct Registry(Vec<(&'static str, Factory)>);
@@ -169,7 +171,7 @@ impl Registry {
         r.register("system", || Box::new(SystemWidget));
         r.register("notifications", || Box::new(NotificationsWidget));
         r.register("note", || Box::new(NoteWidget { id: 0 }));
-        r.register("dayclock", || Box::new(DayClockWidget { font: String::new(), card: true }));
+        r.register("dayclock", || Box::new(DayClockWidget { card: true }));
         r.register("media", || Box::new(MediaWidget));
         r.register("shortcut", || Box::new(shortcuts::ShortcutWidget { s: Default::default(), card: true }));
         r.register("visualizer", || Box::new(VisualizerWidget { style: 0, card: true }));
@@ -204,6 +206,39 @@ fn span(len: f32) -> i32 {
     (((len + GAP) / STEP - 0.01).ceil() as i32).max(1)
 }
 
+/// One widget's own lettering; whatever is not set follows the setting for all widgets.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Letters {
+    /// A font family ("" = follow).
+    pub font: String,
+    pub size: Option<f32>,
+    pub bold: Option<bool>,
+}
+impl Letters {
+    pub fn is_default(&self) -> bool {
+        *self == Letters::default()
+    }
+    fn word(&self) -> String {
+        let mut v = vec![];
+        if !self.font.is_empty() {
+            v.push(format!("font={}", self.font.replace(';', "")));
+        }
+        v.extend(self.size.map(|s| format!("size={s:.2}")));
+        v.extend(self.bold.map(|b| format!("bold={}", u8::from(b))));
+        v.join(";")
+    }
+    fn read(&mut self, word: &str) {
+        for part in word.split(';') {
+            match part.split_once('=') {
+                Some(("font", v)) => self.font = v.chars().filter(|c| !c.is_control()).take(80).collect(),
+                Some(("size", v)) => self.size = v.parse::<f32>().ok().filter(|s| s.is_finite()).map(|s| s.clamp(glass_ui::settings::WIDGET_TEXT.0, glass_ui::settings::WIDGET_TEXT.1)),
+                Some(("bold", v)) => self.bold = Some(v == "1"),
+                _ => {}
+            }
+        }
+    }
+}
+
 pub struct Placed {
     pub kind: String,
     /// Cells from the right edge / top edge of the work area.
@@ -213,6 +248,7 @@ pub struct Placed {
     pub width: f32,
     pub height: f32,
     pub w: Box<dyn Widget>,
+    pub letters: Letters,
 }
 impl Placed {
     /// The largest of the widget's own sizes that fits in this one.
@@ -271,11 +307,21 @@ impl WidgetLayer {
     pub(crate) fn parse(&mut self, text: &str) {
         for line in text.lines() {
             let p: Vec<&str> = line.split_whitespace().collect();
-            // "kind col row width height [choices]"; older layouts: "kind col row size-number"
-            if !(4..=6).contains(&p.len()) {
+            // "kind col row width height [choices|-] [lettering]"; older layouts: "kind col row size-number"
+            if !(4..=7).contains(&p.len()) {
                 continue;
             }
-            let choices = p.get(5).map(|v| decode(v));
+            let choices = p.get(5).filter(|v| **v != "-").map(|v| decode(v));
+            let mut letters = Letters::default();
+            // the time-and-day widget kept its font among its own choices before every widget could have one
+            if p[0] == "dayclock" {
+                if let Some(old) = choices.as_ref().and_then(|c| c.split(';').find(|s| s.starts_with("font="))) {
+                    letters.read(old);
+                }
+            }
+            if let Some(word) = p.get(6) {
+                letters.read(&decode(word));
+            }
             // a sticky note without its number is nothing
             if p[0] == "note" && choices.as_ref().and_then(|c| c.parse::<u64>().ok()).is_none() {
                 continue;
@@ -297,12 +343,19 @@ impl WidgetLayer {
                 let min = w.min_size();
                 (a.clamp(min.0, 4000.0), b.clamp(min.1, 4000.0))
             };
-            self.items.push(Placed { kind: p[0].into(), col: col.clamp(0, 200), row: row.clamp(0, 200), width, height, w });
+            self.items.push(Placed { kind: p[0].into(), col: col.clamp(0, 200), row: row.clamp(0, 200), width, height, w, letters });
         }
     }
     /// The layout as it is saved: a line per widget.
     pub fn text(&self) -> String {
-        let choices = |i: &Placed| Some(i.w.config()).filter(|c| !c.is_empty()).map_or(String::new(), |c| format!(" {}", encode(&c)));
+        let choices = |i: &Placed| {
+            let own = Some(i.w.config()).filter(|c| !c.is_empty()).map(|c| encode(&c));
+            if i.letters.is_default() {
+                own.map_or(String::new(), |c| format!(" {c}"))
+            } else {
+                format!(" {} {}", own.unwrap_or_else(|| "-".into()), encode(&i.letters.word()))
+            }
+        };
         self.items.iter().map(|i| format!("{} {} {} {:.0} {:.0}{}\n", i.kind, i.col, i.row, i.width, i.height, choices(i))).collect()
     }
     pub fn save(&self) {
@@ -342,7 +395,7 @@ impl WidgetLayer {
         let (sw, sh) = w.sizes()[0];
         let Some((col, row)) = self.find_spot(sw as i32, sh as i32, 12, 8) else { return false };
         let (width, height) = preset(w.sizes()[0]);
-        self.items.push(Placed { kind: kind.into(), col, row, width, height, w });
+        self.items.push(Placed { kind: kind.into(), col, row, width, height, w, letters: Letters::default() });
         true
     }
 }
@@ -427,7 +480,7 @@ impl Desktop {
             return false;
         };
         let (width, height) = preset(w.sizes()[0]);
-        self.widgets.items.push(Placed { kind: kind.into(), col, row, width, height, w });
+        self.widgets.items.push(Placed { kind: kind.into(), col, row, width, height, w, letters: Letters::default() });
         self.widgets_save();
         // a new shortcut points nowhere yet: ask where to
         if kind == "shortcut" {
@@ -657,9 +710,12 @@ impl Desktop {
             };
             let size = p.size_index();
             c.push_clip(r.inset(1.0));
+            let (font, scale, bold) = lettering(&self.settings, &p.letters);
+            c.begin_lettering(font, scale, bold);
             if let Some(a) = p.w.draw(c, content, size, &cx) {
                 action = Some(a);
             }
+            c.end_lettering();
             c.pop_clip();
             if editing {
                 c.stroke_rrect(r.inset(0.5), t.rad(18.0), 2.0, t.accent);
@@ -671,7 +727,11 @@ impl Desktop {
         }
         self.widgets.items = items;
         for id in notes {
+            let letters = self.widgets.items.iter().find(|p| p.w.note() == Some(id)).map(|p| p.letters.clone()).unwrap_or_default();
+            let (font, scale, bold) = lettering(&self.settings, &letters);
+            c.begin_lettering(font, scale, bold);
             self.draw_note(c, id);
+            c.end_lettering();
         }
         for (i, r) in shortcuts_at {
             c.begin_layer(r.inset(-8.0), 1.0);
@@ -912,7 +972,6 @@ impl Widget for NoteWidget {
 
 /// A large time with the day under it, in a font of your choice, with or without a card.
 pub struct DayClockWidget {
-    pub font: String,
     pub card: bool,
 }
 impl Widget for DayClockWidget {
@@ -932,14 +991,12 @@ impl Widget for DayClockWidget {
         (188.0, 100.0)
     }
     fn config(&self) -> String {
-        format!("card={};font={}", u8::from(self.card), self.font)
+        format!("card={}", u8::from(self.card))
     }
     fn set_config(&mut self, c: &str) {
         for part in c.split(';') {
-            match part.split_once('=') {
-                Some(("card", v)) => self.card = v != "0",
-                Some(("font", v)) => self.font = v.chars().take(80).collect(),
-                _ => {}
+            if let Some(("card", v)) = part.split_once('=') {
+                self.card = v != "0";
             }
         }
     }
@@ -949,15 +1006,14 @@ impl Widget for DayClockWidget {
     fn card_choice(&self) -> bool {
         true
     }
-    fn font_choice(&self) -> Option<String> {
-        Some(self.font.clone())
-    }
     fn draw(&mut self, c: &mut Canvas, r: Rect, _size: usize, cx: &WidgetCtx) -> Option<WidgetAction> {
-        let face = c.custom_face(&self.font);
+        let face = glass_ui::canvas::Face::Medium;
+        let k = c.lettering_scale();
         let time = time_text(cx.now, cx.h24);
         let day = date_text(cx.now);
-        // the time takes most of the height, and never more than the width allows
-        let mut size = r.h * 0.66;
+        // the time takes most of the height, and never more than the width allows (a larger text size cannot make it
+        // taller than its box; a smaller one shrinks it)
+        let mut size = r.h * 0.66 * k.min(1.0) / k;
         let wide = c.text_width_face(&time, size, face);
         if wide > r.w {
             size *= r.w / wide;
@@ -967,10 +1023,11 @@ impl Widget for DayClockWidget {
         if day_wide > r.w {
             small *= r.w / day_wide;
         }
-        let block = size * 0.78 + small * 1.5;
+        // `k` times these is what is seen
+        let block = (size * 0.78 + small * 1.5) * k;
         let top = r.y + (r.h - block) / 2.0;
         let (ink, dim) = if self.card { (cx.t.text, cx.t.text_dim) } else { ([255, 255, 255, 250], [255, 255, 255, 225]) };
-        for (text, s, base, col) in [(&time, size, top + size * 0.76, ink), (&day, small, top + block - small * 0.22, dim)] {
+        for (text, s, base, col) in [(&time, size, top + size * k * 0.76, ink), (&day, small, top + block - small * k * 0.22, dim)] {
             let x = r.x + (r.w - c.text_width_face(text, s, face)) / 2.0;
             if !self.card {
                 // a soft dark edge keeps it readable on any picture

@@ -61,6 +61,13 @@ Installing and booting ("installation and boot menus WAY more clean")
 - [x] 15 Flathub icons, pictures and descriptions in Software
 - [x] Added during the round (owner): Cloud Sync, a weekly Google Drive / folder sync (real Google Drive untested; real rclone checked on local folders)
 
+## Round 35 (2026-11-29) — owner: fonts, Remote Desktop, SSH, firewall and networking
+- [x] Font settings for widgets (font, size, bold; all or each)
+- [x] Any Google font as the system font (full catalogue; real downloads checked into a temporary folder)
+- [ ] SSH manager
+- [ ] Remote Desktop manager (Sunshine and Moonlight, working across networks)
+- [ ] Firewall and network settings enhanced
+
 ## Round 34 (2026-11-29) — owner: Nacre wallpaper and theme presets
 - [x] The owner's picture upscaled to 5K with 14 colour versions, default (older installs switched once)
 - [x] Settings > Appearance > Themes: 38 presets, restore of your own look, 12 accents (tested with simulated services)

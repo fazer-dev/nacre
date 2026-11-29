@@ -52,7 +52,7 @@ pub fn copy_look(from: &Settings, to: &mut Settings) {
         ($($field:ident),* $(,)?) => { $( to.$field = from.$field.clone(); )* };
     }
     take!(
-        theme, dark_style, light_style, accent, wallpaper, wallpaper_pic, wallpaper_id, font_family,
+        theme, dark_style, light_style, accent, wallpaper, wallpaper_pic, wallpaper_id, font_family, widget_font, widget_text, widget_bold,
         blur, refraction, chromatic, bezel, glass_opacity, specular, clarity, vibrancy, depth, light_angle,
         tint_on, tint_hue, tint_sat, tint_amount, tint_icons, icon_style, icon_hue, icon_match_accent,
         bar_style, dock_pos, dock_icon, bar_floating, bar_length, bar_fit, bar_align, dock_center, bar_radius,
@@ -296,7 +296,7 @@ mod tests {
             assert!(GROUPS.contains(&p.group), "{}", p.name);
             assert_eq!(PRESETS.iter().filter(|o| o.name == p.name).count(), 1, "{} twice", p.name);
             assert!(crate::art::exists(p.wallpaper) || shipped.join(p.wallpaper).is_file(), "{}: no wallpaper {}", p.name, p.wallpaper);
-            assert!(p.font.is_empty() || crate::fonts::GOOGLE_CATALOG.contains(&p.font), "{}: {} cannot be downloaded", p.name, p.font);
+            assert!(p.font.is_empty() || crate::fonts::catalog().iter().any(|f| f.name == p.font && f.latin), "{}: {} cannot be downloaded", p.name, p.font);
             let mut s = Settings::default();
             p.apply(&mut s);
             assert!(s.accent < crate::tokens::ACCENTS.len());

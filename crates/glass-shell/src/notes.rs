@@ -319,7 +319,7 @@ impl Desktop {
     fn place_note(&mut self, id: u64, x: f32, y: f32, size: (f32, f32)) {
         let (width, height) = (size.0.clamp(MIN.0, MAX.0), size.1.clamp(MIN.1, MAX.1));
         let (col, row) = self.widget_cell_near(x, y, width, height);
-        self.widgets.items.push(widgets::Placed { kind: "note".into(), col, row, width, height, w: Box::new(widgets::NoteWidget { id }) });
+        self.widgets.items.push(widgets::Placed { kind: "note".into(), col, row, width, height, w: Box::new(widgets::NoteWidget { id }), letters: Default::default() });
         self.widgets_save();
     }
     /// "Add" in the widget gallery or the editor's menu.

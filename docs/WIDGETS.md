@@ -35,9 +35,12 @@ of the desktop shows. See-through (glass) windows, gaps around windows and the w
 Fullscreen applications hide them as before. Glass's own applications count as glass unless solid surfaces are chosen.
 
 ## Time and day
-*Add* puts it on a card; *No card* draws it straight on the wallpaper. Right-click it for **Font…** (installed
-families, or Google Fonts after downloading), **Show card / Hide card** and sizes. Resize it like any widget; the
-digits grow with it.
+*Add* puts it on a card; *No card* draws it straight on the wallpaper. Right-click it for **Show card / Hide card**
+and sizes. Resize it like any widget; the digits grow with it.
+
+## Lettering
+Every widget's font, text size and weight can be set, for all of them or one at a time (right-click, or Settings →
+Widgets). See FONTS.md.
 
 ## Now playing and Visualizer
 *Now playing* controls the player that is running (any app offering MPRIS: browsers, Spotify, VLC...). Covers are
