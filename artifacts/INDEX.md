@@ -57,3 +57,6 @@
 
 ## Round 37
 - [20261130T002947Z-37-installer-scaling](artifacts/releases/20261130T002947Z-37-installer-scaling/release-notes.md) — installer and flash writer fill the monitor; lag fixed
+
+## Round 38
+- [20261130T030411Z-38-source-sync](artifacts/releases/20261130T030411Z-38-source-sync/release-notes.md) — share the source through GitHub
