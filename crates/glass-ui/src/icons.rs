@@ -48,6 +48,7 @@ pub fn for_app(id: &str) -> Option<Icon> {
         "glass-iso-builder" => Some(Icon::Disc),
         "glass-sync" => Some(Icon::Sync),
         "glass-ssh" => Some(Icon::Ssh),
+        "glass-welcome" => Some(Icon::Launcher),
         "glass-remote" => Some(Icon::Remote),
         _ => None,
     }

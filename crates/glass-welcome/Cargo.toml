@@ -1,0 +1,15 @@
+[package]
+name = "glass-welcome"
+version = "0.1.0"
+edition = "2024"
+description = "Welcome: the first steps on a new Nacre computer"
+
+[[bin]]
+name = "glass-welcome"
+path = "src/main.rs"
+
+[dependencies]
+glass-ui = { version = "0.1.0", path = "../glass-ui" }
+glass-app = { version = "0.1.0", path = "../glass-app" }
+glass-term = { version = "0.1.0", path = "../glass-term" }
+glass-installer = { version = "0.1.0", path = "../glass-installer" }

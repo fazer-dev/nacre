@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# The system steps of the Welcome window, run as the administrator. Only the steps named here exist; nothing given to
+# it is used as a package name.
+#   nacre-welcome-system multilib | graphics:{nvidia|hybrid|nouveau|amd|intel|basic} | gaming | tools | github ...
+set -euo pipefail
+PACMAN="${NACRE_PACMAN:-pacman}"
+CONF="${NACRE_PACMAN_CONF:-/etc/pacman.conf}"
+die() { echo "nacre-welcome-system: $*" >&2; exit 2; }
+multilib=0 kind="" packages=()
+for step in "$@"; do
+  case "$step" in
+    multilib) multilib=1 ;;
+    graphics:nvidia) kind=nvidia; packages+=(mesa vulkan-icd-loader nvidia-open nvidia-utils nvidia-settings lib32-mesa lib32-vulkan-icd-loader lib32-nvidia-utils) ;;
+    graphics:hybrid) kind=hybrid; packages+=(mesa vulkan-icd-loader vulkan-intel vulkan-radeon intel-media-driver nvidia-open nvidia-utils nvidia-settings nvidia-prime lib32-mesa lib32-vulkan-icd-loader lib32-nvidia-utils lib32-vulkan-intel lib32-vulkan-radeon) ;;
+    graphics:nouveau) kind=nouveau; packages+=(mesa vulkan-icd-loader vulkan-nouveau lib32-mesa lib32-vulkan-icd-loader lib32-vulkan-nouveau) ;;
+    graphics:amd) kind=amd; packages+=(mesa vulkan-icd-loader vulkan-radeon lib32-mesa lib32-vulkan-icd-loader lib32-vulkan-radeon) ;;
+    graphics:intel) kind=intel; packages+=(mesa vulkan-icd-loader vulkan-intel intel-media-driver lib32-mesa lib32-vulkan-icd-loader lib32-vulkan-intel) ;;
+    graphics:basic) kind=basic; packages+=(mesa vulkan-icd-loader lib32-mesa lib32-vulkan-icd-loader) ;;
+    gaming) packages+=(steam gamemode lib32-gamemode) ;;
+    tools) packages+=(base-devel git rust clang) ;;
+    github) packages+=(git github-cli) ;;
+    *) die "unknown step: $step" ;;
+  esac
+done
+[ $# -gt 0 ] || die "nothing to do"
+if [ "$multilib" = 1 ]; then
+  echo ":: enabling the multilib repository"
+  sed -i '/^#\[multilib\]/,/^#Include/s/^#//' "$CONF"
+fi
+[ ${#packages[@]} -gt 0 ] || exit 0
+# a whole upgrade with it: installing onto an old system breaks things
+"$PACMAN" -Syu --needed --noconfirm "${packages[@]}"
+case "$kind" in
+  nvidia|hybrid) echo ":: NVIDIA driver installed. Restart the computer to use it." ;;
+esac
+echo ":: done"

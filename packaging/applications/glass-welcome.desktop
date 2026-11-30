@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Welcome
+Comment=Set up a new Nacre computer: network, graphics drivers, folders and more
+Exec=@BINDIR@/glass-welcome
+Icon=glass-welcome
+Terminal=false
+Categories=System;Settings;
+Keywords=setup;wifi;drivers;first;
+StartupWMClass=glass-welcome

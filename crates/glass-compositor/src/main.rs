@@ -106,6 +106,26 @@ fn start_xwayland(comp: &mut Compositor) {
 /// - the activation environment, so services started on demand (portals, file choosers) appear on this desktop;
 /// - Files as the file manager: "Show in folder" in browsers and chat apps (`org.freedesktop.FileManager1`), and the
 ///   application that opens folders. Both apply to Nacre only; other desktops keep their own file manager.
+/// The first time someone uses an installed computer, Welcome opens (not on the live medium or in a one-program
+/// session).
+fn first_run_welcome(comp: &Compositor) {
+    let welcome = std::env::current_exe().ok().map(|p| p.with_file_name("glass-welcome")).filter(|p| p.is_file());
+    let done = glass_ui::settings::config_dir().join("welcome-done");
+    let live = std::path::Path::new("/run/archiso").exists();
+    let Some(welcome) = welcome.filter(|_| !done.exists() && !live && !comp.desktop.kiosk) else { return };
+    let mut c = Command::new(welcome);
+    glass_shell::links::apply_env(&mut c);
+    c.env("WAYLAND_DISPLAY", &comp.socket_name).stdin(std::process::Stdio::null());
+    match c.spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        Err(e) => eprintln!("session: Welcome did not start: {e}"),
+    }
+}
+
 fn session_services(comp: &Compositor) {
     // this session answers file questions through the portal, so programs are told to ask that way
     glass_shell::links::use_portal_dialogs();
@@ -303,6 +323,7 @@ fn main() {
         // testing the session services without a real display (only ever on a private session bus)
         if std::env::var_os("GLASS_SESSION_SERVICES").is_some() {
             session_services(&comp);
+            first_run_welcome(&comp);
             std::thread::sleep(Duration::from_millis(400));
         }
         let mut child = spawn_client(&comp, &o.spawn);

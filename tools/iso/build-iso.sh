@@ -52,7 +52,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 command -v mkarchiso >/dev/null || die "mkarchiso not found - install archiso (sudo pacman -S archiso)"
-for b in glass-remote glass-ssh glass-sync glass-sound-studio glass-firewall glass-recovery glass-iso-builder glass-claude glass-print glass-software glass-feedback glass-session glass-shell glass-files glass-photos glass-reader glass-editor glass-calendar glass-markdown glass-installer; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - run: cargo build --release"; done
+for b in glass-welcome glass-remote glass-ssh glass-sync glass-sound-studio glass-firewall glass-recovery glass-iso-builder glass-claude glass-print glass-software glass-feedback glass-session glass-shell glass-files glass-photos glass-reader glass-editor glass-calendar glass-markdown glass-installer; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - run: cargo build --release"; done
 BASELINE=/usr/share/archiso/configs/baseline
 [ -d "$BASELINE" ] || die "archiso baseline profile not found at $BASELINE"
 
@@ -112,6 +112,7 @@ file_permissions=(
   ["/usr/local/bin/glass-reader"]="0:0:755"
   ["/usr/local/bin/glass-editor"]="0:0:755"
   ["/usr/local/bin/glass-calendar"]="0:0:755"
+  ["/usr/local/bin/glass-welcome"]="0:0:755"
   ["/usr/local/bin/glass-remote"]="0:0:755"
   ["/usr/local/bin/glass-ssh"]="0:0:755"
   ["/usr/local/bin/glass-sync"]="0:0:755"
@@ -131,6 +132,7 @@ file_permissions=(
   ["/usr/local/bin/glass-start"]="0:0:755"
   ["/usr/local/bin/glass-useradd"]="0:0:755"
   ["/usr/local/bin/nacre-source"]="0:0:755"
+  ["/usr/local/bin/nacre-welcome-system"]="0:0:755"
 )
 PROF
 
@@ -176,6 +178,7 @@ install -Dm755 "$SRC/glass-photos"    "$AIR/usr/local/bin/glass-photos"
 install -Dm755 "$SRC/glass-reader"    "$AIR/usr/local/bin/glass-reader"
 install -Dm755 "$SRC/glass-editor"    "$AIR/usr/local/bin/glass-editor"
 install -Dm755 "$SRC/glass-calendar"  "$AIR/usr/local/bin/glass-calendar"
+install -Dm755 "$SRC/glass-welcome" "$AIR/usr/local/bin/glass-welcome"
 install -Dm755 "$SRC/glass-remote" "$AIR/usr/local/bin/glass-remote"
 install -Dm755 "$SRC/glass-ssh" "$AIR/usr/local/bin/glass-ssh"
 install -Dm755 "$SRC/glass-sync" "$AIR/usr/local/bin/glass-sync"
@@ -190,7 +193,7 @@ install -Dm755 "$ROOT/tools/glass-start" "$AIR/usr/local/bin/glass-start"
 install -Dm755 "$SRC/glass-recovery"  "$AIR/usr/local/bin/glass-recovery"
 install -Dm755 "$SRC/glass-iso-builder" "$AIR/usr/local/bin/glass-iso-builder"
 sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/wayland-sessions/glass.desktop" | install -Dm644 /dev/stdin "$AIR/usr/share/wayland-sessions/glass.desktop"
-for a in glass-remote glass-ssh glass-sync glass-sound-studio glass-firewall glass-iso-builder glass-claude glass-print glass-software glass-feedback glass-files glass-photos glass-viewer glass-reader glass-editor glass-calendar glass-markdown; do
+for a in glass-welcome glass-remote glass-ssh glass-sync glass-sound-studio glass-firewall glass-iso-builder glass-claude glass-print glass-software glass-feedback glass-files glass-photos glass-viewer glass-reader glass-editor glass-calendar glass-markdown; do
   sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/applications/$a.desktop" | install -Dm644 /dev/stdin "$AIR/usr/share/applications/$a.desktop"
 done
 # Files is the file manager: it opens folders and answers "Show in folder" from other programs
@@ -208,6 +211,7 @@ install -Dm644 "$ROOT/packaging/portal/glass-portals.conf" "$AIR/usr/share/xdg-d
 sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/dbus/org.freedesktop.impl.portal.desktop.glassfiles.service" | install -Dm644 /dev/stdin "$AIR/usr/local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.glassfiles.service"
 install -Dm755 "$ROOT/tools/glass-useradd" "$AIR/usr/local/bin/glass-useradd"
 install -Dm755 "$ROOT/tools/nacre-source" "$AIR/usr/local/bin/nacre-source"
+install -Dm755 "$ROOT/tools/nacre-welcome-system" "$AIR/usr/local/bin/nacre-welcome-system"
 # where installed systems get changes from: this source's shared repository, never with a password in it
 origin="$(git -C "$ROOT" remote get-url origin 2>/dev/null || true)"
 case "$origin" in
@@ -236,6 +240,7 @@ usr/local/bin/glass-photos
 usr/local/bin/glass-reader
 usr/local/bin/glass-editor
 usr/local/bin/glass-calendar
+usr/local/bin/glass-welcome
 usr/local/bin/glass-remote
 usr/local/bin/glass-ssh
 usr/local/bin/glass-sync
@@ -249,6 +254,7 @@ usr/local/bin/glass-markdown
 usr/local/bin/glass-start
 usr/local/bin/glass-useradd
 usr/local/bin/nacre-source
+usr/local/bin/nacre-welcome-system
 usr/local/bin/glass-installer
 usr/local/bin/glass-recovery
 usr/local/bin/glass-iso-builder
@@ -269,6 +275,7 @@ usr/share/applications/glass-viewer.desktop
 usr/share/applications/glass-reader.desktop
 usr/share/applications/glass-editor.desktop
 usr/share/applications/glass-calendar.desktop
+usr/share/applications/glass-welcome.desktop
 usr/share/applications/glass-remote.desktop
 usr/share/applications/glass-ssh.desktop
 usr/share/applications/glass-sync.desktop
@@ -290,7 +297,7 @@ cp "$ROOT/crates/glass-installer/packages-target.txt" "$AIR/usr/share/glass-inst
 # the ISO Creator and what it builds from, so an installed Nacre can make media too
 KIT="$AIR/usr/share/glass-desktop/kit"
 mkdir -p "$KIT/tools" "$KIT/crates/glass-installer"
-cp -r "$ROOT/tools/iso" "$ROOT/tools/glass-start" "$ROOT/tools/glass-useradd" "$ROOT/tools/nacre-source" "$KIT/tools/"
+cp -r "$ROOT/tools/iso" "$ROOT/tools/glass-start" "$ROOT/tools/glass-useradd" "$ROOT/tools/nacre-source" "$ROOT/tools/nacre-welcome-system" "$KIT/tools/"
 cp -r "$ROOT/packaging" "$ROOT/assets" "$KIT/"
 rm -rf "$KIT/assets/wallpapers"; ln -s ../../wallpapers "$KIT/assets/wallpapers"
 cp "$ROOT/README.md" "$KIT/"
