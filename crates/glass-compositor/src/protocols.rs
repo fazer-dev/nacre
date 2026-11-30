@@ -1,5 +1,5 @@
-//! The protocols GPU applications and games expect, available when the GPU compositor runs: explicit and implicit
-//! buffer synchronisation, viewporter, fractional scale, presentation timing, single-pixel buffers, content type,
+//! Fractional scaling (offered always), and the protocols GPU applications and games expect, available when the GPU
+//! compositor runs: explicit and implicit buffer synchronisation, presentation timing, single-pixel buffers, content type,
 //! keyboard-shortcut inhibiting, pointer gestures and the Xwayland keyboard grab.
 use super::*;
 use smithay::{
@@ -11,12 +11,11 @@ use smithay::{
         content_type::ContentTypeState,
         dmabuf::get_dmabuf,
         drm_syncobj::{DrmSyncobjCachedState, DrmSyncobjHandler, DrmSyncobjState},
-        fractional_scale::{with_fractional_scale, FractionalScaleHandler, FractionalScaleManagerState},
+        fractional_scale::{with_fractional_scale, FractionalScaleHandler},
         keyboard_shortcuts_inhibit::{KeyboardShortcutsInhibitHandler, KeyboardShortcutsInhibitState, KeyboardShortcutsInhibitor},
         pointer_gestures::PointerGesturesState,
         presentation::{PresentationState, Refresh},
         single_pixel_buffer::SinglePixelBufferState,
-        viewporter::ViewporterState,
         xwayland_keyboard_grab::{XWaylandKeyboardGrabHandler, XWaylandKeyboardGrabState},
     },
 };
@@ -24,8 +23,6 @@ use smithay::{
 /// Kept alive for as long as the globals should exist.
 #[allow(dead_code)]
 pub struct GpuProtocols {
-    viewporter: ViewporterState,
-    fractional: FractionalScaleManagerState,
     presentation: PresentationState,
     single_pixel: SinglePixelBufferState,
     content_type: ContentTypeState,
@@ -37,8 +34,6 @@ pub struct GpuProtocols {
 impl GpuProtocols {
     pub fn new(dh: &DisplayHandle) -> GpuProtocols {
         GpuProtocols {
-            viewporter: ViewporterState::new::<State>(dh),
-            fractional: FractionalScaleManagerState::new::<State>(dh),
             // CLOCK_MONOTONIC
             presentation: PresentationState::new::<State>(dh, 1),
             single_pixel: SinglePixelBufferState::new::<State>(dh),
@@ -51,6 +46,16 @@ impl GpuProtocols {
 }
 
 impl State {
+    /// Tell every surface the scale the desktop is drawn at now.
+    pub(super) fn prefer_scale(&self) {
+        let scale = self.ui_scale;
+        let roots = self.toplevels.iter().map(|e| e.toplevel.wl_surface().clone()).chain(self.popup_list.iter().map(|p| p.1.wl_surface().clone()));
+        for root in roots {
+            for (surface, _) in tree_bottom_up(&root) {
+                with_states(&surface, |st| with_fractional_scale(st, |f| f.set_preferred_scale(scale)));
+            }
+        }
+    }
     /// Do not apply a commit before the GPU has finished drawing its buffer: wait on the client's explicit sync point,
     /// or on the buffer's implicit fence.
     pub(super) fn add_sync_hook(surface: &WlSurface) {

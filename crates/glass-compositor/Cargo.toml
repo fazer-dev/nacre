@@ -22,7 +22,7 @@ smithay = { version = "0.7.0", default-features = false, features = ["wayland_fr
 softbuffer = "0.4.8"
 tiny-skia = "0.12.0"
 wayland-client = "0.31.15"
-wayland-protocols = { version = "0.32.13", features = ["client", "unstable"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "unstable", "staging"] }
 wgpu = "30.0.2"
 winit = "0.30.13"
 x11rb = "0.13"

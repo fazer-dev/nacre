@@ -30,6 +30,8 @@ struct App {
     surface: Option<softbuffer::Surface<Arc<Window>, Arc<Window>>>,
     mods: ModifiersState,
     fullscreen: bool,
+    /// When an animated page is next drawn.
+    next_frame: Instant,
 }
 
 impl App {
@@ -41,7 +43,7 @@ impl App {
     /// The welcome (and everything in a session of its own) fills the screen. On the live desktop the installer then
     /// becomes an ordinary window: a new one, so that it gets its own size and place.
     fn follow_page(&mut self, el: &ActiveEventLoop) {
-        let want = self.inst.mode != Mode::Live || self.inst.page == Page::Hello;
+        let want = self.inst.own_screen() || self.inst.page == Page::Hello;
         if self.window.is_some() && want != self.fullscreen {
             (self.surface, self.window) = (None, None);
         }
@@ -90,6 +92,8 @@ impl ApplicationHandler for App {
                             // the top byte carries alpha: Nacre shows its glass through the see-through parts
                             *dst = (px[3] as u32) << 24 | (px[0] as u32) << 16 | (px[1] as u32) << 8 | px[2] as u32;
                         }
+                        // one picture per screen refresh: the next one is asked for when this one has been shown
+                        win.pre_present_notify();
                         buf.present().ok();
                     }
                 }
@@ -105,7 +109,12 @@ impl ApplicationHandler for App {
                 self.mods = m.state();
                 self.inst.shift = self.mods.shift_key();
             }
-            WindowEvent::CursorMoved { position, .. } => self.inst.moved(position.x as f32, position.y as f32),
+            // a mouse can report a thousand times a second: only what changes the picture draws it again
+            WindowEvent::CursorMoved { position, .. } => {
+                if !self.inst.moved(position.x as f32, position.y as f32) {
+                    return;
+                }
+            }
             WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => self.inst.release(),
             // the mouse's back button is the Back button (it does nothing while installing)
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Back, .. } => self.inst.back(),
@@ -127,8 +136,13 @@ impl ApplicationHandler for App {
         let next = if self.inst.page == Page::Hello { Some(33) } else if self.inst.working() { Some(150) } else { None };
         match next {
             Some(ms) => {
-                self.redraw();
-                el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(ms)));
+                // (this runs after every batch of events: drawing here each time would never rest)
+                let now = Instant::now();
+                if now >= self.next_frame {
+                    self.redraw();
+                    self.next_frame = now + Duration::from_millis(ms);
+                }
+                el.set_control_flow(ControlFlow::WaitUntil(self.next_frame));
             }
             None => el.set_control_flow(ControlFlow::Wait),
         }
@@ -144,7 +158,7 @@ fn elevate(args: &[String]) {
     if !quiet(Command::new("sudo").args(["-n", "true"])) {
         return;
     }
-    let keep = "--preserve-env=WAYLAND_DISPLAY,XDG_RUNTIME_DIR,DISPLAY,HOME,NACRE_PRESET,LANG";
+    let keep = "--preserve-env=WAYLAND_DISPLAY,XDG_RUNTIME_DIR,DISPLAY,HOME,NACRE_PRESET,LANG,GLASS_RENDERER";
     let e = Command::new("sudo").args(["-n", keep, "--"]).arg(exe).args(args).exec();
     eprintln!("glass-installer: could not become the administrator: {e}");
 }
@@ -213,7 +227,12 @@ fn main() {
     glass_ui::sound::enable_output();
     let el = EventLoop::new().expect("event loop (needs a Wayland or X11 display)");
     el.set_control_flow(ControlFlow::Wait);
-    let mut app = App { inst: Installer::new(mode, preset, flag("--dry-run")), canvas: Canvas::new(940, 660), window: None, surface: None, mods: ModifiersState::empty(), fullscreen: false };
+    let mut app = App { inst: Installer::new(mode, preset, flag("--dry-run")), canvas: Canvas::new(940, 660), window: None, surface: None, mods: ModifiersState::empty(), fullscreen: false, next_frame: Instant::now() };
+    // the display session says so when it could not use the graphics card
+    if std::env::var("GLASS_RENDERER").is_ok_and(|r| r == "cpu") {
+        app.inst.without_graphics();
+        app.inst.note("no graphics driver in use: the desktop is drawn by the processor");
+    }
     // the display going away (the session ending) is a normal way to finish, not a crash
     if let Err(e) = el.run_app(&mut app) {
         eprintln!("glass-installer: {e}");

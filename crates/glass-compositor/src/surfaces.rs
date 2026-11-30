@@ -15,8 +15,27 @@ pub struct Pix {
     pub w: u32,
     pub h: u32,
     pub rgba: Vec<u8>,
-    /// Buffer pixels per logical unit (wl_surface buffer scale).
-    pub scale: i32,
+    /// Buffer pixels per logical unit: the wl_surface buffer scale, or the ratio a viewport gives (fractional scaling).
+    pub scale: f32,
+}
+
+impl Pix {
+    /// The surface's size in logical units.
+    pub fn logical(&self) -> (i32, i32) {
+        let s = self.scale.max(0.01);
+        ((self.w as f32 / s).round() as i32, (self.h as f32 / s).round() as i32)
+    }
+}
+
+/// Buffer pixels per logical unit of a `w` x `h` buffer shown `dst` units large. A buffer drawn for the desktop's own
+/// scale (within the pixel that rounding may cost) is exactly at that scale, so it reaches the screen pixel for pixel.
+pub fn density((w, h): (u32, u32), dst: (i32, i32), preferred: f32) -> f32 {
+    let fits = |buffer: u32, units: i32| (units as f32 * preferred - buffer as f32).abs() <= 1.0;
+    if fits(w, dst.0) && fits(h, dst.1) {
+        preferred
+    } else {
+        w as f32 / dst.0.max(1) as f32
+    }
 }
 
 /// Glass's own apps draw see-through surfaces but their toolkit only offers opaque (X) buffers, so they put premultiplied
@@ -45,15 +64,12 @@ pub fn read_shm(buf: &WlBuffer, x_is_alpha: bool) -> Option<Pix> {
         for y in 0..h {
             let row = &src[off + y * stride..off + y * stride + w * 4];
             let dst = &mut out[y * w * 4..(y + 1) * w * 4];
-            for x in 0..w {
-                let (s, o) = (x * 4, x * 4);
-                dst[o] = row[s + r];
-                dst[o + 1] = row[s + g];
-                dst[o + 2] = row[s + b];
-                dst[o + 3] = if opaque { 255 } else { row[s + a] };
+            // whole pixels at a time (full-screen windows are read every frame)
+            for (d, s) in dst.chunks_exact_mut(4).zip(row.chunks_exact(4)) {
+                d.copy_from_slice(&[s[r], s[g], s[b], if opaque { 255 } else { s[a] }]);
             }
         }
-        Some(Pix { w: w as u32, h: h as u32, rgba: out, scale: 1 })
+        Some(Pix { w: w as u32, h: h as u32, rgba: out, scale: 1.0 })
     })
     .ok()
     .flatten()
@@ -102,7 +118,7 @@ pub fn read_dmabuf(d: &smithay::backend::allocator::dmabuf::Dmabuf) -> Option<Pi
         }
     }
     let _ = d.sync_plane(0, DmabufSyncFlags::END | DmabufSyncFlags::READ);
-    Some(Pix { w: w as u32, h: h as u32, rgba: out, scale: 1 })
+    Some(Pix { w: w as u32, h: h as u32, rgba: out, scale: 1.0 })
 }
 
 /// The root of the subsurface tree containing `s`.
@@ -159,6 +175,20 @@ pub fn crop(p: &Pix, x: i32, y: i32, w: i32, h: i32) -> Option<Pix> {
     Some(Pix { w: cw as u32, h: ch as u32, rgba: out, scale: p.scale })
 }
 
+/// `p` at another size (nearest pixel): a subsurface drawn at a different density than its window.
+pub fn resample(p: &Pix, w: u32, h: u32, scale: f32) -> Pix {
+    let (w, h) = (w.max(1), h.max(1));
+    let mut out = Vec::with_capacity(w as usize * h as usize * 4);
+    for y in 0..h as u64 {
+        let row = (y * p.h as u64 / h as u64) as usize * p.w as usize;
+        for x in 0..w as u64 {
+            let i = (row + (x * p.w as u64 / w as u64) as usize) * 4;
+            out.extend_from_slice(&p.rgba[i..i + 4]);
+        }
+    }
+    Pix { w, h, rgba: out, scale }
+}
+
 /// Source-over `src` (premultiplied) onto `dst` at (ox, oy), clipped to dst.
 pub fn blit_over(dst: &mut Pix, src: &Pix, ox: i32, oy: i32) {
     for sy in 0..src.h as i32 {
@@ -199,7 +229,7 @@ mod tests {
         for (i, px) in rgba.chunks_exact_mut(4).enumerate() {
             px.copy_from_slice(&[i as u8, 0, 0, 255]);
         }
-        let p = Pix { w: 6, h: 4, rgba, scale: 1 };
+        let p = Pix { w: 6, h: 4, rgba, scale: 1.0 };
         let c = crop(&p, 1, 1, 3, 2).unwrap();
         assert_eq!((c.w, c.h), (3, 2));
         assert_eq!(c.rgba[0], 7, "pixel (1,1) is index 1*6+1");
@@ -211,16 +241,28 @@ mod tests {
 
     #[test]
     fn blit_composites_premultiplied_pixels() {
-        let mut dst = Pix { w: 2, h: 1, rgba: vec![0, 0, 100, 255, 0, 0, 100, 255], scale: 1 };
+        let mut dst = Pix { w: 2, h: 1, rgba: vec![0, 0, 100, 255, 0, 0, 100, 255], scale: 1.0 };
         // half-transparent premultiplied red over blue
-        let src = Pix { w: 1, h: 1, rgba: vec![128, 0, 0, 128], scale: 1 };
+        let src = Pix { w: 1, h: 1, rgba: vec![128, 0, 0, 128], scale: 1.0 };
         blit_over(&mut dst, &src, 0, 0);
         assert_eq!(&dst.rgba[0..4], &[128, 0, 49, 255][..], "red 128 + blue 100*127/255=49");
         assert_eq!(&dst.rgba[4..8], &[0, 0, 100, 255], "second pixel untouched");
         // fully opaque replaces, off-canvas is clipped
-        blit_over(&mut dst, &Pix { w: 2, h: 1, rgba: vec![9, 9, 9, 255, 9, 9, 9, 255], scale: 1 }, 1, 0);
+        blit_over(&mut dst, &Pix { w: 2, h: 1, rgba: vec![9, 9, 9, 255, 9, 9, 9, 255], scale: 1.0 }, 1, 0);
         assert_eq!(&dst.rgba[4..8], &[9, 9, 9, 255]);
         blit_over(&mut dst, &src, -5, -5);
         blit_over(&mut dst, &src, 10, 10);
+    }
+    #[test]
+    fn a_fractionally_scaled_buffer_is_measured_by_its_viewport() {
+        // 1080p at 150%, 1440p at 125%, 4K at 175% (where rounding costs half a pixel): exactly the desktop's scale
+        for (buffer, units, scale) in [((1920, 1080), (1280, 720), 1.5), ((2560, 1440), (2048, 1152), 1.25), ((3840, 2160), (2194, 1234), 1.75)] {
+            assert_eq!(density(buffer, units, scale), scale, "{buffer:?}");
+            assert_eq!(Pix { w: buffer.0, h: buffer.1, rgba: vec![], scale }.logical(), units);
+        }
+        // a buffer drawn for another scale keeps its own
+        assert_eq!(density((600, 400), (300, 200), 1.5), 2.0);
+        let big = resample(&Pix { w: 2, h: 1, rgba: vec![1, 1, 1, 255, 2, 2, 2, 255], scale: 1.0 }, 4, 2, 2.0);
+        assert_eq!((big.w, big.h, big.rgba.iter().step_by(4).copied().collect::<Vec<_>>()), (4, 2, vec![1, 1, 2, 2, 1, 1, 2, 2]));
     }
 }

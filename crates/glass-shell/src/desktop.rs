@@ -1690,25 +1690,26 @@ impl Desktop {
     }
     /// A client committed a new buffer (premultiplied RGBA, tightly packed).
     pub fn update_external(&mut self, id: u32, w: u32, h: u32, rgba: Vec<u8>) {
-        self.update_external_scaled(id, w, h, rgba, 1)
+        self.update_external_scaled(id, w, h, rgba, 1.0)
     }
     /// Like `update_external` for a buffer of `w`x`h` physical pixels drawn at `bscale` pixels per logical unit.
-    pub fn update_external_scaled(&mut self, id: u32, pw: u32, ph: u32, rgba: Vec<u8>, bscale: u32) {
+    pub fn update_external_scaled(&mut self, id: u32, pw: u32, ph: u32, rgba: Vec<u8>, bscale: f32) {
         self.update_external_image(id, ClientImage::from_rgba(pw, ph, rgba), pw, ph, bscale)
     }
     /// A client committed a new frame: pixels, or surfaces the GPU compositor holds.
-    pub fn update_external_image(&mut self, id: u32, image: Option<ClientImage>, pw: u32, ph: u32, bscale: u32) {
+    pub fn update_external_image(&mut self, id: u32, image: Option<ClientImage>, pw: u32, ph: u32, bscale: f32) {
+        let is_fs = self.windows.iter().any(|x| x.app == AppKind::External(id) && x.fs_restore.is_some());
         let Some(ext) = self.externals.get_mut(&id) else { return };
         let first = ext.pm.is_none();
-        let bs = bscale.max(1) as f32;
+        let bs = if bscale > 0.0 { bscale } else { 1.0 };
         ext.bscale = bs;
         let csd = ext.csd;
         let (dpad, dtitle) = deco(csd);
         // everything below works in logical units
         let (w, h) = (((pw as f32 / bs).round() as u32).max(1), ((ph as f32 / bs).round() as u32).max(1));
         ext.pm = image;
-        ext.keyed = if ext.app_id.starts_with("glass-") { ext.pm.as_ref().and_then(|p| p.pixmap()).map(key_out) } else { None };
-        let is_fs = self.windows.iter().any(|x| x.app == AppKind::External(id) && x.fs_restore.is_some());
+        // (a fullscreen window has no glass behind it: its picture is not gone through pixel by pixel)
+        ext.keyed = if !is_fs && ext.app_id.starts_with("glass-") { ext.pm.as_ref().and_then(|p| p.pixmap()).map(key_out) } else { None };
         let on = self.windows.iter().find(|x| x.app == AppKind::External(id)).map(|x| self.screen_of(x.rect)).unwrap_or_else(|| self.primary());
         let screen_sized = w as f32 >= on.w && h as f32 >= on.h;
         if first && !is_fs && !screen_sized {
@@ -1884,7 +1885,7 @@ impl Desktop {
         let (cw, ch) = ext_size(Rect::new(content.x, content.y - title_h(), content.w, content.h + title_h()));
         let bs = ext.bscale;
         let (x, y) = (content.x + pad, content.y);
-        let (pcw, pch) = ((cw as f32 * bs) as u32, (ch as f32 * bs) as u32);
+        let (pcw, pch) = ((cw as f32 * bs).round() as u32, (ch as f32 * bs).round() as u32);
         let crop;
         let img = if pm.width() <= pcw && pm.height() <= pch {
             pm

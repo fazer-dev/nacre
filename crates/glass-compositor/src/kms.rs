@@ -772,6 +772,8 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
             spawned = true;
             let mut cmd = std::process::Command::new(&opts.spawn[0]);
             glass_shell::links::apply_env(&mut cmd);
+            // (this backend draws on the processor: the program can spare it work)
+            cmd.env("GLASS_RENDERER", "cpu");
             cmd.args(&opts.spawn[1..]).env("WAYLAND_DISPLAY", &runner.comp.socket_name).env_remove("DISPLAY").envs(runner.comp.x_display().map(|n| ("DISPLAY", format!(":{n}"))));
             child = cmd.spawn().ok();
         }

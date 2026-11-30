@@ -15,6 +15,8 @@ use wayland_client::{
 };
 use wayland_client::protocol::{wl_subcompositor::WlSubcompositor, wl_subsurface::WlSubsurface};
 use wayland_protocols::wp::{
+    fractional_scale::v1::client::{wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, wp_fractional_scale_v1::{self, WpFractionalScaleV1}},
+    viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
     idle_inhibit::zv1::client::{zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1, zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1},
     pointer_constraints::zv1::client::{zwp_locked_pointer_v1, zwp_pointer_constraints_v1::{self, ZwpPointerConstraintsV1}},
     relative_pointer::zv1::client::{zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1, zwp_relative_pointer_v1},
@@ -38,6 +40,8 @@ struct Mode {
     csd: bool,
     /// Negotiate, but ask for client-side decorations on purpose.
     want_client_side: bool,
+    /// Draw at the scale the compositor prefers, shown through a viewport (what winit, GTK and Qt do).
+    fractional: bool,
 }
 
 struct App {
@@ -62,6 +66,9 @@ struct App {
     relative: Option<ZwpRelativePointerManagerV1>,
     keep: Vec<Box<dyn std::any::Any>>,
     out_scale: i32,
+    /// The preferred fractional scale, and the viewport that gives the buffer its logical size.
+    preferred: f64,
+    viewport: Option<WpViewport>,
 }
 
 fn say(s: String) {
@@ -73,7 +80,8 @@ impl App {
         let (cw, ch) = self.size;
         let bs = if self.mode.hidpi { self.out_scale.max(1) } else { 1 };
         let m = if self.mode.shadow { 20 } else { 0 };
-        let (w, h) = ((cw + 2 * m) * bs, (ch + 2 * m) * bs);
+        let fs = if self.viewport.is_some() { self.preferred } else { 1.0 };
+        let (w, h) = (((cw + 2 * m) as f64 * fs).round() as i32 * bs, ((ch + 2 * m) as f64 * fs).round() as i32 * bs);
         let stride = w * 4;
         let size = (stride * h) as u64;
         self.counter += 1;
@@ -85,7 +93,8 @@ impl App {
         for y in 0..h {
             for x in 0..w {
                 let i = ((y * w + x) * 4) as usize;
-                let (x, y, w2, h2) = (x / bs, y / bs, w / bs, h / bs);
+                let logical = |v: i32| (v as f64 / fs) as i32 / bs;
+                let (x, y, w2, h2) = (logical(x), logical(y), cw + 2 * m, ch + 2 * m);
                 if x < m || y < m || x >= w2 - m || y >= h2 - m {
                     map[i..i + 4].copy_from_slice(&[0, 0, 0, 0]); // the shadow margin
                     continue;
@@ -110,10 +119,16 @@ impl App {
         if bs > 1 {
             self.surface.set_buffer_scale(bs);
         }
+        if let Some(v) = &self.viewport {
+            v.set_destination(cw + 2 * m, ch + 2 * m);
+        }
         self.surface.attach(Some(&buffer), 0, 0);
         self.surface.damage_buffer(0, 0, w, h);
         self.surface.commit();
         self.drawn = Some((cw, ch));
+        if self.viewport.is_some() {
+            say(format!("BUFFER {w} {h} at {fs}"));
+        }
         say(format!("DRAWN {cw} {ch} scale {bs}"));
         self.start_extras(qh);
     }
@@ -199,6 +214,23 @@ delegate_noop!(App: ignore ZwpIdleInhibitManagerV1);
 delegate_noop!(App: ignore ZwpIdleInhibitorV1);
 delegate_noop!(App: ignore ZxdgDecorationManagerV1);
 delegate_noop!(App: ignore ZxdgToplevelDecorationV1);
+delegate_noop!(App: ignore WpFractionalScaleManagerV1);
+delegate_noop!(App: ignore WpViewporter);
+delegate_noop!(App: ignore WpViewport);
+
+impl Dispatch<WpFractionalScaleV1, ()> for App {
+    fn event(app: &mut Self, _: &WpFractionalScaleV1, e: wp_fractional_scale_v1::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = e {
+            let scale = scale as f64 / 120.0;
+            say(format!("PREFERRED {scale}"));
+            let changed = app.preferred != scale;
+            app.preferred = scale;
+            if changed && app.drawn.is_some() {
+                app.draw(qh);
+            }
+        }
+    }
+}
 
 impl Dispatch<wayland_client::protocol::wl_output::WlOutput, ()> for App {
     fn event(app: &mut Self, _: &wayland_client::protocol::wl_output::WlOutput, e: wayland_client::protocol::wl_output::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
@@ -346,7 +378,7 @@ fn main() {
             println!("GLOBAL {}", g.interface);
         }
     }
-    let mode = Mode { fullscreen: args.iter().any(|a| a == "--fullscreen"), popup: args.iter().any(|a| a == "--popup"), subsurface: args.iter().any(|a| a == "--subsurface"), lock: args.iter().any(|a| a == "--lock"), inhibit: args.iter().any(|a| a == "--inhibit"), shadow: args.iter().any(|a| a == "--shadow"), hidpi: args.iter().any(|a| a == "--hidpi"), csd: args.iter().any(|a| a == "--csd"), want_client_side: args.iter().any(|a| a == "--csd-request") };
+    let mode = Mode { fullscreen: args.iter().any(|a| a == "--fullscreen"), popup: args.iter().any(|a| a == "--popup"), subsurface: args.iter().any(|a| a == "--subsurface"), lock: args.iter().any(|a| a == "--lock"), inhibit: args.iter().any(|a| a == "--inhibit"), shadow: args.iter().any(|a| a == "--shadow"), hidpi: args.iter().any(|a| a == "--hidpi"), csd: args.iter().any(|a| a == "--csd"), want_client_side: args.iter().any(|a| a == "--csd-request"), fractional: args.iter().any(|a| a == "--fractional") };
     let subcompositor: Option<WlSubcompositor> = globals.bind(&qh, 1..=1, ()).ok();
     let constraints: Option<ZwpPointerConstraintsV1> = globals.bind(&qh, 1..=1, ()).ok();
     let relative: Option<ZwpRelativePointerManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
@@ -355,7 +387,8 @@ fn main() {
     let xs = wm.get_xdg_surface(&surface, &qh, ());
     let top = xs.get_toplevel(&qh, ());
     top.set_title("External Test Client".into());
-    top.set_app_id("glass.test-client".into());
+    // `--app-id=glass-...` stands in for one of Nacre's own applications
+    top.set_app_id(args.iter().find_map(|a| a.strip_prefix("--app-id=")).unwrap_or("glass.test-client").into());
     if mode.fullscreen {
         top.set_fullscreen(None);
     }
@@ -378,7 +411,13 @@ fn main() {
     let output: Option<wayland_client::protocol::wl_output::WlOutput> = globals.bind(&qh, 2..=4, ()).ok();
     let _ = &output;
     let size = args.iter().find_map(|a| a.strip_prefix("--size=")).and_then(|v| v.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).unwrap_or((300, 200));
-    let mut app = App { running: true, shm, surface, size, drawn: None, counter: 0, last_ptr: (0.0, 0.0), pointer: None, keyboard: None, mode, compositor, wm, xs, subcompositor, popup_surface: None, popup_drawn: false, extras_started: false, constraints, relative, keep, out_scale: 1 };
+    let mut app = App { running: true, shm, surface, size, drawn: None, counter: 0, last_ptr: (0.0, 0.0), pointer: None, keyboard: None, mode, compositor, wm, xs, subcompositor, popup_surface: None, popup_drawn: false, extras_started: false, constraints, relative, keep, out_scale: 1, preferred: 1.0, viewport: None };
+    if app.mode.fractional {
+        let viewporter: WpViewporter = globals.bind(&qh, 1..=1, ()).expect("wp_viewporter");
+        let manager: WpFractionalScaleManagerV1 = globals.bind(&qh, 1..=1, ()).expect("wp_fractional_scale_manager_v1");
+        app.viewport = Some(viewporter.get_viewport(&app.surface, &qh, ()));
+        app.keep.push(Box::new(manager.get_fractional_scale(&app.surface, &qh, ())));
+    }
     app.keep.push(Box::new(top));
     // learn the output scale before the first frame (a HiDPI-aware app draws at it)
     let _ = queue.roundtrip(&mut app);

@@ -15,6 +15,14 @@ fade with a layer opacity instead of CPU snapshots. Idle frames are skipped enti
   on purpose: it is slower than the CPU renderer. `--gpu` (or `GLASS_GPU=force`) forces any GPU incl. software, for tests; `--cpu` forces the CPU renderer.
 Presentation is uncapped (`AutoNoVsync`); the desktop only renders when something changed, so an idle desktop costs nothing.
 
+## Scaling and full-screen apps (installer, flash writer, first start)
+Both renderers offer viewports and fractional scale, so apps draw at the screen's own pixels at 125%, 150% and so on.
+Nacre's own apps are copied as pixels while windowed (their alpha shows the glass); a fullscreen one is drawn by the
+GPU from its buffer and can go straight to the display. In a display session without a usable GPU the live installer
+keeps the whole screen (`GLASS_RENDERER=cpu`, set by the session, and noted in `/tmp/glass-installer.log`): composing
+glass behind a window on the processor takes hundreds of milliseconds a frame. The session's choice is in
+`~/.local/state/glass-desktop/session.log` (`renderer: ...`).
+
 ## If you see "CPU fallback" on a machine with an NVIDIA GPU
 `nvidia-smi` failing with "Driver/library version mismatch" means the running kernel module is older than the installed
 driver libraries (typical after a system update without a reboot). Reboot. Then `./target/release/glass-session` should say

@@ -72,8 +72,13 @@ pub fn fit_zoom(w: f32, h: f32) -> f32 {
     (w / 940.0).min(h / 660.0).clamp(0.25, 4.0)
 }
 
+/// Window width and height, and the card on it (light or dark), if there is one.
+type Under = (u32, u32, Option<bool>);
+
 pub struct Installer {
     pub mode: Mode,
+    /// The desktop is being drawn by the processor (no graphics driver could be used).
+    software: bool,
     pub page: Page,
     pub disks: Vec<Disk>,
     pub disk_sel: Option<usize>,
@@ -120,7 +125,8 @@ pub struct Installer {
     dd_typed: String,
     pub tokens: Tokens,
     since: Instant,
-    backdrop: Option<(u32, u32, tiny_skia::Pixmap)>,
+    /// What lies under the page, drawn once for a size and look.
+    backdrop: Option<(Under, tiny_skia::Pixmap)>,
     serial: Option<std::fs::File>,
     logfile: Option<std::fs::File>,
 }
@@ -142,6 +148,7 @@ impl Installer {
         let editor = Editor::new(disks::list);
         Installer {
             mode,
+            software: false,
             page: Page::Hello,
             disks: list_disks(),
             disk_sel: None,
@@ -189,6 +196,16 @@ impl Installer {
             serial,
             logfile,
         }
+    }
+    /// Without a graphics driver, a window on the live desktop makes the processor redraw all the glass behind it at
+    /// every key press. The installer then keeps the whole screen, which costs the desktop next to nothing.
+    pub fn without_graphics(&mut self) {
+        self.software = true;
+        self.tokens = Tokens::from_settings(&Settings { theme: 1, ..Settings::load() });
+    }
+    /// The installer fills the screen and draws its own backdrop (always, except as a window on the live desktop).
+    pub fn own_screen(&self) -> bool {
+        self.mode != Mode::Live || self.software
     }
     pub fn note(&mut self, line: &str) {
         for f in [self.serial.as_mut(), self.logfile.as_mut()].into_iter().flatten() {
@@ -629,12 +646,19 @@ impl Installer {
             _ => {}
         }
     }
-    /// The pointer moved (in window units).
-    pub fn moved(&mut self, x: f32, y: f32) {
+    /// The pointer moved (in window units). True when the picture changes with it.
+    pub fn moved(&mut self, x: f32, y: f32) -> bool {
+        let before = self.under_pointer();
         self.mouse = (x, y);
         if let Some(i) = self.held {
             self.carets[i].drag(&self.fields[i], x / self.zoom);
         }
+        self.held.is_some() || self.dropdown.is_some() || self.under_pointer() != before
+    }
+    /// The control that lights up under the pointer, and whether the pointer is below its label.
+    fn under_pointer(&self) -> Option<(usize, bool)> {
+        let (x, y) = (self.mouse.0 / self.zoom, self.mouse.1 / self.zoom);
+        self.hits.iter().rposition(|(r, _)| r.contains(x, y)).map(|k| (k, y >= self.hits[k].0.y + 18.0))
     }
     pub fn release(&mut self) {
         if let Some(i) = self.held.take() {
@@ -670,15 +694,25 @@ impl Installer {
     }
 
     // ------------------------------------------------------------------------------------------------ drawing
-    fn background(&mut self, c: &mut Canvas, opaque: bool) {
-        let (w, h) = (c.width() as u32, c.height() as u32);
-        if !opaque {
-            return;
+    /// The backdrop of a screen of our own, with the page's card (`light` or dark) when `card` says so. Its soft
+    /// shadow costs far more than the rest of a page, so the whole is kept and copied.
+    fn background(&mut self, c: &mut Canvas, card: Option<bool>) {
+        let under: Under = (c.width() as u32, c.height() as u32, card);
+        if self.backdrop.as_ref().is_none_or(|b| b.0 != under) {
+            let (w, h) = (under.0, under.1);
+            let mut made = Canvas::new(w, h);
+            made.pm = hello::backdrop(w, h);
+            if let Some(light) = card {
+                made.set_scale(self.zoom);
+                let (w, h) = made.logical_size();
+                let card = Rect::new((w - 700.0) / 2.0, (h - 640.0) / 2.0, 700.0, 640.0);
+                made.soft_shadow(card, 26.0, 40.0, 0.9);
+                made.fill_rrect(card, 26.0, if light { [242, 244, 250, 244] } else { [22, 22, 34, 232] });
+                made.stroke_rrect(card.inset(0.5), 26.0, 1.0, [255, 255, 255, 36]);
+            }
+            self.backdrop = Some((under, made.pm));
         }
-        if self.backdrop.as_ref().is_none_or(|b| b.0 != w || b.1 != h) {
-            self.backdrop = Some((w, h, hello::backdrop(w, h)));
-        }
-        if let Some((.., pm)) = &self.backdrop {
+        if let Some((_, pm)) = &self.backdrop {
             if c.pm.data().len() == pm.data().len() {
                 c.pm.data_mut().copy_from_slice(pm.data());
             }
@@ -690,9 +724,10 @@ impl Installer {
         if self.page == Page::Hello {
             self.hits.clear();
             self.order.clear();
-            self.zoom = 1.0;
+            self.zoom = fit_zoom(c.width(), c.height());
             c.set_scale(1.0);
-            self.background(c, true);
+            self.background(c, None);
+            c.set_scale(self.zoom);
             let (w, h) = c.logical_size();
             hello::draw(c, (w, h), self.since.elapsed().as_secs_f32());
             return;
@@ -700,19 +735,16 @@ impl Installer {
         // the pages are designed for 940 x 660: scale them to whatever size the window really has, so nothing is cut off
         self.zoom = fit_zoom(c.width(), c.height());
         c.set_scale(1.0);
-        self.background(c, self.mode != Mode::Live);
+        let own = self.own_screen();
+        if own {
+            // the card follows the chosen look, so its text always reads
+            self.background(c, Some(self.mode == Mode::Setup && !self.dark));
+        }
         c.set_scale(self.zoom);
         let (w, h) = c.logical_size();
-        if self.mode == Mode::Live {
+        if !own {
             let bg = if t.opaque || t.high_contrast { t.opaque_surface } else { [0, 0, 0, 0] };
             c.fill_rrect(Rect::new(0.0, 0.0, w, h), 0.0, bg);
-        } else {
-            let card = Rect::new((w - 700.0) / 2.0, (h - 640.0) / 2.0, 700.0, 640.0);
-            c.soft_shadow(card, 26.0, 40.0, 0.9);
-            // the card follows the chosen look, so its text always reads
-            let light = self.mode == Mode::Setup && !self.dark;
-            c.fill_rrect(card, 26.0, if light { [242, 244, 250, 244] } else { [22, 22, 34, 232] });
-            c.stroke_rrect(card.inset(0.5), 26.0, 1.0, [255, 255, 255, 36]);
         }
         self.hits.clear();
         self.order.clear();
@@ -720,9 +752,9 @@ impl Installer {
         self.mouse = if self.dropdown.is_some() { (-1.0e4, -1.0e4) } else { (mouse.0 / self.zoom, mouse.1 / self.zoom) };
         let cw = 600.0f32.min(w - 48.0);
         let x = (w - cw) / 2.0;
-        let top = if self.mode == Mode::Live { 28.0 } else { (h - 640.0) / 2.0 + 22.0 };
+        let top = if own { (h - 640.0) / 2.0 + 22.0 } else { 28.0 };
         // the foot of the page area
-        let foot = if self.mode == Mode::Live { h } else { (h + 640.0) / 2.0 };
+        let foot = if own { (h + 640.0) / 2.0 } else { h };
         glass_ui::brand::lockup(c, x, top + 17.0, 34.0, "", t.text, t.text_dim);
         // where we are: a dot for each step
         let steps: Vec<Page> = self.flow().into_iter().filter(|p| !matches!(p, Page::Hello | Page::Done)).collect();
@@ -864,10 +896,14 @@ impl Installer {
     fn page_welcome(&mut self, c: &mut Canvas, x: f32, y: f32, cw: f32, foot: f32) {
         let t = self.tokens.clone();
         let boot = format!("This computer starts in {} mode.", if self.firmware == Firmware::Uefi { "UEFI" } else { "BIOS (legacy)" });
-        let (head, lines): (&str, Vec<&str>) = match self.mode {
+        let (head, mut lines): (&str, Vec<&str>) = match self.mode {
             Mode::Flash => ("Put Nacre on this computer", vec!["Choose a disk or partitions and Nacre is written to them.", "There is nothing to set up now: its first start says hello", "and asks whoever uses it for their language and account.", "Nothing on any disk changes until you confirm."]),
             _ => ("Install Nacre", vec!["This installs Arch Linux with the Nacre desktop on this computer.", "You will pick the disk, create your account and review everything first.", "Nothing on any disk changes until you confirm on the review page.", "You can keep using the live desktop before you start."]),
         };
+        if self.mode == Mode::Live && self.software {
+            // the installer keeps the whole screen then
+            lines.pop();
+        }
         glass_ui::brand::mark(c, Rect::new(x + cw / 2.0 - 44.0, y + 10.0, 88.0, 88.0));
         let hw = c.text_width(head, 26.0, true);
         c.text(x + (cw - hw) / 2.0, y + 150.0, head, 26.0, true, t.text);
@@ -1224,6 +1260,48 @@ mod tests {
     }
 
     #[test]
+    fn the_pointer_redraws_only_what_it_changes() {
+        let mut i = installer(Mode::Flash);
+        let mut c = Canvas::new(2560, 1440);
+        begin(&mut i, &mut c);
+        i.render(&mut c);
+        let (r, _) = i.hits.iter().find(|(_, h)| *h == Hit::Next).copied().unwrap();
+        let k = i.zoom;
+        assert!(!i.moved(3.0, 3.0) && !i.moved(5.0, 9.0), "over nothing");
+        assert!(i.moved((r.x + 5.0) * k, (r.y + 25.0) * k), "onto the button");
+        assert!(!i.moved((r.x + 9.0) * k, (r.y + 25.0) * k), "still on it");
+        assert!(i.moved(3.0, 3.0), "off it again");
+    }
+
+    /// The kept backdrop gives the same picture as one drawn afresh, and follows the look.
+    #[test]
+    fn the_card_follows_the_look_though_it_is_drawn_once() {
+        let mut i = installer(Mode::Setup);
+        let mut c = Canvas::new(1280, 800);
+        i.page = Page::Appearance;
+        i.render(&mut c);
+        let at = |c: &Canvas| c.pm.pixel(640 - 400, 400).unwrap().red();
+        let dark = at(&c);
+        i.render(&mut c);
+        assert_eq!(at(&c), dark);
+        press(&mut i, &mut c, Hit::Dark(false));
+        assert!(at(&c) > 200 && dark < 80, "light {} dark {dark}", at(&c));
+    }
+
+    #[test]
+    fn without_a_graphics_driver_the_live_installer_keeps_the_screen() {
+        let mut i = installer(Mode::Live);
+        let mut c = Canvas::new(1920, 1080);
+        i.page = Page::Welcome;
+        i.render(&mut c);
+        assert!(!i.own_screen() && c.pm.pixel(5, 5).unwrap().alpha() == 0, "a window of glass");
+        i.without_graphics();
+        i.render(&mut c);
+        assert!(i.own_screen() && c.pm.data().chunks_exact(4).all(|p| p[3] == 255), "solid from corner to corner");
+        shot(&c, "inst-live-software-welcome.png");
+    }
+
+    #[test]
     fn a_click_moves_the_cursor_in_the_boxes() {
         let mut i = installer(Mode::Live);
         let mut c = Canvas::new(940, 660);
@@ -1296,8 +1374,11 @@ mod tests {
     /// Whatever size the window ends up with, every control stays inside it and can be clicked.
     #[test]
     fn every_page_fits_its_window() {
-        for mode in [Mode::Live, Mode::Flash, Mode::Setup] {
+        for (mode, software) in [(Mode::Live, false), (Mode::Live, true), (Mode::Flash, false), (Mode::Setup, false)] {
             let mut i = installer(mode);
+            if software {
+                i.without_graphics();
+            }
             i.disk_sel = Some(0);
             i.encrypt = true;
             for (w, h) in [(940u32, 660u32), (800, 520), (640, 700), (1900, 1000)] {

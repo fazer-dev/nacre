@@ -1485,6 +1485,73 @@ fn gpu_fullscreen_client_is_offered_for_direct_scanout() {
     log_line("[PASS] a fullscreen client is offered to the display for direct scanout");
 }
 
+/// A 1440p screen at a fractional scale: the window under test is one of Nacre's own (its pixels carry alpha), drawing at the
+/// fractional scale as the installer does.
+fn fractional_client(c: &mut Compositor, scale: f32, args: &[&str]) -> Client {
+    c.desktop.settings.scale_auto = false;
+    c.desktop.settings.ui_scale = scale;
+    c.set_display(Default::default());
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_glass-test-client"));
+    cmd.args(["--fractional", "--app-id=glass-installer", "--size=600x400"]).args(args);
+    Client::spawn(cmd, &c.socket_name)
+}
+
+#[test]
+fn a_fractionally_scaled_fullscreen_window_is_the_screen_pixel_for_pixel() {
+    let mut c = hidpi_compositor("frac", 1.25);
+    c.desktop.kiosk = true;
+    frames(&mut c, 3);
+    let mut cl = fractional_client(&mut c, 1.25, &["--fullscreen"]);
+    assert!(run_until(&mut c, 20, |c| c.desktop.fullscreen_direct().is_some_and(|p| (p.width(), p.height()) == (2560, 1440))), "client {:?} buffer {:?}", cl.lines, c.desktop.externals.values().next().map(|e| e.pm.as_ref().map(|p| (p.width(), p.height()))));
+    assert!(cl.has("PREFERRED 1.25") && cl.has("BUFFER 2560 1440"), "{:?}", cl.lines);
+    let e = c.desktop.externals.values().next().unwrap();
+    assert_eq!(e.bscale, 1.25);
+    let pm = c.desktop.fullscreen_direct().unwrap();
+    let at = |x: u32, y: u32| pm.pixel(x, y).map(|p| [p.red(), p.green(), p.blue()]).unwrap();
+    assert_eq!((at(10, 10), at(600, 1400), at(2500, 1400)), ([40, 220, 80], [220, 40, 40], [40, 80, 220]), "all of it is there, corner to corner");
+    log_line("[PASS] CPU path: a fullscreen window at 125% is presented at the screen's own 2560x1440 pixels");
+}
+
+#[test]
+fn a_fractionally_scaled_window_is_whole_and_follows_a_new_scale() {
+    let mut c = hidpi_compositor("fracwin", 1.5);
+    frames(&mut c, 3);
+    let mut cl = fractional_client(&mut c, 1.5, &[]);
+    assert!(run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.as_ref().is_some_and(|p| p.width() == 900))), "{:?}", cl.lines);
+    frames(&mut c, 8);
+    let r = ext_rect(&c);
+    assert_eq!((r.w as i32, r.h as i32), (600 + 2 * ext_pad() as i32, 400 + title_h() as i32 + ext_pad() as i32), "600x400 units, whatever the buffer's size");
+    let (ox, oy) = (((r.x + ext_pad()) * 1.5).round() as i32, ((r.y + title_h()) * 1.5).round() as i32);
+    assert_eq!(px(&c, ox + 10, oy + 10), [40, 220, 80, 255]);
+    assert_eq!(px(&c, ox + 800, oy + 500), [40, 80, 220, 255], "the far side of the window shows");
+    c.desktop.settings.ui_scale = 1.25;
+    assert!(run_until(&mut c, 10, |c| c.desktop.externals.values().any(|e| e.bscale == 1.25 && e.pm.as_ref().is_some_and(|p| p.width() == 750))), "{:?}", cl.lines);
+    assert!(cl.has("PREFERRED 1.25"));
+    log_line("[PASS] CPU path: a fractionally scaled window is shown whole, and redraws when the scale changes");
+}
+
+#[test]
+fn gpu_session_draws_our_own_apps_whole_windowed_and_directly_when_fullscreen() {
+    let Some(mut c) = gpu_setup("gpufrac") else { return };
+    c.resize(2560, 1440);
+    let mut cl = fractional_client(&mut c, 1.5, &[]);
+    let near = |a: [u8; 4], b: [u8; 3]| (0..3).all(|k| (a[k] as i32 - b[k] as i32).abs() <= 2);
+    assert!(gpu_run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.as_ref().is_some_and(|p| p.width() == 900 && p.pixmap().is_some()))), "windowed: pixels, for the glass; {:?}", cl.lines);
+    gpu_run_until(&mut c, 1, |_| false);
+    let r = ext_rect(&c);
+    let (ox, oy) = (((r.x + ext_pad()) * 1.5).round() as i32, ((r.y + title_h()) * 1.5).round() as i32);
+    c.invalidate();
+    c.render_gpu(DT);
+    assert!(near(gpu_px(&mut c, ox + 10, oy + 10), [40, 220, 80]), "{:?}", gpu_px(&mut c, ox + 10, oy + 10));
+    assert!(near(gpu_px(&mut c, ox + 800, oy + 500), [40, 80, 220]), "not just its top-left corner: {:?}", gpu_px(&mut c, ox + 800, oy + 500));
+    gpu_save(&mut c, "gpu-glass-app-fractional.png");
+    let id = *c.desktop.externals.keys().next().unwrap();
+    c.desktop.set_external_fullscreen(id, true);
+    c.desktop.events.push(glass_shell::desktop::ShellEvent::Fullscreen { id, on: true, w: c.desktop.w as u32, h: c.desktop.h as u32 });
+    assert!(gpu_run_until(&mut c, 10, |c| c.desktop.direct_on(c.desktop.primary()) == Some(id) && c.desktop.externals[&id].pm.as_ref().is_some_and(|p| p.pixmap().is_none())), "fullscreen: the GPU takes the buffer, no copy; {:?}", cl.lines);
+    log_line("[PASS] GPU path: our own app is whole at 150% in a window, and goes straight to the screen when fullscreen");
+}
+
 /// The real session's keyboard path into a sticky note (evdev codes through xkb), and the clipboard both ways
 /// with real programs (wl-copy and wl-paste).
 #[test]

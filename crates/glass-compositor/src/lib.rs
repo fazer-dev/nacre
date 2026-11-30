@@ -20,7 +20,8 @@ use smithay::{reexports::calloop::EventLoop, wayland::xwayland_shell::XWaylandSh
 use smithay::delegate_xwayland_shell;
 use glass_shell::desktop::{Desktop, PopupImg, ShellEvent};
 pub use surfaces::Pix;
-use surfaces::{blit_over, crop, read_dmabuf, read_shm, root_of, tree_bottom_up};
+use surfaces::{blit_over, crop, density, read_dmabuf, read_shm, resample, root_of, tree_bottom_up};
+use smithay::wayland::viewporter::ViewportCachedState;
 use smithay::backend::renderer::utils::{on_commit_buffer_handler, with_renderer_surface_state};
 use std::collections::HashMap;
 use glass_ui::{Canvas, Settings};
@@ -86,9 +87,9 @@ enum ClientEvent {
     /// An X11 window asked for this size.
     XSize { id: u32, w: u32, h: u32 },
     Pid { id: u32, pid: u32 },
-    Buffer { id: u32, w: u32, h: u32, rgba: Vec<u8>, scale: i32 },
+    Buffer { id: u32, w: u32, h: u32, rgba: Vec<u8>, scale: f32 },
     /// GPU compositing: the window's content is the surfaces behind `key` (`w`x`h` buffer pixels).
-    GpuBuffer { id: u32, key: u64, w: u32, h: u32, scale: i32 },
+    GpuBuffer { id: u32, key: u64, w: u32, h: u32, scale: f32 },
     /// The window is (or stopped being) completely solid.
     Opaque { id: u32, on: bool },
     Gone { id: u32 },
@@ -215,6 +216,9 @@ pub struct State {
     /// The GPU compositor, when there is one (otherwise client pixels are copied and composed on the CPU).
     gpu: Option<Box<gl::GpuState>>,
     protocols: Option<protocols::GpuProtocols>,
+    /// Viewports and fractional scale, offered by both renderers: apps draw at the screen's own pixels.
+    #[allow(dead_code)]
+    scaling: (smithay::wayland::viewporter::ViewporterState, smithay::wayland::fractional_scale::FractionalScaleManagerState),
     syncobj: Option<smithay::wayland::drm_syncobj::DrmSyncobjState>,
     /// Windows and pop-ups the shell can place in the GPU scene, by key.
     surface_refs: HashMap<u64, gl::SurfaceRef>,
@@ -245,12 +249,18 @@ impl State {
         if self.gpu.is_some() {
             return self.ingest_gpu(surface);
         }
-        let (assign, callbacks, bscale) = with_states(surface, |st| {
+        let (assign, callbacks, bscale, src, dst) = with_states(surface, |st| {
+            let (src, dst) = {
+                let mut view = st.cached_state.get::<ViewportCachedState>();
+                let view = view.current();
+                (view.src, view.dst)
+            };
             let mut guard = st.cached_state.get::<SurfaceAttributes>();
             let cur = guard.current();
-            (cur.buffer.take(), std::mem::take(&mut cur.frame_callbacks), cur.buffer_scale)
+            (cur.buffer.take(), std::mem::take(&mut cur.frame_callbacks), cur.buffer_scale.max(1) as f32, src, dst)
         });
         self.frame_callbacks.extend(callbacks);
+        let preferred = self.ui_scale as f32;
         match assign {
             Some(BufferAssignment::NewBuffer(buf)) => {
                 let pix = match smithay::wayland::dmabuf::get_dmabuf(&buf) {
@@ -260,7 +270,14 @@ impl State {
                 buf.release();
                 match pix {
                     Some(mut p) => {
-                        p.scale = bscale.max(1);
+                        // the part of the buffer a viewport selects
+                        if let Some(r) = src {
+                            let at = |v: f64| (v * bscale as f64).round() as i32;
+                            p = crop(&p, at(r.loc.x), at(r.loc.y), at(r.size.w), at(r.size.h)).unwrap_or(p);
+                        }
+                        // how large it is meant to be: what the viewport says, else what the buffer scale says
+                        let units = dst.map(|d| (d.w, d.h)).or_else(|| src.map(|r| (r.size.w.round() as i32, r.size.h.round() as i32)));
+                        p.scale = units.map_or(bscale, |u| density((p.w, p.h), u, preferred));
                         self.pix.insert(surface.id(), p);
                     }
                     None => self.log.push("unsupported or invalid buffer (only wl_shm RGB(A)8888 is supported)".to_string()),
@@ -269,30 +286,42 @@ impl State {
             Some(BufferAssignment::Removed) => {
                 self.pix.remove(&surface.id());
             }
-            None => {}
+            // the same picture, perhaps shown at another size
+            None => {
+                if let (Some(d), Some(p)) = (dst, self.pix.get_mut(&surface.id())) {
+                    p.scale = density((p.w, p.h), (d.w, d.h), preferred);
+                }
+            }
         }
     }
     /// GPU compositing: smithay holds the buffer (and imports it when drawing). Pixels are copied only where the shell
-    /// itself needs them: Glass's own see-through apps and pointer images.
+    /// itself needs them: Glass's own see-through apps and pointer images. A fullscreen window of ours has nothing to
+    /// show through it (its premultiplied pixels over black look the same as the colours alone), so the GPU draws it
+    /// like any other: the installer and first-start setup never have a screenful of pixels copied by the processor.
     fn ingest_gpu(&mut self, surface: &WlSurface) {
         let callbacks = with_states(surface, |st| std::mem::take(&mut st.cached_state.get::<SurfaceAttributes>().current().frame_callbacks));
         self.frame_callbacks.extend(callbacks);
         let role = smithay::wayland::compositor::get_role(surface);
         // looked up before the surface's state is locked below (the root may be this very surface)
         let alpha_in_x = surfaces::ALPHA_IN_X_APPS.contains(&State::app_id_of(&root_of(surface)).as_str());
-        let wants_pixels = role == Some("cursor_image") || alpha_in_x;
+        let root = root_of(surface);
+        let fullscreen = self.toplevels.iter().any(|e| e.toplevel.wl_surface() == &root && e.toplevel.current_state().states.contains(xdg_toplevel::State::Fullscreen));
+        let wants_pixels = role == Some("cursor_image") || alpha_in_x && !fullscreen;
+        let preferred = self.ui_scale as f32;
         let state = with_renderer_surface_state(surface, |s| {
             let buffer = s.buffer()?;
             let view = s.view()?;
             let scale = s.buffer_scale().max(1);
             let pixels = if wants_pixels { read_shm(buffer, alpha_in_x).or_else(|| smithay::wayland::dmabuf::get_dmabuf(buffer).ok().and_then(read_dmabuf)) } else { None };
-            Some((pixels, (view.dst.w * scale).max(0) as u32, (view.dst.h * scale).max(0) as u32, scale))
+            let pixels = pixels.map(|mut p| {
+                p.scale = density((p.w, p.h), (view.dst.w, view.dst.h), preferred);
+                p
+            });
+            Some(pixels.unwrap_or(Pix { w: (view.dst.w * scale).max(0) as u32, h: (view.dst.h * scale).max(0) as u32, rgba: vec![], scale: scale as f32 }))
         })
         .flatten();
         match state {
-            Some((pixels, w, h, scale)) => {
-                let mut p = pixels.unwrap_or(Pix { w, h, rgba: vec![], scale });
-                p.scale = scale;
+            Some(p) => {
                 self.pix.insert(surface.id(), p);
             }
             None => {
@@ -338,7 +367,14 @@ impl State {
         let mut out = Pix { w: base.w, h: base.h, rgba: vec![0; base.rgba.len()], scale: base.scale };
         for (s, (ox, oy)) in list {
             if let Some(p) = self.pix.get(&s.id()) {
-                blit_over(&mut out, p, ox * base.scale, oy * base.scale);
+                let at = |v: i32| (v as f32 * base.scale).round() as i32;
+                let (w, h) = p.logical();
+                let (w, h) = (at(w).max(1) as u32, at(h).max(1) as u32);
+                if p.w.abs_diff(w) <= 1 && p.h.abs_diff(h) <= 1 {
+                    blit_over(&mut out, p, at(ox), at(oy));
+                } else {
+                    blit_over(&mut out, &resample(p, w, h, base.scale), at(ox), at(oy));
+                }
             }
         }
         Some(out)
@@ -346,7 +382,7 @@ impl State {
     /// Did the app say its whole window is solid (wl_surface.set_opaque_region covering its geometry)?
     fn declared_opaque(&self, root: &WlSurface) -> bool {
         let Some(p) = self.pix.get(&root.id()) else { return false };
-        let (w, h) = (p.w as i32 / p.scale.max(1), p.h as i32 / p.scale.max(1));
+        let (w, h) = p.logical();
         let (x, y, w, h) = self.geometry_of(root).filter(|g| g.2 > 0 && g.3 > 0).unwrap_or((0, 0, w, h));
         with_states(root, |st| {
             let mut a = st.cached_state.get::<SurfaceAttributes>();
@@ -372,15 +408,19 @@ impl State {
         if self.gpu_drawn(root) {
             solid = self.declared_opaque(root);
             let p = &self.pix[&root.id()];
-            let (full_w, full_h, sc) = (p.w as i32 / p.scale, p.h as i32 / p.scale, p.scale);
+            let ((full_w, full_h), sc) = (p.logical(), p.scale);
             // only the window geometry (apps with client-side shadows draw a margin around the window)
             let (x, y, w, h) = self.geometry_of(root).filter(|g| g.2 > 0 && g.3 > 0).unwrap_or((0, 0, full_w, full_h));
             let key = self.key_for(root, (x, y), (w, h));
-            self.events.push(ClientEvent::GpuBuffer { id, key, w: (w * sc) as u32, h: (h * sc) as u32, scale: sc });
+            self.events.push(ClientEvent::GpuBuffer { id, key, w: (w as f32 * sc).round() as u32, h: (h as f32 * sc).round() as u32, scale: sc });
         } else if let Some(img) = self.composite(root) {
             // show only the window geometry: apps with client-side shadows draw a margin around the window
             let sc = img.scale;
-            let img = match self.geometry_of(root).and_then(|(x, y, w, h)| crop(&img, x * sc, y * sc, w * sc, h * sc)) {
+            let (full_w, full_h) = img.logical();
+            let at = |v: i32| (v as f32 * sc).round() as i32;
+            // (a window that is its whole buffer is passed on as it is)
+            let part = self.geometry_of(root).filter(|g| *g != (0, 0, full_w, full_h));
+            let img = match part.and_then(|(x, y, w, h)| crop(&img, at(x), at(y), at(w), at(h))) {
                 Some(c) => c,
                 None => img,
             };
@@ -404,12 +444,12 @@ impl State {
             if self.gpu_drawn(&psurf) {
                 let p = &self.pix[&psurf.id()];
                 let (w, h, sc) = (p.w, p.h, p.scale);
-                let key = self.key_for(&psurf, (0, 0), (w as i32 / sc, h as i32 / sc));
-                list.push(PopupImg { id: pid, scale: sc as f32, x: off.x - geo.x, y: off.y - geo.y, w, h, rgba: vec![], gpu: Some(key) });
+                let key = self.key_for(&psurf, (0, 0), p.logical());
+                list.push(PopupImg { id: pid, scale: sc, x: off.x - geo.x, y: off.y - geo.y, w, h, rgba: vec![], gpu: Some(key) });
                 continue;
             }
             let Some(img) = self.composite(&psurf) else { continue };
-            list.push(PopupImg { id: pid, scale: img.scale as f32, x: off.x - geo.x, y: off.y - geo.y, w: img.w, h: img.h, rgba: img.rgba, gpu: None });
+            list.push(PopupImg { id: pid, scale: img.scale, x: off.x - geo.x, y: off.y - geo.y, w: img.w, h: img.h, rgba: img.rgba, gpu: None });
         }
         self.events.push(ClientEvent::Popups { parent: id, list });
     }
@@ -426,7 +466,7 @@ impl State {
         for (surf, (ox, oy)) in tree_bottom_up(&root).into_iter().rev() {
             let Some(p) = self.pix.get(&surf.id()) else { continue };
             let (x, y) = (px - ox, py - oy);
-            if x < 0 || y < 0 || x >= p.w as i32 / p.scale || y >= p.h as i32 / p.scale {
+            if x < 0 || y < 0 || x >= p.logical().0 || y >= p.logical().1 {
                 continue;
             }
             let in_region = with_states(&surf, |st| {
@@ -967,6 +1007,7 @@ impl Compositor {
             xdisplay: None,
             tray_holders: vec![],
             inhibitors: vec![],
+            scaling: (smithay::wayland::viewporter::ViewporterState::new::<State>(&dh), smithay::wayland::fractional_scale::FractionalScaleManagerState::new::<State>(&dh)),
             dh,
             toplevels: vec![],
             next_id: 1,
@@ -1194,8 +1235,8 @@ impl Compositor {
                 ClientEvent::Title { id, title } => self.desktop.set_external_title(id, &title),
                 ClientEvent::AppId { id, app_id } => self.desktop.set_external_app_id(id, &app_id),
                 ClientEvent::Pid { id, pid } => self.desktop.set_external_pid(id, pid),
-                ClientEvent::Buffer { id, w, h, rgba, scale } => self.desktop.update_external_scaled(id, w, h, rgba, scale.max(1) as u32),
-                ClientEvent::GpuBuffer { id, key, w, h, scale } => self.desktop.update_external_image(id, Some(glass_shell::desktop::ClientImage::gpu(key, w, h)), w, h, scale.max(1) as u32),
+                ClientEvent::Buffer { id, w, h, rgba, scale } => self.desktop.update_external_scaled(id, w, h, rgba, scale),
+                ClientEvent::GpuBuffer { id, key, w, h, scale } => self.desktop.update_external_image(id, Some(glass_shell::desktop::ClientImage::gpu(key, w, h)), w, h, scale),
                 ClientEvent::Opaque { id, on } => self.desktop.set_external_opaque(id, on),
                 ClientEvent::Gone { id } => self.desktop.remove_external(id),
                 ClientEvent::Csd { id, on } => self.desktop.set_external_csd(id, on),
@@ -1384,6 +1425,8 @@ impl Compositor {
         let int_scale = self.desktop.scale.ceil().max(1.0) as i32;
         if (self.desktop.scale as f64 - self.state.ui_scale).abs() > 1e-3 {
             self.state.ui_scale = self.desktop.scale as f64;
+            // windows already open draw again for the new scale
+            self.state.prefer_scale();
         }
         if int_scale != self.out_scale && self.managed_outputs.is_empty() {
             self.out_scale = int_scale;
@@ -1659,7 +1702,7 @@ impl Compositor {
             CursorImageStatus::Surface(s) => {
                 let hot = with_states(s, |st| st.data_map.get::<CursorImageSurfaceData>().map(|d| d.lock().unwrap().hotspot).unwrap_or_default());
                 match self.state.pix.get(&s.id()) {
-                    Some(p) => CursorView::Image { w: p.w, h: p.h, rgba: p.rgba.clone(), hot: (hot.x, hot.y), scale: p.scale as f32 },
+                    Some(p) => CursorView::Image { w: p.w, h: p.h, rgba: p.rgba.clone(), hot: (hot.x, hot.y), scale: p.scale },
                     None => CursorView::Default(None),
                 }
             }

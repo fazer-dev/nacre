@@ -39,12 +39,12 @@ impl State {
         let (id, or, loc) = (x.id, x.or, x.win.geometry().loc);
         if self.gpu_drawn(root) {
             let Some(p) = self.pix.get(&root.id()) else { return };
-            let (w, h) = (p.w / p.scale.max(1) as u32, p.h / p.scale.max(1) as u32);
+            let (w, h) = (p.logical().0.max(0) as u32, p.logical().1.max(0) as u32);
             let key = self.key_for(root, (0, 0), (w as i32, h as i32));
             if or {
                 self.events.push(ClientEvent::OrGpuWindow { id, x: loc.x, y: loc.y, key, w, h });
             } else {
-                self.events.push(ClientEvent::GpuBuffer { id, key, w, h, scale: 1 });
+                self.events.push(ClientEvent::GpuBuffer { id, key, w, h, scale: 1.0 });
             }
             return;
         }
@@ -52,7 +52,7 @@ impl State {
         if or {
             self.events.push(ClientEvent::OrWindow { id, x: loc.x, y: loc.y, w: img.w, h: img.h, rgba: img.rgba });
         } else {
-            self.events.push(ClientEvent::Buffer { id, w: img.w, h: img.h, rgba: img.rgba, scale: 1 });
+            self.events.push(ClientEvent::Buffer { id, w: img.w, h: img.h, rgba: img.rgba, scale: 1.0 });
         }
     }
 }
