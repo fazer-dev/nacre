@@ -76,7 +76,10 @@ pub struct Wifi {
 
 impl Default for Wifi {
     fn default() -> Self {
-        Wifi { dir: std::env::var_os("GLASS_NMCLI_DIR").map(PathBuf::from), networks: vec![], online: None, selected: None, password: String::new(), message: String::new(), busy: false, waiting: vec![], looked: None, scroll: 0, hits: vec![] }
+        // stand-in sessions never ask the computer's own network
+        let fake = std::env::var("GLASS_SERVICES").is_ok_and(|v| v == "fake");
+        let dir = std::env::var_os("GLASS_NMCLI_DIR").map(PathBuf::from).or_else(|| fake.then(|| PathBuf::from("/nonexistent")));
+        Wifi { dir, networks: vec![], online: None, selected: None, password: String::new(), message: String::new(), busy: false, waiting: vec![], looked: None, scroll: 0, hits: vec![] }
     }
 }
 

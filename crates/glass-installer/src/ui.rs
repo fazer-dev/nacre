@@ -22,6 +22,7 @@ pub enum Page {
     Hello,
     Welcome,
     Region,
+    Network,
     Where,
     Partitions,
     Encrypt,
@@ -84,6 +85,7 @@ pub struct Installer {
     pub disk_sel: Option<usize>,
     pub manual: bool,
     pub editor: Editor,
+    pub wifi: glass_ui::wifi::Wifi,
     editor_hits: Vec<String>,
     pub fields: [String; 9],
     pub encrypt: bool,
@@ -154,6 +156,7 @@ impl Installer {
             disk_sel: None,
             manual: false,
             editor,
+            wifi: Default::default(),
             editor_hits: vec![],
             fields,
             shift: false,
@@ -216,9 +219,9 @@ impl Installer {
     pub fn flow(&self) -> Vec<Page> {
         use Page::*;
         let mut v = match self.mode {
-            Mode::Live => vec![Hello, Welcome, Region, Where, Partitions, Encrypt, Account, Options, Review, Install, Done],
-            Mode::Flash => vec![Hello, Welcome, Region, Where, Partitions, Encrypt, Options, Review, Install, Done],
-            Mode::Setup => vec![Hello, Region, Account, Appearance, Review, Install, Done],
+            Mode::Live => vec![Hello, Welcome, Region, Network, Where, Partitions, Encrypt, Account, Options, Review, Install, Done],
+            Mode::Flash => vec![Hello, Welcome, Region, Network, Where, Partitions, Encrypt, Options, Review, Install, Done],
+            Mode::Setup => vec![Hello, Region, Network, Account, Appearance, Review, Install, Done],
         };
         if !self.manual {
             v.retain(|p| *p != Partitions);
@@ -418,6 +421,7 @@ impl Installer {
         self.goto(Page::Install);
     }
     pub fn poll(&mut self) -> bool {
+        let wifi = self.page == Page::Network && self.wifi.poll();
         let mut changed = self.editor.poll();
         if changed && !self.editor.busy() {
             self.disks = list_disks();
@@ -452,7 +456,7 @@ impl Installer {
                 }
             }
         }
-        changed
+        changed || wifi
     }
     fn choices_for(&self, i: usize) -> &[(String, String)] {
         match i {
@@ -552,6 +556,20 @@ impl Installer {
                 self.next();
             }
             return;
+        }
+        if self.page == Page::Network {
+            use glass_ui::edit::Key as E;
+            let typed: Vec<E> = match k {
+                Key::Named(NamedKey::Backspace) => vec![E::Backspace],
+                Key::Named(NamedKey::Enter) => vec![E::Enter],
+                _ => text.unwrap_or_default().chars().filter(|c| !c.is_control()).map(E::Char).collect(),
+            };
+            let plain = !mods.control_key() && !mods.alt_key();
+            let used = plain && typed.into_iter().fold(false, |used, key| self.wifi.key(key, Mods::default()) || used);
+            // Enter without a password box open goes on to the next page
+            if used {
+                return;
+            }
         }
         if self.dropdown.is_some() {
             match k {
@@ -673,6 +691,9 @@ impl Installer {
             return;
         }
         let (x, y) = (x / self.zoom, y / self.zoom);
+        if self.page == Page::Network && self.wifi.press(x, y) {
+            return;
+        }
         if self.dropdown.is_some() {
             self.dd_input.clicked = true;
             return;
@@ -769,6 +790,12 @@ impl Installer {
         match self.page {
             Page::Hello => {}
             Page::Welcome => self.page_welcome(c, x, y, cw, foot),
+            Page::Network => {
+                self.title(c, x, y, "Wi-Fi", "A network lets the newest packages and drivers be fetched. A cable also counts.");
+                self.wifi.draw(c, &t, Rect::new(x, y + 70.0, cw, foot - y - 70.0 - 84.0));
+                let label = if self.wifi.online == Some(true) { "Continue" } else { "Continue offline" };
+                self.buttons(c, x, foot, cw, true, Some(label), true);
+            }
             Page::Region => {
                 self.title(c, x, y, "Language and region", "How dates look, which keys do what, and the time.");
                 for (k, i) in [LOCALE, KEYBOARD, ZONE].into_iter().enumerate() {
@@ -1152,6 +1179,12 @@ mod tests {
         i.mouse = ((r.x + r.w / 2.0) * i.zoom, (r.y + 10.0) * i.zoom);
         i.click((r.x + r.w / 2.0) * i.zoom, (r.y + 10.0) * i.zoom);
         i.render(c);
+        // the walks go straight past the Wi-Fi page (it is looked at once)
+        if h == Hit::Next && i.page == Page::Network {
+            assert!(i.hits.iter().any(|x| x.1 == Hit::Back) && i.wifi.control("again").is_some(), "the Wi-Fi page");
+            shot(c, "inst-network.png");
+            press(i, c, Hit::Next);
+        }
     }
     fn editor(i: &mut Installer, c: &mut Canvas, name: &str) {
         i.render(c);
