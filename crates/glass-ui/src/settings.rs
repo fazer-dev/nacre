@@ -119,6 +119,8 @@ pub struct Settings {
     pub widget_bold: bool,
     /// Pointer theme (a folder name; "" = the built-in one) and its size in pixels at 100%.
     pub cursor_theme: String,
+    /// The lock screen's own picture (a library id; "" = the desktop's).
+    pub lock_wallpaper: String,
     pub cursor_size: u32,
     pub wallpaper_pause_battery: bool,
     /// Window frame: corner radius px, border strength 0..1, padding between frame and app content px.
@@ -330,6 +332,7 @@ impl Default for Settings {
             widget_text: 1.0,
             widget_bold: false,
             cursor_theme: String::new(),
+            lock_wallpaper: String::new(),
             cursor_size: 24,
             wallpaper_pause_battery: true,
             win_radius: 14.0,
@@ -558,6 +561,7 @@ impl Settings {
         self.widget_font.retain(|c| !c.is_control());
         self.cursor_theme.retain(|c| !c.is_control() && c != '/');
         self.cursor_size = self.cursor_size.clamp(16, 96);
+        self.lock_wallpaper.retain(|c| !c.is_control());
         self.widget_text = fix(self.widget_text, WIDGET_TEXT.0, WIDGET_TEXT.1, d.widget_text);
         self.text_scale = self.text_scale.min(2);
         self.dock_pos = self.dock_pos.min(3);

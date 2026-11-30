@@ -103,7 +103,7 @@ impl Desktop {
     }
     /// The wallpaper image for the chosen library picture on a `w` x `h` screen (the built-in picture if it is not in the library).
     pub(super) fn wallpaper_picture(&mut self, w: u32, h: u32) -> Pixmap {
-        let id = self.settings.wallpaper_id.clone();
+        let id = self.shown_wallpaper().1;
         // a generated one is drawn for exactly this screen (unless the user cropped it)
         if !self.settings.wallpaper_crops.contains_key(&id) {
             if let Some(pm) = glass_ui::art::render(&id, w, h) {
@@ -122,10 +122,11 @@ impl Desktop {
     }
     /// A key that changes when the picture or its crop does.
     pub(super) fn wallpaper_pic_key(&self) -> u64 {
-        if self.settings.wallpaper != 3 {
+        let (kind, shown) = self.shown_wallpaper();
+        if kind != 3 {
             return 0;
         }
-        let id = &self.settings.wallpaper_id;
+        let id = &shown;
         if id.is_empty() {
             return self.settings.wallpaper_pic as u64;
         }

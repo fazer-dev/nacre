@@ -247,7 +247,9 @@ impl Greeter {
         self.hits.clear();
         let key = (c.pm.width(), c.pm.height());
         if self.wallpaper.as_ref().map(|(k, _)| *k) != Some(key) {
-            let picture = glass_ui::library::shipped(glass_ui::library::DEFAULT).and_then(|p| glass_ui::library::load(&p, key.0.max(key.1))).map(|src| {
+            // the one chosen in Settings, else Nacre's own
+            let chosen = Some(std::path::PathBuf::from("/etc/nacre/login-wallpaper.png")).filter(|p| p.is_file());
+            let picture = chosen.or_else(|| glass_ui::library::shipped(glass_ui::library::DEFAULT)).and_then(|p| glass_ui::library::load(&p, key.0.max(key.1))).map(|src| {
                 let crop = glass_ui::wallpaper::auto_crop(&src, key.0 as f32 / key.1 as f32);
                 glass_ui::wallpaper::render_crop(&src, key.0, key.1, crop)
             });

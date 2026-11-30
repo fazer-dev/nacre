@@ -2111,6 +2111,7 @@ impl Desktop {
         let pv = Rect::new(card.x + (card.w - 300.0) / 2.0, card.y + 14.0, 300.0, 168.0);
         self.draw_lock_preview(c, pv);
         let _ = &t;
+        self.screen_pictures_ui(c);
         self.caption(c, "Look");
         let st = self.settings.clone();
         self.card(c, row_h() * 9.0);

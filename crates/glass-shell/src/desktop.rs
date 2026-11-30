@@ -103,6 +103,8 @@ pub(crate) mod wallpaper_ui;
 pub mod themes_ui;
 #[path = "net_ui.rs"]
 pub mod net_ui;
+#[path = "login_ui.rs"]
+mod login_ui;
 #[path = "cursor_ui.rs"]
 pub mod cursor_ui;
 pub use wallpaper_ui::{AddPicker, CropEditor};
@@ -2849,7 +2851,7 @@ impl Desktop {
         let style = if dark { self.settings.dark_style } else { self.settings.light_style };
         // while locked the wallpaper is blurred and dimmed as the lock screen wants it
         let fx = if self.locked { (true, (self.settings.lock_blur * 10.0) as u32, (self.settings.lock_dim * 100.0) as u32) } else { (false, 0, 0) };
-        let key = (self.phys.0, self.phys.1, dark, style, self.settings.wallpaper, self.wallpaper_pic_key(), fx);
+        let key = (self.phys.0, self.phys.1, dark, style, self.shown_wallpaper().0, self.wallpaper_pic_key(), fx);
         if self.wallpaper.is_none() || key != self.wallpaper_key {
             self.wallpaper_key = key;
             let (w, h) = (key.0, key.1);
@@ -2880,7 +2882,7 @@ impl Desktop {
     }
     /// The chosen wallpaper at `w` x `h` pixels.
     fn make_screen_wallpaper(&mut self, w: u32, h: u32, dark: bool, style: usize) -> Pixmap {
-        match self.settings.wallpaper {
+        match self.shown_wallpaper().0 {
             1 => {
                 let mut pm = make_wallpaper(w, h);
                 if !dark {

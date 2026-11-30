@@ -26,3 +26,7 @@ MP4, WebM, MKV, MOV, GIF and APNG files work (decoded by `ffmpeg` in its own pro
 
 ## Not done
 GIF/video *thumbnails with a playing preview*, per-monitor wallpapers, scheduled/slideshow wallpapers, a dynamic (time-of-day) wallpaper type.
+
+## Lock and login pictures
+Settings → Lock Screen → **Pictures**: the lock screen can have its own picture, and the login screen (SDDM theme and
+Nacre's own greeter) can be changed for everyone with the administrator password, or restored.

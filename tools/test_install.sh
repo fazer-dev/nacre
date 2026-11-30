@@ -22,8 +22,8 @@ check "binaries installed and executable" test -x "$P/bin/glass-shell" -a -x "$P
 check "desktop entry points at the installed binary" grep -qx "Exec=$P/bin/glass-session" "$P/share/applications/glass-desktop.desktop"
 check "docs installed" test -f "$P/share/doc/glass-desktop/UX.md"
 # the programs and files, plus every shipped wallpaper
-KITN=$(( $(cd "$(dirname "$0")/.." && find tools/iso tools/glass-start tools/glass-useradd tools/nacre-source tools/nacre-welcome-system packaging assets -type f ! -path '*/__pycache__/*' ! -path 'assets/wallpapers/*' | wc -l) + 3 ))
-N=$((53 + KITN + $(find "$(dirname "$0")/../assets/wallpapers" -name '*.jpg' | wc -l)))
+KITN=$(( $(cd "$(dirname "$0")/.." && find tools/iso tools/glass-start tools/glass-useradd tools/nacre-source tools/nacre-welcome-system tools/nacre-login-wallpaper packaging assets -type f ! -path '*/__pycache__/*' ! -path 'assets/wallpapers/*' | wc -l) + 3 ))
+N=$((54 + KITN + $(find "$(dirname "$0")/../assets/wallpapers" -name '*.jpg' | wc -l)))
 check "manifest lists $N files" test "$(grep -c '^F ' "$P/share/glass-desktop/install-manifest.txt")" -eq "$N"
 check "the sync tool and the built commit are installed" test -x "$P/bin/nacre-source" -a -s "$P/share/glass-desktop/version"
 check "the source folder is noted for Claude Studio" grep -qx "$(cd "$(dirname "$0")/.." && pwd)" "$P/share/glass-desktop/source-path"

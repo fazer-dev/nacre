@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Change the picture behind the login screen (run as the administrator, from Settings).
+#   nacre-login-wallpaper PICTURE.png     use this picture
+#   nacre-login-wallpaper --default       the picture Nacre came with
+set -euo pipefail
+ETC="${NACRE_ETC:-/etc/nacre}"
+THEME="${NACRE_SDDM_THEME:-/usr/share/sddm/themes/glass}"
+die() { echo "nacre-login-wallpaper: $*" >&2; exit 2; }
+[ $# = 1 ] || die "give one PNG picture, or --default"
+target="$ETC/login-wallpaper.png"
+if [ "$1" = --default ]; then
+  rm -f -- "$target" "$THEME/theme.conf.user"
+  exit 0
+fi
+[ -f "$1" ] && [ ! -L "$1" ] || die "that is not a file"
+[ "$(stat -c %s -- "$1")" -le 67108864 ] || die "that picture is too big"
+[ "$(head -c 8 -- "$1" | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a ] || die "only PNG pictures"
+mkdir -p "$ETC"
+install -m 0644 -- "$1" "$target.new"
+mv -f -- "$target.new" "$target"
+if [ -d "$THEME" ]; then
+  printf '[General]\nbackground=%s\n' "$target" > "$THEME/theme.conf.user"
+  chmod 0644 "$THEME/theme.conf.user"
+fi

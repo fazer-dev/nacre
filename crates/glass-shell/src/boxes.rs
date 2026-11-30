@@ -18,6 +18,8 @@ pub enum Asked {
     Startup,
     /// An archive holding a pointer theme.
     CursorPack,
+    /// A picture for the lock screen.
+    LockPicture,
 }
 
 /// Apply one edit to a box. Returns what the clipboard is to do.
@@ -186,6 +188,20 @@ impl Desktop {
                 self.open_add_picker();
                 if let Some(p) = chosen {
                     self.add_pick(&p);
+                }
+            }
+            Asked::LockPicture => {
+                if let Some(p) = chosen {
+                    // keep the desktop's own picture: importing chooses what it imports
+                    let before = (self.settings.wallpaper, self.settings.wallpaper_id.clone());
+                    match self.import_wallpaper(&p) {
+                        Ok(id) => self.settings.lock_wallpaper = id,
+                        Err(e) => {
+                            self.notify("That picture could not be added", &e);
+                        }
+                    }
+                    (self.settings.wallpaper, self.settings.wallpaper_id) = before;
+                    self.settings_dirty = true;
                 }
             }
             Asked::CursorPack => {
