@@ -1272,6 +1272,26 @@ impl Compositor {
                         let _ = xw.win.configure(smithay::utils::Rectangle::<i32, smithay::utils::Logical>::new((x, y).into(), (w as i32, h as i32).into()));
                     }
                 }
+                ShellEvent::States { id, maximized, tiled } => {
+                    if let Some(xw) = self.state.x_by_id(id) {
+                        let _ = xw.win.set_maximized(maximized);
+                        continue;
+                    }
+                    if let Some(e) = self.state.toplevels.iter().find(|e| e.id == id) {
+                        e.toplevel.with_pending_state(|s| {
+                            use xdg_toplevel::State as S;
+                            for (state, on) in [(S::Maximized, maximized), (S::TiledLeft, tiled), (S::TiledRight, tiled), (S::TiledTop, tiled), (S::TiledBottom, tiled)] {
+                                if on {
+                                    s.states.set(state);
+                                } else {
+                                    s.states.unset(state);
+                                }
+                            }
+                        });
+                        e.toplevel.send_pending_configure();
+                        self.state.log.push(format!("states id={id} maximized={maximized} tiled={tiled}"));
+                    }
+                }
                 ShellEvent::Configure { id, w, h } => {
                     if self.state.x_by_id(id).is_some() {
                         continue; // X11 windows are sized through Place

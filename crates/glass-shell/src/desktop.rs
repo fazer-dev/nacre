@@ -192,11 +192,15 @@ pub struct ExtSurface {
     pub opaque: bool,
     /// Content size last sent to the client as a configure.
     pub configured: (u32, u32),
+    /// Whether the client was last told it is (maximized, tiled).
+    pub told: (bool, bool),
 }
 /// Things the shell wants the compositor to tell clients.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ShellEvent {
     Configure { id: u32, w: u32, h: u32 },
+    /// A window became (or stopped being) maximized or tiled: apps drop their shadows and rounded corners then.
+    States { id: u32, maximized: bool, tiled: bool },
     Close { id: u32 },
     /// Log out: end the session.
     Quit,
@@ -1474,7 +1478,22 @@ impl Desktop {
             self.windows.push(w);
         }
     }
+    /// Tell clients whose maximized or tiled state changed (ahead of any new size).
+    pub(crate) fn sync_states(&mut self) {
+        for w in &self.windows {
+            let AppKind::External(id) = w.app else { continue };
+            let tiled = w.restore.is_some() && self.snapped.contains_key(&w.id);
+            let now = (w.restore.is_some() && !tiled, tiled);
+            if let Some(e) = self.externals.get_mut(&id) {
+                if e.told != now {
+                    e.told = now;
+                    self.events.push(ShellEvent::States { id, maximized: now.0, tiled: now.1 });
+                }
+            }
+        }
+    }
     fn notify_resized(&mut self, i: usize) {
+        self.sync_states();
         if let AppKind::External(id) = self.windows[i].app {
             let size = ext_size_c(self.windows[i].rect, self.externals.get(&id).is_some_and(|e| e.csd));
             if let Some(ext) = self.externals.get_mut(&id) {
@@ -1679,7 +1698,7 @@ impl Desktop {
         let n = self.windows.len() as f32;
         let s = self.screen_at(self.ui.mx, self.ui.my);
         let rect = self.fit_rect(Rect::new(s.x + 150.0 + n * 56.0, self.work_bounds_in(s).y + 40.0 + n * 40.0, 480.0 + 2.0 * ext_pad(), 320.0 + title_h() + ext_pad()));
-        self.externals.insert(id, ExtSurface { title: title.into(), app_id: String::new(), pm: None, keyed: None, popups: vec![], bscale: 1.0, auto_fs: false, left_fs: false, x11: false, placed: (i32::MIN, 0, 0, 0), csd: false, pid: None, opaque: false, configured: ext_size(rect) });
+        self.externals.insert(id, ExtSurface { title: title.into(), app_id: String::new(), pm: None, keyed: None, popups: vec![], bscale: 1.0, auto_fs: false, left_fs: false, x11: false, placed: (i32::MIN, 0, 0, 0), csd: false, pid: None, opaque: false, configured: ext_size(rect), told: (false, false) });
         self.windows.push(Window { id: self.next_id, app: AppKind::External(id), rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, minimized: false, restore: None, fs_restore: None });
         self.next_id += 1;
     }
@@ -1712,7 +1731,9 @@ impl Desktop {
         ext.keyed = if !is_fs && ext.app_id.starts_with("glass-") { ext.pm.as_ref().and_then(|p| p.pixmap()).map(key_out) } else { None };
         let on = self.windows.iter().find(|x| x.app == AppKind::External(id)).map(|x| self.screen_of(x.rect)).unwrap_or_else(|| self.primary());
         let screen_sized = w as f32 >= on.w && h as f32 >= on.h;
-        if first && !is_fs && !screen_sized {
+        // (a window the app asked to have maximized keeps that size, whatever its first frame measured)
+        let maximized = self.windows.iter().any(|x| x.app == AppKind::External(id) && x.restore.is_some());
+        if first && !is_fs && !screen_sized && !maximized {
             // the window takes the size of the client's first frame (kept on screen)
             if let Some(i) = self.windows.iter().position(|x| x.app == AppKind::External(id)) {
                 let r = self.windows[i].rect;
@@ -1757,6 +1778,13 @@ impl Desktop {
         }
         e.csd = on;
         if let Some(i) = self.windows.iter().position(|x| x.app == AppKind::External(id)) {
+            // a maximized, split or fullscreen window keeps its place: the app is given the room the frame had
+            if self.windows[i].restore.is_some() {
+                return self.notify_resized(i);
+            }
+            if self.windows[i].fs_restore.is_some() {
+                return;
+            }
             // keep the content size: swap the frame for no frame (or back)
             let r = self.windows[i].rect;
             let (cw, ch) = ext_size_c(r, !on);
@@ -2363,6 +2391,7 @@ impl Desktop {
                 let _ = crate::links::install_helpers(&self.settings, &self.installed);
             }
         }
+        self.sync_states();
         BUTTONS_LEFT.store(self.settings.win_buttons_left, std::sync::atomic::Ordering::Relaxed);
         BUTTON_SIZE_BITS.store(self.settings.win_button_size.to_bits(), std::sync::atomic::Ordering::Relaxed);
         self.icon_budget = 8;
