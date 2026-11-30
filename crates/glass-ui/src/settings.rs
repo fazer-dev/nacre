@@ -117,6 +117,9 @@ pub struct Settings {
     pub widget_font: String,
     pub widget_text: f32,
     pub widget_bold: bool,
+    /// Pointer theme (a folder name; "" = the built-in one) and its size in pixels at 100%.
+    pub cursor_theme: String,
+    pub cursor_size: u32,
     pub wallpaper_pause_battery: bool,
     /// Window frame: corner radius px, border strength 0..1, padding between frame and app content px.
     pub win_radius: f32,
@@ -326,6 +329,8 @@ impl Default for Settings {
             widget_font: String::new(),
             widget_text: 1.0,
             widget_bold: false,
+            cursor_theme: String::new(),
+            cursor_size: 24,
             wallpaper_pause_battery: true,
             win_radius: 14.0,
             win_border: 0.3,
@@ -551,6 +556,8 @@ impl Settings {
         self.bezel = fix(self.bezel, 4.0, 32.0, d.bezel);
         self.accent = self.accent.min(crate::tokens::ACCENTS.len() - 1);
         self.widget_font.retain(|c| !c.is_control());
+        self.cursor_theme.retain(|c| !c.is_control() && c != '/');
+        self.cursor_size = self.cursor_size.clamp(16, 96);
         self.widget_text = fix(self.widget_text, WIDGET_TEXT.0, WIDGET_TEXT.1, d.widget_text);
         self.text_scale = self.text_scale.min(2);
         self.dock_pos = self.dock_pos.min(3);

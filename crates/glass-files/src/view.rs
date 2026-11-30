@@ -98,6 +98,7 @@ impl Files {
     }
 
     fn button(&mut self, c: &mut Canvas, r: Rect, label: &str, enabled: bool) -> bool {
+        c.cursor_area(r, "pointer");
         let t = self.tokens.clone();
         let hov = enabled && r.contains(self.mx, self.my) && self.menu.is_none() && self.dialog.is_none();
         if hov {

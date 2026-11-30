@@ -355,6 +355,7 @@ impl App {
 
     // ------------------------------------------------------------------------------------------------ drawing
     fn control(&mut self, c: &mut Canvas, r: Rect, hit: Hit, label: &str, on: bool) {
+        c.cursor_area(r, "pointer");
         let t = self.tokens.clone();
         self.order.push(hit);
         let focused = self.order.len() - 1 == self.focus;

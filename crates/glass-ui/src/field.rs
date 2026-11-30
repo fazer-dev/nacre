@@ -148,6 +148,7 @@ impl Field {
         self.scroll.1 = (self.scroll.1 + lines * ROW).max(0.0);
     }
     pub fn draw(&mut self, c: &mut Canvas, t: &Tokens, r: Rect, placeholder: &str, focused: bool) {
+        c.cursor_area(r, "text");
         c.fill_rrect(r, 9.0, t.wash(if focused { 22 } else { 14 }));
         c.stroke_rrect(r.inset(0.5), 9.0, if focused { 2.0 } else { 1.0 }, if focused { t.accent } else { t.wash(46) });
         let area = Rect::new(r.x + PAD, r.y + if self.multiline { 7.0 } else { (r.h - ROW) / 2.0 }, (r.w - 2.0 * PAD).max(1.0), if self.multiline { (r.h - 14.0).max(ROW) } else { ROW });

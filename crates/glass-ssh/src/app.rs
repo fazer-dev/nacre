@@ -504,6 +504,7 @@ impl App {
 
     // ------------------------------------------------------------------------------------------------ drawing
     fn button(&mut self, c: &mut Canvas, hit: &str, r: Rect, label: &str, on: bool) {
+        c.cursor_area(r, "pointer");
         let t = self.tokens.clone();
         let hov = r.contains(self.mouse.0, self.mouse.1);
         let armed = self.armed.as_deref() == Some(hit);

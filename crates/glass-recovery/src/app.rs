@@ -543,6 +543,7 @@ impl App {
         self.hits.push((r, hit));
     }
     fn button(&mut self, c: &mut Canvas, r: Rect, label: &str, hit: Hit, primary: bool, mouse: (f32, f32)) {
+        c.cursor_area(r, "pointer");
         let t = &self.tokens;
         self.order.push(hit);
         let focused = self.order.len() - 1 == self.focus;

@@ -406,6 +406,7 @@ impl Reader {
         }
     }
     fn button(&mut self, c: &mut Canvas, name: &str, r: Rect, enabled: bool, on: bool) -> [u8; 4] {
+        c.cursor_area(r, "pointer");
         let t = &self.tokens;
         let hover = enabled && r.contains(self.mx, self.my);
         if hover || on {

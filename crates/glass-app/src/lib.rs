@@ -138,6 +138,8 @@ struct Host<P: Program> {
     surface: Option<softbuffer::Surface<Arc<Window>, Arc<Window>>>,
     mods: Mods,
     pointer: (f32, f32),
+    /// The pointer shape last asked for.
+    shape: &'static str,
     title: String,
     themed: Instant,
     settings: Settings,
@@ -146,6 +148,16 @@ struct Host<P: Program> {
 impl<P: Program> Host<P> {
     fn scale(&self) -> f32 {
         self.window.as_ref().map_or(1.0, |w| w.scale_factor() as f32)
+    }
+    /// Show the pointer the thing under it asks for (a hand over buttons, a bar over text).
+    fn point(&mut self) {
+        let shape = self.canvas.cursor_at(self.pointer.0, self.pointer.1);
+        if shape != self.shape {
+            if let Some(w) = &self.window {
+                self.shape = shape;
+                w.set_cursor(shape.parse::<winit::window::CursorIcon>().unwrap_or_default());
+            }
+        }
     }
     fn redraw(&self) {
         if let Some(w) = &self.window {
@@ -199,6 +211,7 @@ impl<P: Program> Host<P> {
         self.canvas.resize(size.width, size.height);
         self.canvas.set_scale(self.scale());
         self.program.render(&mut self.canvas);
+        self.point();
         glass_ui::sound::flush();
         if let Some(s) = self.surface.as_mut() {
             s.resize(w, h).ok();
@@ -260,6 +273,7 @@ impl<P: Program> ApplicationHandler for Host<P> {
                 let k = self.scale();
                 self.pointer = (position.x as f32 / k, position.y as f32 / k);
                 self.program.pointer_move(self.pointer.0, self.pointer.1);
+                self.point();
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let button = match button {
@@ -334,7 +348,7 @@ pub fn run(mut program: impl Program) -> Result<(), String> {
     program.theme(&settings);
     let el = EventLoop::new().map_err(|e| format!("cannot open a window (needs a Wayland or X11 display): {e}"))?;
     let (w, h) = program.initial_size();
-    let mut host = Host { dnd: None, program, canvas: Canvas::new(w as u32, h as u32), window: None, surface: None, mods: Mods::default(), pointer: (-1.0, -1.0), title: String::new(), themed: Instant::now(), settings };
+    let mut host = Host { dnd: None, program, canvas: Canvas::new(w as u32, h as u32), window: None, surface: None, mods: Mods::default(), pointer: (-1.0, -1.0), shape: "default", title: String::new(), themed: Instant::now(), settings };
     host.follow_settings(true);
     // the display going away (the session ending) is a normal way to finish, not a crash
     el.run_app(&mut host).map_err(|e| e.to_string())

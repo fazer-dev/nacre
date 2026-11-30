@@ -54,6 +54,8 @@ rclone
 openssh
 moonlight-qt
 tailscale
+# pointer themes (the hand, the text bar)
+adwaita-cursors
 fontconfig
 # other scripts and emoji
 noto-fonts-cjk

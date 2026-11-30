@@ -345,6 +345,7 @@ impl App {
         self.hits.iter().rev().find(|h| h.0 == name).map(|h| h.1)
     }
     fn button(&mut self, c: &mut Canvas, name: &str, r: Rect, label: &str, primary: bool) {
+        c.cursor_area(r, "pointer");
         let t = self.tokens.clone();
         let hover = r.contains(self.mouse.0, self.mouse.1);
         c.fill_rrect(r, 8.0, if primary { t.accent } else { t.wash(if hover { 44 } else { 24 }) });

@@ -79,6 +79,7 @@ impl App {
         r.contains(self.mx, self.my)
     }
     fn button(&mut self, c: &mut Canvas, name: &str, r: Rect, label: &str, style: u8) {
+        c.cursor_area(r, "pointer");
         let t = self.tokens.clone();
         let hover = self.over(r);
         let (fill, ink) = match style {

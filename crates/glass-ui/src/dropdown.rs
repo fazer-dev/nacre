@@ -196,6 +196,7 @@ impl Dropdown {
 
 /// The closed control: the current choice with up/down chevrons.
 pub fn button(c: &mut Canvas, t: &Tokens, r: Rect, text: &str, hovered: bool, focused: bool) {
+    c.cursor_area(r, "pointer");
     c.fill_rrect(r, 8.0, if hovered { t.control_hover } else { t.control_fill });
     c.stroke_rrect(r.inset(0.5), 8.0, 1.0, t.wash(34));
     if focused {

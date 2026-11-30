@@ -34,6 +34,7 @@ pub mod sound;
 pub mod soundpack;
 pub mod picker;
 pub mod tailnet;
+pub mod cursors;
 pub mod presets;
 
 /// The Nacre program `name` beside the running one (the same build), else whatever the PATH finds.

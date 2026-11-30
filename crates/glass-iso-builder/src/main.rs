@@ -861,6 +861,7 @@ impl Builder {
         c.text(r.x + 32.0, r.y + r.h / 2.0 + 5.0, &label, 12.5, false, t.text);
     }
     fn button(&mut self, c: &mut Canvas, r: Rect, label: &str, primary: bool, hit: Hit, enabled: bool) {
+        c.cursor_area(r, "pointer");
         let t = self.tokens.clone();
         self.order.push(hit);
         let focused = self.order.len() - 1 == self.focus;

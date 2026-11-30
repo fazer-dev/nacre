@@ -346,6 +346,7 @@ impl Desktop {
         c.glass(m.rect, t.rad(16.0), &t);
         for (k, (label, act)) in m.items.iter().enumerate() {
             let r = Rect::new(m.rect.x + 6.0, m.rect.y + 6.0 + k as f32 * CTX_ROW, m.rect.w - 12.0, CTX_ROW);
+            c.cursor_area(r, "pointer");
             let hov = r.contains(self.ui.mx, self.ui.my);
             if hov {
                 c.fill_rrect(r, 10.0, [t.accent[0], t.accent[1], t.accent[2], 190]);

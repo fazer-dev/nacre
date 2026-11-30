@@ -25,6 +25,8 @@ pub enum TextEdit {
 /// Pointer/keyboard state for one frame. Widgets read it and return interactions.
 #[derive(Clone, Debug, Default)]
 pub struct Ui {
+    /// Where controls asked whether the pointer was on them this frame: the pointer is a hand there.
+    pub clickable: std::cell::RefCell<Vec<Rect>>,
     pub mx: f32,
     pub my: f32,
     pub down: bool,
@@ -54,6 +56,10 @@ pub struct Ui {
 
 impl Ui {
     pub fn hover(&self, r: Rect) -> bool {
+        let mut seen = self.clickable.borrow_mut();
+        if seen.len() < 2000 {
+            seen.push(r);
+        }
         r.contains(self.mx, self.my)
     }
     pub fn end_frame(&mut self) {
@@ -106,6 +112,7 @@ impl Ui {
     }
 
     pub fn button(&mut self, c: &mut Canvas, t: &Tokens, id: u32, r: Rect, label: &str, primary: bool) -> bool {
+        c.cursor_area(r, "pointer");
         self.ids.push(id);
         let hov = self.hover(r);
         let fill = if primary { t.accent } else if hov { t.control_hover } else { t.control_fill };
@@ -126,6 +133,7 @@ impl Ui {
 
     /// Returns the new value.
     pub fn toggle(&mut self, c: &mut Canvas, t: &Tokens, id: u32, r: Rect, value: bool) -> bool {
+        c.cursor_area(r, "pointer");
         self.ids.push(id);
         let track = Rect::new(r.x, r.y, 44.0, 26.0);
         let hit = Rect::new(r.x, r.y, r.w.max(44.0), 26.0);
@@ -143,6 +151,7 @@ impl Ui {
 
     /// Horizontal slider, value in [min,max].
     pub fn slider(&mut self, c: &mut Canvas, t: &Tokens, id: u32, r: Rect, value: f32, min: f32, max: f32) -> f32 {
+        c.cursor_area(r, "pointer");
         self.ids.push(id);
         let mut v = value;
         let hit = Rect::new(r.x - 8.0, r.y - 8.0, r.w + 16.0, r.h + 16.0);

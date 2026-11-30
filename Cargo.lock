@@ -1476,6 +1476,7 @@ dependencies = [
  "ttf-parser",
  "unicode-bidi",
  "unicode-script",
+ "xcursor",
 ]
 
 [[package]]

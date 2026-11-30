@@ -174,6 +174,7 @@ impl App {
     }
     /// A small square or text button.
     pub(crate) fn button(&mut self, c: &mut Canvas, name: &str, r: Rect, on: bool) -> Rgba {
+        c.cursor_area(r, "pointer");
         let t = &self.tokens;
         if on {
             c.fill_rrect(r, 6.0, solid(t.accent, 90));

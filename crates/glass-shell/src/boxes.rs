@@ -16,6 +16,8 @@ pub enum Asked {
     Vpn,
     /// A program or script to start at sign-in.
     Startup,
+    /// An archive holding a pointer theme.
+    CursorPack,
 }
 
 /// Apply one edit to a box. Returns what the clipboard is to do.
@@ -184,6 +186,11 @@ impl Desktop {
                 self.open_add_picker();
                 if let Some(p) = chosen {
                     self.add_pick(&p);
+                }
+            }
+            Asked::CursorPack => {
+                if let Some(p) = chosen {
+                    self.install_cursor_pack(&p);
                 }
             }
             Asked::Vpn => {

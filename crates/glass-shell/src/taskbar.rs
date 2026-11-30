@@ -499,6 +499,7 @@ impl Desktop {
         let mut separator_after: Option<usize> = None;
         for (i, slot) in slots.iter().enumerate() {
             let base = self.dock_item(i);
+            c.cursor_area(base, "pointer");
             let hov = !self.launcher_open && !self.qs_open && !self.power_open && base.contains(self.ui.mx, self.ui.my);
             self.dock_hover[i].target = if hov { 1.0 } else { 0.0 };
             self.dock_hover[i].step(dt, instant);
@@ -632,6 +633,7 @@ impl Desktop {
         let cy = p.y + p.h / 2.0;
         // left: the Nacre menu (macOS) or Activities (GNOME / Ubuntu)
         let left = self.panel_left_rect();
+        c.cursor_area(left, "pointer");
         let hov = left.contains(self.ui.mx, self.ui.my);
         if self.settings.bar_style == 2 {
             if hov || self.launcher_open {
@@ -773,6 +775,7 @@ impl Desktop {
         }
         let t = self.tokens.clone();
         let sd = self.show_desktop_rect();
+        c.cursor_area(sd, "pointer");
         let hov = sd.contains(self.ui.mx, self.ui.my);
         // a thin inset hairline (the whole rect is the click target)
         let line = if self.tray_vertical() { Rect::new(sd.x + 6.0, sd.y + sd.h / 2.0 - 1.0, sd.w - 12.0, 2.0) } else { Rect::new(sd.x + sd.w / 2.0 - 1.0, sd.y + 6.0, 2.0, sd.h - 12.0) };

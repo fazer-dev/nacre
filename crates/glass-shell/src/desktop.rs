@@ -103,6 +103,8 @@ pub(crate) mod wallpaper_ui;
 pub mod themes_ui;
 #[path = "net_ui.rs"]
 pub mod net_ui;
+#[path = "cursor_ui.rs"]
+pub mod cursor_ui;
 pub use wallpaper_ui::{AddPicker, CropEditor};
 pub use polkit_ui::PolkitDialog;
 #[path = "boxes.rs"]
@@ -407,6 +409,7 @@ pub struct Desktop {
     pub font_msg: Option<String>,
     /// Network details beyond Wi-Fi (Settings), off until a real session switches it on.
     pub net: net_ui::Net,
+    pub cursor_ui: cursor_ui::CursorUi,
     /// A theme's font waiting for another download to finish.
     pub wanted_font: Option<String>,
     /// Google's font list being fetched.
@@ -730,6 +733,7 @@ impl Desktop {
             font_job: None,
             font_msg: None,
             net: Default::default(),
+            cursor_ui: Default::default(),
             fonts_cache: None,
             wanted_font: None,
             font_list_job: None,
@@ -1847,6 +1851,34 @@ impl Desktop {
             _ => false,
         }
     }
+    /// The pointer for a point of the desktop itself (`c`: the picture as last drawn).
+    pub fn cursor_shape(&self, c: &Canvas, x: f32, y: f32) -> &'static str {
+        if let Some(d) = &self.drag {
+            return if matches!(d.kind, DragKind::Resize { .. }) { "nwse-resize" } else { "grabbing" };
+        }
+        if let Some(w) = self.topmost_at(x, y).map(|i| &self.windows[i]) {
+            if w.restore.is_none() && w.fs_restore.is_none() && grip_rect(w.rect).contains(x, y) && !matches!(w.app, AppKind::External(id) if self.externals.get(&id).is_some_and(|e| e.csd)) {
+                return "nwse-resize";
+            }
+        }
+        match c.cursor_at(x, y) {
+            // (not behind an open menu or panel, which has its own areas)
+            "default" if !(self.ctx.is_some() || self.qs_open) && self.ui.clickable.borrow().iter().any(|r| r.contains(x, y)) => "pointer",
+            shape => shape,
+        }
+    }
+    /// Nothing can look different when the pointer goes between these two points: bare wallpaper, with nothing open.
+    pub fn pointer_over_nothing(&self, from: (f32, f32), to: (f32, f32)) -> bool {
+        if self.drag.is_some() || self.ui.down || self.locked || self.input_captured() || self.modal_overlay() || self.widgets.edit || self.emoji.is_some() || self.spotlight.open.is_some() || self.launcher_open || self.qs_open || self.power_open || self.calendar_open || self.ctx.is_some() || self.tray_popup_open() || self.bt_ui.popup || self.switcher.is_some() || self.overview || !self.toasts.is_empty() {
+            return false;
+        }
+        let bare = |(x, y): (f32, f32)| {
+            let b = self.work_bounds_in(self.screen_at(x, y));
+            // well inside the work area, so that the taskbar and panels (and their magnification) are not near
+            b.inset(40.0).contains(x, y) && self.topmost_at(x, y).is_none() && self.widget_at(x, y).is_none()
+        };
+        bare(from) && bare(to) && self.windows.iter().all(|w| !w.open.animating())
+    }
     pub fn external_under(&self, x: f32, y: f32) -> Option<(u32, f32, f32)> {
         // the taskbar only takes the pointer where it is actually drawn (not over a fullscreen app, not in a kiosk)
         let dock_hit = !self.kiosk && self.fullscreen_top().is_none() && self.bar_contains(x, y);
@@ -2329,6 +2361,8 @@ impl Desktop {
         animating
     }
     fn draw_frame(&mut self, dt_ms: f32, c: &mut Canvas) -> bool {
+        c.clear_cursor_areas();
+        self.ui.clickable.borrow_mut().clear();
         self.poll_font_job();
         self.poll_net();
         self.poll_screencast();
@@ -2909,6 +2943,7 @@ impl Desktop {
             let en = &entries[idx];
             let mut tile = self.launcher_tile(slot);
             tile.y -= (1.0 - e) * 16.0 * 0.0; // tiles ride with the panel; panel offset is applied via snapshot blend
+            c.cursor_area(tile, "pointer");
             let hov = tile.contains(self.ui.mx, self.ui.my);
             if idx == self.launcher_sel {
                 c.fill_rrect(tile, 14.0, [t.accent[0], t.accent[1], t.accent[2], 60]);
@@ -3046,6 +3081,7 @@ impl Desktop {
         let maxed = self.windows[i].restore.is_some();
         let group_hover = [close_rect(r), minimize_rect(r), maximize_rect(r)].iter().any(|b| b.contains(self.ui.mx, self.ui.my));
         for (btn, kind) in [(close_rect(r), 2), (maximize_rect(r), 1), (minimize_rect(r), 0)] {
+            c.cursor_area(btn, "pointer");
             let bh = btn.contains(self.ui.mx, self.ui.my);
             let (cx, cy) = (btn.x + btn.w / 2.0, btn.y + btn.h / 2.0);
             // every measure below is for a 24 px button

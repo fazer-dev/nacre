@@ -276,6 +276,7 @@ fn main() {
             None => {
                 println!("renderer: CPU");
                 comp.desktop.renderer_info = "CPU (software rasterizer), KMS scanout".into();
+                comp.desktop.notify("Graphics are drawn by the processor", "No working graphics driver was found, so everything will be slow. Open Welcome to install the driver for your graphics card.");
                 start_session(&mut comp);
                 glass_compositor::kms::run(opts, comp, None)
             }

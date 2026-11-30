@@ -2307,6 +2307,7 @@ impl Desktop {
     }
 
     pub(super) fn page_mouse(&mut self, c: &mut Canvas) {
+        self.cursor_section(c);
         self.caption(c, "Mouse");
         self.card(c, row_h() * 4.0);
         let v = self.settings.mouse_speed;

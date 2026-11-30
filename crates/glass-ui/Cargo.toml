@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+xcursor = "0.3.11"
 ab_glyph_rasterizer = "0.1.10"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 fontdue = "0.9.5"

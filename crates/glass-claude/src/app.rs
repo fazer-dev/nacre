@@ -438,6 +438,7 @@ impl App {
         r.contains(self.mouse.0, self.mouse.1)
     }
     fn button(&mut self, c: &mut Canvas, name: &str, r: Rect, label: &str, primary: bool) {
+        c.cursor_area(r, "pointer");
         let fill = if primary { ORANGE } else { [255, 244, 232, if self.hover(r) { 40 } else { 22 }] };
         c.fill_rrect(r, 8.0, fill);
         if self.hover(r) {
@@ -450,6 +451,7 @@ impl App {
     }
     /// A clickable row of up to two lines.
     fn row(&mut self, c: &mut Canvas, name: &str, r: Rect, title: &str, sub: &str, lit: bool) {
+        c.cursor_area(r, "pointer");
         if lit {
             c.fill_rrect(r, 8.0, [224, 128, 92, 48]);
         } else if self.hover(r) {

@@ -911,6 +911,8 @@ pub struct Compositor {
     /// Side buttons whose press the desktop used (their release must not reach an application either).
     desktop_buttons: Vec<u32>,
     pub external_pacing: bool,
+    /// Pointer pictures already read from the theme.
+    cursors: std::cell::RefCell<std::collections::HashMap<(String, String, u32), Option<glass_ui::cursors::Frame>>>,
     /// One wl_output per screen, when the backend drives several (empty: the single `_output`).
     outputs: Vec<(String, Output, smithay::reexports::wayland_server::backend::GlobalId)>,
     managed_outputs: Vec<OutputDesc>,
@@ -1054,7 +1056,7 @@ impl Compositor {
             Box::new(glass_shell::services::SystemBackend::new())
         };
         desktop.attach_services(glass_shell::services::Services::start(backend));
-        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, outputs: vec![], managed_outputs: vec![], frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None, desktop_buttons: vec![], settings_looked: std::time::Instant::now() })
+        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, cursors: Default::default(), outputs: vec![], managed_outputs: vec![], frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None, desktop_buttons: vec![], settings_looked: std::time::Instant::now() })
     }
 
     /// Compose on the GPU from now on (call before any client connects): clients get the GPU's buffer formats,
@@ -1306,6 +1308,10 @@ impl Compositor {
                     let Some((prog, args)) = argv.split_first() else { continue };
                     let mut cmd = std::process::Command::new(prog);
                     glass_shell::links::apply_env(&mut cmd);
+                    // apps that draw their own pointer use the same pack
+                    if !self.desktop.settings.cursor_theme.is_empty() {
+                        cmd.env("XCURSOR_THEME", &self.desktop.settings.cursor_theme).env("XCURSOR_SIZE", self.desktop.settings.cursor_size.to_string());
+                    }
                     match cmd
                         .args(args)
                         .env("WAYLAND_DISPLAY", &self.socket_name)
@@ -1578,7 +1584,7 @@ impl Compositor {
                 self.dirty = true;
             }
             // with the pointer on its own plane, moving inside an app's window changes nothing the shell draws
-            if self.desktop.dragging_files || !(self.hw_cursor && self.desktop.pointer_only_moves_in_client(self.last_ptr, (x, y))) {
+            if self.desktop.dragging_files || !(self.hw_cursor && (self.desktop.pointer_only_moves_in_client(self.last_ptr, (x, y)) || self.desktop.pointer_over_nothing(self.last_ptr, (x, y)))) {
                 self.dirty = true;
             }
             self.last_ptr = (x, y);
@@ -1723,7 +1729,11 @@ impl Compositor {
     }
     /// What the pointer should look like right now.
     pub fn cursor_view(&self) -> CursorView {
-        match &self.state.cursor {
+        let (x, y) = self.pointer_position();
+        // over the desktop itself the desktop chooses the shape; over an app, the app does
+        let own = self.desktop.external_under(x, y).is_none();
+        let view = match &self.state.cursor {
+            _ if own => CursorView::Default(Some(self.desktop.cursor_shape(&self.canvas, x, y).to_string())),
             CursorImageStatus::Hidden => CursorView::Hidden,
             CursorImageStatus::Named(icon) => CursorView::Default(Some(icon.name().to_string())),
             CursorImageStatus::Surface(s) => {
@@ -1733,7 +1743,27 @@ impl Compositor {
                     None => CursorView::Default(None),
                 }
             }
+        };
+        match view {
+            CursorView::Default(name) => self.themed_cursor(name.as_deref().unwrap_or("default")).unwrap_or(CursorView::Default(name)),
+            other => other,
         }
+    }
+    /// A shape from the chosen pointer theme (any shape but the arrow comes from Adwaita when no theme is chosen).
+    fn themed_cursor(&self, shape: &str) -> Option<CursorView> {
+        let theme = match self.desktop.settings.cursor_theme.as_str() {
+            "" if shape == "default" => return None,
+            "" => "Adwaita",
+            t => t,
+        };
+        let size = (self.desktop.settings.cursor_size as f32 * self.scale()).round() as u32;
+        let key = (theme.to_string(), shape.to_string(), size);
+        let mut cache = self.cursors.borrow_mut();
+        if cache.len() > 200 {
+            cache.clear();
+        }
+        let frame = cache.entry(key).or_insert_with(|| glass_ui::cursors::load(theme, shape, size).and_then(|f| f.into_iter().next())).as_ref()?;
+        Some(CursorView::Image { w: frame.w, h: frame.h, rgba: frame.rgba.clone(), hot: (frame.hot.0 as i32, frame.hot.1 as i32), scale: 1.0 })
     }
     /// Save what is on screen: the fullscreen client's own pixels on the direct path, else the composed canvas.
     pub fn save_screen_png(&self, path: &std::path::Path) -> Result<(), String> {

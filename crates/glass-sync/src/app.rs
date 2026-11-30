@@ -299,6 +299,7 @@ impl App {
 
     // ------------------------------------------------------------------------------------------------ drawing
     fn button(&mut self, c: &mut Canvas, hit: &str, r: Rect, label: &str, on: bool) {
+        c.cursor_area(r, "pointer");
         let t = self.tokens.clone();
         let hov = r.contains(self.mouse.0, self.mouse.1);
         c.fill_rrect(r, 8.0, if on { t.accent } else if hov { t.control_hover } else { t.control_fill });

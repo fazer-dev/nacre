@@ -179,6 +179,8 @@ pub struct Canvas {
     audit: Option<Vec<(Rect, String)>>,
     glyphs: HashMap<(char, u32, Face), (fontdue::Metrics, Vec<u8>)>,
     lettering: Option<Lettering>,
+    /// Where the pointer should change over what was drawn: (area, shape), later ones on top; "" covers what is below.
+    cursor_areas: Vec<(Rect, &'static str)>,
     /// Shaped lines, for text that needs other fonts.
     lines: HashMap<(String, u32, Face), std::rc::Rc<Line>>,
     clip: Vec<(i32, i32, i32, i32, f32)>,
@@ -223,7 +225,7 @@ fn paint_color(c: Rgba) -> Paint<'static> {
 
 impl Canvas {
     pub fn new(w: u32, h: u32) -> Canvas {
-        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], cur: None, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), lettering: None, lines: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0, icon_tint: None, icon_style: 0, pool: vec![], audit: std::env::var_os("GLASS_TEXT_AUDIT").map(|_| vec![]) }
+        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], cur: None, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), lettering: None, cursor_areas: vec![], lines: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0, icon_tint: None, icon_style: 0, pool: vec![], audit: std::env::var_os("GLASS_TEXT_AUDIT").map(|_| vec![]) }
     }
     pub fn width(&self) -> f32 {
         self.pm.width() as f32
@@ -233,6 +235,7 @@ impl Canvas {
     }
     /// Make the whole picture see-through.
     pub fn clear(&mut self) {
+        self.cursor_areas.clear();
         self.pm.fill(Color::TRANSPARENT);
         if let Some(a) = self.audit.as_mut() {
             a.clear();
@@ -879,6 +882,28 @@ impl Canvas {
         self.fonts.custom.push((key, font));
         found.then_some(Face::Custom(self.fonts.custom.len() as u8 - 1))
     }
+    /// Show `shape` (a CSS cursor name such as "pointer" or "text") over this area; "" hides the areas under it.
+    pub fn cursor_area(&mut self, r: Rect, shape: &'static str) {
+        let r = match self.clip.last() {
+            Some(&(x0, y0, x1, y1, _)) => {
+                let k = self.scale;
+                let (x, y) = (r.x.max(x0 as f32 / k), r.y.max(y0 as f32 / k));
+                Rect::new(x, y, (r.right().min(x1 as f32 / k) - x).max(0.0), (r.bottom().min(y1 as f32 / k) - y).max(0.0))
+            }
+            None => r,
+        };
+        if r.w > 0.0 && r.h > 0.0 && self.cursor_areas.len() < 4000 {
+            self.cursor_areas.push((r, shape));
+        }
+    }
+    /// The shape asked for at this point by what was drawn last.
+    pub fn cursor_at(&self, x: f32, y: f32) -> &'static str {
+        self.cursor_areas.iter().rev().find(|a| a.0.contains(x, y)).map(|a| a.1).filter(|s| !s.is_empty()).unwrap_or("default")
+    }
+    /// Forget the areas: called when a new picture is started.
+    pub fn clear_cursor_areas(&mut self) {
+        self.cursor_areas.clear();
+    }
     /// Until `end_lettering`, draw regular and medium text in `family` ("" = the interface's), `scale` times the size,
     /// and everything in the heavier weight when `bold`.
     pub fn begin_lettering(&mut self, family: &str, scale: f32, bold: bool) {
@@ -1408,6 +1433,8 @@ impl Canvas {
         self.blur_backdrop_p(r, rad, b)
     }
     pub fn glass(&mut self, r: Rect, rad: f32, t: &Tokens) {
+        // a pane covers whatever asked for another pointer underneath
+        self.cursor_area(r, "");
         let (r, rad, t) = (self.sr(r), rad * self.scale, self.st(t));
         self.glass_p(r, rad, &t)
     }

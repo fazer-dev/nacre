@@ -528,6 +528,7 @@ impl Photos {
         }
     }
     fn button(&mut self, c: &mut Canvas, r: Rect, label: &str, text: &str, on: bool) {
+        c.cursor_area(r, "pointer");
         let t = self.tokens.clone();
         let hov = r.contains(self.mx, self.my);
         c.fill_rrect(r, 9.0, if on { [t.accent[0], t.accent[1], t.accent[2], 200] } else if hov { t.control_hover } else { t.control_fill });

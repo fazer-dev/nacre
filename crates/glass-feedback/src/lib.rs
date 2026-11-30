@@ -156,6 +156,7 @@ impl App {
         self.hits.iter().find(|h| h.0 == name).map(|h| h.1)
     }
     fn button(&mut self, c: &mut Canvas, name: &str, r: Rect, label: &str, style: u8) {
+        c.cursor_area(r, "pointer");
         let t = self.tokens.clone();
         let hover = r.contains(self.mouse.0, self.mouse.1);
         let (fill, ink) = match style {
