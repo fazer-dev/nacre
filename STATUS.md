@@ -188,3 +188,9 @@ Model/budget: this session started on Opus 5.5 (could not self-switch), later So
 - [x] Lock screen and login screen pictures
 - [x] `tools/check.sh`: tests only what changed
 - [ ] On real hardware: driver install, cursor feel and lag, login picture, Welcome after a new install
+
+### Round 39 follow-up — owner: administrator password always refused
+- [x] Cause: polkit 127+ ships its helper without setuid and starts it from `/run/polkit/agent-helper.socket`; Nacre
+  still ran the program itself, which failed before checking anything and was shown as a wrong password. Nacre now uses
+  the socket (older setuid helper kept as fallback) and shows the helper's own reason when it cannot check.
+- Checked: stand-in socket and dialog tests; the real helper asked about a nonexistent user. Not tried: a real password.

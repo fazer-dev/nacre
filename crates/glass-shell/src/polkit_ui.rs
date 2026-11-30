@@ -231,7 +231,8 @@ impl Desktop {
             }
         }
         if let Some((m, err)) = &msg {
-            c.text(r.x + 36.0, bx.bottom() + 20.0, m, 13.0, false, if *err { t.danger } else { t.text_dim });
+            let m = c.ellipsize(m, 13.0, false, w - 72.0);
+            c.text(r.x + 36.0, bx.bottom() + 20.0, &m, 13.0, false, if *err { t.danger } else { t.text_dim });
         }
         // buttons
         let by = r.bottom() - 58.0;
