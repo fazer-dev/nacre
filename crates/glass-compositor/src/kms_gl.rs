@@ -4,7 +4,7 @@
 //! and screens can be plugged, unplugged, rearranged and switched to other modes while running.
 //!
 //! One graphics card drives the screens (the primary one); screens wired to a second card are not used.
-use crate::gl::GpuState;
+use crate::gl::{direct_elements, DirectElement, GpuState};
 use crate::kms::{chrono_stamp, cursor_extent, cursor_key, draw_cursor, preferred_mode, Input, KmsOpts, set_dpms};
 use crate::{Compositor, CursorView, OutputDesc};
 use glass_ui::display::{DisplayInfo, Mode as UiMode};
@@ -24,7 +24,6 @@ use smithay::{
         renderer::{
             element::{
                 memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
-                surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement},
                 texture::TextureRenderElement,
                 Id, Kind,
             },
@@ -53,7 +52,7 @@ type Scanout = DrmCompositor<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<D
 render_elements! {
     Element<=GlesRenderer>;
     Scene=TextureRenderElement<GlesTexture>,
-    Surface=WaylandSurfaceRenderElement<GlesRenderer>,
+    Surface=DirectElement,
     Pointer=MemoryRenderBufferRenderElement<GlesRenderer>,
 }
 
@@ -350,8 +349,7 @@ impl Runner {
         }
         match surface {
             Some((root, origin)) => {
-                let at: Point<i32, Physical> = ((-(origin.0 as f64) * sc).round() as i32, (-(origin.1 as f64) * sc).round() as i32).into();
-                elements.extend(render_elements_from_surface_tree::<_, Element>(&mut gpu.renderer, &root, at, sc, 1.0, Kind::Unspecified));
+                elements.extend(direct_elements(&mut gpu.renderer, &root, origin, sc).into_iter().map(Element::Surface));
             }
             None => {
                 if let Some((texture, size)) = scene {

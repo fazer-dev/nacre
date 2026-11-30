@@ -12,9 +12,11 @@ use smithay::{
         drm::DrmDeviceFd,
         egl::{EGLContext, EGLDisplay},
         renderer::{
+            damage::OutputDamageTracker,
+            element::{surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement}, utils::RescaleRenderElement, Kind},
             gles::{ffi, GlesRenderer, GlesTexProgram, GlesTexture, Uniform, UniformName, UniformType},
             utils::{import_surface_tree, with_renderer_surface_state},
-            Bind, ExportMem, Frame, ImportDma, Renderer,
+            Bind, ExportMem, Frame, ImportDma, Offscreen, Renderer,
         },
     },
     reexports::wayland_server::protocol::wl_surface::WlSurface,
@@ -23,6 +25,20 @@ use smithay::{
 use std::collections::HashMap;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
+
+/// One surface of a client that a screen shows directly.
+pub type DirectElement = RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>;
+
+/// A client's surfaces as a screen shows them when the client fills it: `origin` is where the visible content starts in
+/// the root surface, `scale` the screen's pixels per logical unit.
+///
+/// The display backend sizes elements by its own scale, which is 1 (it works in screen pixels), so each surface is laid
+/// out in units and then enlarged: size and position together.
+pub fn direct_elements(renderer: &mut GlesRenderer, root: &WlSurface, origin: (i32, i32), scale: f64) -> Vec<DirectElement> {
+    let at: Point<i32, Physical> = (-origin.0, -origin.1).into();
+    let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = render_elements_from_surface_tree(renderer, root, at, 1.0, 1.0, Kind::Unspecified);
+    surfaces.into_iter().map(|e| RescaleRenderElement::from_element(e, (0, 0).into(), scale)).collect()
+}
 
 /// A window or pop-up the shell may place in the scene.
 #[derive(Clone)]
@@ -131,6 +147,18 @@ impl GpuState {
             }
         };
         scene.render(&mut self.renderer, wallpaper, layers, &mut draw).map_err(|e| e.to_string())
+    }
+    /// What a screen of `size` pixels shows of a client placed on it directly, as tightly packed RGBA (tests). Like the
+    /// display backend, the screen itself counts one pixel per unit: the elements carry the scale.
+    pub fn read_direct(&mut self, root: &WlSurface, origin: (i32, i32), scale: f64, size: (u32, u32)) -> Result<Vec<u8>, String> {
+        let (w, h) = (size.0 as i32, size.1 as i32);
+        let elements = direct_elements(&mut self.renderer, root, origin, scale);
+        let mut target: GlesTexture = self.renderer.create_buffer(Fourcc::Abgr8888, Size::<i32, BufferCoord>::from((w, h))).map_err(|e| e.to_string())?;
+        let mut bound = self.renderer.bind(&mut target).map_err(|e| e.to_string())?;
+        OutputDamageTracker::new((w, h), 1.0, Transform::Normal).render_output(&mut self.renderer, &mut bound, 0, &elements, [0.0, 0.0, 0.0, 1.0]).map_err(|e| e.to_string())?;
+        let map = self.renderer.copy_framebuffer(&bound, Rectangle::from_size(Size::<i32, BufferCoord>::from((w, h))), Fourcc::Abgr8888).map_err(|e| e.to_string())?;
+        drop(bound);
+        Ok(self.renderer.map_texture(&map).map_err(|e| e.to_string())?.to_vec())
     }
     /// The composed picture as tightly packed RGBA (screenshots, screen sharing, tests).
     pub fn read_scene(&mut self) -> Result<Vec<u8>, String> {

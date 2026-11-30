@@ -1112,6 +1112,13 @@ impl Compositor {
         let origin = self.state.surface_refs.get(key)?.origin;
         Some((s, origin))
     }
+    /// What a screen of `size` pixels shows when client `id` is placed on it directly (tests).
+    pub fn read_direct_frame(&mut self, id: u32, size: (u32, u32)) -> Result<Vec<u8>, String> {
+        let (root, origin) = self.client_surface(id).ok_or("no such client surface")?;
+        // as the display backend does it: the screen's pixels over the desktop's units
+        let scale = size.0 as f64 / (self.desktop.w as f64).max(1.0);
+        self.state.gpu.as_mut().ok_or("no GPU")?.read_direct(&root, origin, scale, size)
+    }
     /// The screens the display backend drives: (name, physical size, refresh in mHz, physical mm, logical position and
     /// scale). Each becomes a wl_output, so apps know where they are and what to render for.
     pub fn set_outputs(&mut self, screens: &[OutputDesc]) {

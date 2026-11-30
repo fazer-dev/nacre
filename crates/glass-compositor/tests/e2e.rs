@@ -1549,7 +1549,20 @@ fn gpu_session_draws_our_own_apps_whole_windowed_and_directly_when_fullscreen() 
     c.desktop.set_external_fullscreen(id, true);
     c.desktop.events.push(glass_shell::desktop::ShellEvent::Fullscreen { id, on: true, w: c.desktop.w as u32, h: c.desktop.h as u32 });
     assert!(gpu_run_until(&mut c, 10, |c| c.desktop.direct_on(c.desktop.primary()) == Some(id) && c.desktop.externals[&id].pm.as_ref().is_some_and(|p| p.pixmap().is_none())), "fullscreen: the GPU takes the buffer, no copy; {:?}", cl.lines);
-    log_line("[PASS] GPU path: our own app is whole at 150% in a window, and goes straight to the screen when fullscreen");
+    // what the display is given then: the whole screen, not the window's size in units in one corner of it
+    gpu_run_until(&mut c, 1, |_| false);
+    let shown = c.read_direct_frame(id, (2560, 1440)).expect("direct frame");
+    let at = |x: usize, y: usize| -> [u8; 4] { shown[(y * 2560 + x) * 4..][..4].try_into().unwrap() };
+    assert!(near(at(10, 10), [40, 220, 80]), "{:?}", at(10, 10));
+    assert!(near(at(600, 1400), [220, 40, 40]), "down to the bottom: {:?}", at(600, 1400));
+    assert!(near(at(2550, 1430), [40, 80, 220]), "into the far corner: {:?}", at(2550, 1430));
+    assert!(near(at(1270, 700), [220, 40, 40]) && near(at(1290, 700), [40, 80, 220]), "the halves meet in the middle");
+    if let Ok(dir) = std::env::var("GLASS_E2E_OUT") {
+        let mut pm = tiny_skia::Pixmap::new(2560, 1440).unwrap();
+        pm.data_mut().copy_from_slice(&shown);
+        pm.save_png(std::path::Path::new(&dir).join("gpu-direct-150-percent.png")).unwrap();
+    }
+    log_line("[PASS] GPU path: our own app is whole at 150% in a window, and fills the screen when fullscreen");
 }
 
 /// The real session's keyboard path into a sticky note (evdev codes through xkb), and the clipboard both ways
