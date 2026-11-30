@@ -374,7 +374,7 @@ impl Scene {
     }
 
     /// Compose a frame. `surfaces` draws the client surfaces the layers refer to.
-    pub fn render(&mut self, renderer: &mut GlesRenderer, wallpaper: &Pixmap, layers: &[Layer], surfaces: &mut SurfaceDraw<'_>) -> Result<(), GlesError> {
+    pub fn render(&mut self, renderer: &mut GlesRenderer, wallpaper: &Pixmap, layers: &[Layer], fresh: bool, surfaces: &mut SurfaceDraw<'_>) -> Result<(), GlesError> {
         self.glass_ops = 0;
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
         if self.layers.len() < layers.len() {
@@ -387,14 +387,17 @@ impl Scene {
             let end = layers[next..].iter().position(|l| l.surface.is_some()).map(|p| next + p).unwrap_or(layers.len());
             renderer.with_context(|gl| unsafe {
                 for (i, l) in layers.iter().enumerate().take(end).skip(next) {
-                    if l.drawn {
+                    // (layers composed before are on the GPU already: they are not even looked through)
+                    if l.drawn && (fresh || self.layers[i].is_none()) {
                         gl.ActiveTexture(ffi::TEXTURE0);
                         Self::upload(gl, &mut self.layers[i], &l.pm);
                     }
                 }
                 if first {
                     gl.ActiveTexture(ffi::TEXTURE0);
-                    Self::upload(gl, &mut self.wallpaper, wallpaper);
+                    if fresh || self.wallpaper.is_none() {
+                        Self::upload(gl, &mut self.wallpaper, wallpaper);
+                    }
                     gl.BindFramebuffer(ffi::FRAMEBUFFER, self.targets.scene_fbo);
                     gl.Disable(ffi::SCISSOR_TEST);
                     gl.ClearColor(0.0, 0.0, 0.0, 1.0);

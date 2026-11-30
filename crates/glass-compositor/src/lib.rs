@@ -918,6 +918,15 @@ pub struct Compositor {
     managed_outputs: Vec<OutputDesc>,
     /// Frames actually drawn (idle frames are skipped).
     pub frames_drawn: u64,
+    /// Frames made without drawing the desktop again.
+    pub frames_composed: u64,
+    /// Only what apps show is new; the desktop's own picture stands.
+    content: bool,
+    /// The layers of the desktop as last drawn for the GPU, and whether the GPU has them.
+    kept: (Vec<glass_ui::canvas::Layer>, bool),
+    drawn_at: std::time::Instant,
+    /// Pointer movement not yet drawn: when it began and when it last went on.
+    pointer_stale: Option<(std::time::Instant, std::time::Instant)>,
     last_ptr: (f32, f32),
     logo_down: bool,
     logo_used: bool,
@@ -1056,7 +1065,7 @@ impl Compositor {
             Box::new(glass_shell::services::SystemBackend::new())
         };
         desktop.attach_services(glass_shell::services::Services::start(backend));
-        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, cursors: Default::default(), outputs: vec![], managed_outputs: vec![], frames_drawn: 0, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None, desktop_buttons: vec![], settings_looked: std::time::Instant::now() })
+        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, cursors: Default::default(), outputs: vec![], managed_outputs: vec![], frames_drawn: 0, frames_composed: 0, content: false, kept: Default::default(), drawn_at: std::time::Instant::now(), pointer_stale: None, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None, desktop_buttons: vec![], settings_looked: std::time::Instant::now() })
     }
 
     /// Compose on the GPU from now on (call before any client connects): clients get the GPU's buffer formats,
@@ -1094,18 +1103,51 @@ impl Compositor {
     /// Like `render_gpu`; without `compose` the shell runs (input, animations) but no picture is made, for when every
     /// screen shows a fullscreen client directly.
     pub fn render_gpu_with(&mut self, dt_ms: f32, compose: bool) -> Option<bool> {
-        let animating = self.render_scene(dt_ms)?;
-        let layers = self.take_layers();
-        let size = (self.canvas.width() as u32, self.canvas.height() as u32);
-        if compose {
-            if let Some(gpu) = self.state.gpu.as_mut() {
-                if let Err(e) = gpu.compose(size, self.desktop.wallpaper_image(), &layers, &self.state.surface_refs) {
-                    eprintln!("gpu: composing failed: {e}");
+        self.pointer_due();
+        if !self.dirty && !self.was_animating {
+            if !self.content {
+                return self.render_scene(dt_ms);
+            }
+            // new frames from apps only: put them under and over the desktop's layers as they are, without drawing the
+            // desktop again (but now and then it is, for its clocks)
+            if self.drawn_at.elapsed() < std::time::Duration::from_millis(250) && !self.kept.0.is_empty() {
+                self.content = false;
+                self.frames_composed += 1;
+                if compose {
+                    self.compose_kept();
                 }
+                let _ = self.display.flush_clients();
+                if !self.external_pacing {
+                    self.send_frame_callbacks();
+                }
+                return Some(false);
             }
         }
-        self.canvas.recycle(layers);
+        let (old, _) = std::mem::take(&mut self.kept);
+        self.canvas.recycle(old);
+        let animating = self.render_scene(dt_ms)?;
+        self.kept = (self.take_layers(), false);
+        if compose {
+            self.compose_kept();
+        }
         Some(animating)
+    }
+    fn compose_kept(&mut self) {
+        let size = (self.canvas.width() as u32, self.canvas.height() as u32);
+        let (layers, uploaded) = (&self.kept.0, self.kept.1);
+        if let Some(gpu) = self.state.gpu.as_mut() {
+            match gpu.compose(size, self.desktop.wallpaper_image(), layers, !uploaded, &self.state.surface_refs) {
+                Ok(()) => self.kept.1 = true,
+                Err(e) => eprintln!("gpu: composing failed: {e}"),
+            }
+        }
+    }
+    /// Draw what pointer movement may have changed once it rests, or now and then while it goes on.
+    fn pointer_due(&mut self) {
+        if self.pointer_stale.is_some_and(|(since, last)| last.elapsed() >= std::time::Duration::from_millis(50) || since.elapsed() >= std::time::Duration::from_millis(250)) {
+            self.pointer_stale = None;
+            self.dirty = true;
+        }
     }
     /// The surface of a client window and where its content starts in it (for showing it directly on a screen).
     pub fn client_surface(&self, id: u32) -> Option<(WlSurface, (i32, i32))> {
@@ -1233,8 +1275,13 @@ impl Compositor {
             self.dirty = true;
         }
         let events: Vec<ClientEvent> = self.state.events.drain(..).collect();
-        self.dirty |= !events.is_empty();
         for ev in events {
+            // a window's next frame (and the empty list of pop-ups that comes with it) leaves the desktop as it was
+            match &ev {
+                ClientEvent::GpuBuffer { .. } => {}
+                ClientEvent::Popups { parent, list } if list.is_empty() && !self.desktop.has_popups(*parent) => {}
+                _ => self.dirty = true,
+            }
             match ev {
                 ClientEvent::Dragging(on) => self.desktop.dragging_files = on,
                 ClientEvent::NewWindow { id, title } => {
@@ -1245,7 +1292,13 @@ impl Compositor {
                 ClientEvent::AppId { id, app_id } => self.desktop.set_external_app_id(id, &app_id),
                 ClientEvent::Pid { id, pid } => self.desktop.set_external_pid(id, pid),
                 ClientEvent::Buffer { id, w, h, rgba, scale } => self.desktop.update_external_scaled(id, w, h, rgba, scale),
-                ClientEvent::GpuBuffer { id, key, w, h, scale } => self.desktop.update_external_image(id, Some(glass_shell::desktop::ClientImage::gpu(key, w, h)), w, h, scale),
+                ClientEvent::GpuBuffer { id, key, w, h, scale } => {
+                    if self.desktop.update_external_gpu(id, key, w, h, scale) {
+                        self.content = true;
+                    } else {
+                        self.dirty = true;
+                    }
+                }
                 ClientEvent::Opaque { id, on } => self.desktop.set_external_opaque(id, on),
                 ClientEvent::Gone { id } => self.desktop.remove_external(id),
                 ClientEvent::Csd { id, on } => self.desktop.set_external_csd(id, on),
@@ -1427,14 +1480,16 @@ impl Compositor {
         std::mem::take(&mut self.canvas.layers)
     }
     fn render_inner(&mut self, dt_ms: f32, record: bool) -> Option<bool> {
-        if !self.dirty && !self.was_animating {
+        self.pointer_due();
+        if !self.dirty && !self.was_animating && !self.content {
             // idle: nothing to draw, but clients waiting for a frame callback must not stall
             if !self.external_pacing {
                 self.send_frame_callbacks();
             }
             return None;
         }
-        self.dirty = false;
+        (self.dirty, self.content, self.pointer_stale) = (false, false, None);
+        self.drawn_at = std::time::Instant::now();
         self.frames_drawn += 1;
         if record {
             self.canvas.begin_recording();
@@ -1584,8 +1639,17 @@ impl Compositor {
                 self.dirty = true;
             }
             // with the pointer on its own plane, moving inside an app's window changes nothing the shell draws
-            if self.desktop.dragging_files || !(self.hw_cursor && (self.desktop.pointer_only_moves_in_client(self.last_ptr, (x, y)) || self.desktop.pointer_over_nothing(self.last_ptr, (x, y)))) {
+            if self.desktop.dragging_files || !self.hw_cursor {
                 self.dirty = true;
+            } else if !(self.desktop.pointer_only_moves_in_client(self.last_ptr, (x, y)) || self.desktop.pointer_over_nothing(self.last_ptr, (x, y))) {
+                // the pointer has its own plane: the desktop is drawn again only when something under it changes, so
+                // that the pointer never waits for drawing
+                if self.desktop.pointer_changes_picture(&self.canvas, self.last_ptr, (x, y)) {
+                    self.dirty = true;
+                } else {
+                    let now = std::time::Instant::now();
+                    self.pointer_stale = Some((self.pointer_stale.map_or(now, |s| s.0), now));
+                }
             }
             self.last_ptr = (x, y);
         }

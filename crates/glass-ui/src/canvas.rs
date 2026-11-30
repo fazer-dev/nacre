@@ -900,6 +900,11 @@ impl Canvas {
     pub fn cursor_at(&self, x: f32, y: f32) -> &'static str {
         self.cursor_areas.iter().rev().find(|a| a.0.contains(x, y)).map(|a| a.1).filter(|s| !s.is_empty()).unwrap_or("default")
     }
+    /// A fingerprint of which areas hold this point: when it is the same for two points, going between them is unlikely
+    /// to change the picture.
+    pub fn areas_at(&self, x: f32, y: f32) -> u64 {
+        self.cursor_areas.iter().enumerate().filter(|(_, a)| a.0.contains(x, y)).fold(0, |h, (i, _)| h.wrapping_mul(1_000_003) ^ (i as u64 + 1))
+    }
     /// Forget the areas: called when a new picture is started.
     pub fn clear_cursor_areas(&mut self) {
         self.cursor_areas.clear();

@@ -230,6 +230,9 @@ impl Desktop {
         let Some(e) = self.externals.get_mut(&parent) else { return };
         e.popups = list.into_iter().filter_map(|p| { let (id, bscale, x, y) = (p.id, p.scale.max(1.0), p.x, p.y); p.image().map(|pm| ExtPopup { id, bscale, x, y, pm }) }).collect();
     }
+    pub fn has_popups(&self, parent: u32) -> bool {
+        self.externals.get(&parent).is_some_and(|e| !e.popups.is_empty())
+    }
     /// Where a hosted window's surface origin is on screen.
     pub(super) fn ext_origin(&self, w: &Window) -> (f32, f32) {
         if w.fs_restore.is_some() {

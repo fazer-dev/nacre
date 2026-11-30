@@ -1465,6 +1465,33 @@ fn gpu_clients_vulkan_and_x11_opengl_render_zero_copy() {
     assert!(!c.state.log.iter().any(|l| l.contains("dmabuf rejected")), "{:?}", c.state.log);
     gpu_save(&mut c, "gpu-vkcube.png");
     log_line("[PASS] Vulkan (Wayland) client buffers imported and composited");
+    // an app drawing all the time must not make the desktop draw itself again each time (the pointer would wait)
+    gpu_run_until(&mut c, 2, |_| false);
+    let (drawn_before, composed_before) = (c.frames_drawn, c.frames_composed);
+    let picture = c.read_gpu_frame().unwrap();
+    gpu_run_until(&mut c, 2, |_| false);
+    // (`gpu_run_until` itself asks for one whole drawing)
+    let (drawn_now, composed) = (c.frames_drawn - drawn_before, c.frames_composed - composed_before);
+    log_line(&format!("[INFO] two seconds of vkcube: {composed} frames composed, {drawn_now} desktop drawings"));
+    assert!(composed > 10 && drawn_now <= 12, "{composed} composed, {drawn_now} drawn");
+    assert!(picture != c.read_gpu_frame().unwrap(), "the app's new frames reach the screen");
+    // with a pointer plane, movement that changes nothing under the pointer draws nothing until it rests
+    c.hw_cursor = true;
+    let r = ext_rect(&c);
+    c.pointer_move(r.x + 120.0, r.y + 12.0);
+    gpu_run_until(&mut c, 1, |_| false);
+    let before = c.frames_drawn;
+    for k in 0..20 {
+        c.pointer_move(r.x + 121.0 + k as f32, r.y + 12.0);
+        c.pump();
+        c.render_gpu(DT);
+    }
+    assert!(c.frames_drawn <= before + 1, "{} drawings for 20 movements", c.frames_drawn - before);
+    std::thread::sleep(Duration::from_millis(70));
+    let before = c.frames_drawn;
+    c.render_gpu(DT);
+    assert_eq!(c.frames_drawn, before + 1, "drawn once the pointer rests");
+    log_line("[PASS] app frames and pointer movement leave the desktop's own drawing alone");
     drop(wl);
     assert!(gpu_run_until(&mut c, 10, |c| c.desktop.externals.is_empty()));
 }

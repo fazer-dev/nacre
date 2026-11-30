@@ -129,7 +129,7 @@ impl GpuState {
     }
 
     /// Compose the shell's layers into the scene texture (size `w` x `h`), drawing client surfaces from `surfaces`.
-    pub fn compose(&mut self, size: (u32, u32), wallpaper: &tiny_skia::Pixmap, layers: &[glass_ui::canvas::Layer], surfaces: &HashMap<u64, SurfaceRef>) -> Result<(), String> {
+    pub fn compose(&mut self, size: (u32, u32), wallpaper: &tiny_skia::Pixmap, layers: &[glass_ui::canvas::Layer], fresh: bool, surfaces: &HashMap<u64, SurfaceRef>) -> Result<(), String> {
         let size = (size.0 as i32, size.1 as i32);
         if self.scene.as_ref().map(|s| s.size()) != Some((size.0.max(4), size.1.max(4))) {
             if let Some(old) = self.scene.take() {
@@ -146,7 +146,7 @@ impl GpuState {
                 eprintln!("gpu: drawing a client surface failed: {e}");
             }
         };
-        scene.render(&mut self.renderer, wallpaper, layers, &mut draw).map_err(|e| e.to_string())
+        scene.render(&mut self.renderer, wallpaper, layers, fresh, &mut draw).map_err(|e| e.to_string())
     }
     /// What a screen of `size` pixels shows of a client placed on it directly, as tightly packed RGBA (tests). Like the
     /// display backend, the screen itself counts one pixel per unit: the elements carry the scale.

@@ -194,3 +194,13 @@ Model/budget: this session started on Opus 5.5 (could not self-switch), later So
   still ran the program itself, which failed before checking anything and was shown as a wrong password. Nacre now uses
   the socket (older setuid helper kept as fallback) and shows the helper's own reason when it cannot check.
 - Checked: stand-in socket and dialog tests; the real helper asked about a nonexistent user. Not tried: a real password.
+
+### Round 39 follow-up — owner: pointer smooth on the wallpaper, very laggy everywhere else
+- [x] Cause (DRM session): pointer movement over windows or the taskbar, and every frame an app drew, redrew the whole
+  desktop on the processor (about 6 ms at 1440p and 12 ms at 4K for one window here, before GPU composition), and the
+  pointer's next position waited for it.
+- [x] Movement now redraws only when what is under the pointer changes (otherwise shortly after it rests; dragging and
+  dock magnification as before). App frames are composed on the GPU over the kept desktop layers.
+- Checked: `tools/check.sh HEAD` (compositor tests with a new GPU case, interface library). Not tried on the owner's
+  screen. Limits: dragging and hover changes still redraw first; without a working graphics driver app frames still
+  redraw everything.

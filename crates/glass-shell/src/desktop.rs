@@ -1775,6 +1775,19 @@ impl Desktop {
         // a screen-sized buffer means borderless fullscreen; a smaller one after that leaves it again
         self.auto_borderless(id, w, h);
     }
+    /// A new frame of a window whose pixels stay on the GPU. `true` when only those pixels are new: the desktop's own
+    /// picture, which names the surface and not its content, is still right.
+    pub fn update_external_gpu(&mut self, id: u32, key: u64, w: u32, h: u32, bscale: f32) -> bool {
+        let look = |d: &Desktop| {
+            let e = d.externals.get(&id)?;
+            let pm = e.pm.as_ref().map(|p| (matches!(p.src, ImageSrc::Gpu(k) if k == key), p.w, p.h))?;
+            let win = d.windows.iter().find(|w| w.app == AppKind::External(id))?;
+            Some((pm, e.bscale.to_bits(), win.rect.x.to_bits(), win.rect.y.to_bits(), win.rect.w.to_bits(), win.rect.h.to_bits(), win.fs_restore.is_some(), d.events.len()))
+        };
+        let before = look(self);
+        self.update_external_image(id, Some(ClientImage::gpu(key, w, h)), w, h, bscale);
+        before.is_some_and(|b| b.0 == (true, w, h)) && before == look(self)
+    }
     /// The client draws its own decorations (or stopped doing so): the window rect becomes the content rect.
     pub fn set_external_csd(&mut self, id: u32, on: bool) {
         let Some(e) = self.externals.get_mut(&id) else { return };
@@ -1880,6 +1893,25 @@ impl Desktop {
             b.inset(40.0).contains(x, y) && self.topmost_at(x, y).is_none() && self.widget_at(x, y).is_none()
         };
         bare(from) && bare(to) && self.windows.iter().all(|w| !w.open.animating())
+    }
+    /// Must the desktop be drawn again at once because the pointer went between these points (`c`: the picture as last
+    /// drawn)? When not, a redraw shortly afterwards is enough for the little that may differ.
+    pub fn pointer_changes_picture(&self, c: &Canvas, from: (f32, f32), to: (f32, f32)) -> bool {
+        // something follows the pointer
+        if self.drag.is_some() || self.ui.down || self.crop_ui.is_some() || self.widgets.edit {
+            return true;
+        }
+        let magnifies = self.settings.anim_hover == glass_ui::anim::hover::MAGNIFY && self.settings.bar_magnify > 0.0;
+        // the screen's edges reveal hidden bars
+        let edge = |(x, y): (f32, f32)| {
+            let s = self.screen_at(x, y);
+            x < s.x + 3.0 || y < s.y + 3.0 || x > s.right() - 4.0 || y > s.bottom() - 4.0
+        };
+        let under = |(x, y): (f32, f32)| {
+            let clickable = self.ui.clickable.borrow().iter().enumerate().filter(|(_, r)| r.contains(x, y)).fold(0u64, |h, (i, _)| h.wrapping_mul(1_000_003) ^ (i as u64 + 1));
+            (c.areas_at(x, y), clickable, self.topmost_at(x, y), self.bar_contains(x, y))
+        };
+        (magnifies && (self.bar_contains(from.0, from.1) || self.bar_contains(to.0, to.1))) || edge(to) || under(from) != under(to)
     }
     pub fn external_under(&self, x: f32, y: f32) -> Option<(u32, f32, f32)> {
         // the taskbar only takes the pointer where it is actually drawn (not over a fullscreen app, not in a kiosk)
