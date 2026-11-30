@@ -60,3 +60,6 @@
 
 ## Round 38
 - [20261130T030411Z-38-source-sync](artifacts/releases/20261130T030411Z-38-source-sync/release-notes.md) — share the source through GitHub
+
+## Round 39
+- [20261130T155819Z-39-welcome-cursors-firefox](artifacts/releases/20261130T155819Z-39-welcome-cursors-firefox/release-notes.md) — Welcome, pointer packs, Firefox fix, login pictures

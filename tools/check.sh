@@ -33,6 +33,10 @@ for c in $crates; do
     echo "glass-shell: $filters"
     # shellcheck disable=SC2086
     run cargo test --release -p glass-shell --lib -- --test-threads=1 $filters
+  elif [ "$c" = glass-ui ]; then
+    echo "$c"; run cargo test --release -p "$c" --lib -- --test-threads=1
+    # (this one writes sounds out and needs them switched on)
+    echo "$c sound"; run env GLASS_SOUNDS=on cargo test --release -p "$c" --test sound
   else
     echo "$c"; run cargo test --release -p "$c" -- --test-threads=1
   fi

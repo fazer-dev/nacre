@@ -179,3 +179,12 @@ Model/budget: this session started on Opus 5.5 (could not self-switch), later So
       the tool (tested with a local stand-in repository)
 - [ ] Owner: create the private GitHub repository and sign in, then `bash tools/nacre-source connect URL`
 - [ ] Try `setup` and `update` on an installed computer
+
+## Round 39 (2026-11-30) — owner: welcome setup, Wi-Fi in installers, cursors, graphics, login pictures, faster tests
+- [x] Firefox fills the screen with its buttons (told when maximized or split; reproduced and rechecked with the real Firefox, isolated profile)
+- [x] Pointer themes (KDE XCursor packs), hand/text/resize shapes, fewer redraws on pointer movement, warning when the processor draws
+- [x] Welcome app: Wi-Fi, multilib + graphics drivers + 32-bit, tools, folders, source and Claude (stand-ins only)
+- [x] Wi-Fi page in the live installer, flash writer and first setup
+- [x] Lock screen and login screen pictures
+- [x] `tools/check.sh`: tests only what changed
+- [ ] On real hardware: driver install, cursor feel and lag, login picture, Welcome after a new install
