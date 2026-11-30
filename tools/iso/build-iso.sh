@@ -130,6 +130,7 @@ file_permissions=(
   ["/usr/local/bin/glass-installer"]="0:0:755"
   ["/usr/local/bin/glass-start"]="0:0:755"
   ["/usr/local/bin/glass-useradd"]="0:0:755"
+  ["/usr/local/bin/nacre-source"]="0:0:755"
 )
 PROF
 
@@ -206,6 +207,13 @@ install -Dm644 "$ROOT/packaging/portal/glass-files.portal" "$AIR/usr/share/xdg-d
 install -Dm644 "$ROOT/packaging/portal/glass-portals.conf" "$AIR/usr/share/xdg-desktop-portal/glass-portals.conf"
 sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/dbus/org.freedesktop.impl.portal.desktop.glassfiles.service" | install -Dm644 /dev/stdin "$AIR/usr/local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.glassfiles.service"
 install -Dm755 "$ROOT/tools/glass-useradd" "$AIR/usr/local/bin/glass-useradd"
+install -Dm755 "$ROOT/tools/nacre-source" "$AIR/usr/local/bin/nacre-source"
+# where installed systems get changes from: this source's shared repository, never with a password in it
+origin="$(git -C "$ROOT" remote get-url origin 2>/dev/null || true)"
+case "$origin" in
+  https://*@*|"") ;;
+  *) mkdir -p "$AIR/usr/share/nacre" && printf '%s\n' "$origin" > "$AIR/usr/share/nacre/source-url" ;;
+esac
 # --- starting up: the loading screen, recovery on Esc, and the first start of a flashed computer
 install -Dm755 "$ROOT/assets/boot/initcpio/install/nacre-recovery" "$AIR/etc/initcpio/install/nacre-recovery"
 install -Dm755 "$ROOT/assets/boot/initcpio/hooks/nacre-recovery" "$AIR/etc/initcpio/hooks/nacre-recovery"
@@ -240,6 +248,7 @@ usr/local/bin/glass-feedback
 usr/local/bin/glass-markdown
 usr/local/bin/glass-start
 usr/local/bin/glass-useradd
+usr/local/bin/nacre-source
 usr/local/bin/glass-installer
 usr/local/bin/glass-recovery
 usr/local/bin/glass-iso-builder
@@ -281,7 +290,7 @@ cp "$ROOT/crates/glass-installer/packages-target.txt" "$AIR/usr/share/glass-inst
 # the ISO Creator and what it builds from, so an installed Nacre can make media too
 KIT="$AIR/usr/share/glass-desktop/kit"
 mkdir -p "$KIT/tools" "$KIT/crates/glass-installer"
-cp -r "$ROOT/tools/iso" "$ROOT/tools/glass-start" "$ROOT/tools/glass-useradd" "$KIT/tools/"
+cp -r "$ROOT/tools/iso" "$ROOT/tools/glass-start" "$ROOT/tools/glass-useradd" "$ROOT/tools/nacre-source" "$KIT/tools/"
 cp -r "$ROOT/packaging" "$ROOT/assets" "$KIT/"
 rm -rf "$KIT/assets/wallpapers"; ln -s ../../wallpapers "$KIT/assets/wallpapers"
 cp "$ROOT/README.md" "$KIT/"

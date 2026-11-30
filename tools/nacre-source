@@ -1,0 +1,233 @@
+#!/usr/bin/env bash
+# Keep Nacre's source in step with a shared Git repository (such as a private one on GitHub).
+#   nacre-source connect URL       share through URL, and send every commit there from now on
+#   nacre-source setup [URL]       on a computer installed from an image: tools, source, first build, login entry
+#   nacre-source status            what is here, what is shared and what is installed
+#   nacre-source update            get changes from the repository, build them and install them
+#   nacre-source send [MESSAGE]    commit the changes made here, check that they build, and send them
+#   nacre-source push              send commits that have not been sent
+#   nacre-source auto on|off       send every commit by itself (on after connect and setup)
+# The source is ~/Projects/glass-desktop unless this script lies in another copy of it (or NACRE_SOURCE says).
+set -euo pipefail
+
+PREFIX="${NACRE_PREFIX:-$HOME/.local}"
+BUILD="${NACRE_BUILD:-cargo build --release}"
+INSTALL="${NACRE_INSTALL:-bash tools/install.sh}"
+# keys and tokens that must never leave the computer
+SECRETS='ghp_[A-Za-z0-9]{30,}|gho_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|sk-ant-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|tskey-[A-Za-z0-9-]{20,}|xox[bpars]-[0-9A-Za-z-]{20,}|-----BEGIN ([A-Z]+ )*PRIVATE KEY-----'
+# what "send" picks up by itself; anything new elsewhere is only listed
+PARTS=(crates tools docs assets packaging Cargo.toml Cargo.lock README.md CLAUDE.md PROJECT_REQUIREMENTS.md ROADMAP.md STATUS.md .gitignore)
+
+say() { echo "nacre-source: $*"; }
+die() { echo "nacre-source: $*" >&2; exit "${2:-1}"; }
+is_source() { [ -f "$1/Cargo.toml" ] && [ -d "$1/crates/glass-shell" ] && [ -f "$1/tools/install.sh" ]; }
+find_source() {
+  if [ -n "${NACRE_SOURCE:-}" ]; then echo "$NACRE_SOURCE"; return; fi
+  local here noted=""
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  [ -f "$PREFIX/share/glass-desktop/source-path" ] && noted="$(cat "$PREFIX/share/glass-desktop/source-path")"
+  for d in "$here" "$noted" "$HOME/Projects/glass-desktop"; do
+    if [ -n "$d" ] && is_source "$d"; then echo "$d"; return; fi
+  done
+  echo "$HOME/Projects/glass-desktop"
+}
+g() { git -C "$SRC" "$@"; }
+need_source() { is_source "$SRC" || die "no Nacre source in $SRC (run: nacre-source setup)"; }
+branch() { g symbolic-ref --short HEAD 2>/dev/null || die "the source is not on a branch; finish what Git is in the middle of first"; }
+connected() { g remote get-url origin >/dev/null 2>&1; }
+need_remote() { connected || die "not connected to a repository (run: nacre-source connect URL)"; }
+valid_url() {
+  case "$1" in
+    -*|"") die "that is not a repository address" ;;
+    http://*) die "use an https:// or ssh address" ;;
+    https://*@*) die "do not put a password or token in the address; sign in with 'gh auth login' instead" ;;
+  esac
+}
+# standard input: a diff. Says no if it adds something that looks like a key.
+no_secrets() {
+  local found
+  found="$(grep -aE '^\+' | grep -aEo -e "$SECRETS" | head -n 1 || true)"
+  [ -z "$found" ] || die "this change adds what looks like a secret key or token (starting \"${found:0:8}\"). Take it out first." 5
+}
+unsent() { g rev-list --count "origin/$(branch)..HEAD" 2>/dev/null || g rev-list --count HEAD; }
+
+push() {
+  need_remote
+  local out
+  if out="$(g push -u origin "$(branch)" 2>&1)"; then say "sent."; return 0; fi
+  echo "$out" >&2
+  case "$out" in
+    *"fetch first"*|*non-fast-forward*|*"[rejected]"*) die "the repository has changes this computer does not. Run: nacre-source update" 3 ;;
+    *GH007*) die "GitHub refused because the commits show a private e-mail address. Allow it in GitHub's e-mail settings, then run: nacre-source push" ;;
+    *) die "not sent. If it is a sign-in problem, run 'gh auth login' and try again." ;;
+  esac
+}
+# bring in the repository's commits, keeping this computer's own on top
+take() {
+  need_remote
+  g fetch -q origin || die "the repository could not be reached"
+  g rev-parse -q --verify "origin/$(branch)" >/dev/null || return 0
+  if ! g pull -q --rebase origin "$(branch)"; then
+    g rebase --abort >/dev/null 2>&1 || true
+    die "changes here and in the repository touch the same lines. Nothing was changed. Ask Claude Studio to run 'git pull --rebase' and settle them." 4
+  fi
+}
+clean() { [ -z "$(g status --porcelain --untracked-files=no)" ]; }
+hooks_on() {
+  g config core.hooksPath tools/githooks
+  g config nacre.autosync "${1:-true}"
+}
+
+tools_ready() {
+  local missing=""
+  for t in git cargo clang pkg-config make; do command -v "$t" >/dev/null 2>&1 || missing="$missing $t"; done
+  [ -z "$missing" ] && return 0
+  [ -n "${NACRE_BUILD:-}" ] && return 0
+  say "building needs:$missing. Installing them (your password is asked for):"
+  sudo pacman -Syu --needed base-devel git rust clang
+}
+
+build_and_install() {
+  tools_ready
+  say "building (this can take a while)…"
+  ( cd "$SRC" && $BUILD ) || die "the build failed, so nothing was installed. Your present Nacre is untouched." 2
+  # keep a copy of the working programs to go back to
+  if [ -x "$PREFIX/bin/glass-claude" ] && [ -f "$PREFIX/share/glass-desktop/install-manifest.txt" ]; then
+    GLASS_PREFIX="$PREFIX" "$PREFIX/bin/glass-claude" --save-build >/dev/null || die "the present build could not be saved first; nothing was installed"
+  fi
+  ( cd "$SRC" && $INSTALL ) || die "installing failed. To go back: glass-claude --restore"
+}
+
+cmd_connect() {
+  local url="${1:-}"
+  valid_url "$url"
+  need_source
+  # everything that is about to leave the computer is looked through once
+  g log --all -p --no-color --no-textconv | no_secrets
+  if connected; then g remote set-url origin "$url"; else g remote add origin "$url"; fi
+  hooks_on true
+  g fetch -q origin || die "the repository could not be reached. Create it (empty, private) and sign in with 'gh auth login' first."
+  if g rev-parse -q --verify "origin/$(branch)" >/dev/null; then
+    g merge-base "origin/$(branch)" HEAD >/dev/null 2>&1 || die "that repository already holds something else. Use an empty one (no README or licence)."
+    take
+  fi
+  push
+  say "connected. Every commit is now sent by itself."
+}
+
+cmd_update() {
+  need_source
+  clean || die "there are changes here that are not committed. Send them first (nacre-source send), or undo them." 6
+  take
+  local now installed=""
+  now="$(g rev-parse HEAD)"
+  [ -f "$PREFIX/share/glass-desktop/version" ] && installed="$(cat "$PREFIX/share/glass-desktop/version")"
+  if [ "$now" = "$installed" ]; then
+    say "Nacre is up to date ($(g log -1 --format='%h %s'))."
+  else
+    build_and_install
+    say "updated to $(g log -1 --format='%h %s'). Close and reopen Nacre."
+  fi
+  if [ "$(unsent)" -gt 0 ]; then push; fi
+}
+
+cmd_send() {
+  need_source
+  need_remote
+  local part added=0
+  for part in "${PARTS[@]}"; do
+    [ -e "$SRC/$part" ] && g add -A -- "$part"
+  done
+  g add -u
+  g diff --cached --quiet || added=1
+  if [ "$added" = 1 ]; then
+    if ! ( g diff --cached -U0 --no-color --no-textconv | no_secrets ); then g reset -q; exit 5; fi
+    say "these changes will be sent:"
+    g diff --cached --stat | tail -n 15
+    tools_ready
+    say "checking that they build…"
+    if ! ( cd "$SRC" && $BUILD ); then g reset -q; die "they do not build, so they were not committed or sent. Fix them first (Claude Studio can)." 2; fi
+    # the hook would send straight away; this run sends after taking in the others' changes
+    g -c nacre.autosync=false commit -q -m "${*:-Changes made on $(uname -n)}"
+  fi
+  local left
+  left="$(g status --porcelain --untracked-files=normal | grep '^??' | cut -c4- || true)"
+  [ -z "$left" ] || say "new files outside the project folders were left out: $(echo "$left" | tr '\n' ' ')"
+  take
+  if [ "$(unsent)" -gt 0 ]; then push; else say "nothing to send."; fi
+}
+
+cmd_status() {
+  need_source
+  echo "source:     $SRC ($(branch))"
+  if connected; then
+    echo "repository: $(g remote get-url origin)"
+    g fetch -q origin 2>/dev/null || echo "            (could not be reached just now)"
+    echo "to send:    $(unsent) commit(s)"
+    echo "to get:     $(g rev-list --count "HEAD..origin/$(branch)" 2>/dev/null || echo 0) commit(s)"
+    echo "automatic:  $(g config --bool nacre.autosync 2>/dev/null || echo false)"
+  else
+    echo "repository: not connected"
+  fi
+  echo "not committed: $(g status --porcelain | wc -l) file(s)"
+  if [ -f "$PREFIX/share/glass-desktop/version" ]; then
+    echo "installed:  $(g log -1 --format='%h %s' "$(cat "$PREFIX/share/glass-desktop/version")" 2>/dev/null || cat "$PREFIX/share/glass-desktop/version")"
+  else
+    echo "installed:  unknown"
+  fi
+}
+
+cmd_setup() {
+  [ "$(id -u)" != 0 ] || die "run this as yourself, not as the administrator"
+  local url="${1:-}"
+  [ -n "$url" ] || { [ -f /usr/share/nacre/source-url ] && url="$(cat /usr/share/nacre/source-url)"; }
+  tools_ready
+  if is_source "$SRC"; then
+    say "the source is already in $SRC"
+  else
+    [ -n "$url" ] || die "say which repository: nacre-source setup URL"
+    valid_url "$url"
+    mkdir -p "$(dirname "$SRC")"
+    git clone "$url" "$SRC" || die "it could not be fetched. For a private GitHub repository sign in first: sudo pacman -S --needed github-cli && gh auth login"
+  fi
+  [ -z "$url" ] || { if connected; then g remote set-url origin "$url"; else g remote add origin "$url"; fi; }
+  hooks_on true
+  local what answer
+  for what in name email; do
+    if ! g config "user.$what" >/dev/null 2>&1; then
+      read -r -p "Your $what for commits made on this computer: " answer
+      [ -n "$answer" ] && g config "user.$what" "$answer"
+    fi
+  done
+  build_and_install
+  local entry=/usr/share/wayland-sessions/glass.desktop
+  if [ -f "$entry" ] && ! grep -qx "Exec=$PREFIX/bin/glass-start" "$entry"; then
+    read -r -p "Make the login screen start this copy, so that changes take effect? [y/N] " answer
+    case "$answer" in
+      y|Y|yes) sudo bash "$SRC/tools/install-session.sh" --system --prefix "$PREFIX" ;;
+      *) say "left as it is. The login screen still starts the image's copy." ;;
+    esac
+  fi
+  say "ready. Get changes with 'nacre-source update', send yours with 'nacre-source send'."
+}
+
+main() {
+  SRC="$(find_source)"
+  local what="${1:-status}"
+  [ $# -gt 0 ] && shift
+  case "$what" in
+    connect) cmd_connect "$@" ;;
+    setup) cmd_setup "$@" ;;
+    status) cmd_status ;;
+    update) cmd_update ;;
+    send) cmd_send "$@" ;;
+    push) need_source; push ;;
+    auto)
+      need_source
+      case "${1:-}" in on) hooks_on true ;; off) g config nacre.autosync false ;; *) die "auto on, or auto off" ;; esac ;;
+    scan) git diff --cached -U0 --no-color --no-textconv | no_secrets ;;
+    -h|--help|help) sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+    *) die "unknown command: $what (try --help)" ;;
+  esac
+}
+main "$@"; exit

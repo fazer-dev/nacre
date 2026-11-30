@@ -17,7 +17,9 @@
 - Ask only about consequential ambiguity, credentials, spending, or host changes.
 - Preserve user settings and customized profiles across upgrades.
 - Use meaningful builds and tests; never label untested features as working.
-- Commit coherent, verified changes locally. Do not publish automatically.
+- Commit coherent, verified changes. Once the source is connected to the owner's **private** GitHub repository
+  (owner's decision, 2026-11-29; docs/SOURCE_SYNC.md), every commit is sent there automatically. Publish nowhere
+  else, never make it public, and never commit secrets or personal files.
 - Update STATUS.md after every completed objective and before long operations.
 - Record the exact next command or task needed to resume.
 - Preserve existing work; inspect changes before editing.

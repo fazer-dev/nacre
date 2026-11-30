@@ -107,6 +107,8 @@ pub struct App {
     pub source: Option<PathBuf>,
     pub prefix: PathBuf,
     pub improving: Option<Improving>,
+    /// The source's standing with its shared repository, as last looked at.
+    pub shared: Option<improve::Shared>,
     pub feedback_open: usize,
     pub notice: Option<String>,
     /// The picker is open: choosing the source, or (true) the working folder.
@@ -162,7 +164,7 @@ impl App {
         let saved: serde_json::Value = std::fs::read_to_string(prefs_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let pinned = saved["pinned"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_else(|| ["/compact", "/plan", "/context", "/usage"].map(String::from).to_vec());
         let folder = folder.or_else(|| saved["folder"].as_str().map(PathBuf::from)).filter(|f| f.is_dir()).unwrap_or_else(home);
-        let mut app = App { command, program, run, folder, term: None, error: None, live: Live::default(), polled: Instant::now(), pane: Pane::Files, tabs: vec![], tab: None, sessions: None, listing: None, commands: vec![], memory: vec![], pinned, signed_in: None, auth: None, confirm: None, closing: false, filter: Field::new("", false), folder_field: Field::new("", false), focus: Focus::Terminal, models_open: false, pending: None, active: Instant::now(), diff_scroll: 0.0, side_scroll: 0.0, right_scroll: 0.0, selecting: false, in_field: None, last_click: None, mouse: (-1.0, -1.0), term_area: Rect::new(0.0, 0.0, 0.0, 0.0), hits: vec![], requests: vec![], wish: Field::new("", true), freedom: Freedom::from_word(saved["freedom"].as_str().unwrap_or("")), source: None, prefix: improve::prefix(&home()), improving: None, feedback_open: 0, notice: None, choosing: None, picker: picker::program() };
+        let mut app = App { command, program, run, folder, term: None, error: None, live: Live::default(), polled: Instant::now(), pane: Pane::Files, tabs: vec![], tab: None, sessions: None, listing: None, commands: vec![], memory: vec![], pinned, signed_in: None, auth: None, confirm: None, closing: false, filter: Field::new("", false), folder_field: Field::new("", false), focus: Focus::Terminal, models_open: false, pending: None, active: Instant::now(), diff_scroll: 0.0, side_scroll: 0.0, right_scroll: 0.0, selecting: false, in_field: None, last_click: None, mouse: (-1.0, -1.0), term_area: Rect::new(0.0, 0.0, 0.0, 0.0), hits: vec![], requests: vec![], wish: Field::new("", true), freedom: Freedom::from_word(saved["freedom"].as_str().unwrap_or("")), source: None, prefix: improve::prefix(&home()), improving: None, shared: None, feedback_open: 0, notice: None, choosing: None, picker: picker::program() };
         app.source = improve::find_source(saved["source"].as_str().map(Path::new), &app.prefix, &home());
         app.look();
         app.check_sign_in();
@@ -259,6 +261,7 @@ impl App {
     pub fn show_improve(&mut self) {
         self.pane = Pane::Improve;
         self.side_scroll = 0.0;
+        self.shared = self.source.as_deref().and_then(improve::shared);
         let book = glass_ui::settings::config_dir().join("feedback.json");
         let v: serde_json::Value = std::fs::read_to_string(book).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         self.feedback_open = v.as_array().or_else(|| v["items"].as_array()).map_or(0, |a| a.iter().filter(|i| i["status"].as_str() == Some("Open")).count());
@@ -298,6 +301,27 @@ impl App {
             self.wish.set("");
         }
         self.notice = Some("Working. The build you have now was saved first.".into());
+    }
+    /// Get changes from the shared repository, or send this computer's, in the terminal (it may ask for a password).
+    pub fn sync_source(&mut self, what: &str) {
+        let Some(source) = self.source.clone() else { return };
+        if self.running() && self.live.state == State::Working {
+            self.notice = Some("A session is still working. Let it finish first.".into());
+            return;
+        }
+        // the programs replaced by an update are saved by the tool itself
+        let argv: Vec<String> = vec!["bash".into(), source.join("tools/nacre-source").display().to_string(), what.into()];
+        (self.error, self.pending, self.tab, self.confirm) = (None, None, None, None);
+        self.tabs.clear();
+        self.live = Live::default();
+        self.improving = None;
+        self.focus = Focus::Terminal;
+        match Terminal::spawn(&argv, &source, &[("NACRE_SOURCE".to_string(), source.display().to_string())], 100, 30) {
+            Ok(t) => self.term = Some(t),
+            Err(e) => (self.term, self.error) = (None, Some(e)),
+        }
+        self.notice = Some(if what == "update" { "Getting changes. Watch the terminal." } else { "Sending. Watch the terminal." }.into());
+        self.active = Instant::now();
     }
     /// Notice new commits and a new build while an improvement runs.
     fn watch_improvement(&mut self) -> bool {
@@ -725,6 +749,22 @@ impl App {
             Self::para(c, x, y, w, &format!("If Nacre will not start, run from another desktop or a console:\nsh {}/restore.sh", short(&s.folder)), DIM);
         }
         *y += 4.0;
+        Self::heading(c, x, y, "Shared repository");
+        match self.shared.clone() {
+            None => Self::para(c, x, y, w, "Not set up. In a terminal: bash tools/nacre-source connect ADDRESS", DIM),
+            Some(s) => {
+                let words = match (s.unsent, s.uncommitted) {
+                    (0, 0) => "Everything here has been sent.".to_string(),
+                    (n, 0) => format!("{n} commit{} not sent yet.", if n == 1 { "" } else { "s" }),
+                    (_, m) => format!("{m} changed file{} not committed.", if m == 1 { "" } else { "s" }),
+                };
+                Self::para(c, x, y, w, &words, TEXT);
+                self.button(c, "sync:update", Rect::new(x, *y, w, 30.0), "Get updates and install", false);
+                *y += 36.0;
+                self.button(c, "sync:send", Rect::new(x, *y, w, 30.0), "Send my changes", false);
+                *y += 40.0;
+            }
+        }
         Self::heading(c, x, y, "Source");
         Self::para(c, x, y, w, &short(&source), TEXT);
         self.button(c, "source", Rect::new(x, *y, w, 28.0), "Change folder…", false);
@@ -1063,6 +1103,7 @@ impl App {
                 self.save();
             }
             "source" => self.choose_source(),
+            "sync" => self.sync_source(rest),
             "browse-folder" => self.choose_folder(),
             "restore" => {
                 // never while a session may be building

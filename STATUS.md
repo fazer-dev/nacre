@@ -173,3 +173,9 @@ Model/budget: this session started on Opus 5.5 (could not self-switch), later So
 
 - Round 25: Default Apps page, "Open with" in Files, Photos + Image Viewer (`glass-photos`), VLC for video/audio, browser for PDF, GPU reading in the taskbar (docs/APPS.md); VLC and Firefox added to the ISO and installed-system package lists. Full test run and install scripts pass. Open: ISO not yet rebuilt with these changes (needs sudo), so VLC/Firefox opening files is untested inside Glass OS.
 - Round 26 (started): Task Manager GPU (taskbar reading removed), GLES/dmabuf/scanout pipeline, multi-monitor, full Files manager + Trash + archives, FileManager1 for Firefox, system tray (SNI/dbusmenu/XEmbed), Bluetooth tools, graphics/NVIDIA settings, installer graphics setup, stability. Plan order: Task Manager -> GPU pipeline -> multi-monitor -> Files -> tray -> Bluetooth -> graphics -> installer -> stability.
+
+## Round 38 (2026-11-29) — owner: share the source through GitHub, update installed systems, send changes from them
+- [x] `nacre-source` (connect, setup, update, send), automatic sending of commits, Claude Studio buttons, images carry
+      the tool (tested with a local stand-in repository)
+- [ ] Owner: create the private GitHub repository and sign in, then `bash tools/nacre-source connect URL`
+- [ ] Try `setup` and `update` on an installed computer

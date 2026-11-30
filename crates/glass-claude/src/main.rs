@@ -2,6 +2,7 @@
 //!   glass-claude [FOLDER] [--resume SESSION]
 //!   glass-claude --improve [feedback | WORDS]    work on Nacre itself (see docs/CLAUDE_STUDIO.md)
 //!   glass-claude --restore                       put back the build saved before the last improvement
+//!   glass-claude --save-build                    keep a copy of the installed build to go back to
 //! It starts your installed `claude` in a terminal and shows what it is doing. See docs/CLAUDE_STUDIO.md.
 //! (`--hook DIR` and `--statusline DIR` are how that session reports back to the window.)
 use std::os::unix::fs::DirBuilderExt;
@@ -31,6 +32,18 @@ fn main() {
         }
         Some("--hook") => return args.get(1).map_or((), |d| glass_claude::hooks::hook(Path::new(d))),
         Some("--statusline") => return args.get(1).map_or((), |d| glass_claude::hooks::statusline(Path::new(d))),
+        Some("--save-build") => {
+            let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
+            let stamp = chrono::Local::now().format("%Y-%m-%d_%H%M%S").to_string();
+            match glass_claude::improve::save_build(&glass_claude::improve::prefix(&home), &stamp) {
+                Ok(folder) => println!("{}", folder.display()),
+                Err(e) => {
+                    eprintln!("glass-claude: {e}");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
         Some("--restore") => {
             let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
             let result = glass_claude::improve::saved(&glass_claude::improve::prefix(&home)).first().map_or(Err("No saved build was found".to_string()), |s| glass_claude::improve::restore(&s.folder).map(|()| format!("Put back the build of {}. Reopen Nacre.", s.when)));

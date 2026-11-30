@@ -24,6 +24,9 @@ change the desktop itself:
    publish, and install only a build that passed. It uses Sonnet unless you pick another model.
 3. The panel lists the changes it commits and says when a new build is installed: close and reopen Nacre to use it.
 
+**Shared repository:** when the source is connected to one (SOURCE_SYNC.md), the panel says what has not been sent and
+offers *Get updates and install* and *Send my changes*; Claude's commits are sent as they are made.
+
 **How freely** it works:
 
 | Choice | Meaning |

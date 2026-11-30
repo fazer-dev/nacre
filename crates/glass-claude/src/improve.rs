@@ -72,9 +72,10 @@ const RULES: &str = "You are improving Nacre, the Linux desktop you are running 
 Read CLAUDE.md, PROJECT_REQUIREMENTS.md and STATUS.md before working, and follow them. Work in small steps and verify \
 each one with targeted tests (cargo test --release -p <crate>); never call something working that you have not tested. \
 Tests must not touch the user's real settings, accounts or services: use temporary folders. Do not use sudo, change the \
-host system, install packages, run this desktop's session services against the real session, or push or publish \
-anything; if something needs that, say so and ask. Preserve uncommitted work that is not yours. Commit each verified \
-change locally. When the work is verified, run `cargo build --release` and `bash tools/install.sh`, update STATUS.md, \
+host system, install packages or run this desktop's session services against the real session; if something needs that, \
+say so and ask. Preserve uncommitted work that is not yours. Commit each verified change. If the folder is set to share \
+(see docs/SOURCE_SYNC.md), every commit is sent to the owner's private repository by itself: commit only verified work, \
+never keys, passwords or personal files, and never push anywhere else or change who can see the repository. When the work is verified, run `cargo build --release` and `bash tools/install.sh`, update STATUS.md, \
 and tell the user to close and reopen Nacre. If you cannot get a build or its tests to pass, do not install it. End \
 with a short report: what changed, what was tested and what was not.";
 
@@ -115,6 +116,20 @@ fn git(source: &Path, args: &[&str]) -> Option<String> {
 }
 pub fn head(source: &Path) -> Option<String> {
     git(source, &["rev-parse", "HEAD"])
+}
+/// How the source stands with its shared repository.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shared {
+    /// Commits made here that the repository does not have (as of the last contact).
+    pub unsent: u32,
+    pub uncommitted: usize,
+}
+/// `None`: no shared repository is set.
+pub fn shared(source: &Path) -> Option<Shared> {
+    git(source, &["remote", "get-url", "origin"])?;
+    let unsent = git(source, &["rev-list", "--count", "@{upstream}..HEAD"]).and_then(|n| n.parse().ok()).unwrap_or(0);
+    let uncommitted = git(source, &["status", "--porcelain", "--untracked-files=no"]).map_or(0, |t| t.lines().count());
+    Some(Shared { unsent, uncommitted })
 }
 /// The changes committed since `from`, newest first.
 pub fn commits_since(source: &Path, from: &str) -> Vec<String> {

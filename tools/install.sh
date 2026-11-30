@@ -59,7 +59,7 @@ fi
 # ---- install
 for b in $BINS; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - build first: cargo build --release"; done
 DOCS_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-declare -a FILES=("bin/glass-remote" "share/applications/glass-remote.desktop" "bin/glass-ssh" "share/applications/glass-ssh.desktop" "bin/glass-sync" "share/applications/glass-sync.desktop" "bin/glass-sound-studio" "share/applications/glass-sound-studio.desktop" "bin/glass-firewall" "share/applications/glass-firewall.desktop" "bin/glass-iso-builder" "share/applications/glass-iso-builder.desktop" "bin/glass-installer" "bin/glass-recovery" "bin/glass-claude" "share/applications/glass-claude.desktop" "bin/glass-print" "share/applications/glass-print.desktop" "bin/glass-software" "share/applications/glass-software.desktop" "bin/glass-feedback" "share/applications/glass-feedback.desktop" "bin/glass-shell" "bin/glass-session" "bin/glass-files" "bin/glass-photos" "bin/glass-reader" "share/applications/glass-reader.desktop" "bin/glass-editor" "share/applications/glass-editor.desktop" "bin/glass-calendar" "share/applications/glass-calendar.desktop" "bin/glass-markdown" "share/applications/glass-markdown.desktop" "share/applications/glass-desktop.desktop" "share/applications/glass-files.desktop" "share/applications/glass-photos.desktop" "share/applications/glass-viewer.desktop" "share/doc/glass-desktop/README.md" "share/glass-desktop/source-path" "share/doc/glass-desktop/UX.md" "bin/glass-start" "bin/glass-useradd" "bin/glass-install-session" "share/wayland-sessions/glass.desktop" "share/xdg-desktop-portal/portals/glass.portal" "share/xdg-desktop-portal/portals/glass-files.portal" "share/xdg-desktop-portal/glass-portals.conf")
+declare -a FILES=("bin/glass-remote" "share/applications/glass-remote.desktop" "bin/glass-ssh" "share/applications/glass-ssh.desktop" "bin/glass-sync" "share/applications/glass-sync.desktop" "bin/glass-sound-studio" "share/applications/glass-sound-studio.desktop" "bin/glass-firewall" "share/applications/glass-firewall.desktop" "bin/glass-iso-builder" "share/applications/glass-iso-builder.desktop" "bin/glass-installer" "bin/glass-recovery" "bin/glass-claude" "share/applications/glass-claude.desktop" "bin/glass-print" "share/applications/glass-print.desktop" "bin/glass-software" "share/applications/glass-software.desktop" "bin/glass-feedback" "share/applications/glass-feedback.desktop" "bin/glass-shell" "bin/glass-session" "bin/glass-files" "bin/glass-photos" "bin/glass-reader" "share/applications/glass-reader.desktop" "bin/glass-editor" "share/applications/glass-editor.desktop" "bin/glass-calendar" "share/applications/glass-calendar.desktop" "bin/glass-markdown" "share/applications/glass-markdown.desktop" "share/applications/glass-desktop.desktop" "share/applications/glass-files.desktop" "share/applications/glass-photos.desktop" "share/applications/glass-viewer.desktop" "share/doc/glass-desktop/README.md" "share/glass-desktop/source-path" "bin/nacre-source" "share/glass-desktop/version" "share/doc/glass-desktop/UX.md" "bin/glass-start" "bin/glass-useradd" "bin/glass-install-session" "share/wayland-sessions/glass.desktop" "share/xdg-desktop-portal/portals/glass.portal" "share/xdg-desktop-portal/portals/glass-files.portal" "share/xdg-desktop-portal/glass-portals.conf")
 # the 4K wallpapers that ship with Glass (the user adds their own under ~/.local/share/glass-desktop/wallpapers)
 WALLS=()
 if [ -d "$DOCS_SRC/assets/wallpapers" ]; then
@@ -68,7 +68,7 @@ fi
 
 # what the ISO Creator builds images from
 KIT=()
-while IFS= read -r f; do KIT+=("$f"); FILES+=("share/glass-desktop/kit/$f"); done < <(cd "$DOCS_SRC" && { find tools/iso tools/glass-start tools/glass-useradd packaging assets -type f ! -path '*/__pycache__/*' ! -path 'assets/wallpapers/*'; echo README.md; echo crates/glass-installer/packages-target.txt; } | sort)
+while IFS= read -r f; do KIT+=("$f"); FILES+=("share/glass-desktop/kit/$f"); done < <(cd "$DOCS_SRC" && { find tools/iso tools/glass-start tools/glass-useradd tools/nacre-source packaging assets -type f ! -path '*/__pycache__/*' ! -path 'assets/wallpapers/*'; echo README.md; echo crates/glass-installer/packages-target.txt; } | sort)
 
 FILES+=("share/glass-desktop/kit/assets/wallpapers")
 
@@ -122,6 +122,9 @@ install -m 0644 "$DOCS_SRC/README.md" "$PREFIX/share/doc/glass-desktop/README.md
 install -m 0644 "$DOCS_SRC/docs/UX.md" "$PREFIX/share/doc/glass-desktop/UX.md"
 # where this copy was built from, so that Claude Studio can work on it ("Improve Nacre")
 printf '%s\n' "$DOCS_SRC" > "$PREFIX/share/glass-desktop/source-path"
+# getting and sending changes through a shared repository; and which commit this copy was built from
+install -m 0755 "$DOCS_SRC/tools/nacre-source" "$PREFIX/bin/nacre-source"
+{ git -C "$DOCS_SRC" rev-parse HEAD 2>/dev/null || echo unknown; } > "$PREFIX/share/glass-desktop/version"
 # screen sharing: tell xdg-desktop-portal that Nacre provides the ScreenCast portal
 mk "$PREFIX/share/xdg-desktop-portal/portals"
 install -m 0644 "$DOCS_SRC/packaging/portal/glass.portal" "$PREFIX/share/xdg-desktop-portal/portals/glass.portal"

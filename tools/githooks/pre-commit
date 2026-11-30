@@ -1,0 +1,3 @@
+#!/bin/sh
+# no key or token goes into history: it would be sent to the shared repository
+exec bash "$(git rev-parse --show-toplevel)/tools/nacre-source" scan

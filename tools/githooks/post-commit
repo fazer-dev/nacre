@@ -1,0 +1,12 @@
+#!/bin/sh
+# send each commit to the shared repository, in the background so that committing never waits
+[ "$(git config --bool nacre.autosync)" = true ] || exit 0
+git remote get-url origin >/dev/null 2>&1 || exit 0
+branch=$(git symbolic-ref --short HEAD 2>/dev/null) || exit 0
+log=$(git rev-parse --git-dir)/nacre-sync.log
+(
+  if ! GIT_TERMINAL_PROMPT=0 timeout 180 git push -u origin "$branch" >"$log" 2>&1; then
+    command -v notify-send >/dev/null 2>&1 && notify-send --app-name=Nacre "Changes not sent" "Run: nacre-source update (details in $log)"
+  fi
+) </dev/null >/dev/null 2>&1 &
+exit 0

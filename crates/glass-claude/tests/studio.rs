@@ -437,3 +437,54 @@ fn a_click_moves_the_cursor_in_every_box_and_the_working_folder_can_be_chosen() 
     assert!(asked.starts_with("--pick folder"), "{asked}");
     let _ = std::fs::remove_dir_all(&t.d);
 }
+
+#[test]
+fn the_panel_shows_the_shared_repository_and_syncs_in_the_terminal() {
+    use glass_claude::improve;
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let d = std::env::temp_dir().join(format!("nacre shared {}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let (source, run) = (d.join("source"), d.join("run"));
+    for p in [source.join("crates/glass-shell"), source.join("tools"), run.clone(), d.join("config")] {
+        std::fs::create_dir_all(p).unwrap();
+    }
+    std::fs::write(source.join("Cargo.toml"), "[workspace]\n").unwrap();
+    std::fs::write(source.join("tools/install.sh"), "").unwrap();
+    std::fs::write(source.join("tools/nacre-source"), "#!/bin/bash\necho \"stand-in $1 for $NACRE_SOURCE\"; read line\n").unwrap();
+    let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&source).args(["-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]).args(args).stdout(std::process::Stdio::null()).status().unwrap().success());
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "start"]);
+    assert_eq!(improve::shared(&source), None);
+    // SAFETY: the tests in this file that set the environment take turns
+    unsafe {
+        std::env::set_var("GLASS_CONFIG_DIR", d.join("config"));
+        std::env::set_var("CLAUDE_CONFIG_DIR", d.join("claude"));
+        std::env::set_var("GLASS_PREFIX", d.join("prefix"));
+        std::env::set_var("GLASS_SOUNDS", "off");
+    }
+    let program = PathBuf::from(env!("CARGO_BIN_EXE_glass-claude"));
+    let mut a = App::new("/bin/false".into(), program, run, Some(d.clone()));
+    a.source = Some(source.clone());
+    let mut t = T { a, c: Canvas::new(1240, 740), d: d.clone() };
+    t.click("pane:Improve");
+    t.a.render(&mut t.c);
+    assert!(t.a.shared.is_none() && t.a.control("sync:update").is_none());
+    git(&["remote", "add", "origin", d.join("hub.git").to_str().unwrap()]);
+    t.click("pane:Improve");
+    assert_eq!(t.a.shared, Some(improve::Shared { unsent: 0, uncommitted: 0 }));
+    // the panel is scrolled to its buttons
+    for _ in 0..30 {
+        t.a.pointer_move(150.0, 400.0);
+        t.a.wheel(1.0, 0.0, Mods::default());
+        t.a.render(&mut t.c);
+    }
+    t.shot("improve-3-shared.png");
+    t.click("sync:update");
+    t.screen("stand-in update for");
+    t.typed("");
+    t.wait("the end", |a| a.term.as_ref().is_some_and(|x| x.exited.is_some()));
+    t.click("sync:send");
+    t.screen("stand-in send for");
+    let _ = std::fs::remove_dir_all(&t.d);
+}
