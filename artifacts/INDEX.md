@@ -54,3 +54,6 @@
 
 ## Round 36
 - [20261129T211915Z-36-picker-and-cursor](artifacts/releases/20261129T211915Z-36-picker-and-cursor/release-notes.md) — cursor placement in every text box, Claude Code prompt clicks, file picker wherever a path is set
+
+## Round 37
+- [20261130T002947Z-37-installer-scaling](artifacts/releases/20261130T002947Z-37-installer-scaling/release-notes.md) — installer and flash writer fill the monitor; lag fixed

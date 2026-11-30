@@ -61,6 +61,17 @@ Installing and booting ("installation and boot menus WAY more clean")
 - [x] 15 Flathub icons, pictures and descriptions in Software
 - [x] Added during the round (owner): Cloud Sync, a weekly Google Drive / folder sync (real Google Drive untested; real rclone checked on local folders)
 
+## Round 37 (2026-11-29) — owner: installer and flash writer do not fit the monitor and are very laggy
+- [x] Nacre's apps are whole and pixel for pixel at fractional scales (they were cropped and stretched); both renderers
+- [x] Fullscreen installer drawn by the GPU straight to the screen; installer redraws only when needed
+- [x] Without a usable GPU the live installer stays fullscreen
+Code f38e79a. Compositor, installer and shell tests: 200 passed, 3 ignored. Built and installed. Measured headless on an
+RTX 3060 only; no real display session, integrated graphics or VM. Images not rebuilt.
+Evidence: artifacts/releases/20261130T002947Z-37-installer-scaling. **Done 2026-11-29.**
+Next: the owner closes and reopens Nacre, then builds new images in the ISO Creator and tries one on the computer that
+lagged. If still slow, get `renderer:` and `kms:` lines from `~/.local/state/glass-desktop/session.log` on that medium.
+Open: screenshots of a fullscreen app in the GPU display session may show the wallpaper (unverified).
+
 ## Round 36 (2026-11-29) — owner: the file picker everywhere a path is set; click to place the cursor in text boxes
 - [x] File picker wherever a file or folder path is set (table in docs/FILES.md; buttons tested with a stand-in)
 - [x] Text boxes place the cursor where clicked (shared `glass_ui::caret` / `field`)
