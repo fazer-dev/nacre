@@ -68,8 +68,10 @@ Installing and booting ("installation and boot menus WAY more clean")
 Code f38e79a. Compositor, installer and shell tests: 200 passed, 3 ignored. Built and installed. Measured headless on an
 RTX 3060 only; no real display session, integrated graphics or VM. Images not rebuilt.
 Evidence: artifacts/releases/20261130T002947Z-37-installer-scaling. **Done 2026-11-29.**
-Next: the owner closes and reopens Nacre, then builds new images in the ISO Creator and tries one on the computer that
-lagged. If still slow, get `renderer:` and `kms:` lines from `~/.local/state/glass-desktop/session.log` on that medium.
+Correction 439966a: on the real display path the fullscreen installer was still wrong (two-thirds size in a corner at
+150%). Fixed and tested by rendering what the display is given; installed. Images built before 439966a have the fault.
+Next: the owner rebuilds the flash image and tries it on the Lenovo IdeaPad 3. If it lags, get
+`grep -E "renderer|kms:" ~/.local/state/glass-desktop/session.log` there (Ctrl+Alt+F2, user `live`). Lag not reproduced.
 Open: screenshots of a fullscreen app in the GPU display session may show the wallpaper (unverified).
 
 ## Round 36 (2026-11-29) — owner: the file picker everywhere a path is set; click to place the cursor in text boxes
