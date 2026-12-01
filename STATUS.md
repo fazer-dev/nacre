@@ -204,3 +204,21 @@ Model/budget: this session started on Opus 5.5 (could not self-switch), later So
 - Checked: `tools/check.sh HEAD` (compositor tests with a new GPU case, interface library). Not tried on the owner's
   screen. Limits: dragging and hover changes still redraw first; without a working graphics driver app frames still
   redraw everything.
+
+## Round 40 (2026-12-01) — owner, on the installed laptop (Ryzen 5 5500U, 1080p): pointer still very laggy, little load shown
+- [x] The earlier fix never ran there: the login screen still started the image's copy (`/usr/local/bin`, built before
+  it), while builds install to `~/.local`. **Owner must point the login screen at `~/.local` (command below).**
+- [x] Pointer waited for drawing: input and cursor were served by the thread that draws the desktop (session log: 8-64 ms
+  a frame; 16.7 ms is the budget). The pointer now has its own thread (docs/GPU.md); a refused frame is retried.
+- [x] Little load shown: drawing uses one of 12 processor threads; the graphics chip only composes. Wallpaper no longer
+  read through for every frame and layer fingerprints are faster (headless on this GPU: upload 2.8-4.6 ms -> 0.6-1.7 ms).
+- Checked: compositor unit tests 10 passed; end-to-end 53 passed, 1 failed (`files_double_click_and_drag_in_the_session`
+  fails the same way without these changes); screen, wallpaper and lock scenarios 3 passed; install script test.
+- **Not tested: the new pointer thread on a real display and real input devices** (only stand-ins). Drawing itself is
+  as slow as before: window dragging, hover effects and animations still run at the desktop's drawing speed.
+- Switch (in a terminal): `sudo bash ~/Projects/glass-desktop/tools/install-session.sh --system --prefix ~/.local`
+- Back to the image's copy (Ctrl+Alt+F3 at the login screen):
+  `sudo sed -i "s|$HOME/.local/bin/|/usr/local/bin/|" /usr/share/wayland-sessions/glass.desktop`
+
+Next: the owner's report from the new build (`grep kms: ~/.local/state/glass-desktop/session.log`). Then cheaper drawing:
+redraw only what changed (the sound visualizer redraws every window up to 30 times a second); fix the Files drag test.

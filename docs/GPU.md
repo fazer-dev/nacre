@@ -15,6 +15,18 @@ fade with a layer opacity instead of CPU snapshots. Idle frames are skipped enti
   on purpose: it is slower than the CPU renderer. `--gpu` (or `GLASS_GPU=force`) forces any GPU incl. software, for tests; `--cpu` forces the CPU renderer.
 Presentation is uncapped (`AutoNoVsync`); the desktop only renders when something changed, so an idle desktop costs nothing.
 
+## The pointer (display session)
+The pointer has a thread of its own (`glass-compositor/src/pointer.rs`). It reads the input devices and moves the
+display's cursor, so the pointer does not wait while the desktop is drawn. The main thread stays in charge of the
+position and of what apps are told, and opens the devices (the seat session cannot leave it). The log says
+`kms: pointer on its own thread`. If the display refuses that cursor, the desktop draws the pointer itself and logs why;
+`GLASS_CURSOR=compat` asks for that older behaviour.
+
+The desktop's own drawing (text, widgets, window contents of Nacre's pages) is processor work on one core; the graphics
+chip composes the layers and draws the glass. A task manager therefore shows one busy core as a small percentage of the
+whole processor, even while frames are late. The session log's `ms each to compose` is the number to watch (16.7 ms is
+the budget at 60 Hz).
+
 ## Scaling and full-screen apps (installer, flash writer, first start)
 Both renderers offer viewports and fractional scale, so apps draw at the screen's own pixels at 125%, 150% and so on.
 Nacre's own apps are copied as pixels while windowed (their alpha shows the glass); a fullscreen one is drawn by the

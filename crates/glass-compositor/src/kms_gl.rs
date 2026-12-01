@@ -1,11 +1,14 @@
 //! The display session on the GPU (DRM/KMS with GBM): every connected screen shows its part of the composed desktop,
 //! or a fullscreen client's own buffer (direct scanout, when the display engine accepts it). The pointer lives on the
-//! cursor plane, screens are redrawn only when something changes, clients are paced by each screen's vertical blank,
-//! and screens can be plugged, unplugged, rearranged and switched to other modes while running.
+//! cursor plane and is moved by a thread of its own (`pointer`), so it never waits for drawing; screens are redrawn
+//! only when something changes, clients are paced by each screen's vertical blank, and screens can be plugged,
+//! unplugged, rearranged and switched to other modes while running. `GLASS_CURSOR=compat` draws the pointer from the
+//! main thread instead, as does a display that refuses the other way.
 //!
 //! One graphics card drives the screens (the primary one); screens wired to a second card are not used.
 use crate::gl::{direct_elements, DirectElement, GpuState};
 use crate::kms::{chrono_stamp, cursor_extent, cursor_key, draw_cursor, preferred_mode, Input, KmsOpts, set_dpms};
+use crate::pointer::{self, Command, DrmPlane, Plane, ToDesktop};
 use crate::{Compositor, CursorView, OutputDesc};
 use glass_ui::display::{DisplayInfo, Mode as UiMode};
 use glass_ui::Rect;
@@ -20,7 +23,6 @@ use smithay::{
             exporter::gbm::GbmFramebufferExporter,
             DrmDevice, DrmDeviceFd, DrmEvent, DrmNode, NodeType, VrrSupport,
         },
-        libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::{
             element::{
                 memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
@@ -31,14 +33,13 @@ use smithay::{
             utils::DamageBag,
             Renderer,
         },
-        session::{libseat::LibSeatSession, Event as SessionEvent, Session},
+        session::{libseat::LibSeatSession, AsErrno, Event as SessionEvent, Session},
         udev::{all_gpus, primary_gpu, UdevBackend, UdevEvent},
     },
     output::OutputModeSource,
     reexports::{
-        calloop::EventLoop,
-        drm::control::{connector, crtc, Device as ControlDevice, Mode},
-        input::Libinput,
+        calloop::{channel, EventLoop},
+        drm::control::{connector, crtc, dumbbuffer::DumbBuffer, Device as ControlDevice, Mode},
         rustix::fs::OFlags,
     },
     render_elements,
@@ -74,9 +75,22 @@ struct Screen {
     direct: bool,
     vrr: VrrSupport,
     vrr_on: bool,
+    /// The controller has shown a frame since it was last set up: the cursor may be put on it.
+    ready: bool,
+    /// Counts the times it was set up afresh.
+    generation: u32,
+    /// The display refused a frame: when to offer it again.
+    retry: Option<Instant>,
+}
+impl Screen {
+    fn set_up_again(&mut self) {
+        self.ready = false;
+        self.generation = self.generation.wrapping_add(1);
+    }
 }
 
-struct Pointer {
+/// A pointer picture drawn from the main thread (the fallback).
+struct Sprite {
     key: u64,
     buffer: MemoryRenderBuffer,
     hot: (i32, i32),
@@ -90,8 +104,18 @@ struct Runner {
     render_node: Option<DrmNode>,
     screens: Vec<Screen>,
     session: LibSeatSession,
-    libinput: Libinput,
     keys: Input,
+    /// The pointer's thread, which also reads the input devices.
+    thread: pointer::Pointer,
+    /// The input settings it was last given.
+    input_cfg: String,
+    /// The number of the last movement worked through.
+    moved: u64,
+    /// The main thread draws the pointer (asked for, or the display refused the cursor thread).
+    soft: bool,
+    cursor_size: (u32, u32),
+    images: std::collections::HashMap<u32, std::sync::Arc<pointer::Image>>,
+    failed: Option<String>,
     active: bool,
     quit: bool,
     hotplug: Option<Instant>,
@@ -99,7 +123,7 @@ struct Runner {
     dark: bool,
     scene_id: Id,
     scene_damage: DamageBag<i32, BufferCoord>,
-    pointers: std::collections::HashMap<u32, Pointer>,
+    pointers: std::collections::HashMap<u32, Sprite>,
     /// The pointer image on screen `k` changes when the screen scale does.
     outputs_sent: Vec<OutputDesc>,
     stats: (u32, u32, Duration, Option<Instant>),
@@ -114,6 +138,7 @@ pub struct Prepared {
     gpu: GpuState,
     render_node: Option<DrmNode>,
     seat: String,
+    fd: DrmDeviceFd,
 }
 
 /// The render node that goes with a card (/dev/dri/card1 -> /dev/dri/renderD128).
@@ -133,12 +158,12 @@ pub fn prepare(software_ok: bool) -> Result<Prepared, String> {
     let fd = DrmDeviceFd::new(DeviceFd::from(fd));
     let (device, drm_events) = DrmDevice::new(fd.clone(), true).map_err(|e| format!("drm: {e}"))?;
     let render = render_node_of(&path);
-    let mut gpu = GpuState::on_device(fd, render.as_ref().map(|r| r.1.clone()).unwrap_or_else(|| path.clone()))?;
+    let mut gpu = GpuState::on_device(fd.clone(), render.as_ref().map(|r| r.1.clone()).unwrap_or_else(|| path.clone()))?;
     if gpu.software && !software_ok {
         return Err("only a software OpenGL renderer is available".into());
     }
     gpu.description.push_str(" (display)");
-    Ok(Prepared { session, notifier, device, drm_events, gpu, render_node: render.map(|r| r.0), seat })
+    Ok(Prepared { session, notifier, device, drm_events, gpu, render_node: render.map(|r| r.0), seat, fd })
 }
 
 /// The connected connectors with their modes.
@@ -159,11 +184,21 @@ fn pick_mode(modes: &[Mode], want: Option<(u32, u32, u32)>) -> Mode {
         .unwrap_or(modes[0])
 }
 
+/// Take the pointer thread's cursor off a controller.
+fn hide_cursor(device: &DrmDevice, crtc: crtc::Handle) {
+    #[allow(deprecated)]
+    let _ = device.set_cursor(crtc, None::<&DumbBuffer>);
+}
+
 impl Runner {
     /// Add newly connected screens, drop disconnected ones.
     fn scan(&mut self, want: Option<(u32, u32, Option<u32>)>) {
         let found = connected(&self.device);
         let before = self.screens.len();
+        // a controller cannot be switched off while a cursor is still on it
+        for s in self.screens.iter().filter(|s| !self.soft && !found.iter().any(|(c, _)| *c == s.connector)) {
+            hide_cursor(&self.device, s.crtc);
+        }
         self.screens.retain(|s| found.iter().any(|(c, _)| *c == s.connector));
         let mut changed = before != self.screens.len();
         for (handle, info) in found {
@@ -178,6 +213,7 @@ impl Runner {
                             s.mode = m;
                             s.pending = false;
                             s.dirty = true;
+                            s.set_up_again();
                         }
                     }
                     changed = true;
@@ -220,11 +256,17 @@ impl Runner {
             let (w, h) = mode.size();
             let source = OutputModeSource::Static { size: Size::<i32, Physical>::from((w as i32, h as i32)), scale: Scale::from(1.0), transform: Transform::Normal };
             let cursor = self.device.cursor_size();
-            let scanout = DrmCompositor::new(source, surface, None, GbmAllocator::new(self.gbm.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT), GbmFramebufferExporter::new(self.gbm.clone(), self.render_node), [Fourcc::Argb8888, Fourcc::Xrgb8888], renderer_formats, cursor, Some(self.gbm.clone()));
+            // the cursor plane is the pointer thread's: it is kept from the frame composer
+            let planes = (!self.soft).then(|| {
+                let mut p = surface.planes().clone();
+                p.cursor.clear();
+                p
+            });
+            let scanout = DrmCompositor::new(source, surface, planes, GbmAllocator::new(self.gbm.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT), GbmFramebufferExporter::new(self.gbm.clone(), self.render_node), [Fourcc::Argb8888, Fourcc::Xrgb8888], renderer_formats, cursor, Some(self.gbm.clone()));
             match scanout {
                 Ok(scanout) => {
                     let vrr = scanout.vrr_supported(handle).unwrap_or(VrrSupport::NotSupported);
-                    return Ok(Screen { name: name_of(info), connector: handle, crtc, scanout, modes: info.modes().to_vec(), mode, mm: info.size().unwrap_or((0, 0)), pending: false, dirty: true, frames: 0, pointer_shown: (0, 0, 0), direct: false, vrr, vrr_on: false });
+                    return Ok(Screen { name: name_of(info), connector: handle, crtc, scanout, modes: info.modes().to_vec(), mode, mm: info.size().unwrap_or((0, 0)), pending: false, dirty: true, frames: 0, pointer_shown: (0, 0, 0), direct: false, vrr, vrr_on: false, ready: false, generation: 0, retry: None });
                 }
                 Err(e) => last = e.to_string(),
             }
@@ -250,6 +292,7 @@ impl Runner {
                     println!("kms: {} switched to {}x{}@{}Hz", s.name, m.size().0, m.size().1, m.vrefresh());
                     s.mode = m;
                     s.dirty = true;
+                    s.set_up_again();
                     self.outputs_sent.clear();
                 }
                 Err(e) => self.comp.desktop.notify("Display", &format!("{}: cannot switch mode: {e}", s.name)).then_some(()).unwrap_or(()),
@@ -315,10 +358,83 @@ impl Runner {
             let mut data = vec![0u8; (cw * ch * 4) as usize];
             draw_cursor(&mut data, (cw * 4) as usize, cw as usize, ch as usize, (hot.0 as f32, hot.1 as f32), &view, sc);
             let buffer = MemoryRenderBuffer::from_slice(&data, Fourcc::Argb8888, (cw as i32, ch as i32), 1, Transform::Normal, None);
-            self.pointers.insert(k as u32, Pointer { key, buffer, hot, visible: !matches!(view, CursorView::Hidden) });
+            self.pointers.insert(k as u32, Sprite { key, buffer, hot, visible: !matches!(view, CursorView::Hidden) });
         }
         let p = &self.pointers[&(k as u32)];
         (p.key, ((x - area.x) * sc) as i32 - p.hot.0, ((y - area.y) * sc) as i32 - p.hot.1)
+    }
+    /// Tell the pointer thread where the pointer is, what it looks like and which screens can show it.
+    fn publish_pointer(&mut self) {
+        let held = self.comp.pointer_locked() && !self.comp.desktop.input_captured();
+        let d = &self.comp.desktop;
+        let layout = pointer::Layout { size: (d.w, d.h), canvas: (self.comp.canvas.width(), self.comp.canvas.height()), scale: d.scale, screens: d.pointer_screens(), held };
+        let at = self.comp.pointer_position();
+        let mut screens = vec![];
+        if !self.soft {
+            let view = self.comp.cursor_view();
+            for k in 0..self.screens.len() {
+                let Some(area) = self.area(k) else { continue };
+                let s = &self.screens[k];
+                let id: u32 = s.crtc.into();
+                let px = s.mode.size().0 as f32 / area.w.max(1.0);
+                let ready = s.ready && self.active && !self.dark;
+                let generation = s.generation;
+                let key = cursor_key(&view, px);
+                let image = match self.images.get(&id).filter(|i| i.key == key) {
+                    Some(i) => i.clone(),
+                    None => {
+                        let (w, h) = self.cursor_size;
+                        let (_, hot) = cursor_extent(&view, px);
+                        let mut pixels = vec![0u8; (w * h * 4) as usize];
+                        draw_cursor(&mut pixels, (w * 4) as usize, w as usize, h as usize, (hot.0 as f32, hot.1 as f32), &view, px);
+                        let i = std::sync::Arc::new(pointer::Image { key, size: (w, h), pixels, hot, visible: !matches!(view, CursorView::Hidden) });
+                        self.images.insert(id, i.clone());
+                        i
+                    }
+                };
+                screens.push(pointer::Screen { id, area, px, ready, generation, image: Some(image) });
+            }
+        }
+        self.thread.publish(self.moved, at, layout, screens);
+    }
+    /// Changed mouse / touchpad settings go to the thread that holds the devices.
+    fn send_input_settings(&mut self) {
+        let st = &self.comp.desktop.settings;
+        let (mouse, pad) = (glass_ui::input::mouse_cfg(st), glass_ui::input::touchpad_cfg(st));
+        let key = format!("{mouse:?}{pad:?}");
+        if key != self.input_cfg {
+            self.input_cfg = key;
+            self.thread.send(Command::Configure(mouse, pad));
+        }
+    }
+    fn from_pointer(&mut self, message: ToDesktop) {
+        match message {
+            ToDesktop::Input(number, ev) => {
+                let size = (self.comp.canvas.width() as u32, self.comp.canvas.height() as u32);
+                if self.keys.apply(&mut self.comp, &mut self.session, ev, size) {
+                    self.quit = true;
+                }
+                if number != 0 {
+                    self.moved = number;
+                }
+            }
+            ToDesktop::Open { path, flags, reply } => {
+                let opened = self.session.open(&path, OFlags::from_bits_truncate(flags as u32)).map_err(|e| e.as_errno().unwrap_or(1));
+                let _ = reply.send(opened);
+            }
+            ToDesktop::Close(fd) => {
+                let _ = self.session.close(fd);
+            }
+            ToDesktop::NoPlane(e) => {
+                eprintln!("kms: the display refused the pointer thread's cursor ({e}); the desktop draws the pointer");
+                self.soft = true;
+                self.screens.iter_mut().for_each(|s| s.dirty = true);
+            }
+            ToDesktop::Failed(e) => {
+                self.failed = Some(e);
+                self.quit = true;
+            }
+        }
     }
     /// Draw screen `k` and queue it for the next vertical blank.
     fn draw(&mut self, k: usize, direct: Option<u32>) {
@@ -327,7 +443,7 @@ impl Runner {
             self.present(k, vec![], false);
             return;
         };
-        let pointer = self.pointer_for(k, area);
+        let pointer = if self.soft { self.pointer_for(k, area) } else { (0, 0, 0) };
         let surface = direct.and_then(|id| self.comp.client_surface(id));
         let scene = self.comp.gpu().and_then(|g| g.scene.as_ref().map(|s| (s.texture().clone(), s.size())));
         let (dw, dh) = (self.screens[k].mode.size().0 as i32, self.screens[k].mode.size().1 as i32);
@@ -387,7 +503,11 @@ impl Runner {
                 if !frame.is_empty {
                     match s.scanout.queue_frame(()) {
                         Ok(()) => s.pending = true,
-                        Err(e) => eprintln!("kms: {}: queueing a frame failed: {e}", s.name),
+                        // it may be busy with the pointer for a moment: the picture must not be lost
+                        Err(e) => {
+                            eprintln!("kms: {}: queueing a frame failed: {e}", s.name);
+                            s.retry = Some(Instant::now() + Duration::from_millis(8));
+                        }
                     }
                 }
             }
@@ -403,6 +523,7 @@ impl Runner {
             eprintln!("kms: {}: {e}", s.name);
         }
         s.pending = false;
+        s.ready = true;
         s.frames += 1;
         let frames = s.frames;
         self.comp.presented(frames);
@@ -413,7 +534,7 @@ impl Runner {
 /// Run the desktop on the display with the GPU. `setup` runs once the GPU is ready and before any client connects
 /// (Xwayland, services). Returns when the session ends.
 pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl FnOnce(&mut Compositor)) -> Result<(), String> {
-    let Prepared { session, notifier, device, drm_events, gpu, render_node, seat } = prepared;
+    let Prepared { session, notifier, device, drm_events, gpu, render_node, seat, fd } = prepared;
     println!("renderer: GPU {}", gpu.description);
     let gbm = gpu.gbm.clone();
     comp.desktop.renderer_info = format!("GPU ({}), direct scanout capable", gpu.description);
@@ -422,11 +543,20 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
     // the pointer is on its own plane
     comp.hw_cursor = true;
     setup(&mut comp);
-    let mut libinput = Libinput::new_with_udev(LibinputSessionInterface::from(session.clone()));
-    libinput.udev_assign_seat(&seat).map_err(|_| "libinput: cannot assign the seat")?;
-    let input = LibinputInputBackend::new(libinput.clone());
+    let soft = std::env::var("GLASS_CURSOR").is_ok_and(|v| v == "compat");
+    let cursor_size = device.cursor_size();
+    let cursor_size = (cursor_size.w, cursor_size.h);
+    let plane = (!soft).then(|| Box::new(DrmPlane::new(fd, cursor_size)) as Box<dyn Plane>);
+    let cfg = (glass_ui::input::mouse_cfg(&comp.desktop.settings), glass_ui::input::touchpad_cfg(&comp.desktop.settings));
+    let input_cfg = format!("{:?}{:?}", cfg.0, cfg.1);
+    let (thread, from_pointer) = pointer::Pointer::start(plane, cfg, pointer::libinput_source(seat.clone()))?;
+    if soft {
+        println!("kms: pointer drawn by the desktop (GLASS_CURSOR=compat)");
+    } else {
+        println!("kms: pointer on its own thread, {}x{} cursor", cursor_size.0, cursor_size.1);
+    }
     let active = session.is_active();
-    let mut r = Runner { comp, device, gbm, render_node, screens: vec![], session, libinput, keys: Input::default(), active, quit: false, hotplug: None, dark: false, scene_id: Id::new(), scene_damage: DamageBag::default(), pointers: Default::default(), outputs_sent: vec![], stats: (0, 0, Duration::ZERO, None) };
+    let mut r = Runner { comp, device, gbm, render_node, screens: vec![], session, keys: Input::default(), thread, input_cfg, moved: 0, soft, cursor_size, images: Default::default(), failed: None, active, quit: false, hotplug: None, dark: false, scene_id: Id::new(), scene_damage: DamageBag::default(), pointers: Default::default(), outputs_sent: vec![], stats: (0, 0, Duration::ZERO, None) };
     r.scan(opts.mode);
     if r.screens.is_empty() {
         return Err("no connected display with a usable controller was found".into());
@@ -434,21 +564,21 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
     r.sync_layout();
     let mut el: EventLoop<Runner> = EventLoop::try_new().map_err(|e| format!("event loop: {e}"))?;
     let h = el.handle();
-    h.insert_source(input, |ev, _, r: &mut Runner| {
-        let size = (r.comp.canvas.width() as u32, r.comp.canvas.height() as u32);
-        if r.keys.handle(&mut r.comp, &mut r.session, ev, size) {
-            r.quit = true;
-        }
+    h.insert_source(from_pointer, |ev, _, r: &mut Runner| match ev {
+        channel::Event::Msg(m) => r.from_pointer(m),
+        // without it there is no input at all: end in a way that starts the desktop again
+        channel::Event::Closed => assert!(r.quit, "kms: the pointer thread ended"),
     })
     .map_err(|e| format!("input source: {e}"))?;
     h.insert_source(notifier, |ev, _, r: &mut Runner| match ev {
         SessionEvent::PauseSession => {
-            r.libinput.suspend();
+            r.thread.send(Command::Suspend);
             r.device.pause();
             r.active = false;
+            r.screens.iter_mut().for_each(Screen::set_up_again);
         }
         SessionEvent::ActivateSession => {
-            let _ = r.libinput.resume();
+            r.thread.send(Command::Resume);
             if let Err(e) = r.device.activate(false) {
                 eprintln!("kms: could not take the display back: {e}");
             }
@@ -459,6 +589,7 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
                 }
                 s.pending = false;
                 s.dirty = true;
+                s.set_up_again();
             }
             r.active = true;
             r.hotplug = Some(Instant::now());
@@ -492,6 +623,10 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
     let mut spawned = false;
     let mut want_screenshot = false;
     while !r.quit && end.map(|e| Instant::now() < e).unwrap_or(true) {
+        for s in r.screens.iter_mut().filter(|s| s.retry.is_some_and(|t| Instant::now() >= t)) {
+            (s.retry, s.dirty) = (None, true);
+            r.scene_damage.add([Rectangle::from_size((r.comp.canvas.width() as i32, r.comp.canvas.height() as i32).into())]);
+        }
         // wake on input and vertical blank; the short timeout also serves Wayland clients and Xwayland
         let busy = r.screens.iter().any(|s| s.dirty && !s.pending);
         el.dispatch(Some(Duration::from_millis(if busy { 0 } else { 3 })), &mut r).map_err(|e| format!("loop: {e}"))?;
@@ -499,6 +634,8 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
         if r.comp.quit_requested() {
             break;
         }
+        // before anything slow: the input just worked through is accounted for
+        r.publish_pointer();
         let now = Instant::now();
         since_draw += (now - last).as_secs_f32() * 1000.0;
         last = now;
@@ -512,7 +649,7 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
             r.hotplug = None;
             r.scan(opts.mode);
         }
-        r.keys.apply_settings(&r.comp);
+        r.send_input_settings();
         r.apply_modes();
         r.sync_layout();
         let want = r.comp.desktop.night_now();
@@ -536,6 +673,7 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
                     }
                     (s.dirty, s.pending) = (true, false);
                 }
+                s.set_up_again();
             }
             r.dark = off;
             r.comp.mark_dirty();
@@ -591,7 +729,7 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
             for k in 0..r.screens.len() {
                 let d = if sharing { None } else { r.direct_client(k) };
                 let area = r.area(k);
-                let pointer = area.map(|a| r.pointer_for(k, a)).unwrap_or((0, 0, 0));
+                let pointer = area.filter(|_| r.soft).map(|a| r.pointer_for(k, a)).unwrap_or((0, 0, 0));
                 let s = &r.screens[k];
                 if s.pending || !(s.dirty || pointer != s.pointer_shown) {
                     continue;
@@ -605,6 +743,8 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
                 r.draw(k, d);
             }
         }
+        // a new picture can mean another pointer shape
+        r.publish_pointer();
         // clients waiting for a callback while nothing is queued (hidden windows, unchanged content)
         if r.comp.frame_callbacks_waiting() && r.screens.iter().all(|s| !s.pending && !s.dirty) && idle_callbacks.elapsed() >= Duration::from_millis(16) {
             idle_callbacks = Instant::now();
@@ -642,11 +782,17 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
         let _ = c.kill();
     }
     println!("kms: {} frames shown", r.screens.iter().map(|s| s.frames).sum::<u64>());
+    let crtcs: Vec<crtc::Handle> = r.screens.iter().map(|s| s.crtc).collect();
+    r.thread.stop();
+    if !r.soft {
+        // leave no pointer behind for whoever has the screen next
+        crtcs.iter().for_each(|&crtc| hide_cursor(&r.device, crtc));
+    }
     if tinted.is_some_and(|t| t.0.is_some()) {
         let crtcs: Vec<crtc::Handle> = r.screens.iter().map(|s| s.crtc).collect();
         r.comp.set_screen_tint(&r.device, &crtcs, None);
     }
-    Ok(())
+    r.failed.map_or(Ok(()), Err)
 }
 
 fn save_screenshot(comp: &mut Compositor, w: u32, h: u32, frame: &[u8], to: Option<&Path>) {

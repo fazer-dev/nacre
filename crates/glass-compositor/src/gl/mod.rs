@@ -129,7 +129,7 @@ impl GpuState {
     }
 
     /// Compose the shell's layers into the scene texture (size `w` x `h`), drawing client surfaces from `surfaces`.
-    pub fn compose(&mut self, size: (u32, u32), wallpaper: &tiny_skia::Pixmap, layers: &[glass_ui::canvas::Layer], fresh: bool, surfaces: &HashMap<u64, SurfaceRef>) -> Result<(), String> {
+    pub fn compose(&mut self, size: (u32, u32), wallpaper: (&tiny_skia::Pixmap, u64), layers: &[glass_ui::canvas::Layer], fresh: bool, surfaces: &HashMap<u64, SurfaceRef>) -> Result<(), String> {
         let size = (size.0 as i32, size.1 as i32);
         if self.scene.as_ref().map(|s| s.size()) != Some((size.0.max(4), size.1.max(4))) {
             if let Some(old) = self.scene.take() {

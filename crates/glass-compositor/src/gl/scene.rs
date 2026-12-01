@@ -70,6 +70,8 @@ pub struct Scene {
     quad: ffi::types::GLuint,
     targets: Targets,
     wallpaper: Option<Upload>,
+    /// Which version of the wallpaper that is.
+    wallpaper_version: u64,
     layers: Vec<Option<Upload>>,
     pub glass_ops: u32,
 }
@@ -163,15 +165,17 @@ unsafe fn delete(gl: &ffi::Gles2, t: Tex) {
 
 /// A fast 64-bit fingerprint of every byte (to notice that a layer did not change).
 fn fingerprint(d: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf29ce484222325 ^ d.len() as u64;
-    let mut chunks = d.chunks_exact(8);
-    for c in &mut chunks {
-        h = (h.rotate_left(5) ^ u64::from_le_bytes(c.try_into().unwrap())).wrapping_mul(0x517cc1b727220a95);
+    let mix = |h: u64, v: u64| (h.rotate_left(5) ^ v).wrapping_mul(0x517cc1b727220a95);
+    // four independent lanes: the processor works on them side by side, several times faster than one chain
+    let mut lanes = [0xcbf29ce484222325u64 ^ d.len() as u64, 0x9e3779b97f4a7c15, 0xc2b2ae3d27d4eb4f, 0x165667b19e3779f9];
+    let mut blocks = d.chunks_exact(32);
+    for b in &mut blocks {
+        for (lane, v) in lanes.iter_mut().zip(b.chunks_exact(8)) {
+            *lane = mix(*lane, u64::from_le_bytes(v.try_into().unwrap()));
+        }
     }
-    for &b in chunks.remainder() {
-        h = (h.rotate_left(5) ^ b as u64).wrapping_mul(0x517cc1b727220a95);
-    }
-    h | 1
+    let h = lanes[1..].iter().fold(lanes[0], |h, &l| mix(h, l));
+    blocks.remainder().iter().fold(h, |h, &b| mix(h, b as u64)) | 1
 }
 
 /// A pixel rectangle of the scene: x0, y0, x1, y1.
@@ -203,7 +207,7 @@ impl Scene {
                 Ok::<_, String>((programs, quad, targets))
             })
             .map_err(|e| e.to_string())??;
-        Ok(Scene { size, target, programs, quad, targets, wallpaper: None, layers: vec![], glass_ops: 0 })
+        Ok(Scene { size, target, programs, quad, targets, wallpaper: None, wallpaper_version: 0, layers: vec![], glass_ops: 0 })
     }
     pub fn size(&self) -> (i32, i32) {
         self.size
@@ -373,8 +377,9 @@ impl Scene {
         unsafe { self.pass(gl, self.programs.glass, self.targets.scene_fbo, self.size, &ug, [t0, half.id], true, scissor) }
     }
 
-    /// Compose a frame. `surfaces` draws the client surfaces the layers refer to.
-    pub fn render(&mut self, renderer: &mut GlesRenderer, wallpaper: &Pixmap, layers: &[Layer], fresh: bool, surfaces: &mut SurfaceDraw<'_>) -> Result<(), GlesError> {
+    /// Compose a frame. `surfaces` draws the client surfaces the layers refer to. `version` changes when the
+    /// wallpaper's pixels do: a screen-sized picture is not read through for every frame to find that out.
+    pub fn render(&mut self, renderer: &mut GlesRenderer, (wallpaper, version): (&Pixmap, u64), layers: &[Layer], fresh: bool, surfaces: &mut SurfaceDraw<'_>) -> Result<(), GlesError> {
         self.glass_ops = 0;
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
         if self.layers.len() < layers.len() {
@@ -395,8 +400,9 @@ impl Scene {
                 }
                 if first {
                     gl.ActiveTexture(ffi::TEXTURE0);
-                    if fresh || self.wallpaper.is_none() {
+                    if self.wallpaper.is_none() || self.wallpaper_version != version {
                         Self::upload(gl, &mut self.wallpaper, wallpaper);
+                        self.wallpaper_version = version;
                     }
                     gl.BindFramebuffer(ffi::FRAMEBUFFER, self.targets.scene_fbo);
                     gl.Disable(ffi::SCISSOR_TEST);
@@ -456,5 +462,29 @@ impl Scene {
             })?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fingerprint;
+
+    #[test]
+    fn a_change_to_any_byte_changes_the_fingerprint() {
+        let mut data: Vec<u8> = (0..203u32).map(|i| (i * 7) as u8).collect();
+        let before = fingerprint(&data);
+        for i in 0..data.len() {
+            for bit in [1u8, 128] {
+                data[i] ^= bit;
+                assert_ne!(fingerprint(&data), before, "byte {i}");
+                data[i] ^= bit;
+            }
+        }
+        assert_eq!(fingerprint(&data), before);
+        assert_ne!(fingerprint(&data[..202]), before);
+        // blocks that change places
+        let mut swapped = data.clone();
+        swapped[..16].rotate_left(8);
+        assert_ne!(fingerprint(&swapped), before);
     }
 }
