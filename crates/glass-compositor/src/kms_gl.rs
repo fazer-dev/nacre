@@ -108,7 +108,7 @@ struct Runner {
     /// The pointer's thread, which also reads the input devices.
     thread: pointer::Pointer,
     /// The input settings it was last given.
-    input_cfg: String,
+    input_cfg: (glass_ui::input::PointerCfg, glass_ui::input::PointerCfg),
     /// The number of the last movement worked through.
     moved: u64,
     /// The main thread draws the pointer (asked for, or the display refused the cursor thread).
@@ -401,9 +401,8 @@ impl Runner {
     fn send_input_settings(&mut self) {
         let st = &self.comp.desktop.settings;
         let (mouse, pad) = (glass_ui::input::mouse_cfg(st), glass_ui::input::touchpad_cfg(st));
-        let key = format!("{mouse:?}{pad:?}");
-        if key != self.input_cfg {
-            self.input_cfg = key;
+        if mouse != self.input_cfg.0 || pad != self.input_cfg.1 {
+            self.input_cfg = (mouse.clone(), pad.clone());
             self.thread.send(Command::Configure(mouse, pad));
         }
     }
@@ -548,7 +547,7 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
     let cursor_size = (cursor_size.w, cursor_size.h);
     let plane = (!soft).then(|| Box::new(DrmPlane::new(fd, cursor_size)) as Box<dyn Plane>);
     let cfg = (glass_ui::input::mouse_cfg(&comp.desktop.settings), glass_ui::input::touchpad_cfg(&comp.desktop.settings));
-    let input_cfg = format!("{:?}{:?}", cfg.0, cfg.1);
+    let input_cfg = cfg.clone();
     let (thread, from_pointer) = pointer::Pointer::start(plane, cfg, pointer::libinput_source(seat.clone()))?;
     if soft {
         println!("kms: pointer drawn by the desktop (GLASS_CURSOR=compat)");

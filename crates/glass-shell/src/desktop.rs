@@ -2632,6 +2632,7 @@ impl Desktop {
         if fs.is_none() && !self.kiosk {
             self.notes_pointer();
             animating |= self.draw_widgets(c, dt_ms);
+            c.background_layers = c.layers.len();
             animating |= self.tick_stickies();
         }
         self.tick_media();

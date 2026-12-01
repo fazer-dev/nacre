@@ -170,6 +170,8 @@ pub struct Canvas {
     /// Recording mode: drawing goes to layers for the GPU renderer instead of one finished image.
     pub recording: bool,
     pub layers: Vec<Layer>,
+    /// Completed wallpaper and widget layers underneath the windows.
+    pub background_layers: usize,
     cur: Option<Layer>,
     origin: (f32, f32),
     /// Shape clip for the innermost clip rect (text clips use the integer rect directly).
@@ -223,9 +225,15 @@ fn paint_color(c: Rgba) -> Paint<'static> {
     p
 }
 
+// Wide comparisons keep scans of transparent window-sized layers cheap.
+fn has_pixels(pm: &Pixmap) -> bool {
+    let mut blocks = pm.data().chunks_exact(64);
+    blocks.any(|block| block != [0; 64]) || blocks.remainder().iter().any(|&byte| byte != 0)
+}
+
 impl Canvas {
     pub fn new(w: u32, h: u32) -> Canvas {
-        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], cur: None, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), lettering: None, cursor_areas: vec![], lines: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0, icon_tint: None, icon_style: 0, pool: vec![], audit: std::env::var_os("GLASS_TEXT_AUDIT").map(|_| vec![]) }
+        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], background_layers: 0, cur: None, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), lettering: None, cursor_areas: vec![], lines: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0, icon_tint: None, icon_style: 0, pool: vec![], audit: std::env::var_os("GLASS_TEXT_AUDIT").map(|_| vec![]) }
     }
     pub fn width(&self) -> f32 {
         self.pm.width() as f32
@@ -329,6 +337,7 @@ impl Canvas {
     pub fn begin_recording(&mut self) {
         self.recording = true;
         self.layers.clear();
+        self.background_layers = 0;
         self.cur = None;
         self.origin = (0.0, 0.0);
     }
@@ -364,7 +373,7 @@ impl Canvas {
     pub fn end_layer(&mut self) {
         if let Some(mut l) = self.cur.take() {
             std::mem::swap(&mut self.pm, &mut l.pm);
-            l.drawn = l.pm.data().iter().any(|&b| b != 0);
+            l.drawn = has_pixels(&l.pm);
             self.layers.push(l);
             self.origin = (0.0, 0.0);
             self.rebuild_mask();
@@ -563,9 +572,13 @@ impl Canvas {
                 Some(l) => (l.bounds, l.alpha, l.scale, l.anchor),
                 None => return,
             };
-            self.end_layer();
-            self.begin_layer_p(bounds, alpha);
-            self.set_layer_transform_p(scale, anchor);
+            // GPU operations already in this layer precede the new pane.
+            // Only raster content needs a boundary to keep it beneath the glass.
+            if has_pixels(&self.pm) {
+                self.end_layer();
+                self.begin_layer_p(bounds, alpha);
+                self.set_layer_transform_p(scale, anchor);
+            }
             let clip = self.clip_rect();
             self.push_op(Op::Glass(GlassParams {
                 clip,

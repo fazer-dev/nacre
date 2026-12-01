@@ -228,8 +228,6 @@ impl LibinputInterface for Opener {
 pub struct Worker {
     shared: Arc<Mutex<Shared>>,
     to: channel::Sender<ToDesktop>,
-    plane: Option<Box<dyn Plane>>,
-    placer: Placer,
     libinput: Option<Libinput>,
     devices: Vec<Device>,
     cfg: (PointerCfg, PointerCfg),
@@ -253,18 +251,6 @@ impl Worker {
             }
         }
         let _ = self.to.send(ToDesktop::Input(number, ev));
-    }
-    fn place(&mut self) {
-        let Some(plane) = self.plane.as_mut() else { return };
-        // nothing is sent to the display while holding the lock: the main thread never waits for it
-        let (pos, screens) = {
-            let s = self.shared.lock().unwrap();
-            (s.pending.iter().fold(s.base, |p, (_, e)| step(p, e, &s.layout)), s.screens.clone())
-        };
-        if let Err(e) = self.placer.place(plane.as_mut(), pos, &screens) {
-            self.plane = None;
-            let _ = self.to.send(ToDesktop::NoPlane(e));
-        }
     }
     fn command(&mut self, c: Command) {
         match c {
@@ -338,7 +324,28 @@ impl Pointer {
         let thread = std::thread::Builder::new()
             .name("glass-pointer".into())
             .spawn(move || {
-                let mut worker = Worker { shared: theirs, to: to.clone(), plane, placer: Placer::default(), libinput: None, devices: vec![], cfg, quit: false };
+                // Cursor ioctls may wait for a modeset or a vertical blank. Keep
+                // reading libinput while the kernel is busy, and present only
+                // the newest position when the cursor plane becomes available.
+                let (wake, refresh) = mpsc::sync_channel(1);
+                let cursor = plane.map(|mut plane| {
+                    let shared = theirs.clone();
+                    let to = to.clone();
+                    std::thread::spawn(move || {
+                        let mut placer = Placer::default();
+                        while refresh.recv().is_ok() {
+                            let (pos, screens) = {
+                                let s = shared.lock().unwrap();
+                                (s.pending.iter().fold(s.base, |p, (_, e)| step(p, e, &s.layout)), s.screens.clone())
+                            };
+                            if let Err(e) = placer.place(plane.as_mut(), pos, &screens) {
+                                let _ = to.send(ToDesktop::NoPlane(e));
+                                break;
+                            }
+                        }
+                    })
+                });
+                let mut worker = Worker { shared: theirs, to: to.clone(), libinput: None, devices: vec![], cfg, quit: false };
                 let run = || -> Result<(), String> {
                     let mut el: EventLoop<'static, Worker> = EventLoop::try_new().map_err(|e| format!("pointer loop: {e}"))?;
                     el.handle()
@@ -352,13 +359,17 @@ impl Pointer {
                         // everything waiting is read first, then the cursor moves once
                         el.dispatch(None, &mut worker).map_err(|e| format!("pointer loop: {e}"))?;
                         if !worker.quit {
-                            worker.place();
+                            let _ = wake.try_send(());
                         }
                     }
                     Ok(())
                 };
                 if let Err(e) = run() {
                     let _ = to.send(ToDesktop::Failed(e));
+                }
+                drop(wake);
+                if let Some(cursor) = cursor {
+                    let _ = cursor.join();
                 }
             })
             .map_err(|e| format!("pointer thread: {e}"))?;
@@ -592,11 +603,17 @@ mod tests {
         };
         pointer.publish(0, (100.0, 100.0), layout(), screens.clone());
         wait((1, 199, 198));
-        // from here the "main thread" answers nothing, as while drawing a frame
-        for _ in 0..10 {
+        // Stall the display ioctl while the main thread is also drawing.
+        let stalled = fake.calls.lock().unwrap();
+        devices.send(Ev::Motion { dx: 4.0, dy: 2.0 }).unwrap();
+        let since = Instant::now();
+        while pointer.shared.lock().unwrap().seq == 0 {
+            assert!(since.elapsed() < Duration::from_secs(2));
+            std::thread::yield_now();
+        }
+        for _ in 1..10 {
             devices.send(Ev::Motion { dx: 4.0, dy: 2.0 }).unwrap();
         }
-        wait((1, 239, 218));
         // it catches up with the first four movements: the six it has not reached are still added
         let mut el: EventLoop<Vec<(u64, Ev)>> = EventLoop::try_new().unwrap();
         el.handle()
@@ -612,6 +629,8 @@ mod tests {
             el.dispatch(Some(Duration::from_millis(5)), &mut got).unwrap();
         }
         assert_eq!(got.iter().map(|g| g.0).collect::<Vec<_>>(), (1..=10).collect::<Vec<_>>(), "every movement reaches the desktop, in order");
+        drop(stalled);
+        wait((1, 239, 218));
         pointer.publish(4, (108.0, 104.0), layout(), screens.clone());
         std::thread::sleep(Duration::from_millis(30));
         assert_eq!(fake.last_move(), Some((1, 239, 218)), "no jump backwards");
