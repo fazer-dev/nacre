@@ -204,3 +204,18 @@ Model/budget: this session started on Opus 5.5 (could not self-switch), later So
 - Checked: `tools/check.sh HEAD` (compositor tests with a new GPU case, interface library). Not tried on the owner's
   screen. Limits: dragging and hover changes still redraw first; without a working graphics driver app frames still
   redraw everything.
+
+### Round 40 (2026-12-03) — owner: faster desktop, measured
+- [x] Frame timings (desktop drawing, composing, showing, pointer wait): logged every 5 s, Settings → General → About →
+  Speed, optional on-screen readout; `bench_desktop` test at any size (docs/APP_INTERFACE.md)
+- [x] A layer is no longer scanned whole for content (touched flag + word-wide scan); picture hashing runs four chains;
+  an unchanged wallpaper is no longer read through each frame. 4K bare desktop: drawing 2.6 → 1.0 ms, composing
+  5.3 → 0.3 ms, pointer wait 7.9 → 1.3 ms (RTX 3060, this machine)
+- [x] Apps draw on pointer movement only when it crosses controls (or when it rests / every 250 ms)
+- [x] docs/APP_INTERFACE.md: the `Program` interface and the path of a frame
+- [ ] Not done on purpose: pointer on its own thread. With the above, a bare 4K frame costs about 2 ms, so a thread
+  would add a hardware-specific risk (mixing legacy and atomic cursor updates) that cannot be tried without a real
+  display here. Revisit if the frame-time readout on real hardware still shows long "Pointer wait".
+- [ ] Open: a 4K window drawn by the desktop itself (Settings) still costs about 11 ms of processor drawing
+  (large translucent fills under a clip mask); windows of separate apps are not drawn by the desktop.
+- [ ] On the owner's screen: frame times with the readout on

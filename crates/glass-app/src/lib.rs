@@ -138,6 +138,10 @@ struct Host<P: Program> {
     surface: Option<softbuffer::Surface<Arc<Window>, Arc<Window>>>,
     mods: Mods,
     pointer: (f32, f32),
+    /// A mouse button is held.
+    down: u32,
+    /// Pointer movement not yet drawn: when it began and when it last went on.
+    stale: Option<(Instant, Instant)>,
     /// The pointer shape last asked for.
     shape: &'static str,
     title: String,
@@ -208,6 +212,7 @@ impl<P: Program> Host<P> {
         let Some(win) = self.window.clone() else { return };
         let size = win.inner_size();
         let (Some(w), Some(h)) = (std::num::NonZeroU32::new(size.width), std::num::NonZeroU32::new(size.height)) else { return };
+        self.stale = None;
         self.canvas.resize(size.width, size.height);
         self.canvas.set_scale(self.scale());
         self.program.render(&mut self.canvas);
@@ -271,9 +276,18 @@ impl<P: Program> ApplicationHandler for Host<P> {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let k = self.scale();
+                let before = self.pointer;
                 self.pointer = (position.x as f32 / k, position.y as f32 / k);
                 self.program.pointer_move(self.pointer.0, self.pointer.1);
                 self.point();
+                // inside the same controls the picture hardly changes: it is drawn when the pointer rests, or now and
+                // then while it goes on (the desktop would otherwise redraw everything for each of a mouse's thousand
+                // movements a second)
+                if self.down == 0 && self.canvas.areas_at(before.0, before.1) == self.canvas.areas_at(self.pointer.0, self.pointer.1) {
+                    let now = Instant::now();
+                    self.stale = Some((self.stale.map_or(now, |s| s.0), now));
+                    return;
+                }
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let button = match button {
@@ -287,12 +301,16 @@ impl<P: Program> ApplicationHandler for Host<P> {
                 let (x, y) = self.pointer;
                 match state {
                     ElementState::Pressed => {
+                        self.down += 1;
                         if button == Button::Left {
                             glass_ui::sound::cue(glass_ui::sound::Sfx::Tap);
                         }
                         self.program.press(button, x, y, self.mods)
                     }
-                    ElementState::Released => self.program.release(button, x, y),
+                    ElementState::Released => {
+                        self.down = self.down.saturating_sub(1);
+                        self.program.release(button, x, y)
+                    }
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -335,6 +353,14 @@ impl<P: Program> ApplicationHandler for Host<P> {
         if changed {
             self.redraw();
         }
+        if let Some((since, last)) = self.stale {
+            let (rest, cap) = (Duration::from_millis(50), Duration::from_millis(250));
+            if last.elapsed() >= rest || since.elapsed() >= cap {
+                self.redraw();
+            } else {
+                next = next.min((rest - last.elapsed()).min(cap - since.elapsed()));
+            }
+        }
         self.serve(el);
         glass_ui::sound::flush();
         el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + next.min(Duration::from_millis(1000))));
@@ -348,7 +374,7 @@ pub fn run(mut program: impl Program) -> Result<(), String> {
     program.theme(&settings);
     let el = EventLoop::new().map_err(|e| format!("cannot open a window (needs a Wayland or X11 display): {e}"))?;
     let (w, h) = program.initial_size();
-    let mut host = Host { dnd: None, program, canvas: Canvas::new(w as u32, h as u32), window: None, surface: None, mods: Mods::default(), pointer: (-1.0, -1.0), shape: "default", title: String::new(), themed: Instant::now(), settings };
+    let mut host = Host { dnd: None, program, canvas: Canvas::new(w as u32, h as u32), window: None, surface: None, mods: Mods::default(), pointer: (-1.0, -1.0), down: 0, stale: None, shape: "default", title: String::new(), themed: Instant::now(), settings };
     host.follow_settings(true);
     // the display going away (the session ending) is a normal way to finish, not a crash
     el.run_app(&mut host).map_err(|e| e.to_string())
