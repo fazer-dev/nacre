@@ -2542,3 +2542,30 @@ fn an_x11_app_that_sizes_itself_settles_at_that_size() {
     let _ = child.kill();
     let _ = child.wait();
 }
+
+/// By hand: what drawing and composing the desktop cost on this computer's graphics card, with Settings open.
+#[test]
+#[ignore]
+fn bench_desktop_frame_cost() {
+    let Some(mut c) = gpu_setup("gpubench") else { return };
+    if let Some((w, h)) = std::env::var("GLASS_BENCH_SIZE").ok().and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))) {
+        c.resize(w, h);
+    }
+    if std::env::var_os("GLASS_BENCH_BARE").is_none() {
+        c.desktop.open_app(AppKind::Settings);
+    }
+    gpu_run_until(&mut c, 3, |_| false);
+    c.times = Default::default();
+    let n: usize = std::env::var("GLASS_BENCH_N").ok().and_then(|s| s.parse().ok()).unwrap_or(300);
+    for k in 0..n {
+        c.invalidate();
+        c.pointer_move(400.0 + (k % 40) as f32 * 9.0, 300.0);
+        c.pump();
+        c.render_gpu(DT);
+        c.pointer_shown();
+    }
+    println!("layers (all, with pixels, MB, client surfaces): {:?}", c.layer_summary());
+    let mut t = std::mem::take(&mut c.times);
+    t.force_roll();
+    println!("{}x{}:\n{}", c.canvas.pm.width(), c.canvas.pm.height(), t.report.join("\n"));
+}

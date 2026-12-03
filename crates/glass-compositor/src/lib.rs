@@ -7,6 +7,7 @@
 //! Frontends (nested winit window, headless tests) drive `pump`, `render_frame` and the input methods.
 //! Limits (see docs): wl_shm only (no dmabuf/GL clients), no popups, no clipboard, one output.
 pub mod gl;
+pub mod times;
 mod keys;
 pub use keys::HostKey;
 pub mod kms;
@@ -918,6 +919,9 @@ pub struct Compositor {
     managed_outputs: Vec<OutputDesc>,
     /// Frames actually drawn (idle frames are skipped).
     pub frames_drawn: u64,
+    pub times: times::Times,
+    /// When the pointer first moved without the screen being told yet.
+    pointer_since: Option<std::time::Instant>,
     /// Frames made without drawing the desktop again.
     pub frames_composed: u64,
     /// Only what apps show is new; the desktop's own picture stands.
@@ -1065,7 +1069,7 @@ impl Compositor {
             Box::new(glass_shell::services::SystemBackend::new())
         };
         desktop.attach_services(glass_shell::services::Services::start(backend));
-        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, cursors: Default::default(), outputs: vec![], managed_outputs: vec![], frames_drawn: 0, frames_composed: 0, content: false, kept: Default::default(), drawn_at: std::time::Instant::now(), pointer_stale: None, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None, desktop_buttons: vec![], settings_looked: std::time::Instant::now() })
+        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, cursors: Default::default(), outputs: vec![], managed_outputs: vec![], frames_drawn: 0, frames_composed: 0, times: Default::default(), pointer_since: None, content: false, kept: Default::default(), drawn_at: std::time::Instant::now(), pointer_stale: None, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None, desktop_buttons: vec![], settings_looked: std::time::Instant::now() })
     }
 
     /// Compose on the GPU from now on (call before any client connects): clients get the GPU's buffer formats,
@@ -1125,7 +1129,9 @@ impl Compositor {
         }
         let (old, _) = std::mem::take(&mut self.kept);
         self.canvas.recycle(old);
+        let started = std::time::Instant::now();
         let animating = self.render_scene(dt_ms)?;
+        self.times.add(times::Phase::Shell, started.elapsed());
         self.kept = (self.take_layers(), false);
         if compose {
             self.compose_kept();
@@ -1135,10 +1141,35 @@ impl Compositor {
     fn compose_kept(&mut self) {
         let size = (self.canvas.width() as u32, self.canvas.height() as u32);
         let (layers, uploaded) = (&self.kept.0, self.kept.1);
+        let started = std::time::Instant::now();
         if let Some(gpu) = self.state.gpu.as_mut() {
             match gpu.compose(size, self.desktop.wallpaper_image(), layers, !uploaded, &self.state.surface_refs) {
                 Ok(()) => self.kept.1 = true,
                 Err(e) => eprintln!("gpu: composing failed: {e}"),
+            }
+        }
+        self.times.add(times::Phase::Compose, started.elapsed());
+    }
+    /// What the last desktop drawing was made of: (layers, of which hold pixels, megabytes of pixels, client surfaces).
+    pub fn layer_summary(&self) -> (usize, usize, usize, usize) {
+        let l = &self.kept.0;
+        (l.len(), l.iter().filter(|l| l.drawn).count(), l.iter().filter(|l| l.surface.is_none()).map(|l| l.pm.data().len()).sum::<usize>() >> 20, l.iter().filter(|l| l.surface.is_some()).count())
+    }
+    /// The screen has been told where the pointer is: how long it waited for that.
+    pub fn pointer_shown(&mut self) {
+        if let Some(t) = self.pointer_since.take() {
+            self.times.add(times::Phase::Pointer, t.elapsed());
+        }
+    }
+    /// Once every few seconds: print the timings and hand them to Settings (the readout redraws when they change).
+    pub fn roll_times(&mut self) {
+        if self.times.roll() {
+            println!("frames: {}", self.times.report.join("; "));
+            if self.desktop.frame_report != self.times.report {
+                self.desktop.frame_report = self.times.report.clone();
+                if self.desktop.settings.show_frame_times {
+                    self.dirty = true;
+                }
             }
         }
     }
@@ -1635,6 +1666,7 @@ impl Compositor {
         let (x, y) = self.desktop.to_logical(x, y);
         let (x, y) = self.desktop.confine_pointer(x, y);
         if (x, y) != self.last_ptr {
+            self.pointer_since.get_or_insert_with(std::time::Instant::now);
             if self.desktop.wake() {
                 self.dirty = true;
             }

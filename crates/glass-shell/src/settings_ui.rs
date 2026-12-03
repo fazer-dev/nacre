@@ -832,6 +832,18 @@ impl Desktop {
         self.row_info(c, "Renderer", &r);
         self.row_info(c, "Display", &format!("{} × {}", self.w as u32, self.h as u32));
         self.row_info(c, "Applications", &format!("{} installed", self.installed.len()));
+        self.caption(c, "Speed");
+        let lines = self.frame_report.len().max(1) as f32;
+        self.card(c, row_h() + (row_h() - 6.0) * lines);
+        let v = self.row_toggle(c, "Show frame times", "Timings of the desktop's frames at the top right of the screen", self.settings.show_frame_times);
+        self.settings.show_frame_times = v;
+        if self.frame_report.is_empty() {
+            self.row_info(c, "Frame times", "Measured while the desktop runs on a display");
+        }
+        for l in self.frame_report.clone() {
+            let (name, rest) = l.split_once(": ").unwrap_or(("", &l));
+            self.row_info(c, name, rest);
+        }
     }
 
     pub(super) fn page_datetime(&mut self, c: &mut Canvas) {

@@ -376,6 +376,8 @@ impl Runner {
         let s = &mut self.screens[k];
         s.dirty = false;
         s.direct = direct;
+        let started = Instant::now();
+        let mut moved = false;
         let result = s.scanout.render_frame(&mut gpu.renderer, &elements, [0.0, 0.0, 0.0, 1.0], FrameFlags::DEFAULT);
         match result {
             Ok(frame) => {
@@ -386,7 +388,10 @@ impl Runner {
                 }
                 if !frame.is_empty {
                     match s.scanout.queue_frame(()) {
-                        Ok(()) => s.pending = true,
+                        Ok(()) => {
+                            s.pending = true;
+                            moved = true;
+                        }
                         Err(e) => eprintln!("kms: {}: queueing a frame failed: {e}", s.name),
                     }
                 }
@@ -395,6 +400,10 @@ impl Runner {
                 eprintln!("kms: {}: drawing failed: {e}", s.name);
                 s.dirty = true;
             }
+        }
+        self.comp.times.add(crate::times::Phase::Present, started.elapsed());
+        if moved {
+            self.comp.pointer_shown();
         }
     }
     fn vblank(&mut self, crtc: crtc::Handle) {
@@ -611,6 +620,7 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
             r.comp.send_frame_callbacks();
         }
         r.comp.update_surface_outputs();
+        r.comp.roll_times();
         if r.stats.3.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(5) {
             let shown: u64 = r.screens.iter().map(|s| s.frames).sum();
             if r.stats.0 > 0 {

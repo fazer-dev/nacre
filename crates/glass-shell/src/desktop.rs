@@ -105,6 +105,8 @@ pub mod themes_ui;
 pub mod net_ui;
 #[path = "login_ui.rs"]
 mod login_ui;
+#[path = "frames_ui.rs"]
+mod frames_ui;
 #[path = "cursor_ui.rs"]
 pub mod cursor_ui;
 pub use wallpaper_ui::{AddPicker, CropEditor};
@@ -483,6 +485,8 @@ pub struct Desktop {
     set_page_prev: usize,
     ui_row_clicked: bool,
     pub renderer_info: String,
+    /// How long the parts of a frame take (lines, from the display backend), for About and the readout.
+    pub frame_report: Vec<String>,
     reset_armed: bool,
     pub services: Option<Services>,
     pub sys: SysState,
@@ -793,6 +797,7 @@ impl Desktop {
             set_page_prev: usize::MAX,
             ui_row_clicked: false,
             renderer_info: String::new(),
+            frame_report: vec![],
             reset_armed: false,
             services: None,
             sys: SysState::default(),
@@ -2825,9 +2830,11 @@ impl Desktop {
         if self.polkit_dialog.is_some() {
             c.begin_layer(Rect::new(0.0, 0.0, self.w, self.h), 1.0);
             self.draw_polkit(c, dt_ms);
+            self.draw_frame_readout(c);
             c.end_layer();
         } else {
             self.draw_polkit(c, dt_ms);
+            self.draw_frame_readout(c);
         }
         self.finish_dropdown(c, held);
         // dialogs over everything, each in a layer of its own: the GPU renderer shows only what is drawn into layers

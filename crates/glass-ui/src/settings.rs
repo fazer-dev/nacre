@@ -122,6 +122,8 @@ pub struct Settings {
     /// The lock screen's own picture (a library id; "" = the desktop's).
     pub lock_wallpaper: String,
     pub cursor_size: u32,
+    /// Draw the timings of the desktop's frames at the top right of the screen.
+    pub show_frame_times: bool,
     pub wallpaper_pause_battery: bool,
     /// Window frame: corner radius px, border strength 0..1, padding between frame and app content px.
     pub win_radius: f32,
@@ -333,6 +335,7 @@ impl Default for Settings {
             widget_bold: false,
             cursor_theme: String::new(),
             lock_wallpaper: String::new(),
+            show_frame_times: false,
             cursor_size: 24,
             wallpaper_pause_battery: true,
             win_radius: 14.0,

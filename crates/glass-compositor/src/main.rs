@@ -342,7 +342,9 @@ fn main() {
                 if comp.render_gpu(1000.0 / 60.0).is_some() {
                     frames += 1;
                     comp.presented(frames);
+                    comp.pointer_shown();
                 }
+                comp.roll_times();
             } else {
                 comp.render_frame(1000.0 / 60.0);
             }

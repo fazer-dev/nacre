@@ -70,6 +70,8 @@ pub struct Scene {
     quad: ffi::types::GLuint,
     targets: Targets,
     wallpaper: Option<Upload>,
+    /// Where the wallpaper's pixels were, how many, and a sample of them, when it was uploaded.
+    wallpaper_key: Option<(usize, usize, u64)>,
     layers: Vec<Option<Upload>>,
     pub glass_ops: u32,
 }
@@ -163,15 +165,33 @@ unsafe fn delete(gl: &ffi::Gles2, t: Tex) {
 
 /// A fast 64-bit fingerprint of every byte (to notice that a layer did not change).
 fn fingerprint(d: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf29ce484222325 ^ d.len() as u64;
-    let mut chunks = d.chunks_exact(8);
+    // four chains side by side: one alone waits on its own multiply, and this is run over whole screens
+    const K: u64 = 0x517cc1b727220a95;
+    let mut h = [0xcbf29ce484222325 ^ d.len() as u64, 0x9e3779b97f4a7c15, 0xc2b2ae3d27d4eb4f, 0x165667b19e3779f9];
+    let mut chunks = d.chunks_exact(32);
     for c in &mut chunks {
-        h = (h.rotate_left(5) ^ u64::from_le_bytes(c.try_into().unwrap())).wrapping_mul(0x517cc1b727220a95);
+        for (k, hk) in h.iter_mut().enumerate() {
+            let w = u64::from_le_bytes(c[k * 8..k * 8 + 8].try_into().unwrap());
+            *hk = (hk.rotate_left(5) ^ w).wrapping_mul(K);
+        }
     }
     for &b in chunks.remainder() {
-        h = (h.rotate_left(5) ^ b as u64).wrapping_mul(0x517cc1b727220a95);
+        h[0] = (h[0].rotate_left(5) ^ b as u64).wrapping_mul(K);
     }
-    h | 1
+    (h[0] ^ h[1].rotate_left(17) ^ h[2].rotate_left(31) ^ h[3].rotate_left(47)) | 1
+}
+
+/// A few hundred words spread over the picture, for telling a changed wallpaper from the same one without reading all of it.
+fn sample(d: &[u8]) -> u64 {
+    let mut h = 0xcbf29ce484222325u64 ^ d.len() as u64;
+    let words = d.len() / 8;
+    let step = (words / 1024).max(1) | 1;
+    let mut i = 0;
+    while i < words {
+        h = (h.rotate_left(5) ^ u64::from_le_bytes(d[i * 8..i * 8 + 8].try_into().unwrap())).wrapping_mul(0x517cc1b727220a95);
+        i += step;
+    }
+    h
 }
 
 /// A pixel rectangle of the scene: x0, y0, x1, y1.
@@ -203,7 +223,7 @@ impl Scene {
                 Ok::<_, String>((programs, quad, targets))
             })
             .map_err(|e| e.to_string())??;
-        Ok(Scene { size, target, programs, quad, targets, wallpaper: None, layers: vec![], glass_ops: 0 })
+        Ok(Scene { size, target, programs, quad, targets, wallpaper: None, wallpaper_key: None, layers: vec![], glass_ops: 0 })
     }
     pub fn size(&self) -> (i32, i32) {
         self.size
@@ -395,8 +415,11 @@ impl Scene {
                 }
                 if first {
                     gl.ActiveTexture(ffi::TEXTURE0);
-                    if fresh || self.wallpaper.is_none() {
+                    // (the wallpaper is the largest picture and mostly stays: a sample of it says whether it did)
+                    let key = (wallpaper.data().as_ptr() as usize, wallpaper.data().len(), sample(wallpaper.data()));
+                    if self.wallpaper.is_none() || (fresh && self.wallpaper_key != Some(key)) {
                         Self::upload(gl, &mut self.wallpaper, wallpaper);
+                        self.wallpaper_key = Some(key);
                     }
                     gl.BindFramebuffer(ffi::FRAMEBUFFER, self.targets.scene_fbo);
                     gl.Disable(ffi::SCISSOR_TEST);

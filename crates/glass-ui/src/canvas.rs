@@ -165,12 +165,21 @@ pub struct Layer {
     bounds: Rect,
 }
 
+/// Is any byte not zero? (word at a time, giving up at the first block that has one)
+fn any_nonzero(d: &[u8]) -> bool {
+    // SAFETY: u128 has no invalid bit patterns, and `align_to` hands out the aligned middle correctly
+    let (head, mid, tail) = unsafe { d.align_to::<u128>() };
+    head.iter().chain(tail).any(|&b| b != 0) || mid.chunks(2048).any(|blk| blk.iter().fold(0u128, |a, &v| a | v) != 0)
+}
+
 pub struct Canvas {
     pub pm: Pixmap,
     /// Recording mode: drawing goes to layers for the GPU renderer instead of one finished image.
     pub recording: bool,
     pub layers: Vec<Layer>,
     cur: Option<Layer>,
+    /// Something was drawn into the current layer (conservatively: a drawing that fell outside it counts too).
+    touched: bool,
     origin: (f32, f32),
     /// Shape clip for the innermost clip rect (text clips use the integer rect directly).
     mask: Option<Mask>,
@@ -225,7 +234,7 @@ fn paint_color(c: Rgba) -> Paint<'static> {
 
 impl Canvas {
     pub fn new(w: u32, h: u32) -> Canvas {
-        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], cur: None, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), lettering: None, cursor_areas: vec![], lines: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0, icon_tint: None, icon_style: 0, pool: vec![], audit: std::env::var_os("GLASS_TEXT_AUDIT").map(|_| vec![]) }
+        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], cur: None, touched: false, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), lettering: None, cursor_areas: vec![], lines: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0, icon_tint: None, icon_style: 0, pool: vec![], audit: std::env::var_os("GLASS_TEXT_AUDIT").map(|_| vec![]) }
     }
     pub fn width(&self) -> f32 {
         self.pm.width() as f32
@@ -352,6 +361,7 @@ impl Canvas {
         std::mem::swap(&mut self.pm, &mut layer.pm);
         self.origin = (x0 as f32, y0 as f32);
         self.cur = Some(layer);
+        self.touched = false;
         self.rebuild_mask();
     }
     /// Hand back the layers of a finished frame: their buffers are used again, which spares the system fresh memory (and
@@ -364,7 +374,9 @@ impl Canvas {
     pub fn end_layer(&mut self) {
         if let Some(mut l) = self.cur.take() {
             std::mem::swap(&mut self.pm, &mut l.pm);
-            l.drawn = l.pm.data().iter().any(|&b| b != 0);
+            // (anything but a drawing call that touched it is looked for; both ways are safe: a layer taken for drawn
+            // only costs a little more to put on the screen)
+            l.drawn = std::mem::take(&mut self.touched) || any_nonzero(l.pm.data());
             self.layers.push(l);
             self.origin = (0.0, 0.0);
             self.rebuild_mask();
@@ -396,6 +408,7 @@ impl Canvas {
     }
     /// Darken the whole screen (launcher scrim).
     fn dim_p(&mut self, alpha: u8) {
+        self.touched = true;
         if self.recording {
             self.push_op(Op::Dim(alpha));
         } else {
@@ -405,12 +418,14 @@ impl Canvas {
     }
     /// Put an RGBA image at screen position (x, y) (works in both modes).
     fn draw_image_p(&mut self, x: i32, y: i32, img: &Pixmap) {
+        self.touched = true;
         let (ox, oy) = (self.origin.0 as i32, self.origin.1 as i32);
         self.pm.draw_pixmap(x - ox, y - oy, img.as_ref(), &PixmapPaint::default(), Transform::identity(), self.mask.as_ref());
     }
 
     /// Draw `img` scaled to fit inside `r` (aspect preserved, centred, smooth filtering).
     fn draw_image_fit_p(&mut self, r: Rect, img: &Pixmap) {
+        self.touched = true;
         let s = (r.w / img.width() as f32).min(r.h / img.height() as f32);
         if !(s.is_finite() && s > 0.0) {
             return;
@@ -426,6 +441,7 @@ impl Canvas {
     }
     /// Like `draw_image`, but clipped to a rounded rectangle the size of the image (anti-aliased corners).
     fn draw_image_rounded_p(&mut self, x: i32, y: i32, img: &Pixmap, rad: f32) {
+        self.touched = true;
         let (ox, oy) = (self.origin.0 as i32, self.origin.1 as i32);
         let (w, h) = (self.pm.width(), self.pm.height());
         let Some(mut m) = Mask::new(w, h) else { return };
@@ -440,6 +456,7 @@ impl Canvas {
     }
 
     fn fill_rrect_p(&mut self, r: Rect, rad: f32, c: Rgba) {
+        self.touched = true;
         if c[3] >= 8 {
             self.audit_control(r);
         }
@@ -449,11 +466,13 @@ impl Canvas {
         self.pm.fill_path(&rrect_path(r, rad), &paint_color(c), FillRule::Winding, self.xf(), self.mask.as_ref());
     }
     fn stroke_rrect_p(&mut self, r: Rect, rad: f32, w: f32, c: Rgba) {
+        self.touched = true;
         let s = Stroke { width: w, ..Default::default() };
         self.pm.stroke_path(&rrect_path(r, rad), &paint_color(c), &s, self.xf(), self.mask.as_ref());
     }
     /// Filled polygon (screen coordinates).
     fn fill_poly_p(&mut self, pts: &[(f32, f32)], c: Rgba) {
+        self.touched = true;
         let mut pb = PathBuilder::new();
         for (i, &(x, y)) in pts.iter().enumerate() {
             if i == 0 {
@@ -469,6 +488,7 @@ impl Canvas {
     }
     /// Open polyline with round joins/caps.
     fn polyline_p(&mut self, pts: &[(f32, f32)], w: f32, c: Rgba) {
+        self.touched = true;
         let mut pb = PathBuilder::new();
         for (i, &(x, y)) in pts.iter().enumerate() {
             if i == 0 {
@@ -483,11 +503,13 @@ impl Canvas {
         }
     }
     fn fill_circle_p(&mut self, cx: f32, cy: f32, r: f32, c: Rgba) {
+        self.touched = true;
         if let Some(p) = PathBuilder::from_circle(cx, cy, r) {
             self.pm.fill_path(&p, &paint_color(c), FillRule::Winding, self.xf(), self.mask.as_ref());
         }
     }
     fn line_p(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, w: f32, c: Rgba) {
+        self.touched = true;
         let mut pb = PathBuilder::new();
         pb.move_to(x0, y0);
         pb.line_to(x1, y1);
@@ -497,6 +519,7 @@ impl Canvas {
         }
     }
     fn vgradient_rrect_p(&mut self, r: Rect, rad: f32, top: Rgba, bottom: Rgba) {
+        self.touched = true;
         let sh = LinearGradient::new(
             Point::from_xy(r.x, r.y),
             Point::from_xy(r.x, r.bottom()),
@@ -528,6 +551,7 @@ impl Canvas {
 
     /// Blur the pixels currently under `r` and write them back clipped to a rounded rect.
     fn blur_backdrop_p(&mut self, r: Rect, rad: f32, blur: f32) {
+        self.touched = true;
         let f = 4.0f32;
         let x0 = r.x.floor().max(0.0);
         let y0 = r.y.floor().max(0.0);
@@ -717,6 +741,7 @@ impl Canvas {
     /// Liquid-glass refraction: inside a bezel band along the edge, show the backdrop bent along the
     /// inward normal (lens distortion). R/G/B are displaced by different amounts (chromatic aberration).
     fn refract_band(&mut self, g: Grab, r: Rect, rad: f32, t: &Tokens) {
+        self.touched = true;
         if g.w < 4 || g.h < 4 {
             return;
         }
@@ -762,6 +787,7 @@ impl Canvas {
 
     /// Specular rim: bright where the edge normal faces the light (top-left), faint elsewhere.
     fn rim_light(&mut self, r: Rect, rad: f32, t: &Tokens) {
+        self.touched = true;
         let b = (t.bezel * 0.5).max(2.0);
         let skip = r.inset(b + 2.0);
         let (x0, y0) = (r.x.floor().max(0.0) as i32, r.y.floor().max(0.0) as i32);
@@ -1047,6 +1073,7 @@ impl Canvas {
     /// Blend a coverage mask in one colour at canvas pixels (gx, gy), inside the clip.
     #[allow(clippy::too_many_arguments)]
     fn blit_mask(&mut self, gx: i32, gy: i32, gw: usize, gh: usize, bmp: &[u8], c: Rgba, clip: (i32, i32, i32, i32)) {
+        self.touched = true;
         let (w, h) = (self.pm.width() as i32, self.pm.height() as i32);
         let (cx0, cy0, cx1, cy1) = clip;
         let data = self.pm.data_mut();
@@ -1076,6 +1103,7 @@ impl Canvas {
     }
     /// Draw a picture glyph (its own colours, premultiplied), faded by `alpha`, inside the clip.
     fn blit_picture(&mut self, gx: i32, gy: i32, src: &Pixmap, alpha: u8, clip: (i32, i32, i32, i32)) {
+        self.touched = true;
         let (w, h) = (self.pm.width() as i32, self.pm.height() as i32);
         let (cx0, cy0, cx1, cy1) = clip;
         let (sw, sh) = (src.width() as i32, src.height() as i32);
@@ -1116,6 +1144,7 @@ impl Canvas {
         self.text_face_p(x, y, s, size, if medium { Face::Medium } else { Face::Regular }, c)
     }
     fn text_face_p(&mut self, x: f32, y: f32, s: &str, size: f32, face: Face, c: Rgba) -> f32 {
+        self.touched = true;
         let (size, face) = self.lettered(size * self.text_scale, face);
         let (x, y) = (x - self.origin.0, y - self.origin.1);
         let (ocx, ocy) = (self.origin.0 as i32, self.origin.1 as i32);
@@ -1329,6 +1358,7 @@ impl Canvas {
     }
     /// `img` at pixel (x0, y0), premultiplied over what is there, under the current clip, with corners rounded by `rad`.
     fn blit(&mut self, x0: i32, y0: i32, img: &Pixmap, rad: f32) {
+        self.touched = true;
         let (cw, ch) = (self.pm.width() as i32, self.pm.height() as i32);
         let (iw, ih) = (img.width() as i32, img.height() as i32);
         let (xa, xb) = (x0.max(0), (x0 + iw).min(cw));
@@ -1382,6 +1412,7 @@ impl Canvas {
     /// Draw `img` scaled by `k` (physical pixels per image pixel) with its top-left at logical (x, y), clipped to a rounded
     /// rectangle of that size. Hosted apps: k = ui scale / the app's buffer scale (1.0 when they render at our scale).
     pub fn draw_image_k(&mut self, x: f32, y: f32, img: &Pixmap, k: f32, rad: f32) {
+        self.touched = true;
         let s = self.scale;
         let (px, py) = (x * s - self.origin.0, y * s - self.origin.1);
         if (k - 1.0).abs() < 1e-3 && (px - px.round()).abs() < 1e-2 && (py - py.round()).abs() < 1e-2 {

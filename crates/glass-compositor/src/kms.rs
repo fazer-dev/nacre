@@ -369,6 +369,9 @@ impl Runner {
             self.comp.desktop.offer_screen_frame(self.size.0 as u32, self.size.1 as u32, &frame);
         }
         let drawn = started.elapsed();
+        self.comp.times.add(crate::times::Phase::Shell, drawn);
+        self.comp.pointer_shown();
+        self.comp.roll_times();
         if self.flip_pending {
             self.queued = Some(frame);
             self.stats.add(drawn, Duration::ZERO);
