@@ -178,6 +178,7 @@ impl Desktop {
                     if wp.data().len() == frame.len() {
                         wp.data_mut().copy_from_slice(&frame);
                         self.wallpaper_dirty = true;
+                        self.wallpaper_version += 1;
                     }
                 }
             }

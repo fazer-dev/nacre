@@ -5,7 +5,9 @@
 //!
 //! This backend needs a real seat: start it from a text console / the display manager, not from inside another
 //! graphical session (the other compositor owns the display). `probe` lists connectors without taking the display.
+use crate::pointer::Ev;
 use crate::Compositor;
+use glass_ui::input::PointerCfg;
 use smithay::{
     backend::{
         input::{AbsolutePositionEvent, Axis, ButtonState, InputEvent, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent, Switch, SwitchState, SwitchToggleEvent},
@@ -78,30 +80,37 @@ impl Input {
     /// Changed mouse / touchpad settings reach every pointer device straight away.
     pub(crate) fn apply_settings(&mut self, comp: &Compositor) {
         let st = &comp.desktop.settings;
-        let key = format!("{:?}{:?}", glass_ui::input::mouse_cfg(st), glass_ui::input::touchpad_cfg(st));
+        let (mouse, pad) = (glass_ui::input::mouse_cfg(st), glass_ui::input::touchpad_cfg(st));
+        let key = format!("{mouse:?}{pad:?}");
         if key != self.applied {
             for d in self.pointers.iter_mut() {
-                apply_pointer_settings(d, st);
+                apply_pointer_settings(d, &mouse, &pad);
             }
             self.applied = key;
         }
     }
     /// Pass one event on. `size`: the whole picture in pixels (absolute devices cover it). True: log out.
     pub(crate) fn handle(&mut self, comp: &mut Compositor, session: &mut LibSeatSession, ev: InputEvent<LibinputInputBackend>, size: (u32, u32)) -> bool {
-        let (w, h) = (size.0 as f64, size.1 as f64);
         match ev {
             InputEvent::DeviceAdded { mut device } => {
                 if device.has_capability(DeviceCapability::Pointer) {
-                    apply_pointer_settings(&mut device, &comp.desktop.settings);
+                    let st = &comp.desktop.settings;
+                    apply_pointer_settings(&mut device, &glass_ui::input::mouse_cfg(st), &glass_ui::input::touchpad_cfg(st));
                     self.pointers.push(device);
                 }
+                false
             }
             InputEvent::DeviceRemoved { device } => {
                 self.pointers.retain(|d| d.sysname() != device.sysname());
+                false
             }
-            InputEvent::Keyboard { event } => {
-                let code = event.key_code().raw() - 8; // xkb keycode -> evdev
-                let down = event.state() == KeyState::Pressed;
+            ev => convert(&ev).is_some_and(|ev| self.apply(comp, session, ev, size)),
+        }
+    }
+    /// Do what one event says. True: log out.
+    pub(crate) fn apply(&mut self, comp: &mut Compositor, session: &mut LibSeatSession, ev: Ev, size: (u32, u32)) -> bool {
+        match ev {
+            Ev::Key { code, down } => {
                 match code {
                     29 | 97 => self.ctrl = down,
                     56 | 100 => self.alt = down,
@@ -122,39 +131,54 @@ impl Input {
                 }
                 comp.key_event(code, down);
             }
-            InputEvent::PointerMotion { event } => comp.pointer_motion_relative(event.delta_x(), event.delta_y()),
-            InputEvent::PointerMotionAbsolute { event } => comp.pointer_move(event.x_transformed(w as i32) as f32, event.y_transformed(h as i32) as f32),
-            InputEvent::SwitchToggle { event } => {
-                if SwitchToggleEvent::switch(&event) == Some(Switch::Lid) {
-                    comp.desktop.set_lid(SwitchToggleEvent::state(&event) == SwitchState::On);
-                    comp.mark_dirty();
-                }
+            Ev::Motion { dx, dy } => comp.pointer_motion_relative(dx, dy),
+            Ev::Position { x, y } => comp.pointer_move((x * size.0 as f64) as f32, (y * size.1 as f64) as f32),
+            Ev::Lid(closed) => {
+                comp.desktop.set_lid(closed);
+                comp.mark_dirty();
             }
-            InputEvent::PointerButton { event } => {
-                let down = event.state() == ButtonState::Pressed;
+            Ev::Button { code, down } => {
                 if std::env::var("GLASS_DEBUG_INPUT").is_ok() {
                     let p = comp.pointer_position();
-                    println!("kms: button {:#x} {} at {:.0},{:.0}", event.button_code(), if down { "down" } else { "up" }, p.0, p.1);
+                    println!("kms: button {code:#x} {} at {:.0},{:.0}", if down { "down" } else { "up" }, p.0, p.1);
                 }
-                match event.button_code() {
+                match code {
                     0x110 => comp.pointer_button(down),
                     0x111 => comp.pointer_button_right(down),
                     c => comp.pointer_button_code(c, down),
                 }
             }
-            InputEvent::PointerAxis { event } => {
-                let lines = match event.amount_v120(Axis::Vertical) {
-                    Some(v) => v / 120.0,
-                    None => event.amount(Axis::Vertical).unwrap_or(0.0) / 15.0,
-                };
-                if lines != 0.0 {
-                    comp.wheel(lines as f32);
-                }
-            }
-            _ => {}
+            Ev::Scroll(lines) => comp.wheel(lines as f32),
         }
         false
     }
+}
+
+/// What a libinput event means (None: nothing the desktop acts on).
+pub(crate) fn convert(ev: &InputEvent<LibinputInputBackend>) -> Option<Ev> {
+    Some(match ev {
+        InputEvent::Keyboard { event } => Ev::Key { code: event.key_code().raw() - 8, down: event.state() == KeyState::Pressed }, // xkb keycode -> evdev
+        InputEvent::PointerMotion { event } => Ev::Motion { dx: event.delta_x(), dy: event.delta_y() },
+        InputEvent::PointerMotionAbsolute { event } => Ev::Position { x: event.x_transformed(1 << 16) / 65536.0, y: event.y_transformed(1 << 16) / 65536.0 },
+        InputEvent::SwitchToggle { event } => {
+            if SwitchToggleEvent::switch(event) != Some(Switch::Lid) {
+                return None;
+            }
+            Ev::Lid(SwitchToggleEvent::state(event) == SwitchState::On)
+        }
+        InputEvent::PointerButton { event } => Ev::Button { code: event.button_code(), down: event.state() == ButtonState::Pressed },
+        InputEvent::PointerAxis { event } => {
+            let lines = match event.amount_v120(Axis::Vertical) {
+                Some(v) => v / 120.0,
+                None => event.amount(Axis::Vertical).unwrap_or(0.0) / 15.0,
+            };
+            if lines == 0.0 {
+                return None;
+            }
+            Ev::Scroll(lines)
+        }
+        _ => return None,
+    })
 }
 
 struct Runner {
@@ -227,9 +251,9 @@ const ARROW: [&str; 19] = [
 ];
 
 /// Apply the mouse / touchpad settings to one libinput device (only the options the device actually has).
-fn apply_pointer_settings(d: &mut Device, st: &glass_ui::Settings) {
+pub(crate) fn apply_pointer_settings(d: &mut Device, mouse: &PointerCfg, pad: &PointerCfg) {
     let touchpad = d.config_tap_finger_count() > 0;
-    let cfg = if touchpad { glass_ui::input::touchpad_cfg(st) } else { glass_ui::input::mouse_cfg(st) };
+    let cfg = if touchpad { pad } else { mouse };
     if d.config_accel_is_available() {
         let _ = d.config_accel_set_speed(cfg.speed);
         let _ = d.config_accel_set_profile(if cfg.flat { AccelProfile::Flat } else { AccelProfile::Adaptive });

@@ -205,7 +205,25 @@ Model/budget: this session started on Opus 5.5 (could not self-switch), later So
   screen. Limits: dragging and hover changes still redraw first; without a working graphics driver app frames still
   redraw everything.
 
-### Round 40 (2026-12-03) — owner: faster desktop, measured
+## Round 40 (2026-12-01) — owner, on the installed laptop (Ryzen 5 5500U, 1080p): pointer still very laggy, little load shown
+- [x] The earlier fix never ran there: the login screen still started the image's copy (`/usr/local/bin`, built before
+  it), while builds install to `~/.local`. **Owner must point the login screen at `~/.local` (command below).**
+- [x] Pointer waited for drawing: input and cursor were served by the thread that draws the desktop (session log: 8-64 ms
+  a frame; 16.7 ms is the budget). The pointer now has its own thread (docs/GPU.md); a refused frame is retried.
+- [x] Little load shown: drawing uses one of 12 processor threads; the graphics chip only composes. Wallpaper no longer
+  read through for every frame and layer fingerprints are faster (headless on this GPU: upload 2.8-4.6 ms -> 0.6-1.7 ms).
+- Checked: compositor unit tests 10 passed; end-to-end 53 passed, 1 failed (`files_double_click_and_drag_in_the_session`
+  fails the same way without these changes); screen, wallpaper and lock scenarios 3 passed; install script test.
+- **Not tested: the new pointer thread on a real display and real input devices** (only stand-ins). Drawing itself is
+  as slow as before: window dragging, hover effects and animations still run at the desktop's drawing speed.
+- Switch (in a terminal): `sudo bash ~/Projects/glass-desktop/tools/install-session.sh --system --prefix ~/.local`
+- Back to the image's copy (Ctrl+Alt+F3 at the login screen):
+  `sudo sed -i "s|$HOME/.local/bin/|/usr/local/bin/|" /usr/share/wayland-sessions/glass.desktop`
+
+Next: the owner's report from the new build (`grep kms: ~/.local/state/glass-desktop/session.log`). Then cheaper drawing:
+redraw only what changed (the sound visualizer redraws every window up to 30 times a second); fix the Files drag test.
+
+## Round 41 (2026-12-03) — owner: faster desktop, measured
 - [x] Frame timings (desktop drawing, composing, showing, pointer wait): logged every 5 s, Settings → General → About →
   Speed, optional on-screen readout; `bench_desktop` test at any size (docs/APP_INTERFACE.md)
 - [x] A layer is no longer scanned whole for content (touched flag + word-wide scan); picture hashing runs four chains;
@@ -213,9 +231,9 @@ Model/budget: this session started on Opus 5.5 (could not self-switch), later So
   5.3 → 0.3 ms, pointer wait 7.9 → 1.3 ms (RTX 3060, this machine)
 - [x] Apps draw on pointer movement only when it crosses controls (or when it rests / every 250 ms)
 - [x] docs/APP_INTERFACE.md: the `Program` interface and the path of a frame
-- [ ] Not done on purpose: pointer on its own thread. With the above, a bare 4K frame costs about 2 ms, so a thread
-  would add a hardware-specific risk (mixing legacy and atomic cursor updates) that cannot be tried without a real
-  display here. Revisit if the frame-time readout on real hardware still shows long "Pointer wait".
+- [x] Merged with Round 40 from the laptop (pointer thread, wallpaper version, background cache): the laptop's
+  versions of the wallpaper and picture-hashing changes were kept, mine were dropped as the same idea. The pointer
+  thread is theirs and, as they recorded, was only tried with stand-ins.
 - [ ] Open: a 4K window drawn by the desktop itself (Settings) still costs about 11 ms of processor drawing
   (large translucent fills under a clip mask); windows of separate apps are not drawn by the desktop.
 - [ ] On the owner's screen: frame times with the readout on

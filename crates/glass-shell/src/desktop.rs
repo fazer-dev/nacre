@@ -27,6 +27,7 @@ pub use settings_ui::{preset_matches, row_h as settings_row_h, sidebar_pos, Sear
 pub use settings_pages::*;
 #[path = "screens.rs"]
 mod screens;
+pub use screens::confine;
 #[path = "monitors_ui.rs"]
 mod monitors_ui;
 pub use monitors_ui::snap_screen;
@@ -399,6 +400,7 @@ pub struct Desktop {
     pub wp_thumbs2: std::collections::HashMap<String, Option<std::sync::Arc<Pixmap>>>,
     anim: Option<wallpaper_ui::Anim>,
     wallpaper_dirty: bool,
+    wallpaper_version: u64,
     pub crop_ui: Option<CropEditor>,
     pub add_ui: Option<AddPicker>,
     pub wp_group: usize,
@@ -727,6 +729,7 @@ impl Desktop {
             wp_thumbs2: Default::default(),
             anim: None,
             wallpaper_dirty: false,
+            wallpaper_version: 0,
             crop_ui: None,
             add_ui: None,
             wp_group: 0,
@@ -2634,6 +2637,7 @@ impl Desktop {
         if fs.is_none() && !self.kiosk {
             self.notes_pointer();
             animating |= self.draw_widgets(c, dt_ms);
+            c.background_layers = c.layers.len();
             animating |= self.tick_stickies();
         }
         self.tick_media();
@@ -2905,6 +2909,7 @@ impl Desktop {
                     whole.draw_pixmap(x, y, one.as_ref(), &PixmapPaint { blend_mode: tiny_skia::BlendMode::Source, ..Default::default() }, Transform::identity(), None);
                 }
             }
+            self.wallpaper_version += 1;
             self.wallpaper = Some(whole);
             if key.6 .0 {
                 if let Some(base) = self.wallpaper.take() {
@@ -2947,6 +2952,11 @@ impl Desktop {
     pub fn wallpaper_image(&mut self) -> &Pixmap {
         self.ensure_wallpaper();
         self.wallpaper.as_ref().unwrap()
+    }
+    /// The wallpaper with a number that changes whenever its pixels do.
+    pub fn versioned_wallpaper(&mut self) -> (&Pixmap, u64) {
+        self.ensure_wallpaper();
+        (self.wallpaper.as_ref().unwrap(), self.wallpaper_version)
     }
 
     fn draw_launcher(&mut self, c: &mut Canvas, e: f32) {

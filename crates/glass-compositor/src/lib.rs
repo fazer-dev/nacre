@@ -12,6 +12,7 @@ mod keys;
 pub use keys::HostKey;
 pub mod kms;
 pub mod kms_gl;
+pub mod pointer;
 mod protocols;
 mod surfaces;
 pub mod clipboard;
@@ -1143,7 +1144,7 @@ impl Compositor {
         let (layers, uploaded) = (&self.kept.0, self.kept.1);
         let started = std::time::Instant::now();
         if let Some(gpu) = self.state.gpu.as_mut() {
-            match gpu.compose(size, self.desktop.wallpaper_image(), layers, !uploaded, &self.state.surface_refs) {
+            match gpu.compose(size, self.desktop.versioned_wallpaper(), layers, self.canvas.background_layers, !uploaded, &self.state.surface_refs) {
                 Ok(()) => self.kept.1 = true,
                 Err(e) => eprintln!("gpu: composing failed: {e}"),
             }

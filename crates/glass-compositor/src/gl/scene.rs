@@ -63,6 +63,16 @@ struct Upload {
     fp: u64,
 }
 
+#[derive(PartialEq)]
+struct BackgroundLayer {
+    raster: Option<(u64, i32, i32)>,
+    origin: (i32, i32),
+    ops: Vec<Op>,
+    alpha: f32,
+    scale: f32,
+    anchor: (f32, f32),
+}
+
 pub struct Scene {
     size: (i32, i32),
     target: GlesTexture,
@@ -70,9 +80,12 @@ pub struct Scene {
     quad: ffi::types::GLuint,
     targets: Targets,
     wallpaper: Option<Upload>,
-    /// Where the wallpaper's pixels were, how many, and a sample of them, when it was uploaded.
-    wallpaper_key: Option<(usize, usize, u64)>,
+    /// Which version of the wallpaper that is.
+    wallpaper_version: u64,
     layers: Vec<Option<Upload>>,
+    background: Option<Tex>,
+    background_key: (u64, Vec<BackgroundLayer>),
+    background_valid: bool,
     pub glass_ops: u32,
 }
 
@@ -165,33 +178,17 @@ unsafe fn delete(gl: &ffi::Gles2, t: Tex) {
 
 /// A fast 64-bit fingerprint of every byte (to notice that a layer did not change).
 fn fingerprint(d: &[u8]) -> u64 {
-    // four chains side by side: one alone waits on its own multiply, and this is run over whole screens
-    const K: u64 = 0x517cc1b727220a95;
-    let mut h = [0xcbf29ce484222325 ^ d.len() as u64, 0x9e3779b97f4a7c15, 0xc2b2ae3d27d4eb4f, 0x165667b19e3779f9];
-    let mut chunks = d.chunks_exact(32);
-    for c in &mut chunks {
-        for (k, hk) in h.iter_mut().enumerate() {
-            let w = u64::from_le_bytes(c[k * 8..k * 8 + 8].try_into().unwrap());
-            *hk = (hk.rotate_left(5) ^ w).wrapping_mul(K);
+    let mix = |h: u64, v: u64| (h.rotate_left(5) ^ v).wrapping_mul(0x517cc1b727220a95);
+    // four independent lanes: the processor works on them side by side, several times faster than one chain
+    let mut lanes = [0xcbf29ce484222325u64 ^ d.len() as u64, 0x9e3779b97f4a7c15, 0xc2b2ae3d27d4eb4f, 0x165667b19e3779f9];
+    let mut blocks = d.chunks_exact(32);
+    for b in &mut blocks {
+        for (lane, v) in lanes.iter_mut().zip(b.chunks_exact(8)) {
+            *lane = mix(*lane, u64::from_le_bytes(v.try_into().unwrap()));
         }
     }
-    for &b in chunks.remainder() {
-        h[0] = (h[0].rotate_left(5) ^ b as u64).wrapping_mul(K);
-    }
-    (h[0] ^ h[1].rotate_left(17) ^ h[2].rotate_left(31) ^ h[3].rotate_left(47)) | 1
-}
-
-/// A few hundred words spread over the picture, for telling a changed wallpaper from the same one without reading all of it.
-fn sample(d: &[u8]) -> u64 {
-    let mut h = 0xcbf29ce484222325u64 ^ d.len() as u64;
-    let words = d.len() / 8;
-    let step = (words / 1024).max(1) | 1;
-    let mut i = 0;
-    while i < words {
-        h = (h.rotate_left(5) ^ u64::from_le_bytes(d[i * 8..i * 8 + 8].try_into().unwrap())).wrapping_mul(0x517cc1b727220a95);
-        i += step;
-    }
-    h
+    let h = lanes[1..].iter().fold(lanes[0], |h, &l| mix(h, l));
+    blocks.remainder().iter().fold(h, |h, &b| mix(h, b as u64)) | 1
 }
 
 /// A pixel rectangle of the scene: x0, y0, x1, y1.
@@ -223,7 +220,7 @@ impl Scene {
                 Ok::<_, String>((programs, quad, targets))
             })
             .map_err(|e| e.to_string())??;
-        Ok(Scene { size, target, programs, quad, targets, wallpaper: None, wallpaper_key: None, layers: vec![], glass_ops: 0 })
+        Ok(Scene { size, target, programs, quad, targets, wallpaper: None, wallpaper_version: 0, layers: vec![], background: None, background_key: (0, vec![]), background_valid: false, glass_ops: 0 })
     }
     pub fn size(&self) -> (i32, i32) {
         self.size
@@ -234,7 +231,7 @@ impl Scene {
     }
     /// Free every GL object. Must be called before dropping a scene that is replaced (textures are not freed by drop).
     pub fn destroy(self, renderer: &mut GlesRenderer) {
-        let Scene { programs, quad, targets, wallpaper, layers, .. } = self;
+        let Scene { programs, quad, targets, wallpaper, layers, background, .. } = self;
         let _ = renderer.with_context(|gl| unsafe {
             for p in [programs.blit, programs.dim, programs.shadow, programs.down, programs.blur, programs.glass] {
                 gl.DeleteProgram(p.id);
@@ -242,6 +239,9 @@ impl Scene {
             gl.DeleteBuffers(1, &quad);
             gl.DeleteFramebuffers(1, &targets.scene_fbo);
             for t in [targets.backdrop, targets.half, targets.half2, targets.quarter, targets.quarter2] {
+                delete(gl, t);
+            }
+            if let Some(t) = background {
                 delete(gl, t);
             }
             for u in wallpaper.into_iter().chain(layers.into_iter().flatten()) {
@@ -345,33 +345,36 @@ impl Scene {
         let sigma = (g.blur * 0.27).max(0.3);
         let reach_blur = if blurred { 4.0 * 16.0 * (sigma / 6.0).max(1.0) + 40.0 } else { 40.0 };
         let reach_lens = g.refraction * bezel * 1.15 * (1.0 + 1.1 * g.chromatic) + 4.0;
-        let m = (2.0 * reach_blur.max(reach_lens)).ceil();
+        // The lens samples the lightly blurred half-resolution image.
+        let m = reach_blur.max(reach_lens + 12.0).ceil();
         let reg = Region(((r.x - m).floor().max(0.0) as i32) & !3, ((r.y - m).floor().max(0.0) as i32) & !3, ((r.right() + m).ceil().min(w) as i32).min(sw), ((r.bottom() + m).ceil().min(h) as i32).min(sh));
         let div = |k: i32| Region(reg.0 / k, reg.1 / k, (reg.2 + k - 1) / k, (reg.3 + k - 1) / k);
         let (half, half2, quarter, quarter2, backdrop) = (self.targets.half, self.targets.half2, self.targets.quarter, self.targets.quarter2, self.targets.backdrop);
-        unsafe {
-            // 1. snapshot what is under the glass right now
-            gl.BindFramebuffer(ffi::FRAMEBUFFER, self.targets.scene_fbo);
-            gl.Disable(ffi::SCISSOR_TEST);
-            gl.ActiveTexture(ffi::TEXTURE0);
-            gl.BindTexture(ffi::TEXTURE_2D, backdrop.id);
-            gl.CopyTexSubImage2D(ffi::TEXTURE_2D, 0, reg.0, reg.1, reg.0, reg.1, reg.2 - reg.0, reg.3 - reg.1);
-            let full = |t: Tex| [0.0, 0.0, t.w as f32, t.h as f32];
-            // 2. half-resolution copy, lightly blurred (what the lens bends)
-            let mut u = Uni { rect: full(half), a: [1.0 / w, 1.0 / h, 0.0, 0.0], e: [half.w as f32, half.h as f32, 0.0, 0.0], ..Default::default() };
-            self.pass(gl, self.programs.down, half.fbo, (half.w, half.h), &u, [backdrop.id, 0], false, Some(div(2)));
-            u.a = [1.0 / half.w as f32, 0.0, 1.1, 0.0];
-            self.pass(gl, self.programs.blur, half2.fbo, (half2.w, half2.h), &u, [half.id, 0], false, Some(div(2)));
-            u.a = [0.0, 1.0 / half.h as f32, 1.1, 0.0];
-            self.pass(gl, self.programs.blur, half.fbo, (half.w, half.h), &u, [half2.id, 0], false, Some(div(2)));
-            // 3. quarter resolution, strongly blurred (the frosted inside)
-            if blurred {
-                let mut q = Uni { rect: full(quarter), a: [1.0 / half.w as f32, 1.0 / half.h as f32, 0.0, 0.0], e: [quarter.w as f32, quarter.h as f32, 0.0, 0.0], ..Default::default() };
-                self.pass(gl, self.programs.down, quarter.fbo, (quarter.w, quarter.h), &q, [half.id, 0], false, Some(div(4)));
-                q.a = [1.0 / quarter.w as f32, 0.0, sigma, 0.0];
-                self.pass(gl, self.programs.blur, quarter2.fbo, (quarter2.w, quarter2.h), &q, [quarter.id, 0], false, Some(div(4)));
-                q.a = [0.0, 1.0 / quarter.h as f32, sigma, 0.0];
-                self.pass(gl, self.programs.blur, quarter.fbo, (quarter.w, quarter.h), &q, [quarter2.id, 0], false, Some(div(4)));
+        if g.opaque.is_none() {
+            unsafe {
+                // 1. snapshot what is under the glass right now
+                gl.BindFramebuffer(ffi::FRAMEBUFFER, self.targets.scene_fbo);
+                gl.Disable(ffi::SCISSOR_TEST);
+                gl.ActiveTexture(ffi::TEXTURE0);
+                gl.BindTexture(ffi::TEXTURE_2D, backdrop.id);
+                gl.CopyTexSubImage2D(ffi::TEXTURE_2D, 0, reg.0, reg.1, reg.0, reg.1, reg.2 - reg.0, reg.3 - reg.1);
+                let full = |t: Tex| [0.0, 0.0, t.w as f32, t.h as f32];
+                // 2. half-resolution copy, lightly blurred (what the lens bends)
+                let mut u = Uni { rect: full(half), a: [1.0 / w, 1.0 / h, 0.0, 0.0], e: [half.w as f32, half.h as f32, 0.0, 0.0], ..Default::default() };
+                self.pass(gl, self.programs.down, half.fbo, (half.w, half.h), &u, [backdrop.id, 0], false, Some(div(2)));
+                u.a = [1.0 / half.w as f32, 0.0, 1.1, 0.0];
+                self.pass(gl, self.programs.blur, half2.fbo, (half2.w, half2.h), &u, [half.id, 0], false, Some(div(2)));
+                u.a = [0.0, 1.0 / half.h as f32, 1.1, 0.0];
+                self.pass(gl, self.programs.blur, half.fbo, (half.w, half.h), &u, [half2.id, 0], false, Some(div(2)));
+                // 3. quarter resolution, strongly blurred (the frosted inside)
+                if blurred {
+                    let mut q = Uni { rect: full(quarter), a: [1.0 / half.w as f32, 1.0 / half.h as f32, 0.0, 0.0], e: [quarter.w as f32, quarter.h as f32, 0.0, 0.0], ..Default::default() };
+                    self.pass(gl, self.programs.down, quarter.fbo, (quarter.w, quarter.h), &q, [half.id, 0], false, Some(div(4)));
+                    q.a = [1.0 / quarter.w as f32, 0.0, sigma, 0.0];
+                    self.pass(gl, self.programs.blur, quarter2.fbo, (quarter2.w, quarter2.h), &q, [quarter.id, 0], false, Some(div(4)));
+                    q.a = [0.0, 1.0 / quarter.h as f32, sigma, 0.0];
+                    self.pass(gl, self.programs.blur, quarter.fbo, (quarter.w, quarter.h), &q, [quarter2.id, 0], false, Some(div(4)));
+                }
             }
         }
         // 4. the glass itself
@@ -393,8 +396,9 @@ impl Scene {
         unsafe { self.pass(gl, self.programs.glass, self.targets.scene_fbo, self.size, &ug, [t0, half.id], true, scissor) }
     }
 
-    /// Compose a frame. `surfaces` draws the client surfaces the layers refer to.
-    pub fn render(&mut self, renderer: &mut GlesRenderer, wallpaper: &Pixmap, layers: &[Layer], fresh: bool, surfaces: &mut SurfaceDraw<'_>) -> Result<(), GlesError> {
+    /// Compose a frame. `surfaces` draws the client surfaces the layers refer to. `version` changes when the
+    /// wallpaper's pixels do: a screen-sized picture is not read through for every frame to find that out.
+    pub fn render(&mut self, renderer: &mut GlesRenderer, (wallpaper, version): (&Pixmap, u64), layers: &[Layer], background_layers: usize, fresh: bool, surfaces: &mut SurfaceDraw<'_>) -> Result<(), GlesError> {
         self.glass_ops = 0;
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
         if self.layers.len() < layers.len() {
@@ -413,22 +417,40 @@ impl Scene {
                         Self::upload(gl, &mut self.layers[i], &l.pm);
                     }
                 }
+                // This prefix contains only shell layers. Client buffers after it
+                // can change independently on every commit.
+                let count = if first && background_layers <= end { background_layers } else { 0 };
+                let mut cached = false;
+                let mut save_background = false;
+                if count > 0 {
+                    let key = (version, layers[..count].iter().enumerate().map(|(i, l)| BackgroundLayer {
+                        raster: self.layers[i].filter(|_| l.drawn).map(|u| (u.fp, u.tex.w, u.tex.h)),
+                        origin: l.origin, ops: l.ops.clone(), alpha: l.alpha, scale: l.scale, anchor: l.anchor,
+                    }).collect());
+                    if self.background_key == key {
+                        cached = self.background_valid;
+                        save_background = !cached;
+                    } else {
+                        // An animated wallpaper or live widget may change every frame.
+                        // Only copy a full-size snapshot once the background repeats.
+                        self.background_key = key;
+                        self.background_valid = false;
+                    }
+                }
                 if first {
                     gl.ActiveTexture(ffi::TEXTURE0);
-                    // (the wallpaper is the largest picture and mostly stays: a sample of it says whether it did)
-                    let key = (wallpaper.data().as_ptr() as usize, wallpaper.data().len(), sample(wallpaper.data()));
-                    if self.wallpaper.is_none() || (fresh && self.wallpaper_key != Some(key)) {
+                    if self.wallpaper.is_none() || self.wallpaper_version != version {
                         Self::upload(gl, &mut self.wallpaper, wallpaper);
-                        self.wallpaper_key = Some(key);
+                        self.wallpaper_version = version;
                     }
                     gl.BindFramebuffer(ffi::FRAMEBUFFER, self.targets.scene_fbo);
                     gl.Disable(ffi::SCISSOR_TEST);
                     gl.ClearColor(0.0, 0.0, 0.0, 1.0);
                     gl.Clear(ffi::COLOR_BUFFER_BIT);
                     let u = Uni { rect: [0.0, 0.0, w, h], a: [1.0, 0.0, 0.0, 0.0], e: [w, h, 0.0, 0.0], ..Default::default() };
-                    self.pass(gl, self.programs.blit, self.targets.scene_fbo, self.size, &u, [self.wallpaper.unwrap().tex.id, 0], false, None);
+                    self.pass(gl, self.programs.blit, self.targets.scene_fbo, self.size, &u, [if cached { self.background.unwrap().id } else { self.wallpaper.unwrap().tex.id }, 0], false, None);
                 }
-                for (i, l) in layers.iter().enumerate().take(end).skip(next) {
+                for (i, l) in layers.iter().enumerate().take(end).skip(if cached { count } else { next }) {
                     for op in &l.ops {
                         match op {
                             Op::Shadow { rect, radius, spread, strength, clip } => {
@@ -455,6 +477,13 @@ impl Scene {
                         let u = Uni { rect, a: [l.alpha, 0.0, 0.0, 0.0], e: [w, h, 0.0, 0.0], ..Default::default() };
                         self.pass(gl, self.programs.blit, self.targets.scene_fbo, self.size, &u, [t.id, 0], true, None);
                     }
+                    if save_background && count == i + 1 {
+                        let t = self.background.get_or_insert_with(|| Tex { id: new_tex(gl, self.size.0, self.size.1), fbo: 0, w: self.size.0, h: self.size.1 });
+                        gl.BindFramebuffer(ffi::FRAMEBUFFER, self.targets.scene_fbo);
+                        gl.BindTexture(ffi::TEXTURE_2D, t.id);
+                        gl.CopyTexSubImage2D(ffi::TEXTURE_2D, 0, 0, 0, 0, 0, t.w, t.h);
+                        self.background_valid = true;
+                    }
                 }
                 Self::restore(gl);
             })?;
@@ -479,5 +508,29 @@ impl Scene {
             })?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fingerprint;
+
+    #[test]
+    fn a_change_to_any_byte_changes_the_fingerprint() {
+        let mut data: Vec<u8> = (0..203u32).map(|i| (i * 7) as u8).collect();
+        let before = fingerprint(&data);
+        for i in 0..data.len() {
+            for bit in [1u8, 128] {
+                data[i] ^= bit;
+                assert_ne!(fingerprint(&data), before, "byte {i}");
+                data[i] ^= bit;
+            }
+        }
+        assert_eq!(fingerprint(&data), before);
+        assert_ne!(fingerprint(&data[..202]), before);
+        // blocks that change places
+        let mut swapped = data.clone();
+        swapped[..16].rotate_left(8);
+        assert_ne!(fingerprint(&swapped), before);
     }
 }

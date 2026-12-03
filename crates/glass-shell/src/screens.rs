@@ -3,6 +3,25 @@
 use super::*;
 use glass_ui::display::{arrange, DisplayInfo, Layout, Screen};
 
+/// The rectangle closest to a point.
+fn nearest(rects: impl Iterator<Item = Rect>, x: f32, y: f32) -> Option<Rect> {
+    let far = |r: Rect| {
+        let dx = (r.x - x).max(x - r.right()).max(0.0);
+        let dy = (r.y - y).max(y - r.bottom()).max(0.0);
+        dx * dx + dy * dy
+    };
+    rects.min_by(|a, b| far(*a).total_cmp(&far(*b)))
+}
+
+/// A point kept on one of `screens` (any point when there are none): `Desktop::confine_pointer` without the desktop,
+/// for the pointer's own thread.
+pub fn confine(screens: &[Rect], x: f32, y: f32) -> (f32, f32) {
+    if screens.iter().any(|s| s.contains(x, y)) {
+        return (x, y);
+    }
+    nearest(screens.iter().copied(), x, y).map_or((x, y), |r| (x.clamp(r.x, r.right() - 1.0), y.clamp(r.y, r.bottom() - 1.0)))
+}
+
 impl Desktop {
     /// The backend reports the connected screens (an empty list: one screen that follows the canvas).
     pub fn set_monitors(&mut self, monitors: Vec<DisplayInfo>) {
@@ -35,12 +54,7 @@ impl Desktop {
         if let Some(s) = self.screens.iter().find(|s| s.rect.contains(x, y)) {
             return s.rect;
         }
-        let far = |r: Rect| {
-            let dx = (r.x - x).max(x - r.right()).max(0.0);
-            let dy = (r.y - y).max(y - r.bottom()).max(0.0);
-            dx * dx + dy * dy
-        };
-        self.screens.iter().map(|s| s.rect).min_by(|a, b| far(*a).total_cmp(&far(*b))).unwrap_or_else(|| Rect::new(0.0, 0.0, self.w, self.h))
+        nearest(self.screens.iter().map(|s| s.rect), x, y).unwrap_or_else(|| Rect::new(0.0, 0.0, self.w, self.h))
     }
     /// The screen a window (by its rectangle's centre) is on.
     pub fn screen_of(&self, r: Rect) -> Rect {
@@ -53,6 +67,10 @@ impl Desktop {
         }
         let r = self.screen_at(x, y);
         (x.clamp(r.x, r.right() - 1.0), y.clamp(r.y, r.bottom() - 1.0))
+    }
+    /// Where the screens are, when there are several.
+    pub fn pointer_screens(&self) -> Vec<Rect> {
+        self.screens.iter().map(|s| s.rect).collect()
     }
     /// The part of a screen windows may use: all of it, minus the taskbar and panel on the main screen.
     pub fn work_bounds_in(&self, screen: Rect) -> Rect {

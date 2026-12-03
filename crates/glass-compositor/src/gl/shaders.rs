@@ -73,6 +73,16 @@ pub const DOWN: &str = frag!("void main() {
 /// a.xy = one texel along the blur direction, a.z = sigma in texels.
 pub const BLUR: &str = frag!("void main() {
     vec2 uv = gl_FragCoord.xy / u_e.xy;
+    // The half-resolution lens uses a fixed sigma of 1.1 texels.
+    // Linear filtering combines each adjacent pair of Gaussian taps.
+    if (u_a.z == 1.1) {
+        vec2 nearTap = u_a.xy * 1.224494;
+        vec2 farTap = u_a.xy * 3.052522;
+        gl_FragColor = texture2D(tex0, uv) * 0.362683
+            + (texture2D(tex0, uv + nearTap) + texture2D(tex0, uv - nearTap)) * 0.309373
+            + (texture2D(tex0, uv + farTap) + texture2D(tex0, uv - farTap)) * 0.009286;
+        return;
+    }
     float sigma = max(u_a.z, 0.01);
     float stride = max(sigma / 6.0, 1.0);
     vec4 acc = vec4(0.0);
@@ -155,10 +165,6 @@ void main() {
     float chroma = u_a.w;
     float clarity = u_g.x;
     float vib = 1.0 + 0.9 * u_g.y;
-    vec3 frosted = at0(p);
-    vec3 col = mix(frosted, at1(p), clarity);
-    float lum0 = dot(col, vec3(0.299, 0.587, 0.114));
-    col = mix(vec3(lum0), col, vib);
     if (u_e.w > 0.5) {
         vec3 oc = u_c.rgb;
         float line = clamp(1.0 - abs(d_in - 0.5), 0.0, 1.0) * 0.16;
@@ -166,6 +172,10 @@ void main() {
         gl_FragColor = vec4(oc * coverage * layer_alpha, coverage * layer_alpha);
         return;
     }
+    vec3 frosted = at0(p);
+    vec3 col = mix(frosted, at1(p), clarity);
+    float lum0 = dot(col, vec3(0.299, 0.587, 0.114));
+    col = mix(vec3(lum0), col, vib);
     vec2 light = vec2(cos(u_e.z), sin(u_e.z));
     float facing = max(dot(n, light), 0.0);
     float away = max(dot(n, -light), 0.0);
