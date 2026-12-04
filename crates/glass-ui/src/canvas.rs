@@ -513,7 +513,7 @@ impl Canvas {
     /// False (nothing drawn) when the box is small or solid. Under rounded clips the rows near their ends take the path fill.
     fn fill_rrect_fast(&mut self, r: Rect, rad: f32, c: Rgba) -> bool {
         let a = c[3] as u16;
-        if a == 0 || a == 255 || r.w * r.h < 40_000.0 {
+        if a == 0 || a == 255 || r.w * r.h < 2_500.0 {
             return false;
         }
         let rad = rad.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
@@ -1997,6 +1997,8 @@ mod fill_tests {
             (Rect::new(40.5, 30.25, 299.3, 200.6), 22.0, [20, 120, 220, 140], None),
             (Rect::new(10.0, 10.0, 360.0, 240.0), 28.0, [250, 90, 40, 70], Some(Rect::new(60.0, 50.0, 200.0, 150.0))),
             (Rect::new(10.0, 10.0, 360.0, 260.0), 12.0, [250, 90, 40, 70], Some(Rect::new(30.0, 20.0, 330.0, 250.0))),
+            (Rect::new(30.4, 40.7, 220.0, 48.0), 12.0, [255, 255, 255, 30], None),
+            (Rect::new(30.0, 40.0, 100.0, 30.0), 8.0, [10, 10, 10, 200], Some(Rect::new(20.0, 20.0, 300.0, 100.0))),
         ] {
             let mut backdrop = Canvas::new(400, 300);
             for (i, b) in backdrop.pm.data_mut().iter_mut().enumerate() {

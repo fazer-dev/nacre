@@ -2588,3 +2588,44 @@ fn an_idle_compositor_sleeps_until_something_wakes_it() {
     assert_eq!(ms(&c, false), 25, "nothing to do: sleep until woken (or 25 ms for its own timers)");
     assert_eq!(c.wake_fds().len(), 3, "clients, helpers and new connections wake it");
 }
+
+/// By hand: what moving a window costs each frame on this computer's graphics card, with an app's window and Settings.
+#[test]
+#[ignore]
+fn bench_window_drag() {
+    let Some(mut c) = gpu_setup("gpudrag") else { return };
+    if let Some((w, h)) = std::env::var("GLASS_BENCH_SIZE").ok().and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))) {
+        c.resize(w, h);
+    }
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let _cl = Client::spawn(Command::new(bin), &c.socket_name);
+    assert!(gpu_run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some())));
+    let only_app = std::env::var_os("GLASS_BENCH_BARE").is_some();
+    if !only_app {
+        c.desktop.open_app(AppKind::Settings);
+    }
+    gpu_run_until(&mut c, 3, |_| false);
+    for (name, external) in [("an app's window", true), ("the Settings window", false)] {
+        if only_app && !external {
+            continue;
+        }
+        let win = c.desktop.windows.iter().rev().find(|w| matches!(w.app, AppKind::External(_)) == external && !w.closing).unwrap().rect;
+        let (x, y) = (win.x + win.w / 2.0, win.y + 10.0);
+        c.pointer_move(x, y);
+        c.pump();
+        c.render_gpu(DT);
+        c.pointer_button(true);
+        c.times = Default::default();
+        for k in 0..200 {
+            c.pointer_move(x + (k as f32 * 3.0) % 400.0, y + (k as f32 * 2.0) % 200.0);
+            c.pump();
+            c.render_gpu(DT);
+            c.pointer_shown();
+        }
+        c.pointer_button(false);
+        let mut t = std::mem::take(&mut c.times);
+        t.force_roll();
+        println!("{}x{}, moving {name}:\n{}", c.canvas.pm.width(), c.canvas.pm.height(), t.report.join("\n"));
+        c.render_gpu(DT);
+    }
+}

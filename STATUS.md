@@ -256,3 +256,13 @@ redraw only what changed (the sound visualizer redraws every window up to 30 tim
   login apps the first time.
 - Not tried on a real display. If it still takes long: send the `startup:` lines of `session.log`, and
   `journalctl -b -u greetd` from the same login.
+
+### Round 41 follow-up — owner: window lag
+- Measured moving a window (1080p / 4K, RTX 3060): an app's window alone 0.9 + 0.3 ms / 2.5 + 0.5 ms (drawing + composing),
+  so the desktop is not the limit there. With a window the desktop draws itself (Settings) open it is 3.3 / 8.8 ms:
+  that window is redrawn on the processor every frame, even while another one is moved.
+- [x] Smaller see-through boxes (from 2,500 px²) use the straight-loop blend too (a 400×48 box 59 → 36 µs)
+- [x] `bench_window_drag` (by hand): `GLASS_BENCH_SIZE=3840x2160 cargo test --release -p glass-compositor --test e2e -- --ignored --nocapture bench_window_drag`
+- [ ] Not done: reusing the last frame's layers of windows the desktop draws itself while another window is moved
+  (the one change that would remove most of that 8.8 ms), and sharing the glass blur between panes that do not overlap
+  (the likely cost on an integrated graphics chip). Both need the owner's frame times first (About → Speed).
