@@ -2569,3 +2569,22 @@ fn bench_desktop_frame_cost() {
     t.force_roll();
     println!("{}x{}:\n{}", c.canvas.pm.width(), c.canvas.pm.height(), t.report.join("\n"));
 }
+
+#[test]
+fn an_idle_compositor_sleeps_until_something_wakes_it() {
+    let mut c = setup("sleepy");
+    for _ in 0..30 {
+        c.pump();
+        c.render_frame(16.0);
+    }
+    let ms = |c: &Compositor, busy| c.sleep_for(busy).as_millis();
+    assert_eq!(ms(&c, true), 0, "a screen waiting for drawing does not sleep");
+    c.invalidate();
+    assert_eq!(ms(&c, false), 3, "something to draw: look again soon");
+    for _ in 0..40 {
+        c.pump();
+        c.render_frame(16.0);
+    }
+    assert_eq!(ms(&c, false), 25, "nothing to do: sleep until woken (or 25 ms for its own timers)");
+    assert_eq!(c.wake_fds().len(), 3, "clients, helpers and new connections wake it");
+}

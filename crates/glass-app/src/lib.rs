@@ -69,6 +69,24 @@ pub trait Program {
     fn requests(&mut self) -> Vec<Request>;
 }
 
+/// How `now` differs from `before` (rows of `stride` bytes): `Some(None)` not at all, `Some(Some((x0, y0, x1, y1)))` in
+/// that pixel rectangle, `None` when there is no earlier picture of this size to compare with.
+fn changed(before: &[u8], now: &[u8], stride: usize, rows: usize) -> Option<Option<(u32, u32, u32, u32)>> {
+    if before.len() != now.len() || stride == 0 || now.len() != stride * rows {
+        return None;
+    }
+    let (mut y0, mut y1, mut x0, mut x1) = (u32::MAX, 0, u32::MAX, 0);
+    for (y, (a, b)) in before.chunks_exact(stride).zip(now.chunks_exact(stride)).enumerate() {
+        if a == b {
+            continue;
+        }
+        let first = a.iter().zip(b).position(|(p, q)| p != q).unwrap_or(0) as u32 / 4;
+        let last = a.iter().zip(b).rposition(|(p, q)| p != q).unwrap_or(0) as u32 / 4;
+        (y0, y1, x0, x1) = (y0.min(y as u32), y as u32 + 1, x0.min(first), x1.max(last + 1));
+    }
+    Some((y1 > 0).then_some((x0, y0, x1, y1)))
+}
+
 /// The session clipboard as text.
 pub mod clipboard {
     use std::io::Read;
@@ -140,6 +158,8 @@ struct Host<P: Program> {
     pointer: (f32, f32),
     /// A mouse button is held.
     down: u32,
+    /// The pixels of the picture last handed to the desktop (to see what changed, and to send only that).
+    shown: Vec<u8>,
     /// Pointer movement not yet drawn: when it began and when it last went on.
     stale: Option<(Instant, Instant)>,
     /// The pointer shape last asked for.
@@ -219,15 +239,32 @@ impl<P: Program> Host<P> {
         self.point();
         glass_ui::sound::flush();
         if let Some(s) = self.surface.as_mut() {
+            let data = self.canvas.pm.data();
+            let (stride, rows) = (size.width as usize * 4, size.height as usize);
+            // what changed since the picture the desktop has: a picture like the last one is not sent again, and a
+            // small change is sent as a small region (the desktop then uploads only that)
+            let damage = changed(&self.shown, data, stride, rows);
+            if damage == Some(None) {
+                return self.draw_end(&win);
+            }
             s.resize(w, h).ok();
             if let Ok(mut buf) = s.buffer_mut() {
-                for (dst, px) in buf.iter_mut().zip(self.canvas.pm.data().chunks_exact(4)) {
-                    // the top byte carries alpha: Nacre shows its glass through the see-through parts
-                    *dst = (px[3] as u32) << 24 | (px[0] as u32) << 16 | (px[1] as u32) << 8 | px[2] as u32;
+                // (the top byte carries alpha: Nacre shows its glass through the see-through parts)
+                for (dst, px) in buf.iter_mut().zip(data.chunks_exact(4)) {
+                    let v = u32::from_le_bytes([px[0], px[1], px[2], px[3]]);
+                    *dst = (v & 0xff00ff00) | (v & 0xff) << 16 | (v >> 16) & 0xff;
                 }
-                buf.present().ok();
+                match damage.flatten().and_then(|(x0, y0, x1, y1)| Some(softbuffer::Rect { x: x0, y: y0, width: std::num::NonZeroU32::new(x1 - x0)?, height: std::num::NonZeroU32::new(y1 - y0)? })) {
+                    Some(r) => buf.present_with_damage(&[r]).ok(),
+                    None => buf.present().ok(),
+                };
+                self.shown.clear();
+                self.shown.extend_from_slice(data);
             }
         }
+        self.draw_end(&win);
+    }
+    fn draw_end(&mut self, win: &Window) {
         let t = self.program.title();
         if t != self.title {
             win.set_title(&t);
@@ -374,8 +411,24 @@ pub fn run(mut program: impl Program) -> Result<(), String> {
     program.theme(&settings);
     let el = EventLoop::new().map_err(|e| format!("cannot open a window (needs a Wayland or X11 display): {e}"))?;
     let (w, h) = program.initial_size();
-    let mut host = Host { dnd: None, program, canvas: Canvas::new(w as u32, h as u32), window: None, surface: None, mods: Mods::default(), pointer: (-1.0, -1.0), down: 0, stale: None, shape: "default", title: String::new(), themed: Instant::now(), settings };
+    let mut host = Host { dnd: None, program, canvas: Canvas::new(w as u32, h as u32), window: None, surface: None, mods: Mods::default(), pointer: (-1.0, -1.0), down: 0, shown: vec![], stale: None, shape: "default", title: String::new(), themed: Instant::now(), settings };
     host.follow_settings(true);
     // the display going away (the session ending) is a normal way to finish, not a crash
     el.run_app(&mut host).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::changed;
+    #[test]
+    fn only_what_changed_is_sent() {
+        let (w, h) = (8usize, 6usize);
+        let a = vec![0u8; w * h * 4];
+        assert_eq!(changed(&[], &a, w * 4, h), None, "nothing to compare with yet");
+        assert_eq!(changed(&a, &a, w * 4, h), Some(None), "the same picture again");
+        let mut b = a.clone();
+        b[(2 * w + 3) * 4 + 1] = 9;
+        b[(4 * w + 6) * 4 + 3] = 9;
+        assert_eq!(changed(&a, &b, w * 4, h), Some(Some((3, 2, 7, 5))));
+    }
 }

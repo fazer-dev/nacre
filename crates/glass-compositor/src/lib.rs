@@ -210,7 +210,11 @@ pub struct State {
     inhibitors: Vec<WlSurface>,
     next_id: u32,
     events: Vec<ClientEvent>,
-    frame_callbacks: Vec<WlCallback>,
+    /// Apps waiting to be told they may draw again, with the window each belongs to.
+    frame_callbacks: Vec<(WlCallback, Option<u32>)>,
+    /// Windows nobody can see (minimized): their callbacks come only now and then, so that they do not draw for nothing.
+    hidden_ids: Vec<u32>,
+    hidden_sent: std::time::Instant,
     start: Instant,
     kbd_focus: Option<u32>,
     /// Human-readable protocol log (kept for evidence). Only the newest lines are kept: a session runs for weeks.
@@ -261,7 +265,8 @@ impl State {
             let cur = guard.current();
             (cur.buffer.take(), std::mem::take(&mut cur.frame_callbacks), cur.buffer_scale.max(1) as f32, src, dst)
         });
-        self.frame_callbacks.extend(callbacks);
+        let owner = self.id_of(&root_of(surface));
+        self.frame_callbacks.extend(callbacks.into_iter().map(|c| (c, owner)));
         let preferred = self.ui_scale as f32;
         match assign {
             Some(BufferAssignment::NewBuffer(buf)) => {
@@ -302,7 +307,8 @@ impl State {
     /// like any other: the installer and first-start setup never have a screenful of pixels copied by the processor.
     fn ingest_gpu(&mut self, surface: &WlSurface) {
         let callbacks = with_states(surface, |st| std::mem::take(&mut st.cached_state.get::<SurfaceAttributes>().current().frame_callbacks));
-        self.frame_callbacks.extend(callbacks);
+        let owner = self.id_of(&root_of(surface));
+        self.frame_callbacks.extend(callbacks.into_iter().map(|c| (c, owner)));
         let role = smithay::wayland::compositor::get_role(surface);
         // looked up before the surface's state is locked below (the root may be this very surface)
         let alpha_in_x = surfaces::ALPHA_IN_X_APPS.contains(&State::app_id_of(&root_of(surface)).as_str());
@@ -750,6 +756,14 @@ impl XdgShellHandler for State {
         }
     }
 }
+/// How often an app nobody can see is told it may draw.
+const HIDDEN_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Callbacks to answer now, and those to keep: the ones of hidden windows wait unless it is their turn.
+fn split_callbacks<T>(list: Vec<(T, Option<u32>)>, hidden: impl Fn(Option<u32>) -> bool, due: bool) -> (Vec<(T, Option<u32>)>, Vec<(T, Option<u32>)>) {
+    list.into_iter().partition(|(_, o)| due || !hidden(*o))
+}
+
 /// The engine's popup (the candidate list) is accepted but not drawn yet: composing text works, a candidate window does not.
 impl smithay::wayland::input_method::InputMethodHandler for State {
     fn new_popup(&mut self, _surface: smithay::wayland::input_method::PopupSurface) {}
@@ -921,6 +935,7 @@ pub struct Compositor {
     /// Frames actually drawn (idle frames are skipped).
     pub frames_drawn: u64,
     pub times: times::Times,
+    turns: u32,
     /// When the pointer first moved without the screen being told yet.
     pointer_since: Option<std::time::Instant>,
     /// Frames made without drawing the desktop again.
@@ -1029,6 +1044,8 @@ impl Compositor {
             next_id: 1,
             events: vec![],
             frame_callbacks: vec![],
+            hidden_ids: vec![],
+            hidden_sent: std::time::Instant::now(),
             start: Instant::now(),
             kbd_focus: None,
             log: vec![],
@@ -1070,7 +1087,7 @@ impl Compositor {
             Box::new(glass_shell::services::SystemBackend::new())
         };
         desktop.attach_services(glass_shell::services::Services::start(backend));
-        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, cursors: Default::default(), outputs: vec![], managed_outputs: vec![], frames_drawn: 0, frames_composed: 0, times: Default::default(), pointer_since: None, content: false, kept: Default::default(), drawn_at: std::time::Instant::now(), pointer_stale: None, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None, desktop_buttons: vec![], settings_looked: std::time::Instant::now() })
+        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, cursors: Default::default(), outputs: vec![], managed_outputs: vec![], frames_drawn: 0, frames_composed: 0, times: Default::default(), turns: 0, pointer_since: None, content: false, kept: Default::default(), drawn_at: std::time::Instant::now(), pointer_stale: None, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None, desktop_buttons: vec![], settings_looked: std::time::Instant::now() })
     }
 
     /// Compose on the GPU from now on (call before any client connects): clients get the GPU's buffer formats,
@@ -1162,8 +1179,27 @@ impl Compositor {
             self.times.add(times::Phase::Pointer, t.elapsed());
         }
     }
+    /// Handles that become readable when a client or a helper has something for the compositor, so that an idle desktop
+    /// can sleep until then instead of looking every few milliseconds.
+    pub fn wake_fds(&mut self) -> Vec<std::os::fd::OwnedFd> {
+        use std::os::fd::AsFd;
+        [self.display.backend().poll_fd().try_clone_to_owned(), self.event_loop.as_fd().try_clone_to_owned(), self.listener.as_fd().try_clone_to_owned()].into_iter().flatten().collect()
+    }
+    /// How long the display loop may sleep: not at all while a screen waits for drawing, briefly while apps wait for a
+    /// frame callback, else until something is sent to the compositor (and now and then for its own timers).
+    pub fn sleep_for(&self, busy: bool) -> std::time::Duration {
+        std::time::Duration::from_millis(if busy { 0 } else if self.frame_callbacks_waiting() || self.dirty || self.was_animating { 3 } else { 25 })
+    }
+    /// One turn of the display loop (counted for the report of wake-ups a second).
+    pub fn note_turn(&mut self) {
+        self.turns += 1;
+    }
     /// Once every few seconds: print the timings and hand them to Settings (the readout redraws when they change).
     pub fn roll_times(&mut self) {
+        if self.times.since_roll() >= 5.0 {
+            self.times.wakeups = self.turns as f32 / self.times.since_roll();
+            self.turns = 0;
+        }
         if self.times.roll() {
             println!("frames: {}", self.times.report.join("; "));
             if self.desktop.frame_report != self.times.report {
@@ -1306,6 +1342,7 @@ impl Compositor {
             self.desktop.paste_text(Some(text));
             self.dirty = true;
         }
+        self.state.hidden_ids = self.desktop.hidden_externals();
         let events: Vec<ClientEvent> = self.state.events.drain(..).collect();
         for ev in events {
             // a window's next frame (and the empty list of pop-ups that comes with it) leaves the desktop as it was
@@ -1582,7 +1619,15 @@ impl Compositor {
     /// Let clients draw their next frame.
     pub fn send_frame_callbacks(&mut self) {
         let t = self.state.time_ms();
-        for cb in self.state.frame_callbacks.drain(..) {
+        let due = self.state.hidden_sent.elapsed() >= HIDDEN_EVERY;
+        if due {
+            self.state.hidden_sent = std::time::Instant::now();
+        }
+        let hidden = std::mem::take(&mut self.state.hidden_ids);
+        let (send, keep) = split_callbacks(std::mem::take(&mut self.state.frame_callbacks), |o| o.is_some_and(|id| hidden.contains(&id)), due);
+        self.state.hidden_ids = hidden;
+        self.state.frame_callbacks = keep;
+        for (cb, _) in send {
             cb.done(t);
         }
         let _ = self.display.flush_clients();
@@ -1656,9 +1701,10 @@ impl Compositor {
         self.apply_keyboard_settings();
         let _ = self.display.flush_clients();
     }
-    /// Clients are waiting to be told they may draw again.
+    /// Clients are waiting to be told they may draw again (an app nobody sees waits for its turn, every half second).
     pub fn frame_callbacks_waiting(&self) -> bool {
-        !self.state.frame_callbacks.is_empty()
+        let s = &self.state;
+        s.frame_callbacks.iter().any(|(_, o)| !o.is_some_and(|id| s.hidden_ids.contains(&id))) || (!s.frame_callbacks.is_empty() && s.hidden_sent.elapsed() >= HIDDEN_EVERY)
     }
 
     // ---- input from the frontend ----
@@ -1943,5 +1989,19 @@ impl Compositor {
     }
     pub fn display_handle(&self) -> &DisplayHandle {
         &self.state.dh
+    }
+}
+
+#[cfg(test)]
+mod callback_tests {
+    use super::split_callbacks;
+    #[test]
+    fn a_window_nobody_sees_waits_for_its_turn() {
+        let list = vec![("a", Some(1)), ("b", Some(2)), ("c", None)];
+        let hidden = |o: Option<u32>| o == Some(2);
+        let (send, keep) = split_callbacks(list.clone(), hidden, false);
+        assert_eq!((send.iter().map(|x| x.0).collect::<Vec<_>>(), keep.iter().map(|x| x.0).collect::<Vec<_>>()), (vec!["a", "c"], vec!["b"]));
+        let (send, keep) = split_callbacks(list, hidden, true);
+        assert_eq!((send.len(), keep.len()), (3, 0), "its turn: everyone");
     }
 }

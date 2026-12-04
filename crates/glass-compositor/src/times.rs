@@ -21,11 +21,13 @@ pub struct Times {
     since: Instant,
     /// The last report, one line per part.
     pub report: Vec<String>,
+    /// Turns of the display loop a second, as last counted (set by the compositor just before a report).
+    pub wakeups: f32,
 }
 
 impl Default for Times {
     fn default() -> Times {
-        Times { samples: Default::default(), since: Instant::now(), report: vec![] }
+        Times { samples: Default::default(), since: Instant::now(), report: vec![], wakeups: 0.0 }
     }
 }
 
@@ -39,6 +41,9 @@ impl Times {
         if v.len() < 5000 {
             v.push(d.as_secs_f32() * 1000.0);
         }
+    }
+    pub fn since_roll(&self) -> f32 {
+        self.since.elapsed().as_secs_f32()
     }
     /// The report now (by hand and in tests).
     pub fn force_roll(&mut self) {
@@ -59,6 +64,9 @@ impl Times {
             v.sort_by(|a, b| a.total_cmp(b));
             lines.push(format!("{name}: {:.1} ms typical, 95% under {:.1}, slowest {:.1} ({} times)", percentile(v, 0.5), percentile(v, 0.95), v[v.len() - 1], v.len()));
             v.clear();
+        }
+        if self.wakeups > 0.0 {
+            lines.push(format!("Wake-ups: {:.0} a second", self.wakeups));
         }
         let changed = lines != self.report && !lines.is_empty();
         if !lines.is_empty() {

@@ -49,4 +49,9 @@ Measured on an RTX 3060, 4K, pointer moving over the desktop, a redraw each time
 | | Desktop drawing | Composing | Pointer wait |
 |---|---|---|---|
 | Before | 2.6 ms bare, 14.9 ms with Settings open | 5.3 / 6.5 ms | 7.9 / 21.5 ms |
-| After | 1.0 ms bare, 11.3 ms with Settings open | 0.3 / 0.9 ms | 1.3 / 12.2 ms |
+| After | 0.9 ms bare, 7.4 ms with Settings open | 0.2 / 0.9 ms | 1.2 / 8.3 ms |
+
+Later changes: large see-through boxes are blended in a straight loop (a 2400×1500 box 9.5 → 1.6 ms, wide vector
+instructions when the processor has them); apps send a picture only if it differs from the last, and only the changed
+region; the display loop sleeps up to 25 ms when idle and is woken by clients (Settings → About → Speed shows
+"Wake-ups a second"); apps of minimized windows get their frame callbacks every half second.

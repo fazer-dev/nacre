@@ -234,6 +234,13 @@ redraw only what changed (the sound visualizer redraws every window up to 30 tim
 - [x] Merged with Round 40 from the laptop (pointer thread, wallpaper version, background cache): the laptop's
   versions of the wallpaper and picture-hashing changes were kept, mine were dropped as the same idea. The pointer
   thread is theirs and, as they recorded, was only tried with stand-ins.
-- [ ] Open: a 4K window drawn by the desktop itself (Settings) still costs about 11 ms of processor drawing
-  (large translucent fills under a clip mask); windows of separate apps are not drawn by the desktop.
+- [x] Large see-through boxes blended in a straight loop (also under rounded clips): Settings at 4K 11 → 7.4 ms drawing
+- [x] Idle display loop sleeps until woken (clients, helpers) instead of every 3 ms; report line "Wake-ups a second"
+- [x] Apps send a frame only when it differs, and only the changed region; bulk colour conversion
+- [x] Frame callbacks of minimized windows every 500 ms instead of every frame
+- [ ] Not done: caching a desktop-drawn window's drawing when nothing in it changed; moving Settings and the other
+  desktop-drawn windows into their own app processes; drawing layers on several cores (windows of separate apps are
+  not drawn by the desktop at all)
+- Checked here: compositor 67, interface library 113, app host 2 tests; the idle-sleep and hidden-window parts only with
+  unit tests (the display loop itself cannot be run without a display)
 - [ ] On the owner's screen: frame times with the readout on

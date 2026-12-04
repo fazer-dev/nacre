@@ -754,6 +754,10 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
         Err(e) => eprintln!("kms: cannot watch for display changes ({e}); the screen size is fixed for this session"),
     }
     // children inherit the compositor's environment; the helper program (if any) starts once the display is up
+    // an idle desktop sleeps until a client or a helper has something to say
+    for fd in runner.comp.wake_fds() {
+        let _ = h.insert_source(Generic::new(fd, Interest::READ, PollMode::Level), |_, _, _| Ok(smithay::reexports::calloop::PostAction::Continue));
+    }
     let mut child = None;
     let end = opts.seconds.map(|s| Instant::now() + Duration::from_secs_f64(s));
     let mut last = Instant::now();
@@ -763,7 +767,8 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
     let mut spawned = false;
     while !runner.quit && end.map(|e| Instant::now() < e).unwrap_or(true) {
         // wake up on input / vblank; the short timeout also services Wayland clients and Xwayland
-        el.dispatch(Some(Duration::from_millis(3)), &mut runner).map_err(|e| format!("loop: {e}"))?;
+        el.dispatch(Some(runner.comp.sleep_for(false)), &mut runner).map_err(|e| format!("loop: {e}"))?;
+        runner.comp.note_turn();
         runner.comp.pump();
         if runner.comp.quit_requested() {
             break;

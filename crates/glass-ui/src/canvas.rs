@@ -200,6 +200,44 @@ pub struct Canvas {
     pool: Vec<Pixmap>,
 }
 
+/// `src` (premultiplied) over a row of premultiplied pixels, when `inv` = 255 − its alpha.
+fn blend_over(row: &mut [u8], src: [u8; 4], inv: u16) {
+    // 16-bit words hold two channels each, so that the processor's ordinary vector instructions do this a wide step at a time
+    let words = [u16::from(src[0]) | u16::from(src[1]) << 8, u16::from(src[2]) | u16::from(src[3]) << 8];
+    #[inline(always)]
+    fn go(row: &mut [u8], words: [u16; 2], inv: u16) {
+        let div255 = |x: u16| (x + 128 + ((x + 128) >> 8)) >> 8;
+        // SAFETY: any bytes are valid u16s, and `align_to` hands out the aligned middle correctly
+        let (head, mid, tail) = unsafe { row.align_to_mut::<u16>() };
+        if !head.is_empty() || !tail.is_empty() {
+            // (never, for a pixmap's own memory: byte by byte, to be safe)
+            for (i, d) in row.iter_mut().enumerate() {
+                let s = if i % 2 == 0 { words[(i / 2) % 2] & 0xff } else { words[(i / 2) % 2] >> 8 };
+                *d = (s + div255(u16::from(*d) * inv)).min(255) as u8;
+            }
+            return;
+        }
+        for pair in mid.chunks_exact_mut(2) {
+            for k in 0..2 {
+                let v = pair[k];
+                pair[k] = (div255((v & 0xff) * inv) | div255((v >> 8) * inv) << 8) + words[k];
+            }
+        }
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        #[target_feature(enable = "avx2")]
+        unsafe fn wide(row: &mut [u8], words: [u16; 2], inv: u16) {
+            go(row, words, inv)
+        }
+        if std::is_x86_feature_detected!("avx2") {
+            // SAFETY: the processor has AVX2 (just asked)
+            return unsafe { wide(row, words, inv) };
+        }
+    }
+    go(row, words, inv)
+}
+
 pub fn rrect_path(r: Rect, rad: f32) -> Path {
     let rad = rad.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
     let k = 0.5523 * rad;
@@ -465,7 +503,85 @@ impl Canvas {
         if c[3] >= 100 {
             self.audit_cover(r);
         }
+        if self.fill_rrect_fast(r, rad, c) {
+            return;
+        }
         self.pm.fill_path(&rrect_path(r, rad), &paint_color(c), FillRule::Winding, self.xf(), self.mask.as_ref());
+    }
+    /// A big see-through box: its middle (all of it but the rounded ends and the sides' last pixels) is blended in a
+    /// straight loop, several times faster than the general path fill, and only the ends and edges take the path fill.
+    /// False (nothing drawn) when the box is small or solid. Under rounded clips the rows near their ends take the path fill.
+    fn fill_rrect_fast(&mut self, r: Rect, rad: f32, c: Rgba) -> bool {
+        let a = c[3] as u16;
+        if a == 0 || a == 255 || r.w * r.h < 40_000.0 {
+            return false;
+        }
+        let rad = rad.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
+        let (ox, oy) = (self.origin.0, self.origin.1);
+        let (x0, y0, x1, y1) = (r.x - ox, r.y - oy, r.right() - ox, r.bottom() - oy);
+        let (mut top, mut bot) = ((y0 + rad).ceil(), (y1 - rad).floor());
+        // a rounded clip only cuts into its corners: the rows at its ends are left to the path fill
+        for &(_, b0, _, d0, kr) in &self.clip {
+            if kr > 0.0 {
+                top = top.max((b0 - oy as i32) as f32 + kr.ceil());
+                bot = bot.min((d0 - oy as i32) as f32 - kr.ceil());
+            }
+        }
+        if bot - top < 8.0 || x1 - x0 < 8.0 {
+            return false;
+        }
+        let k = 0.5523 * rad;
+        let paint = paint_color(c);
+        let (mask, id) = (self.mask.as_ref(), Transform::identity());
+        let mut pb = PathBuilder::new();
+        pb.move_to(x0, top);
+        pb.line_to(x0, y0 + rad);
+        pb.cubic_to(x0, y0 + rad - k, x0 + rad - k, y0, x0 + rad, y0);
+        pb.line_to(x1 - rad, y0);
+        pb.cubic_to(x1 - rad + k, y0, x1, y0 + rad - k, x1, y0 + rad);
+        pb.line_to(x1, top);
+        pb.close();
+        if let Some(p) = pb.finish() {
+            self.pm.fill_path(&p, &paint, FillRule::Winding, id, mask);
+        }
+        let mut pb = PathBuilder::new();
+        pb.move_to(x1, bot);
+        pb.line_to(x1, y1 - rad);
+        pb.cubic_to(x1, y1 - rad + k, x1 - rad + k, y1, x1 - rad, y1);
+        pb.line_to(x0 + rad, y1);
+        pb.cubic_to(x0 + rad - k, y1, x0, y1 - rad + k, x0, y1 - rad);
+        pb.line_to(x0, bot);
+        pb.close();
+        if let Some(p) = pb.finish() {
+            self.pm.fill_path(&p, &paint, FillRule::Winding, id, mask);
+        }
+        // the sides' last pixels, when the edges fall between pixels
+        for (l, rr) in [(x0, x0.ceil()), (x1.floor(), x1)] {
+            if rr > l {
+                if let Some(rect) = tiny_skia::Rect::from_ltrb(l, top, rr, bot) {
+                    self.pm.fill_path(&PathBuilder::from_rect(rect), &paint, FillRule::Winding, id, mask);
+                }
+            }
+        }
+        // the middle, inside every clip
+        let (w, h) = (self.pm.width() as i32, self.pm.height() as i32);
+        let mut area = (0, 0, w, h);
+        for &(a0, b0, c0, d0, _) in &self.clip {
+            area = (area.0.max(a0 - ox as i32), area.1.max(b0 - oy as i32), area.2.min(c0 - ox as i32), area.3.min(d0 - oy as i32));
+        }
+        let (xa, xb) = ((x0.ceil() as i32).max(area.0), (x1.floor() as i32).min(area.2));
+        let (ya, yb) = ((top as i32).max(area.1), (bot as i32).min(area.3));
+        if xa < xb && ya < yb {
+            // premultiplied source, and how much of what is underneath stays
+            let s = [c[0], c[1], c[2]].map(|v| ((v as u16 * a + 127) / 255) as u8);
+            let src = [s[0], s[1], s[2], c[3]];
+            let inv = 255 - a;
+            let data = self.pm.data_mut();
+            for y in ya..yb {
+                blend_over(&mut data[(y * w + xa) as usize * 4..(y * w + xb) as usize * 4], src, inv);
+            }
+        }
+        true
     }
     fn stroke_rrect_p(&mut self, r: Rect, rad: f32, w: f32, c: Rgba) {
         self.touched = true;
@@ -1867,5 +1983,62 @@ mod lettering_tests {
         assert_eq!(c.text_width("Nacre widgets", 14.0, false), plain);
         c.end_lettering();
         assert_eq!((c.text_width("Nacre widgets", 14.0, false), c.lettering_scale()), (plain, 1.0));
+    }
+}
+
+#[cfg(test)]
+mod fill_tests {
+    use super::*;
+    /// The straight-loop fill gives what the general path fill gives, to within a rounding step, and is much quicker.
+    #[test]
+    fn a_big_see_through_box_is_filled_as_the_path_fill_would() {
+        for (r, rad, col, clip) in [
+            (Rect::new(40.0, 30.0, 300.0, 200.0), 14.0, [255, 255, 255, 30], None),
+            (Rect::new(40.5, 30.25, 299.3, 200.6), 22.0, [20, 120, 220, 140], None),
+            (Rect::new(10.0, 10.0, 360.0, 240.0), 28.0, [250, 90, 40, 70], Some(Rect::new(60.0, 50.0, 200.0, 150.0))),
+            (Rect::new(10.0, 10.0, 360.0, 260.0), 12.0, [250, 90, 40, 70], Some(Rect::new(30.0, 20.0, 330.0, 250.0))),
+        ] {
+            let mut backdrop = Canvas::new(400, 300);
+            for (i, b) in backdrop.pm.data_mut().iter_mut().enumerate() {
+                *b = if i % 4 == 3 { 255 } else { (i * 7 % 251) as u8 };
+            }
+            let (mut fast, mut slow) = (Canvas::new(400, 300), Canvas::new(400, 300));
+            fast.pm.data_mut().copy_from_slice(backdrop.pm.data());
+            slow.pm.data_mut().copy_from_slice(backdrop.pm.data());
+            if let Some(c) = clip {
+                // (the last case has rounded ends)
+                let rad = if c.w > 320.0 { 26.0 } else { 0.0 };
+                fast.push_clip_rounded_p(c, rad);
+                slow.push_clip_rounded_p(c, rad);
+            }
+            assert!(fast.fill_rrect_fast(r, rad, col), "the fast path takes it");
+            slow.pm.fill_path(&rrect_path(r, rad), &paint_color(col), FillRule::Winding, slow.xf(), slow.mask.as_ref());
+            let worst = fast.pm.data().iter().zip(slow.pm.data()).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+            assert!(worst <= 2, "{r:?}: differs by {worst}");
+        }
+    }
+    #[test]
+    #[ignore]
+    fn bench_blend_row() {
+        let mut data = vec![77u8; 2400 * 1500 * 4];
+        let t = std::time::Instant::now();
+        for _ in 0..20 {
+            for row in data.chunks_exact_mut(2400 * 4) {
+                blend_over(row, [30, 30, 30, 30], 225);
+            }
+        }
+        println!("straight blend of 2400x1500: {:.2} ms", t.elapsed().as_secs_f32() * 50.0);
+    }
+    #[test]
+    #[ignore]
+    fn bench_fills() {
+        let mut c = Canvas::new(3840, 2160);
+        let r = Rect::new(500.0, 300.0, 2400.0, 1500.0);
+        c.fill_rrect_p(r, 28.0, [255, 255, 255, 30]);
+        let t = std::time::Instant::now();
+        for _ in 0..20 {
+            c.fill_rrect_p(r, 28.0, [255, 255, 255, 30]);
+        }
+        println!("translucent 2400x1500: {:.2} ms", t.elapsed().as_secs_f32() * 50.0);
     }
 }

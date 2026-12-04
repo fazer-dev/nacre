@@ -621,6 +621,10 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
         }
         Err(e) => eprintln!("kms: cannot watch for display changes ({e})"),
     }
+    // an idle desktop sleeps until a client or a helper has something to say
+    for fd in r.comp.wake_fds() {
+        let _ = h.insert_source(smithay::reexports::calloop::generic::Generic::new(fd, smithay::reexports::calloop::Interest::READ, smithay::reexports::calloop::Mode::Level), |_, _, _| Ok(smithay::reexports::calloop::PostAction::Continue));
+    }
     let mut child = None;
     let end = opts.seconds.map(|s| Instant::now() + Duration::from_secs_f64(s));
     let mut last = Instant::now();
@@ -637,7 +641,8 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
         }
         // wake on input and vertical blank; the short timeout also serves Wayland clients and Xwayland
         let busy = r.screens.iter().any(|s| s.dirty && !s.pending);
-        el.dispatch(Some(Duration::from_millis(if busy { 0 } else { 3 })), &mut r).map_err(|e| format!("loop: {e}"))?;
+        el.dispatch(Some(r.comp.sleep_for(busy)), &mut r).map_err(|e| format!("loop: {e}"))?;
+        r.comp.note_turn();
         r.comp.pump();
         if r.comp.quit_requested() {
             break;

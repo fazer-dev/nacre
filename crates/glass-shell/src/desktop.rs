@@ -1493,6 +1493,10 @@ impl Desktop {
         }
     }
     /// Tell clients whose maximized or tiled state changed (ahead of any new size).
+    /// Hosted windows nobody can see (minimized).
+    pub fn hidden_externals(&self) -> Vec<u32> {
+        self.windows.iter().filter(|w| w.minimized).filter_map(|w| if let AppKind::External(id) = w.app { Some(id) } else { None }).collect()
+    }
     pub(crate) fn sync_states(&mut self) {
         for w in &self.windows {
             let AppKind::External(id) = w.app else { continue };
