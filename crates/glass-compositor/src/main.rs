@@ -92,6 +92,43 @@ fn spawn_client(comp: &Compositor, argv: &[String]) -> Option<Child> {
     cmd.args(args).env("WAYLAND_DISPLAY", &comp.socket_name).env_remove("DISPLAY").envs(comp.x_display().map(|n| ("DISPLAY", format!(":{n}")))).spawn().map_err(|e| eprintln!("spawn {prog}: {e}")).ok()
 }
 
+/// Services still being started (the login apps wait for them, so that they find the tray and the notification service).
+static PENDING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Start a service that talks to another program on a thread of its own, and attach it to the desktop when it is ready:
+/// the first picture does not wait for the other program. 
+fn later<T: Send + 'static>(comp: &mut Compositor, what: &'static str, work: impl FnOnce() -> Result<T, String> + Send + 'static, attach: impl FnOnce(&mut glass_shell::desktop::Desktop, T) + 'static) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (tx, rx) = std::sync::mpsc::channel();
+    PENDING.fetch_add(1, SeqCst);
+    std::thread::spawn(move || {
+        let t = Instant::now();
+        let r = work();
+        println!("startup: {what} took {} ms", t.elapsed().as_millis());
+        let _ = tx.send(r);
+    });
+    let mut attach = Some(attach);
+    comp.start_later(Box::new(move |d| match rx.try_recv() {
+        Ok(Ok(v)) => {
+            if let Some(a) = attach.take() {
+                a(d, v);
+            }
+            PENDING.fetch_sub(1, SeqCst);
+            true
+        }
+        Ok(Err(e)) => {
+            eprintln!("{what}: {e}");
+            PENDING.fetch_sub(1, SeqCst);
+            true
+        }
+        Err(std::sync::mpsc::TryRecvError::Empty) => false,
+        Err(_) => {
+            PENDING.fetch_sub(1, SeqCst);
+            true
+        }
+    }));
+}
+
 /// X11 applications run through Xwayland (when installed).
 fn start_xwayland(comp: &mut Compositor) {
     if std::env::var("GLASS_XWAYLAND").map(|v| v != "0").unwrap_or(true) && !std::env::args().any(|a| a == "--no-xwayland") {
@@ -102,20 +139,16 @@ fn start_xwayland(comp: &mut Compositor) {
     }
 }
 
-/// What a real Nacre session provides to other programs, once its displays exist:
-/// - the activation environment, so services started on demand (portals, file choosers) appear on this desktop;
-/// - Files as the file manager: "Show in folder" in browsers and chat apps (`org.freedesktop.FileManager1`), and the
-///   application that opens folders. Both apply to Nacre only; other desktops keep their own file manager.
 /// The first time someone uses an installed computer, Welcome opens (not on the live medium or in a one-program
 /// session).
-fn first_run_welcome(comp: &Compositor) {
+fn first_run_welcome(socket: &str, kiosk: bool) {
     let welcome = std::env::current_exe().ok().map(|p| p.with_file_name("glass-welcome")).filter(|p| p.is_file());
     let done = glass_ui::settings::config_dir().join("welcome-done");
     let live = std::path::Path::new("/run/archiso").exists();
-    let Some(welcome) = welcome.filter(|_| !done.exists() && !live && !comp.desktop.kiosk) else { return };
+    let Some(welcome) = welcome.filter(|_| !done.exists() && !live && !kiosk) else { return };
     let mut c = Command::new(welcome);
     glass_shell::links::apply_env(&mut c);
-    c.env("WAYLAND_DISPLAY", &comp.socket_name).stdin(std::process::Stdio::null());
+    c.env("WAYLAND_DISPLAY", socket).stdin(std::process::Stdio::null());
     match c.spawn() {
         Ok(mut child) => {
             std::thread::spawn(move || {
@@ -126,6 +159,10 @@ fn first_run_welcome(comp: &Compositor) {
     }
 }
 
+/// What a real Nacre session provides to other programs, once its displays exist:
+/// - the activation environment, so services started on demand (portals, file choosers) appear on this desktop;
+/// - Files as the file manager: "Show in folder" in browsers and chat apps (`org.freedesktop.FileManager1`), and the
+///   application that opens folders. Both apply to Nacre only; other desktops keep their own file manager.
 fn session_services(comp: &Compositor) {
     // this session answers file questions through the portal, so programs are told to ask that way
     glass_shell::links::use_portal_dialogs();
@@ -134,10 +171,16 @@ fn session_services(comp: &Compositor) {
     if let Some(n) = comp.x_display() {
         vars.push(("DISPLAY".into(), format!(":{n}")));
     }
-    let update = Command::new("dbus-update-activation-environment").arg("--systemd").args(vars.iter().map(|(k, v)| format!("{k}={v}"))).stdin(std::process::Stdio::null()).status();
-    if let Err(e) = update {
-        eprintln!("session: cannot update the activation environment: {e}");
-    }
+    // (on a thread: it asks the user's systemd, which may be busy starting the session's other services)
+    let args: Vec<String> = vars.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    PENDING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    std::thread::spawn(move || {
+        let update = glass_compositor::startup::timed("activation environment", || Command::new("dbus-update-activation-environment").arg("--systemd").args(args).stdin(std::process::Stdio::null()).status());
+        if let Err(e) = update {
+            eprintln!("session: cannot update the activation environment: {e}");
+        }
+        PENDING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    });
     let apps = glass_ui::apps::app_dirs();
     if apps.iter().any(|d| d.join("glass-files.desktop").is_file()) && glass_ui::mime::Associations::load().chosen("inode/directory").is_none() {
         if let Err(e) = glass_ui::mime::set_default(&["inode/directory"], "glass-files.desktop") {
@@ -168,9 +211,22 @@ fn start_session(comp: &mut Compositor) {
         session_services(comp);
         // the login apps start only in a real session: a nested window or a test must not start second copies of the
         // host desktop's background programs
-        if std::env::var_os("GLASS_NO_AUTOSTART").is_none() {
-            comp.desktop.run_autostart();
-        }
+        let autostart = std::env::var_os("GLASS_NO_AUTOSTART").is_none();
+        let socket = comp.socket_name.clone();
+        // (they wait, for a few seconds at most, for the services above to be ready)
+        let since = Instant::now();
+        comp.start_later(Box::new(move |d| {
+            if PENDING.load(std::sync::atomic::Ordering::SeqCst) > 0 && since.elapsed() < Duration::from_secs(4) {
+                return false;
+            }
+            glass_compositor::startup::mark("services ready, starting the login apps");
+            if autostart {
+                d.run_autostart();
+                // the first time on a new computer
+                first_run_welcome(&socket, false);
+            }
+            true
+        }));
     }
 }
 
@@ -183,6 +239,7 @@ fn main() {
             Err(e) => eprintln!("could not reset settings: {e}"),
         }
     }
+    glass_compositor::startup::mark("program started");
     let loaded = Settings::load_checked();
     let settings = loaded.settings;
     if o.probe {
@@ -225,19 +282,16 @@ fn main() {
         if !o.kiosk && std::env::var("GLASS_NO_POLKIT").is_err() {
             // administrator prompts (pkexec, installers, disk mounting): this session is its own polkit agent
             match std::env::var("XDG_SESSION_ID") {
-                Ok(sid) => match glass_shell::polkit::start(None, &sid) {
-                    Ok(a) => {
-                        println!("polkit: authentication agent registered for session {sid}");
-                        comp.desktop.polkit = Some(a);
-                    }
-                    Err(e) => eprintln!("polkit: {e}"),
-                },
+                Ok(sid) => later(&mut comp, "polkit", move || glass_shell::polkit::start(None, &sid).map(|a| (sid, a)), |d, (sid, a)| {
+                    println!("polkit: authentication agent registered for session {sid}");
+                    d.polkit = Some(a);
+                }),
                 Err(_) => eprintln!("polkit: no XDG_SESSION_ID (not started by a login manager), so no authentication agent"),
             }
         }
         if !o.kiosk && std::env::var("GLASS_NO_SCREENCAST").is_err() {
             // screen sharing for browsers, calls and recorders: this session is its own xdg-desktop-portal ScreenCast backend
-            match glass_shell::screencast::start(None) {
+            match glass_compositor::startup::timed("screen sharing service", || glass_shell::screencast::start(None)) {
                 Ok(p) => {
                     println!("screen sharing: ScreenCast portal backend ready");
                     comp.desktop.screencast = Some(p);
@@ -247,7 +301,7 @@ fn main() {
         }
         if !o.kiosk && std::env::var("GLASS_NO_TRAY").is_err() {
             // other apps' tray icons: owned early, because programs look for the tray as they start
-            match glass_shell::tray::start(None) {
+            match glass_compositor::startup::timed("tray service", || glass_shell::tray::start(None)) {
                 Ok(t) => {
                     println!("tray: serving org.kde.StatusNotifierWatcher");
                     comp.desktop.attach_tray(t);
@@ -259,17 +313,14 @@ fn main() {
             // devices, pairing questions and received files: this session is BlueZ's pairing agent
             let downloads = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Downloads");
             let options = glass_shell::bluez::Options { system: None, agent: true, receive: Some((None, downloads)) };
-            match glass_shell::bluez::start(options) {
-                Ok(b) => {
-                    println!("bluetooth: following BlueZ");
-                    comp.desktop.attach_bluetooth(b);
-                }
-                Err(e) => eprintln!("bluetooth: {e}"),
-            }
+            later(&mut comp, "bluetooth", move || glass_shell::bluez::start(options), |d, b| {
+                println!("bluetooth: following BlueZ");
+                d.attach_bluetooth(b);
+            });
         }
         if !o.kiosk && std::env::var("GLASS_NO_NOTIFYD").is_err() {
             // other apps' notifications (notify-send, browsers, chat apps): this session owns the notification service
-            match glass_shell::notifyd::start(None) {
+            match glass_compositor::startup::timed("notification service", || glass_shell::notifyd::start(None)) {
                 Ok(d) => {
                     println!("notifications: serving org.freedesktop.Notifications");
                     comp.desktop.notifyd = Some(d);
@@ -291,6 +342,7 @@ fn main() {
             let software_ok = o.gfx == GfxChoice::Gpu || std::env::var("GLASS_GPU").is_ok_and(|v| v == "force");
             glass_compositor::kms_gl::prepare(software_ok).map_err(|e| println!("renderer: the GPU session is not available ({e}); using the CPU")).ok()
         };
+        glass_compositor::startup::mark("graphics ready");
         let result = match prepared {
             Some(p) => glass_compositor::kms_gl::run(p, opts, comp, start_session),
             None => {
@@ -323,7 +375,7 @@ fn main() {
         // testing the session services without a real display (only ever on a private session bus)
         if std::env::var_os("GLASS_SESSION_SERVICES").is_some() {
             session_services(&comp);
-            first_run_welcome(&comp);
+            first_run_welcome(&comp.socket_name, comp.desktop.kiosk);
             std::thread::sleep(Duration::from_millis(400));
         }
         let mut child = spawn_client(&comp, &o.spawn);

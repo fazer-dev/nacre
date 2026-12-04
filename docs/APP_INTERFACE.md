@@ -40,6 +40,11 @@ Drawing uses `glass_ui::Canvas` (tiny-skia on the processor). Pictures, fonts an
   numbers are in Settings and printed as `frames:` lines every five seconds in the session log.
 - *Desktop drawing* (processor), *Composing* (graphics card), *Showing* (handing to the screen), *Pointer wait* (pointer
   moved to the screen being told).
+- Start-up: the session log (`~/.local/state/glass-desktop/session.log`) has `startup:` lines: when each step finished
+  since the program began (`graphics ready`, `first picture shown`, `services ready, starting the login apps`) and how
+  long each service took (`polkit`, `bluetooth`, `tray service`, ...). Services that talk to other programs start on
+  threads and attach when ready, so the first picture does not wait for them. If signing in is slow, the biggest gap
+  between two `startup:` lines (or before the first one, which is the login manager and the session bus) says where.
 - The same on a test GPU, at any size:
   `GLASS_BENCH_SIZE=3840x2160 cargo test --release -p glass-compositor --test e2e -- --ignored --nocapture bench_desktop`
   (`GLASS_BENCH_BARE=1`: no Settings window).

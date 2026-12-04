@@ -8,6 +8,7 @@
 //! Limits (see docs): wl_shm only (no dmabuf/GL clients), no popups, no clipboard, one output.
 pub mod gl;
 pub mod times;
+pub mod startup;
 mod keys;
 pub use keys::HostKey;
 pub mod kms;
@@ -936,6 +937,9 @@ pub struct Compositor {
     pub frames_drawn: u64,
     pub times: times::Times,
     turns: u32,
+    /// Steps of the start-up that finish after the first picture (services that talk to other programs): each is asked
+    /// every turn until it says it is done.
+    late: Vec<Box<dyn FnMut(&mut glass_shell::desktop::Desktop) -> bool>>,
     /// When the pointer first moved without the screen being told yet.
     pointer_since: Option<std::time::Instant>,
     /// Frames made without drawing the desktop again.
@@ -1087,7 +1091,7 @@ impl Compositor {
             Box::new(glass_shell::services::SystemBackend::new())
         };
         desktop.attach_services(glass_shell::services::Services::start(backend));
-        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, cursors: Default::default(), outputs: vec![], managed_outputs: vec![], frames_drawn: 0, frames_composed: 0, times: Default::default(), turns: 0, pointer_since: None, content: false, kept: Default::default(), drawn_at: std::time::Instant::now(), pointer_stale: None, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None, desktop_buttons: vec![], settings_looked: std::time::Instant::now() })
+        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, cursors: Default::default(), outputs: vec![], managed_outputs: vec![], frames_drawn: 0, frames_composed: 0, times: Default::default(), turns: 0, late: vec![], pointer_since: None, content: false, kept: Default::default(), drawn_at: std::time::Instant::now(), pointer_stale: None, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None, desktop_buttons: vec![], settings_looked: std::time::Instant::now() })
     }
 
     /// Compose on the GPU from now on (call before any client connects): clients get the GPU's buffer formats,
@@ -1184,6 +1188,10 @@ impl Compositor {
     pub fn wake_fds(&mut self) -> Vec<std::os::fd::OwnedFd> {
         use std::os::fd::AsFd;
         [self.display.backend().poll_fd().try_clone_to_owned(), self.event_loop.as_fd().try_clone_to_owned(), self.listener.as_fd().try_clone_to_owned()].into_iter().flatten().collect()
+    }
+    /// Add a step that finishes later (see `late`).
+    pub fn start_later(&mut self, f: Box<dyn FnMut(&mut glass_shell::desktop::Desktop) -> bool>) {
+        self.late.push(f);
     }
     /// How long the display loop may sleep: not at all while a screen waits for drawing, briefly while apps wait for a
     /// frame callback, else until something is sent to the compositor (and now and then for its own timers).
@@ -1343,6 +1351,11 @@ impl Compositor {
             self.dirty = true;
         }
         self.state.hidden_ids = self.desktop.hidden_externals();
+        if !self.late.is_empty() {
+            let (desktop, before) = (&mut self.desktop, self.late.len());
+            self.late.retain_mut(|f| !f(desktop));
+            self.dirty |= self.late.len() != before;
+        }
         let events: Vec<ClientEvent> = self.state.events.drain(..).collect();
         for ev in events {
             // a window's next frame (and the empty list of pop-ups that comes with it) leaves the desktop as it was

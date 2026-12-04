@@ -244,3 +244,15 @@ redraw only what changed (the sound visualizer redraws every window up to 30 tim
 - Checked here: compositor 67, interface library 113, app host 2 tests; the idle-sleep and hidden-window parts only with
   unit tests (the display loop itself cannot be run without a display)
 - [ ] On the owner's screen: frame times with the readout on
+
+### Round 41 follow-up — owner: signing in stays on "Signing in…" for a while after updating
+- Cause not yet confirmed (no session log from the laptop here). Before the first picture the session used to wait,
+  one after the other, for polkit (system bus), Bluetooth (system bus; may start bluetooth.service), the activation
+  environment (the user's systemd) and the tray, notification and screen-sharing services.
+- [x] polkit, Bluetooth and the activation environment now start on threads and attach when ready; the login apps wait
+  for them (4 s at most). The first picture no longer waits for any of them.
+- [x] `startup:` lines in the session log: when each step finished and how long each service took.
+- [x] Fixed: Welcome never started in a real session (its start was only in the test path); it now starts with the
+  login apps the first time.
+- Not tried on a real display. If it still takes long: send the `startup:` lines of `session.log`, and
+  `journalctl -b -u greetd` from the same login.

@@ -633,6 +633,7 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
     let mut tinted: Option<(Option<[f32; 3]>, Vec<(crtc::Handle, (u16, u16))>)> = None;
     let mut idle_callbacks = Instant::now();
     let mut spawned = false;
+    let mut first_shown = false;
     let mut want_screenshot = false;
     while !r.quit && end.map(|e| Instant::now() < e).unwrap_or(true) {
         for s in r.screens.iter_mut().filter(|s| s.retry.is_some_and(|t| Instant::now() >= t)) {
@@ -765,6 +766,10 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
         }
         r.comp.update_surface_outputs();
         r.comp.roll_times();
+        if !first_shown && r.screens.iter().any(|s| s.frames > 0) {
+            first_shown = true;
+            crate::startup::mark("first picture shown");
+        }
         if r.stats.3.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(5) {
             let shown: u64 = r.screens.iter().map(|s| s.frames).sum();
             if r.stats.0 > 0 {
