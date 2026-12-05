@@ -11,6 +11,8 @@ fn a_sound_is_written_out_and_played() {
     std::fs::write(&player, "#!/bin/sh\necho \"$1 $2\" >> \"$(dirname \"$0\")/played\"\n").unwrap();
     std::fs::set_permissions(&player, std::fs::Permissions::from_mode(0o755)).unwrap();
     unsafe {
+        // tools/check.sh switches sounds off for the whole run; this test needs them on
+        std::env::remove_var("GLASS_SOUNDS");
         std::env::set_var("GLASS_CACHE_DIR", d.join("cache"));
         std::env::set_var("GLASS_CONFIG_DIR", d.join("config"));
         std::env::set_var("GLASS_SOUND_PLAYER", &player);

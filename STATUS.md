@@ -266,3 +266,6 @@ redraw only what changed (the sound visualizer redraws every window up to 30 tim
 - [ ] Not done: reusing the last frame's layers of windows the desktop draws itself while another window is moved
   (the one change that would remove most of that 8.8 ms), and sharing the glass blur between panes that do not overlap
   (the likely cost on an integrated graphics chip). Both need the owner's frame times first (About → Speed).
+
+### Maintenance 2026-12-04
+- [x] glass-ui `sound` test failed whenever `GLASS_SOUNDS=off` was set (as `tools/check.sh` does); the test now clears it. Rest of the workspace (except glass-desktop) passed. No product change, so no reinstall.
