@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/glass-ui", "crates/glass-shell", "crates/glass-gpu", "crates/glass-compositor", "crates/glass-files", "crates/glass-installer", "crates/glass-iso-builder", "crates/glass-auth", "crates/glass-greeter", "crates/glass-photos", "crates/glass-app", "crates/glass-reader", "crates/glass-editor", "crates/glass-calendar", "crates/glass-welcome", "crates/glass-remote", "crates/glass-ssh", "crates/glass-term", "crates/glass-sync", "crates/glass-sound-studio", "crates/glass-firewall", "crates/glass-recovery", "crates/glass-print", "crates/glass-software", "crates/glass-pkg", "crates/glass-feedback", "crates/glass-claude", "crates/glass-search"]
+members = ["crates/glass-ui", "crates/glass-shell", "crates/glass-gpu", "crates/glass-compositor", "crates/glass-files", "crates/glass-installer", "crates/glass-iso-builder", "crates/glass-auth", "crates/glass-greeter", "crates/glass-photos", "crates/glass-app", "crates/glass-reader", "crates/glass-editor", "crates/glass-calendar", "crates/glass-keyring", "crates/glass-welcome", "crates/glass-remote", "crates/glass-ssh", "crates/glass-term", "crates/glass-sync", "crates/glass-sound-studio", "crates/glass-firewall", "crates/glass-recovery", "crates/glass-print", "crates/glass-software", "crates/glass-pkg", "crates/glass-feedback", "crates/glass-claude", "crates/glass-search"]
 
 [profile.release]
 opt-level = 3

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Passwords and Keys
+Comment=Passwords that programs keep for you, and the keyring that protects them
+Exec=@BINDIR@/glass-keyring
+Icon=glass-keyring
+Terminal=false
+Categories=System;Security;Settings;
+Keywords=password;passwords;keyring;secret;keys;wallet;
+StartupWMClass=glass-keyring

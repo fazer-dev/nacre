@@ -52,7 +52,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 command -v mkarchiso >/dev/null || die "mkarchiso not found - install archiso (sudo pacman -S archiso)"
-for b in glass-welcome glass-remote glass-ssh glass-sync glass-sound-studio glass-firewall glass-recovery glass-iso-builder glass-claude glass-print glass-software glass-feedback glass-session glass-shell glass-files glass-photos glass-reader glass-editor glass-calendar glass-markdown glass-installer; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - run: cargo build --release"; done
+for b in glass-keyring glass-welcome glass-remote glass-ssh glass-sync glass-sound-studio glass-firewall glass-recovery glass-iso-builder glass-claude glass-print glass-software glass-feedback glass-session glass-shell glass-files glass-photos glass-reader glass-editor glass-calendar glass-markdown glass-installer; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - run: cargo build --release"; done
 BASELINE=/usr/share/archiso/configs/baseline
 [ -d "$BASELINE" ] || die "archiso baseline profile not found at $BASELINE"
 
@@ -112,6 +112,7 @@ file_permissions=(
   ["/usr/local/bin/glass-reader"]="0:0:755"
   ["/usr/local/bin/glass-editor"]="0:0:755"
   ["/usr/local/bin/glass-calendar"]="0:0:755"
+  ["/usr/local/bin/glass-keyring"]="0:0:755"
   ["/usr/local/bin/glass-welcome"]="0:0:755"
   ["/usr/local/bin/glass-remote"]="0:0:755"
   ["/usr/local/bin/glass-ssh"]="0:0:755"
@@ -179,6 +180,7 @@ install -Dm755 "$SRC/glass-photos"    "$AIR/usr/local/bin/glass-photos"
 install -Dm755 "$SRC/glass-reader"    "$AIR/usr/local/bin/glass-reader"
 install -Dm755 "$SRC/glass-editor"    "$AIR/usr/local/bin/glass-editor"
 install -Dm755 "$SRC/glass-calendar"  "$AIR/usr/local/bin/glass-calendar"
+install -Dm755 "$SRC/glass-keyring" "$AIR/usr/local/bin/glass-keyring"
 install -Dm755 "$SRC/glass-welcome" "$AIR/usr/local/bin/glass-welcome"
 install -Dm755 "$SRC/glass-remote" "$AIR/usr/local/bin/glass-remote"
 install -Dm755 "$SRC/glass-ssh" "$AIR/usr/local/bin/glass-ssh"
@@ -194,12 +196,13 @@ install -Dm755 "$ROOT/tools/glass-start" "$AIR/usr/local/bin/glass-start"
 install -Dm755 "$SRC/glass-recovery"  "$AIR/usr/local/bin/glass-recovery"
 install -Dm755 "$SRC/glass-iso-builder" "$AIR/usr/local/bin/glass-iso-builder"
 sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/wayland-sessions/glass.desktop" | install -Dm644 /dev/stdin "$AIR/usr/share/wayland-sessions/glass.desktop"
-for a in glass-welcome glass-remote glass-ssh glass-sync glass-sound-studio glass-firewall glass-iso-builder glass-claude glass-print glass-software glass-feedback glass-files glass-photos glass-viewer glass-reader glass-editor glass-calendar glass-markdown; do
+for a in glass-keyring glass-welcome glass-remote glass-ssh glass-sync glass-sound-studio glass-firewall glass-iso-builder glass-claude glass-print glass-software glass-feedback glass-files glass-photos glass-viewer glass-reader glass-editor glass-calendar glass-markdown; do
   sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/applications/$a.desktop" | install -Dm644 /dev/stdin "$AIR/usr/share/applications/$a.desktop"
 done
 # Files is the file manager: it opens folders and answers "Show in folder" from other programs
 install -Dm644 "$ROOT/packaging/applications/glass-mimeapps.list" "$AIR/usr/share/applications/glass-mimeapps.list"
 sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/dbus/org.freedesktop.FileManager1.service" | install -Dm644 /dev/stdin "$AIR/usr/local/share/dbus-1/services/org.freedesktop.FileManager1.service"
+sed "s|@BINDIR@|/usr/local/bin|g" "$ROOT/packaging/dbus/org.freedesktop.secrets.service" | install -Dm644 /dev/stdin "$AIR/usr/local/share/dbus-1/services/org.freedesktop.secrets.service"
 install -Dm644 "$ROOT/README.md" "$AIR/usr/share/doc/glass-desktop/README.md"
 # the Nacre theme for the SDDM login screen (the installed system uses it)
 mkdir -p "$AIR/usr/share/sddm/themes" "$AIR/usr/share/glass-desktop"
@@ -242,6 +245,7 @@ usr/local/bin/glass-photos
 usr/local/bin/glass-reader
 usr/local/bin/glass-editor
 usr/local/bin/glass-calendar
+usr/local/bin/glass-keyring
 usr/local/bin/glass-welcome
 usr/local/bin/glass-remote
 usr/local/bin/glass-ssh
@@ -278,6 +282,7 @@ usr/share/applications/glass-viewer.desktop
 usr/share/applications/glass-reader.desktop
 usr/share/applications/glass-editor.desktop
 usr/share/applications/glass-calendar.desktop
+usr/share/applications/glass-keyring.desktop
 usr/share/applications/glass-welcome.desktop
 usr/share/applications/glass-remote.desktop
 usr/share/applications/glass-ssh.desktop
@@ -292,6 +297,7 @@ usr/share/applications/glass-markdown.desktop
 usr/share/applications/glass-iso-builder.desktop
 usr/share/applications/glass-mimeapps.list
 usr/local/share/dbus-1/services/org.freedesktop.FileManager1.service
+usr/local/share/dbus-1/services/org.freedesktop.secrets.service
 usr/share/doc/glass-desktop/README.md
 usr/share/sddm/themes/glass
 usr/share/glass-desktop/wallpapers

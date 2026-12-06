@@ -40,7 +40,7 @@ pub fn density((w, h): (u32, u32), dst: (i32, i32), preferred: f32) -> f32 {
 
 /// Glass's own apps draw see-through surfaces but their toolkit only offers opaque (X) buffers, so they put premultiplied
 /// alpha in the unused X byte, and it is honoured for them only.
-pub const ALPHA_IN_X_APPS: [&str; 19] = ["glass-welcome", "glass-remote", "glass-ssh", "glass-sync", "glass-sound-studio", "glass-firewall", "glass-iso-builder", "glass-claude", "glass-print", "glass-software", "glass-feedback", "glass-installer", "glass-files", "glass-photos", "glass-viewer", "glass-reader", "glass-editor", "glass-calendar", "glass-markdown"];
+pub const ALPHA_IN_X_APPS: [&str; 20] = ["glass-keyring", "glass-welcome", "glass-remote", "glass-ssh", "glass-sync", "glass-sound-studio", "glass-firewall", "glass-iso-builder", "glass-claude", "glass-print", "glass-software", "glass-feedback", "glass-installer", "glass-files", "glass-photos", "glass-viewer", "glass-reader", "glass-editor", "glass-calendar", "glass-markdown"];
 
 /// Copy a wl_shm buffer into premultiplied RGBA (Argb8888 / Xrgb8888 and the 8-bit-per-channel variants).
 /// `x_is_alpha`: treat the X byte of an X format as alpha (see [`ALPHA_IN_X_APPS`]).

@@ -1845,6 +1845,11 @@ impl Desktop {
         let sub = if self.settings.autolock_min == 0 { "Off".to_string() } else { format!("After {} idle minute{}", self.settings.autolock_min, if self.settings.autolock_min == 1 { "" } else { "s" }) };
         self.row_info(c, "Automatic lock", &sub);
         self.row_info(c, "Password check", &format!("PAM ({})", glass_auth::pam::service()));
+        self.caption(c, "Passwords");
+        self.card(c, row_h());
+        if self.row_button(c, "Passwords and Keys", "What programs saved in the keyring, and a password for it", "Open", false) {
+            self.events.push(ShellEvent::Launch { argv: vec!["glass-keyring".into()] });
+        }
         self.caption(c, "Signing in");
         self.card(c, row_h() * 5.0 - 24.0);
         self.row_info(c, "Login screen", &if info.login_manager.is_empty() { "None (text console)".to_string() } else { info.login_manager.to_uppercase() });

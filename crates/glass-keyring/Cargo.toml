@@ -1,0 +1,30 @@
+[package]
+name = "glass-keyring"
+version = "0.1.0"
+edition = "2024"
+description = "Passwords and Keys: the desktop's secret store (the Secret Service that apps ask for passwords)"
+
+[lib]
+name = "glass_keyring"
+path = "src/lib.rs"
+
+[[bin]]
+name = "glass-keyring"
+path = "src/main.rs"
+
+[dependencies]
+glass-ui = { version = "0.1.0", path = "../glass-ui" }
+glass-app = { version = "0.1.0", path = "../glass-app" }
+zbus = "5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.154"
+base64 = "0.22"
+aes-gcm = "0.10"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+hkdf = "0.12"
+sha2 = "0.10"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+hmac = "0.12"
+num-bigint = "0.4"
+rand = "0.9"

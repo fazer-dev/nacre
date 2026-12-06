@@ -187,6 +187,22 @@ fn session_services(comp: &Compositor) {
             eprintln!("session: cannot make Files the folder application: {e}");
         }
     }
+    // the keyring answers programs that ask for passwords (libsecret); it is started first so that they find it
+    if std::env::var_os("GLASS_NO_KEYRING").is_none() {
+        let keyring = std::env::current_exe().ok().map(|p| p.with_file_name("glass-keyring")).filter(|p| p.is_file());
+        if let Some(keyring) = keyring {
+            let mut c = Command::new(keyring);
+            glass_shell::links::apply_env(&mut c);
+            match c.arg("--daemon").envs(vars.clone()).stdin(std::process::Stdio::null()).spawn() {
+                Ok(mut child) => {
+                    std::thread::spawn(move || {
+                        let _ = child.wait();
+                    });
+                }
+                Err(e) => eprintln!("session: the keyring was not started: {e}"),
+            }
+        }
+    }
     let beside = std::env::current_exe().ok().map(|p| p.with_file_name("glass-files")).filter(|p| p.is_file());
     let files = beside.unwrap_or_else(|| "glass-files".into());
     for (service, what) in [("--dbus-service", "file manager"), ("--portal", "file chooser")] {

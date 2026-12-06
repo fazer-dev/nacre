@@ -37,7 +37,7 @@ if [ "$ALLOW_SYSTEM" -eq 0 ]; then
 fi
 
 MANIFEST="$PREFIX/share/glass-desktop/install-manifest.txt"
-BINS="glass-welcome glass-remote glass-ssh glass-sync glass-sound-studio glass-firewall glass-iso-builder glass-installer glass-recovery glass-claude glass-print glass-software glass-feedback glass-shell glass-session glass-files glass-photos glass-reader glass-editor glass-calendar glass-markdown"
+BINS="glass-keyring glass-welcome glass-remote glass-ssh glass-sync glass-sound-studio glass-firewall glass-iso-builder glass-installer glass-recovery glass-claude glass-print glass-software glass-feedback glass-shell glass-session glass-files glass-photos glass-reader glass-editor glass-calendar glass-markdown"
 
 owned_by_manifest() { [ -f "$MANIFEST" ] && grep -qxF "F $1" "$MANIFEST"; }
 
@@ -59,7 +59,7 @@ fi
 # ---- install
 for b in $BINS; do [ -x "$SRC/$b" ] || die "missing $SRC/$b - build first: cargo build --release"; done
 DOCS_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-declare -a FILES=("bin/glass-welcome" "share/applications/glass-welcome.desktop" "bin/glass-remote" "share/applications/glass-remote.desktop" "bin/glass-ssh" "share/applications/glass-ssh.desktop" "bin/glass-sync" "share/applications/glass-sync.desktop" "bin/glass-sound-studio" "share/applications/glass-sound-studio.desktop" "bin/glass-firewall" "share/applications/glass-firewall.desktop" "bin/glass-iso-builder" "share/applications/glass-iso-builder.desktop" "bin/glass-installer" "bin/glass-recovery" "bin/glass-claude" "share/applications/glass-claude.desktop" "bin/glass-print" "share/applications/glass-print.desktop" "bin/glass-software" "share/applications/glass-software.desktop" "bin/glass-feedback" "share/applications/glass-feedback.desktop" "bin/glass-shell" "bin/glass-session" "bin/glass-files" "bin/glass-photos" "bin/glass-reader" "share/applications/glass-reader.desktop" "bin/glass-editor" "share/applications/glass-editor.desktop" "bin/glass-calendar" "share/applications/glass-calendar.desktop" "bin/glass-markdown" "share/applications/glass-markdown.desktop" "share/applications/glass-desktop.desktop" "share/applications/glass-files.desktop" "share/applications/glass-photos.desktop" "share/applications/glass-viewer.desktop" "share/doc/glass-desktop/README.md" "share/glass-desktop/source-path" "bin/nacre-source" "bin/nacre-welcome-system" "bin/nacre-login-wallpaper" "share/glass-desktop/version" "share/doc/glass-desktop/UX.md" "bin/glass-start" "bin/glass-useradd" "bin/glass-install-session" "share/wayland-sessions/glass.desktop" "share/xdg-desktop-portal/portals/glass.portal" "share/xdg-desktop-portal/portals/glass-files.portal" "share/xdg-desktop-portal/glass-portals.conf")
+declare -a FILES=("bin/glass-keyring" "share/applications/glass-keyring.desktop" "bin/glass-welcome" "share/applications/glass-welcome.desktop" "bin/glass-remote" "share/applications/glass-remote.desktop" "bin/glass-ssh" "share/applications/glass-ssh.desktop" "bin/glass-sync" "share/applications/glass-sync.desktop" "bin/glass-sound-studio" "share/applications/glass-sound-studio.desktop" "bin/glass-firewall" "share/applications/glass-firewall.desktop" "bin/glass-iso-builder" "share/applications/glass-iso-builder.desktop" "bin/glass-installer" "bin/glass-recovery" "bin/glass-claude" "share/applications/glass-claude.desktop" "bin/glass-print" "share/applications/glass-print.desktop" "bin/glass-software" "share/applications/glass-software.desktop" "bin/glass-feedback" "share/applications/glass-feedback.desktop" "bin/glass-shell" "bin/glass-session" "bin/glass-files" "bin/glass-photos" "bin/glass-reader" "share/applications/glass-reader.desktop" "bin/glass-editor" "share/applications/glass-editor.desktop" "bin/glass-calendar" "share/applications/glass-calendar.desktop" "bin/glass-markdown" "share/applications/glass-markdown.desktop" "share/applications/glass-desktop.desktop" "share/applications/glass-files.desktop" "share/applications/glass-photos.desktop" "share/applications/glass-viewer.desktop" "share/doc/glass-desktop/README.md" "share/glass-desktop/source-path" "bin/nacre-source" "bin/nacre-welcome-system" "bin/nacre-login-wallpaper" "share/glass-desktop/version" "share/doc/glass-desktop/UX.md" "bin/glass-start" "bin/glass-useradd" "bin/glass-install-session" "share/wayland-sessions/glass.desktop" "share/xdg-desktop-portal/portals/glass.portal" "share/xdg-desktop-portal/portals/glass-files.portal" "share/xdg-desktop-portal/glass-portals.conf")
 # the 4K wallpapers that ship with Glass (the user adds their own under ~/.local/share/glass-desktop/wallpapers)
 WALLS=()
 if [ -d "$DOCS_SRC/assets/wallpapers" ]; then
@@ -95,6 +95,7 @@ install -m 0755 "$SRC/glass-photos" "$PREFIX/bin/glass-photos"
 install -m 0755 "$SRC/glass-reader" "$PREFIX/bin/glass-reader"
 install -m 0755 "$SRC/glass-editor" "$PREFIX/bin/glass-editor"
 install -m 0755 "$SRC/glass-calendar" "$PREFIX/bin/glass-calendar"
+install -m 0755 "$SRC/glass-keyring" "$PREFIX/bin/glass-keyring"
 install -m 0755 "$SRC/glass-welcome" "$PREFIX/bin/glass-welcome"
 install -m 0755 "$SRC/glass-remote" "$PREFIX/bin/glass-remote"
 install -m 0755 "$SRC/glass-ssh" "$PREFIX/bin/glass-ssh"
@@ -115,7 +116,7 @@ install -m 0755 "$DOCS_SRC/tools/install-session.sh" "$PREFIX/bin/glass-install-
 sed "s|@BINDIR@|$PREFIX/bin|g" "$DOCS_SRC/packaging/wayland-sessions/glass.desktop" > "$PREFIX/share/wayland-sessions/glass.desktop"
 chmod 0644 "$PREFIX/share/wayland-sessions/glass.desktop"
 # Glass's applications: their desktop entries come from packaging/ with the real binary path filled in
-for a in glass-welcome glass-remote glass-ssh glass-sync glass-sound-studio glass-firewall glass-iso-builder glass-claude glass-print glass-software glass-feedback glass-files glass-photos glass-viewer glass-reader glass-editor glass-calendar glass-markdown; do
+for a in glass-keyring glass-welcome glass-remote glass-ssh glass-sync glass-sound-studio glass-firewall glass-iso-builder glass-claude glass-print glass-software glass-feedback glass-files glass-photos glass-viewer glass-reader glass-editor glass-calendar glass-markdown; do
   sed "s|@BINDIR@|$PREFIX/bin|" "$DOCS_SRC/packaging/applications/$a.desktop" > "$PREFIX/share/applications/$a.desktop"
   chmod 0644 "$PREFIX/share/applications/$a.desktop"
 done

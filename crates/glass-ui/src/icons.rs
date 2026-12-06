@@ -27,6 +27,7 @@ pub enum Icon {
     Sync,
     Ssh,
     Remote,
+    Keyring,
 }
 
 /// The icon of one of Glass's own applications, by desktop id or window app id.
@@ -48,6 +49,7 @@ pub fn for_app(id: &str) -> Option<Icon> {
         "glass-iso-builder" => Some(Icon::Disc),
         "glass-sync" => Some(Icon::Sync),
         "glass-ssh" => Some(Icon::Ssh),
+        "glass-keyring" => Some(Icon::Keyring),
         "glass-welcome" => Some(Icon::Launcher),
         "glass-remote" => Some(Icon::Remote),
         _ => None,
@@ -183,6 +185,7 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
         Icon::Sync => ([96, 208, 250, 255], [30, 112, 214, 255]),
         Icon::Ssh => ([86, 214, 160, 255], [20, 108, 108, 255]),
         Icon::Remote => ([174, 140, 255, 255], [74, 62, 190, 255]),
+        Icon::Keyring => ([255, 214, 110, 255], [214, 140, 30, 255]),
     };
     let (white, detail) = icon_tile(c, r, r.w * 0.26, top, bot);
     let (cx, cy, u) = (r.x + r.w / 2.0, r.y + r.h / 2.0, r.w);
@@ -212,6 +215,14 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
             c.fill_circle(cx + u * 0.22, cy + u * 0.2, u * 0.14, detail);
             c.fill_circle(cx + u * 0.22, cy + u * 0.2, u * 0.1, white);
             c.fill_circle(cx + u * 0.22, cy + u * 0.2, u * 0.045, detail);
+        }
+        Icon::Keyring => {
+            // a key: a ring with a hole, a shaft and two teeth
+            c.fill_circle(cx - u * 0.15, cy, u * 0.17, white);
+            c.fill_circle(cx - u * 0.15, cy, u * 0.07, detail);
+            c.fill_rrect(Rect::new(cx - u * 0.01, cy - u * 0.04, u * 0.34, u * 0.08), u * 0.03, white);
+            c.fill_rrect(Rect::new(cx + u * 0.17, cy + u * 0.02, u * 0.06, u * 0.15), u * 0.02, white);
+            c.fill_rrect(Rect::new(cx + u * 0.26, cy + u * 0.02, u * 0.06, u * 0.11), u * 0.02, white);
         }
         Icon::Remote => {
             // a screen on its stand, with signal reaching out of it
