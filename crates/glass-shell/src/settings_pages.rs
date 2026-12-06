@@ -40,7 +40,8 @@ pub const P_THEMES: usize = 33;
 pub const P_NET_DETAILS: usize = 34;
 pub const P_NET_SAVED: usize = 35;
 pub const P_NET_VPN: usize = 36;
-pub const N_PAGES: usize = 37;
+pub const P_HOME: usize = 37;
+pub const N_PAGES: usize = 38;
 
 pub struct PageDef {
     pub id: usize,
@@ -98,10 +99,12 @@ pub static PAGES: &[PageDef] = pages![
     P_NET_DETAILS, "Connection Details", "Addresses, DNS, metering and private hardware address", Network, Some(P_NETWORK), |d, c, _| d.page_net_details(c);
     P_NET_SAVED, "Saved Networks", "Forget a network or join a hidden one", Network, Some(P_NETWORK), |d, c, _| d.page_net_saved(c);
     P_NET_VPN, "VPN", "WireGuard, other VPNs and Tailscale", Network, Some(P_NETWORK), |d, c, _| d.page_net_vpn(c);
+    P_HOME, "Home", "Your computer at a glance", General, None, |d, c, i| d.page_home(c, i);
 ];
 
 /// The sidebar, grouped like macOS System Settings: connectivity, attention, the system and its look, people, input.
-pub const GROUPS: [&[usize]; 5] = [
+pub const GROUPS: [&[usize]; 6] = [
+    &[P_HOME],
     &[P_NETWORK, P_BLUETOOTH],
     &[P_NOTIFICATIONS, P_SOUND],
     &[P_GENERAL, P_UPDATES, P_APPEARANCE, P_WALLPAPER, P_TASKBAR, P_DISPLAYS, P_ACCESSIBILITY, P_POWER],

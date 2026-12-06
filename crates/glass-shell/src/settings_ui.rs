@@ -55,7 +55,7 @@ fn sidebar_overflow(h: f32) -> f32 {
     (24.0 + rows as f32 * pitch + GROUPS.len() as f32 * GROUP_GAP - h).max(0.0)
 }
 /// Height of the page header (title and search box).
-const PAGE_HEAD: f32 = 58.0;
+const PAGE_HEAD: f32 = 74.0;
 fn page_body(content: Rect) -> Rect {
     Rect::new(content.x + SET_SIDEBAR_W, content.y + PAGE_HEAD, content.w - SET_SIDEBAR_W, (content.h - 4.0 - PAGE_HEAD).max(1.0))
 }
@@ -66,7 +66,7 @@ fn sidebar_metrics(h: f32) -> (f32, f32) {
     let pitch = (avail / rows as f32).clamp(25.0, 40.0);
     (pitch, (pitch - 4.0).min(36.0))
 }
-fn glyph_page_icon(c: &mut Canvas, r: Rect, page: usize) {
+pub(super) fn glyph_page_icon(c: &mut Canvas, r: Rect, page: usize) {
     settings_icon(c, r, PAGES[page].glyph);
 }
 
@@ -237,6 +237,11 @@ impl Desktop {
             title_x += 36.0;
         }
         c.text(title_x, py + 22.0, if searching { "Search" } else { page_title(page) }, 24.0, true, t.text);
+        if !searching {
+            // what the page is for (the longer pages say it in their own words below)
+            let about = c.ellipsize(PAGES[page].about, 13.0, false, (pane.w - 48.0 - 250.0 - (title_x - px)).max(80.0));
+            c.text(title_x, py + 42.0, &about, 13.0, false, t.text_dim);
+        }
         let is_top = self.top_index() == Some(i);
         self.draw_search_box(c, pane, is_top);
         if !view.contains(self.ui.mx, self.ui.my) {
@@ -1031,13 +1036,18 @@ impl Desktop {
             self.settings.tint_icons = v;
         }
         self.caption(c, "Surfaces");
-        self.card(c, row_h() * 2.0);
+        self.card(c, row_h() * 3.0);
         let dn = self.settings.density.min(2);
         if let Some(k) = self.row_segmented(c, "Density", ["Tighter spacing", "Balanced", "Roomier"][dn], &["Compact", "Comfortable", "Spacious"], dn) {
             self.settings.density = k;
         }
         let v = self.row_toggle(c, "Opaque windows", "Replace glass with solid surfaces", self.settings.opaque);
         self.settings.opaque = v;
+        let gq = self.settings.glass_quality.min(3) as usize;
+        let sub = if gq == 0 && !self.glass_note.is_empty() { self.glass_note.clone() } else { ["Chosen from how fast the graphics are", "All the glass effects", "Without the lens's extra blur", "Flat tinted panes, the lightest"][gq].to_string() };
+        if let Some(k) = self.row_segmented(c, "Glass quality", &sub, &["Automatic", "Full", "Reduced", "Flat"], gq) {
+            self.settings.glass_quality = k as u8;
+        }
     }
 
     /// The pack the current animation settings match.

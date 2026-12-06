@@ -71,7 +71,47 @@ pub const DOWN: &str = frag!("void main() {
 }");
 
 /// a.xy = one texel along the blur direction, a.z = sigma in texels.
+/// The Gaussian's 33 taps are read as 17 (neighbouring pairs through the linear filter), and its weights are not worked
+/// out with `exp` at each tap but from one another (each is the last times a ratio that itself shrinks by a fixed
+/// factor): the same picture for a third of the cost, which counts on integrated graphics.
 pub const BLUR: &str = frag!("void main() {
+    vec2 uv = gl_FragCoord.xy / u_e.xy;
+    // The half-resolution lens uses a fixed sigma of 1.1 texels.
+    // Linear filtering combines each adjacent pair of Gaussian taps.
+    if (u_a.z == 1.1) {
+        vec2 nearTap = u_a.xy * 1.224494;
+        vec2 farTap = u_a.xy * 3.052522;
+        gl_FragColor = texture2D(tex0, uv) * 0.362683
+            + (texture2D(tex0, uv + nearTap) + texture2D(tex0, uv - nearTap)) * 0.309373
+            + (texture2D(tex0, uv + farTap) + texture2D(tex0, uv - farTap)) * 0.009286;
+        return;
+    }
+    float sigma = max(u_a.z, 0.01);
+    float stride = max(sigma / 6.0, 1.0);
+    // weight of the tap k strides away: g(k) = exp(-0.5 (k stride / sigma)^2); g(k+1) = g(k) c(k), c(k+1) = c(k) q
+    float c = exp(-0.5 * stride * stride / (sigma * sigma));
+    float q = c * c;
+    float g = 1.0;
+    vec4 acc = texture2D(tex0, uv);
+    float wsum = 1.0;
+    for (int j = 0; j < 8; j++) {
+        float k = float(j) * 2.0 + 1.0;
+        g *= c;
+        c *= q;
+        float g1 = g;
+        g *= c;
+        c *= q;
+        float g2 = g;
+        float w = g1 + g2;
+        vec2 off = u_a.xy * ((g1 * k + g2 * (k + 1.0)) / w * stride);
+        acc += (texture2D(tex0, uv + off) + texture2D(tex0, uv - off)) * w;
+        wsum += 2.0 * w;
+    }
+    gl_FragColor = acc / wsum;
+}");
+
+/// The blur as first written: 33 taps, an `exp` for each (GLASS_BLUR=reference, for comparing pictures).
+pub const BLUR_REFERENCE: &str = frag!("void main() {
     vec2 uv = gl_FragCoord.xy / u_e.xy;
     // The half-resolution lens uses a fixed sigma of 1.1 texels.
     // Linear filtering combines each adjacent pair of Gaussian taps.
@@ -99,22 +139,21 @@ pub const BLUR: &str = frag!("void main() {
 /// rect = quad, b = glass rect, a = (radius, bezel, refraction, chromatic), c = tint, d = (border hi, border lo, layer
 /// alpha, legibility), f = (text rgb, specular), g = (clarity, vibrancy, depth), e = (target w, h, light angle, opaque).
 /// tex0 = strongly blurred backdrop, tex1 = lightly blurred.
-pub const GLASS: &str = frag!("float lin1(float c) {
-    return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+pub const GLASS: &str = frag!("// sRGB to linear light by a polynomial (within a quarter of a percent of the real curve, which is all a contrast
+// check needs; `pow` is slow on integrated graphics and this runs for every pixel of a pane)
+float lin1(float c) {
+    return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878);
 }
 float lumi(vec3 c) {
     return 0.2126 * lin1(c.r) + 0.7152 * lin1(c.g) + 0.0722 * lin1(c.b);
 }
-float contrast_of(vec3 a, vec3 b) {
-    float la = lumi(a);
-    float lb = lumi(b);
-    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05);
-}
-bool surface_ok(vec3 base, vec3 tint, float a, vec3 text, float sheen) {
+// `lt` is the writing's luminance, worked out once outside (it is the same for every pixel)
+bool surface_ok(vec3 base, vec3 tint, float a, float lt, float sheen) {
     vec3 s = mix(mix(base, tint, a), vec3(1.0), sheen);
-    return contrast_of(text, s) >= 5.4;
+    float ls = lumi(s);
+    return (max(lt, ls) + 0.05) / (min(lt, ls) + 0.05) >= 5.4;
 }
-float legible_alpha(vec3 base, vec3 tint, float a0, vec3 text, float sheen) {
+float legible_alpha(vec3 base, vec3 tint, float a0, float text, float sheen) {
     if (surface_ok(base, tint, a0, text, sheen)) {
         return a0;
     }
@@ -192,7 +231,7 @@ void main() {
     float sheen = 0.055 * (1.0 - top_t) * (0.4 + 0.6 * (1.0 - clarity * 0.5));
     float ta = u_c.a;
     if (u_d.w > 0.5) {
-        ta = legible_alpha(col, u_c.rgb, ta, u_f.rgb, sheen);
+        ta = legible_alpha(col, u_c.rgb, ta, u_g.w, sheen);
     }
     col = mix(col, u_c.rgb, ta);
     col = mix(col, vec3(1.0), sheen);

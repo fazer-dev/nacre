@@ -521,6 +521,8 @@ impl Runner {
             }
         }
         self.comp.times.add(crate::times::Phase::Present, started.elapsed());
+        let hz = self.screens[k].mode.vrefresh() as f32;
+        self.comp.gpu_frame_done(started.elapsed(), hz);
         if moved {
             self.comp.pointer_shown();
         }

@@ -757,6 +757,49 @@ impl XdgShellHandler for State {
         }
     }
 }
+/// Chooses how much the glass does so that the graphics keep up. A picture should take the graphics well under a
+/// frame; when it takes longer the glass is made lighter, and when it is far under for a long while a fuller one is
+/// tried (and given up again, for good measure, if that is too slow).
+pub struct GlassGovernor {
+    pub tier: u8,
+    average: f32,
+    pub(crate) changed: std::time::Instant,
+    tried_fuller: bool,
+    no_more_tries_until: std::time::Instant,
+    over: u32,
+}
+impl GlassGovernor {
+    pub fn new() -> GlassGovernor {
+        let now = std::time::Instant::now();
+        GlassGovernor { tier: 0, average: 0.0, changed: now, tried_fuller: false, no_more_tries_until: now, over: 0 }
+    }
+    /// One picture cost `ms` of the graphics' time; `budget` is what a frame may spend. True when the tier changed.
+    pub fn frame(&mut self, ms: f32, budget: f32) -> bool {
+        self.average = if self.average == 0.0 { ms } else { self.average * 0.9 + ms * 0.1 };
+        let now = std::time::Instant::now();
+        self.over = if self.average > budget { self.over + 1 } else { 0 };
+        if self.over >= 30 && self.tier < 2 {
+            // too slow: lighter, and a fuller one that was just tried is not tried again for five minutes
+            if self.tried_fuller {
+                self.no_more_tries_until = now + std::time::Duration::from_secs(300);
+            }
+            self.set(self.tier + 1, false);
+            return true;
+        }
+        if self.tier > 0 && now >= self.no_more_tries_until && self.changed.elapsed() >= std::time::Duration::from_secs(20) && self.average < budget * 0.3 {
+            self.set(self.tier - 1, true);
+            return true;
+        }
+        if self.tried_fuller && self.changed.elapsed() >= std::time::Duration::from_secs(20) {
+            self.tried_fuller = false;
+        }
+        false
+    }
+    fn set(&mut self, tier: u8, fuller: bool) {
+        (self.tier, self.average, self.over, self.tried_fuller, self.changed) = (tier, 0.0, 0, fuller, std::time::Instant::now());
+    }
+}
+
 /// What a screenshot key asks for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ShotKind {
@@ -945,6 +988,11 @@ pub struct Compositor {
     /// Frames actually drawn (idle frames are skipped).
     pub frames_drawn: u64,
     pub times: times::Times,
+    last_compose_ms: f32,
+    /// Glass quality chosen by the desktop (when Settings says "automatic"): 0 full, 1 reduced, 2 flat; and what it
+    /// is based on: a running average of what a picture costs the graphics, when that was last changed, whether a
+    /// better one was tried and failed (then it is not tried again for a while).
+    glass: GlassGovernor,
     turns: u32,
     /// Steps of the start-up that finish after the first picture (services that talk to other programs): each is asked
     /// every turn until it says it is done.
@@ -1100,12 +1148,14 @@ impl Compositor {
             Box::new(glass_shell::services::SystemBackend::new())
         };
         desktop.attach_services(glass_shell::services::Services::start(backend));
-        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, cursors: Default::default(), outputs: vec![], managed_outputs: vec![], frames_drawn: 0, frames_composed: 0, times: Default::default(), turns: 0, late: vec![], pointer_since: None, content: false, kept: Default::default(), drawn_at: std::time::Instant::now(), pointer_stale: None, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, shot_request: None, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None, desktop_buttons: vec![], settings_looked: std::time::Instant::now() })
+        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, cursors: Default::default(), outputs: vec![], managed_outputs: vec![], frames_drawn: 0, frames_composed: 0, times: Default::default(), glass: GlassGovernor::new(), last_compose_ms: 0.0, turns: 0, late: vec![], pointer_since: None, content: false, kept: Default::default(), drawn_at: std::time::Instant::now(), pointer_stale: None, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, shot_request: None, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None, desktop_buttons: vec![], settings_looked: std::time::Instant::now() })
     }
 
     /// Compose on the GPU from now on (call before any client connects): clients get the GPU's buffer formats,
     /// explicit sync where the device supports it, and the protocols games expect.
     pub fn enable_gpu(&mut self, gpu: gl::GpuState) {
+        // a software renderer starts with the lighter glass
+        self.glass.tier = u8::from(gpu.software);
         let dh = self.state.dh.clone();
         let formats = gpu.dmabuf_formats();
         match gpu.device_id().and_then(|dev| smithay::wayland::dmabuf::DmabufFeedbackBuilder::new(dev as _, formats.clone()).build().ok()) {
@@ -1172,14 +1222,39 @@ impl Compositor {
     fn compose_kept(&mut self) {
         let size = (self.canvas.width() as u32, self.canvas.height() as u32);
         let (layers, uploaded) = (&self.kept.0, self.kept.1);
+        let tier = self.glass_tier();
         let started = std::time::Instant::now();
         if let Some(gpu) = self.state.gpu.as_mut() {
+            gpu.quality = tier;
             match gpu.compose(size, self.desktop.versioned_wallpaper(), layers, self.canvas.background_layers, !uploaded, &self.state.surface_refs) {
                 Ok(()) => self.kept.1 = true,
                 Err(e) => eprintln!("gpu: composing failed: {e}"),
             }
         }
+        self.last_compose_ms = started.elapsed().as_secs_f32() * 1000.0;
         self.times.add(times::Phase::Compose, started.elapsed());
+    }
+    /// The glass quality in use: what Settings says, or what the desktop chose.
+    fn glass_tier(&self) -> u8 {
+        match self.desktop.settings.glass_quality {
+            0 => self.glass.tier,
+            q => q - 1,
+        }
+    }
+    /// A picture has been handed to the screen: with what composing took, how much the graphics spent on it (the
+    /// graphics work on their own, so the wait for them to finish is part of it). Chooses the glass quality.
+    pub fn gpu_frame_done(&mut self, shown: std::time::Duration, refresh_hz: f32) {
+        let ms = self.last_compose_ms + shown.as_secs_f32() * 1000.0;
+        if self.desktop.settings.glass_quality == 0 && self.glass.frame(ms, 600.0 / refresh_hz.clamp(24.0, 240.0)) {
+            let note = match self.glass.tier {
+                0 => "Full",
+                1 => "Reduced: the graphics were slow",
+                _ => "Flat: the graphics were too slow for glass",
+            };
+            self.desktop.glass_note = format!("{note} (chosen automatically)");
+            println!("glass: {note}");
+            self.dirty = true;
+        }
     }
     /// What the last desktop drawing was made of: (layers, of which hold pixels, megabytes of pixels, client surfaces).
     pub fn layer_summary(&self) -> (usize, usize, usize, usize) {
@@ -2028,5 +2103,40 @@ mod callback_tests {
         assert_eq!((send.iter().map(|x| x.0).collect::<Vec<_>>(), keep.iter().map(|x| x.0).collect::<Vec<_>>()), (vec!["a", "c"], vec!["b"]));
         let (send, keep) = split_callbacks(list, hidden, true);
         assert_eq!((send.len(), keep.len()), (3, 0), "its turn: everyone");
+    }
+}
+
+#[cfg(test)]
+mod governor_tests {
+    use super::GlassGovernor;
+    #[test]
+    fn the_glass_gets_lighter_when_the_graphics_are_slow_and_stays_so_when_a_fuller_one_is_too() {
+        let mut g = GlassGovernor::new();
+        // fast graphics: nothing changes
+        for _ in 0..500 {
+            assert!(!g.frame(2.0, 10.0));
+        }
+        assert_eq!(g.tier, 0);
+        // slow: after a while one step lighter, then another
+        let mut steps = 0;
+        for _ in 0..200 {
+            steps += u32::from(g.frame(14.0, 10.0));
+        }
+        assert_eq!((g.tier, steps), (2, 2), "never lighter than flat");
+        // fast again: a fuller one is only tried after twenty seconds (not here), and never below zero
+        for _ in 0..200 {
+            assert!(!g.frame(1.0, 10.0));
+        }
+        assert_eq!(g.tier, 2);
+        g.changed = std::time::Instant::now() - std::time::Duration::from_secs(30);
+        assert!(g.frame(1.0, 10.0) && g.tier == 1, "tries a fuller glass after a long calm");
+        // ... and gives it up again when that is too slow, then waits a long time before another try
+        let mut back = false;
+        for _ in 0..100 {
+            back |= g.frame(14.0, 10.0);
+        }
+        assert!(back && g.tier == 2);
+        g.changed = std::time::Instant::now() - std::time::Duration::from_secs(30);
+        assert!(!g.frame(1.0, 10.0) && g.tier == 2, "no more tries for a while");
     }
 }

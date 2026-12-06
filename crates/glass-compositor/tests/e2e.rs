@@ -2551,6 +2551,9 @@ fn bench_desktop_frame_cost() {
     if let Some((w, h)) = std::env::var("GLASS_BENCH_SIZE").ok().and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))) {
         c.resize(w, h);
     }
+    if let Some(q) = std::env::var("GLASS_BENCH_GLASS").ok().and_then(|v| v.parse().ok()) {
+        c.desktop.settings.glass_quality = q;
+    }
     if std::env::var_os("GLASS_BENCH_BARE").is_none() {
         c.desktop.open_app(AppKind::Settings);
     }
@@ -2803,4 +2806,21 @@ fn gpu_snipping_freezes_the_composed_screen_and_keeps_the_chosen_area() {
     assert_eq!(kept.len(), 1);
     assert!(kept[0].width().abs_diff((240.0 * k).round() as u32) <= 1 && lit(kept[0].data()) > 1000, "{}x{}", kept[0].width(), kept[0].height());
     let _ = std::fs::remove_dir_all(&pictures);
+}
+
+/// By hand: the same desktop drawn with the blur as first written and with the cheaper one; prints how far apart they are.
+#[test]
+#[ignore]
+fn compare_blurs() {
+    let out = std::env::var("GLASS_BLUR_OUT").unwrap_or_default();
+    let Some(mut c) = gpu_setup("gpublur") else { return };
+    c.desktop.open_app(AppKind::Settings);
+    gpu_run_until(&mut c, 3, |_| false);
+    let f = c.read_gpu_frame().unwrap();
+    if !out.is_empty() {
+        let (w, h) = (c.canvas.pm.width(), c.canvas.pm.height());
+        let mut pm = tiny_skia::Pixmap::new(w, h).unwrap();
+        pm.data_mut().copy_from_slice(&f);
+        pm.save_png(&out).unwrap();
+    }
 }

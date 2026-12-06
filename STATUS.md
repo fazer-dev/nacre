@@ -275,3 +275,13 @@ redraw only what changed (the sound visualizer redraws every window up to 30 tim
 - [x] Super+Shift+S: frozen, dimmed screen with Area / Window / Screen choices; saved, copied, notified (docs/SCREENSHOTS.md)
 - Checked: end-to-end tests on the processor and the graphics card path (area, window, screen, Escape, saved sizes,
   dimming, clipboard history), shortcut scenarios. Not tried on a real display and keyboard.
+
+### Round 43 (2026-12-06) — owner: integrated graphics, and a redesigned Settings
+- [x] Glass blur reads 17 points instead of 33 with no `exp` per point (same picture to 0.01 %); cheaper legibility check
+- [x] Glass quality: Automatic / Full / Reduced / Flat, chosen from what a picture costs the graphics (docs/INTEGRATED_GRAPHICS.md)
+- [x] Settings: new Home page (computer card, eight tiles that open their pages, quick settings), a line under every page
+  title saying what the page is for, Home first in the sidebar and the page Settings opens on; Graphics page shows what
+  draws the desktop and the glass quality
+- Checked: governor and end-to-end tests, all Settings scenarios (31 tests), Home page test with a picture.
+- Not measured: any real integrated chip. Not done: every Settings page was not redesigned one by one (the cards, rows
+  and controls are the existing ones).

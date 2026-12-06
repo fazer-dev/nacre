@@ -74,6 +74,8 @@ struct BackgroundLayer {
 }
 
 pub struct Scene {
+    /// How much the glass does: 0 all of it, 1 without the lens's extra blur, 2 flat tinted panes (no blur at all).
+    pub quality: u8,
     size: (i32, i32),
     target: GlesTexture,
     programs: Programs,
@@ -191,6 +193,15 @@ fn fingerprint(d: &[u8]) -> u64 {
     blocks.remainder().iter().fold(h, |h, &b| mix(h, b as u64)) | 1
 }
 
+/// The relative luminance of an sRGB colour (what the glass shader weighs the writing's contrast with).
+fn luminance(c: [u8; 3]) -> f32 {
+    let lin = |v: u8| {
+        let v = v as f32 / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+}
+
 /// A pixel rectangle of the scene: x0, y0, x1, y1.
 #[derive(Clone, Copy)]
 struct Region(i32, i32, i32, i32);
@@ -202,7 +213,7 @@ impl Scene {
         let id = target.tex_id();
         let (programs, quad, targets) = renderer
             .with_context(|gl| unsafe {
-                let programs = Programs { blit: program(gl, shaders::BLIT)?, dim: program(gl, shaders::DIM)?, shadow: program(gl, shaders::SHADOW)?, down: program(gl, shaders::DOWN)?, blur: program(gl, shaders::BLUR)?, glass: program(gl, shaders::GLASS)? };
+                let programs = Programs { blit: program(gl, shaders::BLIT)?, dim: program(gl, shaders::DIM)?, shadow: program(gl, shaders::SHADOW)?, down: program(gl, shaders::DOWN)?, blur: program(gl, if std::env::var("GLASS_BLUR").is_ok_and(|v| v == "reference") { shaders::BLUR_REFERENCE } else { shaders::BLUR })?, glass: program(gl, shaders::GLASS)? };
                 let mut quad = 0;
                 gl.GenBuffers(1, &mut quad);
                 gl.BindBuffer(ffi::ARRAY_BUFFER, quad);
@@ -220,7 +231,7 @@ impl Scene {
                 Ok::<_, String>((programs, quad, targets))
             })
             .map_err(|e| e.to_string())??;
-        Ok(Scene { size, target, programs, quad, targets, wallpaper: None, wallpaper_version: 0, layers: vec![], background: None, background_key: (0, vec![]), background_valid: false, glass_ops: 0 })
+        Ok(Scene { quality: 0, size, target, programs, quad, targets, wallpaper: None, wallpaper_version: 0, layers: vec![], background: None, background_key: (0, vec![]), background_valid: false, glass_ops: 0 })
     }
     pub fn size(&self) -> (i32, i32) {
         self.size
@@ -341,7 +352,11 @@ impl Scene {
         self.glass_ops += 1;
         // only the part of the screen this pane can see is copied and blurred: the pane, grown by how far the blur
         // and the lens reach
-        let blurred = g.blur >= 1.0;
+        // (flat panes: nothing under them is copied or blurred; the pane is its tint, as with "Opaque windows")
+        let flat = self.quality >= 2 && g.opaque.is_none();
+        let flat_tint = g.tint;
+        let g = &GlassParams { opaque: if flat { Some([flat_tint[0], flat_tint[1], flat_tint[2], 255]) } else { g.opaque }, ..g.clone() };
+        let blurred = g.blur >= 1.0 && !flat;
         let sigma = (g.blur * 0.27).max(0.3);
         let reach_blur = if blurred { 4.0 * 16.0 * (sigma / 6.0).max(1.0) + 40.0 } else { 40.0 };
         let reach_lens = g.refraction * bezel * 1.15 * (1.0 + 1.1 * g.chromatic) + 4.0;
@@ -363,9 +378,11 @@ impl Scene {
                 let mut u = Uni { rect: full(half), a: [1.0 / w, 1.0 / h, 0.0, 0.0], e: [half.w as f32, half.h as f32, 0.0, 0.0], ..Default::default() };
                 self.pass(gl, self.programs.down, half.fbo, (half.w, half.h), &u, [backdrop.id, 0], false, Some(div(2)));
                 u.a = [1.0 / half.w as f32, 0.0, 1.1, 0.0];
-                self.pass(gl, self.programs.blur, half2.fbo, (half2.w, half2.h), &u, [half.id, 0], false, Some(div(2)));
-                u.a = [0.0, 1.0 / half.h as f32, 1.1, 0.0];
-                self.pass(gl, self.programs.blur, half.fbo, (half.w, half.h), &u, [half2.id, 0], false, Some(div(2)));
+                if self.quality == 0 {
+                    self.pass(gl, self.programs.blur, half2.fbo, (half2.w, half2.h), &u, [half.id, 0], false, Some(div(2)));
+                    u.a = [0.0, 1.0 / half.h as f32, 1.1, 0.0];
+                    self.pass(gl, self.programs.blur, half.fbo, (half.w, half.h), &u, [half2.id, 0], false, Some(div(2)));
+                }
                 // 3. quarter resolution, strongly blurred (the frosted inside)
                 if blurred {
                     let mut q = Uni { rect: full(quarter), a: [1.0 / half.w as f32, 1.0 / half.h as f32, 0.0, 0.0], e: [quarter.w as f32, quarter.h as f32, 0.0, 0.0], ..Default::default() };
@@ -390,7 +407,7 @@ impl Scene {
             d: [f(g.border_hi), f(g.border_lo), alpha, if g.legibility { 1.0 } else { 0.0 }],
             f: [f(g.text_dim[0]), f(g.text_dim[1]), f(g.text_dim[2]), g.specular],
             e: [w, h, g.light_angle.to_radians(), if g.opaque.is_some() { 1.0 } else { 0.0 }],
-            g: [g.clarity, g.vibrancy, g.depth, 0.0],
+            g: [g.clarity, g.vibrancy, g.depth, luminance(g.text_dim)],
         };
         let t0 = if blurred { quarter.id } else { backdrop.id };
         unsafe { self.pass(gl, self.programs.glass, self.targets.scene_fbo, self.size, &ug, [t0, half.id], true, scissor) }

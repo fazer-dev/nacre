@@ -31,6 +31,18 @@ impl Desktop {
     }
     pub(super) fn page_graphics(&mut self, c: &mut Canvas) {
         let report = self.graphics_report();
+        self.caption(c, "This desktop");
+        self.card(c, (row_h() - 6.0) * 2.0);
+        let drawn = if self.renderer_info.is_empty() { "unknown".to_string() } else { self.renderer_info.clone() };
+        self.row_info(c, "Drawn by", &drawn);
+        let glass = match self.settings.glass_quality {
+            0 if !self.glass_note.is_empty() => self.glass_note.clone(),
+            0 => "Full (chosen automatically)".to_string(),
+            1 => "Full".into(),
+            2 => "Reduced".into(),
+            _ => "Flat".into(),
+        };
+        self.row_info(c, "Glass quality", &glass);
         self.caption(c, "Graphics cards");
         self.card(c, row_h() * report.cards.len().max(1) as f32);
         if report.cards.is_empty() {

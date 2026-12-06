@@ -57,6 +57,8 @@ pub struct GpuState {
     /// e.g. "NVIDIA GeForce RTX 3060/PCIe/SSE2 · OpenGL ES 3.2 NVIDIA 620.73"
     pub description: String,
     pub software: bool,
+    /// How much the glass does (see `Scene::quality`).
+    pub quality: u8,
     surface_program: GlesTexProgram,
     pub scene: Option<Scene>,
 }
@@ -97,7 +99,7 @@ impl GpuState {
             .map_err(|e| e.to_string())?;
         let software = ["llvmpipe", "softpipe", "swrast"].iter().any(|s| name.to_lowercase().contains(s));
         let surface_program = renderer.compile_custom_texture_shader(shaders::SURFACE, &[UniformName::new("shape", UniformType::_4f), UniformName::new("radius", UniformType::_1f)]).map_err(|e| format!("surface shader: {e}"))?;
-        Ok(GpuState { renderer, gbm, node, description: format!("{name} · {version}"), software, surface_program, scene: None })
+        Ok(GpuState { renderer, gbm, node, description: format!("{name} · {version}"), software, quality: u8::from(software), surface_program, scene: None })
     }
     /// The first render node that works. `software_ok`: accept a software renderer (llvmpipe).
     pub fn open_any(software_ok: bool) -> Result<GpuState, String> {
@@ -138,6 +140,7 @@ impl GpuState {
             self.scene = Some(Scene::new(&mut self.renderer, size)?);
         }
         let scene = self.scene.as_mut().unwrap();
+        scene.quality = self.quality;
         let program = self.surface_program.clone();
         let full = scene.size();
         let mut draw = |r: &mut GlesRenderer, target: &mut GlesTexture, q: &SurfaceQuad, alpha: f32, scale: f32, anchor: (f32, f32)| {

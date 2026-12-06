@@ -110,6 +110,8 @@ mod login_ui;
 mod frames_ui;
 #[path = "snip_ui.rs"]
 mod snip_ui;
+#[path = "home_ui.rs"]
+mod home_ui;
 #[path = "cursor_ui.rs"]
 pub mod cursor_ui;
 pub use wallpaper_ui::{AddPicker, CropEditor};
@@ -494,6 +496,8 @@ pub struct Desktop {
     pub renderer_info: String,
     /// How long the parts of a frame take (lines, from the display backend), for About and the readout.
     pub frame_report: Vec<String>,
+    /// How much the glass does, when the desktop chose (shown in About).
+    pub glass_note: String,
     reset_armed: bool,
     pub services: Option<Services>,
     pub sys: SysState,
@@ -515,6 +519,8 @@ pub struct Desktop {
     pub clock_text: String,
     /// Page a newly opened Settings window starts on.
     pub default_settings_page: usize,
+    /// This computer's name and the signed-in user, for Settings > Home (read once).
+    home_names: Option<(String, String)>,
     pub launcher_row0: usize,
     pub query: String,
     pub dock_hover: Vec<Spring>,
@@ -808,6 +814,7 @@ impl Desktop {
             ui_row_clicked: false,
             renderer_info: String::new(),
             frame_report: vec![],
+            glass_note: String::new(),
             reset_armed: false,
             services: None,
             sys: SysState::default(),
@@ -825,7 +832,8 @@ impl Desktop {
             pending_volume: None,
             last_vol_sent: -1e9,
             clock_text: clock_text(),
-            default_settings_page: P_NETWORK,
+            default_settings_page: P_HOME,
+            home_names: None,
             launcher_row0: 0,
             query: String::new(),
             dock_hover: vec![Spring::new(0.0, SPRING_HOVER); DOCK_N],
