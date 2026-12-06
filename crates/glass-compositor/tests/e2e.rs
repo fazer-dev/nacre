@@ -2629,3 +2629,178 @@ fn bench_window_drag() {
         c.render_gpu(DT);
     }
 }
+
+#[test]
+fn print_takes_the_whole_screen_and_super_shift_s_an_area_and_both_are_saved_and_copied() {
+    let pictures = std::env::temp_dir().join(format!("nacre-shots-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&pictures);
+    // SAFETY: the one test that reads this variable
+    unsafe { std::env::set_var("XDG_PICTURES_DIR", &pictures) };
+    let mut c = setup("snipping");
+    let step = |c: &mut Compositor| {
+        c.pump();
+        c.render_frame(16.0);
+        c.invalidate();
+        c.render_frame(16.0);
+    };
+    // (the wallpaper arrives a moment after the first frames)
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(10) {
+        step(&mut c);
+        if c.canvas.pm.data().iter().step_by(4).filter(|v| **v > 40).count() > 20_000 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (w, h) = (c.canvas.pm.width(), c.canvas.pm.height());
+    let png_size = |dir: &std::path::Path| -> Vec<(u32, u32)> {
+        let mut v: Vec<_> = std::fs::read_dir(dir).map(|d| d.flatten().filter_map(|e| tiny_skia::Pixmap::load_png(e.path()).ok().map(|p| (p.width(), p.height()))).collect()).unwrap_or_default();
+        v.sort();
+        v
+    };
+    // Print: the whole screen at once
+    c.key_event(99, true);
+    c.key_event(99, false);
+    assert_eq!(c.take_screenshot_request(), Some(glass_compositor::ShotKind::Whole));
+    let frame = c.canvas.pm.data().to_vec();
+    c.deliver_shot(glass_compositor::ShotKind::Whole, w, h, &frame);
+    assert_eq!(png_size(&pictures), [(w, h)], "the whole screen is in Pictures");
+    assert!(!c.desktop.clips.is_empty(), "and on the clipboard (Super+V shows it)");
+    // Super+Shift+S: the screen freezes and an area is dragged out
+    for (code, down) in [(125, true), (42, true), (31, true), (31, false), (42, false), (125, false)] {
+        c.key_event(code, down);
+    }
+    assert_eq!(c.take_screenshot_request(), Some(glass_compositor::ShotKind::Choose));
+    c.deliver_shot(glass_compositor::ShotKind::Choose, w, h, &frame);
+    step(&mut c);
+    assert!(c.desktop.snip_open() && c.desktop.input_captured(), "the overlay owns the keyboard and pointer");
+    let k = c.desktop.scale;
+    assert!(frame.iter().step_by(4).filter(|v| **v > 40).count() > 20_000, "the frozen screen shows the desktop, not black");
+    c.pointer_move(560.0 * k, 180.0 * k);
+    step(&mut c);
+    c.pointer_button(true);
+    step(&mut c);
+    c.pointer_move(800.0 * k, 330.0 * k);
+    step(&mut c);
+    assert!(c.desktop.snip_open(), "still choosing while the button is down");
+    {
+        // away from the choice the screen is dimmed
+        let mean = |d: &[u8]| -> f32 {
+            let mut sum = 0u64;
+            let mut n = 0u64;
+            for y in (420..700).step_by(3) {
+                for x in (0..400).step_by(3) {
+                    let i = ((y * w + x) * 4) as usize;
+                    sum += d[i] as u64 + d[i + 1] as u64 + d[i + 2] as u64;
+                    n += 3;
+                }
+            }
+            sum as f32 / n as f32
+        };
+        let (before, now) = (mean(&frame), mean(c.canvas.pm.data()));
+        assert!(now < before * 0.8, "dimmed: {before} -> {now}");
+    }
+    if let Ok(dir) = std::env::var("GLASS_E2E_OUT") {
+        std::fs::create_dir_all(&dir).ok();
+        c.canvas.pm.save_png(std::path::Path::new(&dir).join("snip-overlay.png")).ok();
+    }
+    c.pointer_button(false);
+    step(&mut c);
+    step(&mut c);
+    assert!(!c.desktop.snip_open());
+    let want = ((240.0 * k).round() as u32, (150.0 * k).round() as u32);
+    assert!(tiny_skia::Pixmap::load_png(std::fs::read_dir(&pictures).unwrap().flatten().map(|e| e.path()).find(|p| tiny_skia::Pixmap::load_png(p).is_ok_and(|m| m.width() == want.0)).unwrap()).unwrap().data().iter().step_by(4).filter(|v| **v > 40).count() > 1000, "the kept area holds the desktop's picture");
+    let got = png_size(&pictures);
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert!(got.iter().any(|s| s.0.abs_diff(want.0) <= 1 && s.1.abs_diff(want.1) <= 1), "{got:?} has the 240x150 area (scaled {want:?})");
+    assert!(c.desktop.clips.len() >= 2, "the area is on the clipboard too");
+    // the Window and Screen choices
+    c.desktop.open_app(AppKind::Settings);
+    for _ in 0..30 {
+        step(&mut c);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let win = c.desktop.windows.iter().rev().find(|w| w.app == AppKind::Settings).unwrap().rect;
+    let frame2 = c.canvas.pm.data().to_vec();
+    c.deliver_shot(glass_compositor::ShotKind::Choose, w, h, &frame2);
+    step(&mut c);
+    c.pointer_move(610.0 * k, 44.0 * k);
+    step(&mut c);
+    c.pointer_button(true);
+    step(&mut c);
+    c.pointer_button(false);
+    step(&mut c);
+    c.pointer_move((win.x + win.w / 2.0) * k, (win.y + win.h / 2.0) * k);
+    step(&mut c);
+    c.pointer_button(true);
+    step(&mut c);
+    c.pointer_button(false);
+    step(&mut c);
+    step(&mut c);
+    assert!(!c.desktop.snip_open(), "a click on a window keeps that window");
+    let sizes = png_size(&pictures);
+    assert_eq!(sizes.len(), 3, "{sizes:?}");
+    let (ww, wh) = ((win.w * k).round() as u32, (win.h * k).round() as u32);
+    assert!(sizes.iter().any(|s| s.0.abs_diff(ww) <= 1 && s.1.abs_diff(wh) <= 1), "{sizes:?} has the window {ww}x{wh}");
+    c.deliver_shot(glass_compositor::ShotKind::Choose, w, h, &frame2);
+    step(&mut c);
+    c.pointer_move(710.0 * k, 44.0 * k);
+    step(&mut c);
+    c.pointer_button(true);
+    step(&mut c);
+    c.pointer_button(false);
+    step(&mut c);
+    c.pointer_move(500.0 * k, 400.0 * k);
+    step(&mut c);
+    c.pointer_button(true);
+    step(&mut c);
+    c.pointer_button(false);
+    step(&mut c);
+    step(&mut c);
+    assert!(!c.desktop.snip_open() && png_size(&pictures).contains(&(w, h)), "a click on Screen keeps the whole screen");
+    // Escape leaves without keeping anything
+    c.deliver_shot(glass_compositor::ShotKind::Choose, w, h, &frame);
+    step(&mut c);
+    c.desktop.key_escape();
+    step(&mut c);
+    assert!(!c.desktop.snip_open() && png_size(&pictures).len() == 4);
+    let _ = std::fs::remove_dir_all(&pictures);
+}
+
+#[test]
+fn gpu_snipping_freezes_the_composed_screen_and_keeps_the_chosen_area() {
+    let Some(mut c) = gpu_setup("gpusnip") else { return };
+    let pictures = std::env::temp_dir().join(format!("nacre-gpushots-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&pictures);
+    // SAFETY: tests that read this variable run one at a time
+    unsafe { std::env::set_var("XDG_PICTURES_DIR", &pictures) };
+    assert!(gpu_run_until(&mut c, 10, |c| c.frames_drawn > 10));
+    let (w, h) = (c.canvas.pm.width(), c.canvas.pm.height());
+    let frame = c.read_gpu_frame().unwrap();
+    let lit = |d: &[u8]| d.iter().step_by(4).filter(|v| **v > 40).count();
+    assert!(lit(&frame) > 20_000, "the composed screen is not black");
+    c.deliver_shot(glass_compositor::ShotKind::Choose, w, h, &frame);
+    let k = c.desktop.scale;
+    let run = |c: &mut Compositor| {
+        gpu_run_until(c, 1, |_| false);
+    };
+    run(&mut c);
+    assert!(c.desktop.snip_open());
+    let before = lit(&frame);
+    c.pointer_move(560.0 * k, 180.0 * k);
+    run(&mut c);
+    c.pointer_button(true);
+    run(&mut c);
+    c.pointer_move(800.0 * k, 330.0 * k);
+    run(&mut c);
+    // the GPU's picture shows the dimming over the frozen screen (fewer bright pixels than before) and the toolbar
+    assert!(lit(&c.read_gpu_frame().unwrap()) < before, "dimmed on the GPU path too");
+    c.pointer_button(false);
+    run(&mut c);
+    run(&mut c);
+    assert!(!c.desktop.snip_open());
+    let kept: Vec<_> = std::fs::read_dir(&pictures).unwrap().flatten().filter_map(|e| tiny_skia::Pixmap::load_png(e.path()).ok()).collect();
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].width().abs_diff((240.0 * k).round() as u32) <= 1 && lit(kept[0].data()) > 1000, "{}x{}", kept[0].width(), kept[0].height());
+    let _ = std::fs::remove_dir_all(&pictures);
+}

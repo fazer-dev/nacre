@@ -289,7 +289,9 @@ impl Compositor {
     }
     fn run_action(&mut self, id: &str) {
         if id == "screenshot" {
-            self.screenshot_requested = true;
+            self.shot_request = Some(ShotKind::Whole);
+        } else if id == "snip" {
+            self.shot_request = Some(ShotKind::Choose);
         } else {
             self.desktop.run_action(id);
         }
@@ -298,8 +300,52 @@ impl Compositor {
     pub fn pointer_position(&self) -> (f32, f32) {
         self.last_ptr
     }
-    /// True once after a screenshot key was pressed (the frontend saves the frame).
-    pub fn take_screenshot_request(&mut self) -> bool {
-        std::mem::take(&mut self.screenshot_requested)
+    /// Once after a screenshot key was pressed: what is wanted of the next whole picture of the screen (the display
+    /// backend reads it and hands it to `deliver_shot`).
+    pub fn take_screenshot_request(&mut self) -> Option<ShotKind> {
+        self.shot_request.take()
+    }
+    /// The screen as `frame` (RGBA, `w` × `h`): kept whole, or frozen for choosing what to keep.
+    pub fn deliver_shot(&mut self, kind: ShotKind, w: u32, h: u32, frame: &[u8]) {
+        let Some(mut pm) = tiny_skia::Pixmap::new(w, h) else { return };
+        if pm.data().len() != frame.len() {
+            return;
+        }
+        pm.data_mut().copy_from_slice(frame);
+        match kind {
+            ShotKind::Whole => self.finish_shot(pm),
+            ShotKind::Choose => {
+                self.desktop.begin_snip(pm);
+                self.dirty = true;
+            }
+        }
+    }
+    /// Save a picture of the screen to Pictures and put it on the clipboard.
+    pub fn finish_shot(&mut self, pm: tiny_skia::Pixmap) {
+        let dir = glass_shell::desktop::pictures_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        // (to the millisecond: two pictures in a second are two files)
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let name = format!("Nacre-{}-{:03}.png", now.as_secs(), now.subsec_millis());
+        let path = dir.join(&name);
+        let png = match pm.encode_png() {
+            Ok(p) => p,
+            Err(e) => return eprintln!("screenshot: {e}"),
+        };
+        let saved = std::fs::write(&path, &png);
+        let parts: std::sync::Arc<glass_shell::desktop::clip_ui::Parts> = std::sync::Arc::new(vec![("image/png".to_string(), std::sync::Arc::new(png))]);
+        self.state.offer(parts.clone());
+        self.remember(parts);
+        match saved {
+            Ok(()) => {
+                println!("screenshot: {}", path.display());
+                self.desktop.notify("Screenshot saved", &format!("{name}, and copied to the clipboard"));
+            }
+            Err(e) => {
+                eprintln!("screenshot: {}: {e}", path.display());
+                self.desktop.notify("Screenshot copied", "It could not be saved to Pictures");
+            }
+        }
+        self.dirty = true;
     }
 }

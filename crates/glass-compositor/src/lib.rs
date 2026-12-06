@@ -757,6 +757,15 @@ impl XdgShellHandler for State {
         }
     }
 }
+/// What a screenshot key asks for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ShotKind {
+    /// The whole screen, kept at once.
+    Whole,
+    /// The screen frozen, then what to keep chosen on it.
+    Choose,
+}
+
 /// How often an app nobody can see is told it may draw.
 const HIDDEN_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 
@@ -954,7 +963,7 @@ pub struct Compositor {
     last_ptr: (f32, f32),
     logo_down: bool,
     logo_used: bool,
-    screenshot_requested: bool,
+    shot_request: Option<ShotKind>,
     quit: bool,
     mode_request: Option<(u32, u32, u32)>,
     out_scale: i32,
@@ -1091,7 +1100,7 @@ impl Compositor {
             Box::new(glass_shell::services::SystemBackend::new())
         };
         desktop.attach_services(glass_shell::services::Services::start(backend));
-        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, cursors: Default::default(), outputs: vec![], managed_outputs: vec![], frames_drawn: 0, frames_composed: 0, times: Default::default(), turns: 0, late: vec![], pointer_since: None, content: false, kept: Default::default(), drawn_at: std::time::Instant::now(), pointer_stale: None, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, screenshot_requested: false, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None, desktop_buttons: vec![], settings_looked: std::time::Instant::now() })
+        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, cursors: Default::default(), outputs: vec![], managed_outputs: vec![], frames_drawn: 0, frames_composed: 0, times: Default::default(), turns: 0, late: vec![], pointer_since: None, content: false, kept: Default::default(), drawn_at: std::time::Instant::now(), pointer_stale: None, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, shot_request: None, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None, desktop_buttons: vec![], settings_looked: std::time::Instant::now() })
     }
 
     /// Compose on the GPU from now on (call before any client connects): clients get the GPU's buffer formats,
@@ -1351,6 +1360,9 @@ impl Compositor {
             self.dirty = true;
         }
         self.state.hidden_ids = self.desktop.hidden_externals();
+        if let Some(pm) = self.desktop.take_shot() {
+            self.finish_shot(pm);
+        }
         if !self.late.is_empty() {
             let (desktop, before) = (&mut self.desktop, self.late.len());
             self.late.retain_mut(|f| !f(desktop));

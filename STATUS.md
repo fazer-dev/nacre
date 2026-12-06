@@ -269,3 +269,9 @@ redraw only what changed (the sound visualizer redraws every window up to 30 tim
 
 ### Maintenance 2026-12-04
 - [x] glass-ui `sound` test failed whenever `GLASS_SOUNDS=off` was set (as `tools/check.sh` does); the test now clears it. Rest of the workspace (except glass-desktop) passed. No product change, so no reinstall.
+
+### Round 42 (2026-12-06) — owner: screenshots with Print and Super+Shift+S
+- [x] Print: whole screen saved to Pictures and put on the clipboard (it used to save only, and only in the GPU session)
+- [x] Super+Shift+S: frozen, dimmed screen with Area / Window / Screen choices; saved, copied, notified (docs/SCREENSHOTS.md)
+- Checked: end-to-end tests on the processor and the graphics card path (area, window, screen, Escape, saved sizes,
+  dimming, clipboard history), shortcut scenarios. Not tried on a real display and keyboard.

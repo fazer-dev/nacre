@@ -108,6 +108,8 @@ pub mod net_ui;
 mod login_ui;
 #[path = "frames_ui.rs"]
 mod frames_ui;
+#[path = "snip_ui.rs"]
+mod snip_ui;
 #[path = "cursor_ui.rs"]
 pub mod cursor_ui;
 pub use wallpaper_ui::{AddPicker, CropEditor};
@@ -402,6 +404,9 @@ pub struct Desktop {
     wallpaper_dirty: bool,
     wallpaper_version: u64,
     pub crop_ui: Option<CropEditor>,
+    /// The screen frozen for choosing what to keep (Super+Shift+S), and the picture a finished choice left.
+    pub snip: Option<snip_ui::Snip>,
+    shot_done: Option<Pixmap>,
     pub add_ui: Option<AddPicker>,
     pub wp_group: usize,
     /// Screen sharing: the portal backend (set by real sessions), the question being asked, the ones waiting, who is watching.
@@ -731,6 +736,8 @@ impl Desktop {
             wallpaper_dirty: false,
             wallpaper_version: 0,
             crop_ui: None,
+            snip: None,
+            shot_done: None,
             add_ui: None,
             wp_group: 0,
             screencast: None,
@@ -1037,6 +1044,9 @@ impl Desktop {
         if self.crop_ui.is_some() {
             return self.crop_apply();
         }
+        if self.snip.is_some() {
+            return self.snip_enter();
+        }
         self.ui.activate = true;
         self.ui.typed.push('\n');
         self.ui.edits.push(glass_ui::ui::TextEdit::Type("\n".into()));
@@ -1087,6 +1097,9 @@ impl Desktop {
         }
         if self.crop_ui.is_some() {
             return self.crop_cancel();
+        }
+        if self.snip.is_some() {
+            return self.snip_cancel();
         }
         if self.set_search_focus || !self.set_query.is_empty() {
             self.set_query.clear();
@@ -1880,6 +1893,9 @@ impl Desktop {
     }
     /// The pointer for a point of the desktop itself (`c`: the picture as last drawn).
     pub fn cursor_shape(&self, c: &Canvas, x: f32, y: f32) -> &'static str {
+        if let Some(s) = self.snip_cursor() {
+            return if y < 80.0 { "default" } else { s };
+        }
         if let Some(d) = &self.drag {
             return if matches!(d.kind, DragKind::Resize { .. }) { "nwse-resize" } else { "grabbing" };
         }
@@ -1910,7 +1926,7 @@ impl Desktop {
     /// drawn)? When not, a redraw shortly afterwards is enough for the little that may differ.
     pub fn pointer_changes_picture(&self, c: &Canvas, from: (f32, f32), to: (f32, f32)) -> bool {
         // something follows the pointer
-        if self.drag.is_some() || self.ui.down || self.crop_ui.is_some() || self.widgets.edit {
+        if self.drag.is_some() || self.ui.down || self.crop_ui.is_some() || self.snip.is_some() || self.widgets.edit {
             return true;
         }
         let magnifies = self.settings.anim_hover == glass_ui::anim::hover::MAGNIFY && self.settings.bar_magnify > 0.0;
@@ -2848,6 +2864,9 @@ impl Desktop {
         // dialogs over everything, each in a layer of its own: the GPU renderer shows only what is drawn into layers
         if self.crop_ui.is_some() {
             self.in_full_layer(c, Desktop::draw_cropper);
+        }
+        if self.snip.is_some() {
+            self.in_full_layer(c, Desktop::draw_snip);
         }
         if self.add_ui.is_some() {
             self.in_full_layer(c, Desktop::draw_add_picker);

@@ -812,19 +812,10 @@ pub fn run(opts: KmsOpts, mut comp: Compositor, mut gpu: Option<GpuFrame>) -> Re
         if opts.exit_with_child && child.as_mut().is_some_and(|c| c.try_wait().ok().flatten().is_some()) {
             break;
         }
-        if runner.comp.take_screenshot_request() {
-            let dir = glass_shell::desktop::pictures_dir();
-            let _ = std::fs::create_dir_all(&dir);
-            let p = dir.join(format!("Nacre-{}.png", chrono_stamp()));
-            if let Some(mut pm) = tiny_skia::Pixmap::new(runner.size.0, runner.size.1) {
-                if runner.last_frame.len() == pm.data().len() {
-                    pm.data_mut().copy_from_slice(&runner.last_frame);
-                    if pm.save_png(&p).is_ok() {
-                        runner.comp.desktop.notify("Screenshot saved", &p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
-                        println!("kms: screenshot {}", p.display());
-                    }
-                }
-            }
+        if let Some(kind) = runner.comp.take_screenshot_request() {
+            let (w, h) = runner.size;
+            let frame = runner.last_frame.clone();
+            runner.comp.deliver_shot(kind, w, h, &frame);
         }
     }
     if let Some(p) = &opts.screenshot {

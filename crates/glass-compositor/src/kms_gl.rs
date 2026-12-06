@@ -635,6 +635,7 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
     let mut spawned = false;
     let mut first_shown = false;
     let mut want_screenshot = false;
+    let mut shot_kind = crate::ShotKind::Whole;
     while !r.quit && end.map(|e| Instant::now() < e).unwrap_or(true) {
         for s in r.screens.iter_mut().filter(|s| s.retry.is_some_and(|t| Instant::now() >= t)) {
             (s.retry, s.dirty) = (None, true);
@@ -675,7 +676,9 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
                 tinted = Some(now);
             }
         }
-        want_screenshot |= r.comp.take_screenshot_request();
+        if let Some(k) = r.comp.take_screenshot_request() {
+            (want_screenshot, shot_kind) = (true, k);
+        }
         let off = r.comp.desktop.screen_off();
         if off != r.dark {
             for s in r.screens.iter_mut() {
@@ -732,7 +735,7 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
                                 r.comp.desktop.offer_screen_frame(w, h, &frame);
                             }
                             if std::mem::take(&mut want_screenshot) {
-                                save_screenshot(&mut r.comp, w, h, &frame, None);
+                                r.comp.deliver_shot(shot_kind, w, h, &frame);
                             }
                         }
                         Err(e) => eprintln!("kms: reading the screen failed: {e}"),
