@@ -13,6 +13,11 @@ export GDK_BACKEND="wayland,x11"
 export ELECTRON_OZONE_PLATFORM_HINT=auto
 export SDL_VIDEODRIVER="wayland,x11"
 export _JAVA_AWT_WM_NONREPARENTING=1
+# with NVIDIA's own driver WebKitGTK cannot make the buffers it draws web pages into, and every web view is blank
+# (Bambu Studio's Home and Device pages, help viewers): it is told not to use them
+if [ -e /proc/driver/nvidia/version ] && [ -z "${WEBKIT_DISABLE_DMABUF_RENDERER:-}" ]; then
+  export WEBKIT_DISABLE_DMABUF_RENDERER=1
+fi
 
 # a session bus for the desktop and everything it starts (unless the login manager already provides one); this script
 # runs again inside it, so a restarted desktop keeps the same bus

@@ -109,8 +109,28 @@ pub fn install_helpers(s: &Settings, apps: &[DesktopApp]) -> std::io::Result<()>
     }
     Ok(())
 }
+/// Settings some programs need to work here, by what is known of the computer and the program.
+/// - With NVIDIA's own driver, WebKitGTK cannot make the buffers it draws web pages into ("Failed to create GBM buffer")
+///   and every web view is blank (Bambu Studio's Home, Device and help pages, among others): it is told not to use them.
+/// - Slicers of the Bambu Studio family stop at a first-start question about the certificate store unless it is named.
+pub fn compat_env(program: &str, nvidia_proc: &std::path::Path, ca_bundles: &[&str]) -> Vec<(&'static str, String)> {
+    let mut v = vec![];
+    if nvidia_proc.exists() && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        v.push(("WEBKIT_DISABLE_DMABUF_RENDERER", "1".to_string()));
+    }
+    let name = std::path::Path::new(program).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if ["bambu-studio", "bambustudio", "orca-slicer", "orcaslicer"].iter().any(|n| name.contains(n)) && std::env::var_os("SSL_CERT_FILE").is_none() {
+        if let Some(b) = ca_bundles.iter().find(|b| std::path::Path::new(b).is_file()) {
+            v.push(("SSL_CERT_FILE", b.to_string()));
+        }
+    }
+    v
+}
+
 /// Environment for applications started by the session: link handling goes through the helpers.
 pub fn apply_env(cmd: &mut std::process::Command) {
+    let program = cmd.get_program().to_string_lossy().to_string();
+    cmd.envs(compat_env(&program, std::path::Path::new("/proc/driver/nvidia/version"), &["/etc/ssl/certs/ca-certificates.crt", "/etc/ca-certificates/extracted/tls-ca-bundle.pem", "/etc/pki/tls/certs/ca-bundle.crt"]));
     if PORTAL.load(std::sync::atomic::Ordering::Relaxed) {
         cmd.envs(PORTAL_DIALOGS.iter().copied());
     }
@@ -132,4 +152,33 @@ pub fn apply_env(cmd: &mut std::process::Command) {
     let path = cmd.get_envs().find(|(k, _)| *k == "PATH").and_then(|(_, v)| v.map(|v| v.to_string_lossy().to_string())).unwrap_or_else(|| std::env::var("PATH").unwrap_or_default());
     cmd.env("PATH", format!("{}:{}", dir.display(), path));
     cmd.env("BROWSER", dir.join("glass-open-url"));
+}
+
+#[cfg(test)]
+mod compat_tests {
+    use super::compat_env;
+    #[test]
+    fn programs_get_the_settings_they_need() {
+        let d = std::env::temp_dir().join(format!("nacre-compat-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (nvidia, bundle) = (d.join("version"), d.join("ca.crt"));
+        std::fs::write(&nvidia, "NVRM version").unwrap();
+        std::fs::write(&bundle, "certs").unwrap();
+        let bundles = [bundle.to_str().unwrap()];
+        // SAFETY: the only test that reads these variables
+        unsafe {
+            std::env::remove_var("WEBKIT_DISABLE_DMABUF_RENDERER");
+            std::env::remove_var("SSL_CERT_FILE");
+        }
+        let get = |v: &[(&str, String)], k: &str| v.iter().find(|e| e.0 == k).map(|e| e.1.clone());
+        let bambu = compat_env("/usr/bin/bambu-studio", &nvidia, &bundles);
+        assert_eq!(get(&bambu, "WEBKIT_DISABLE_DMABUF_RENDERER").as_deref(), Some("1"));
+        assert_eq!(get(&bambu, "SSL_CERT_FILE").as_deref(), bundle.to_str());
+        let other = compat_env("/usr/bin/glass-files", &nvidia, &bundles);
+        assert!(get(&other, "WEBKIT_DISABLE_DMABUF_RENDERER").is_some() && get(&other, "SSL_CERT_FILE").is_none(), "web views anywhere; the certificate store only for the slicers");
+        let mesa = compat_env("/usr/bin/bambu-studio", &d.join("none"), &bundles);
+        assert!(get(&mesa, "WEBKIT_DISABLE_DMABUF_RENDERER").is_none(), "other drivers are left as they are");
+        assert!(compat_env("bambu-studio", &nvidia, &["/nonexistent"]).iter().all(|e| e.0 != "SSL_CERT_FILE"), "no bundle, nothing named");
+        let _ = std::fs::remove_dir_all(d);
+    }
 }

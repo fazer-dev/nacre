@@ -298,3 +298,12 @@ redraw only what changed (the sound visualizer redraws every window up to 30 tim
 - [ ] Not done: the input method candidate window (needs a running input method such as fcitx5 to try), annotation
   after a screenshot, backups, media players, phone and device-to-device features, scanners, colour management.
 - [ ] Keyring limits: no automatic unlock with the login password; one keyring only.
+
+### Round 45 (2026-12-06) — owner: Bambu Studio
+- [x] Found with a headless session on a copy of the real profile (no account data): with NVIDIA's driver every web view in
+  Bambu Studio (Home, Device, Online Models, help) was blank (WebKitGTK "Failed to create GBM buffer"); fixed by telling
+  WebKitGTK not to use DMA buffers (docs/COMPAT.md). Fresh installs also stop at a certificate-store question: the
+  certificate bundle is now named for Bambu Studio and OrcaSlicer.
+- Checked: the Home page renders from the session's own launch path; unit test of the settings; glass-start test.
+- Not tried: anything needing input (menus, orbiting the 3D view, file dialogs, drag and drop). If something specific
+  goes wrong for you in Bambu Studio, tell me what you do and what you see.
