@@ -36,6 +36,9 @@ struct Opts {
     socket: Option<String>,
     seconds: Option<f64>,
     screenshot: Option<PathBuf>,
+    /// Scripted input for a headless session (see `glass_compositor::script`), and where its pictures go.
+    script: Option<PathBuf>,
+    shots: Option<PathBuf>,
     spawn: Vec<String>,
     /// Run on bare DRM/KMS (a real seat), no host compositor.
     drm: bool,
@@ -47,7 +50,7 @@ struct Opts {
 }
 
 fn parse() -> Opts {
-    let mut o = Opts { gfx: GfxChoice::Auto, headless: false, socket: None, seconds: None, screenshot: None, spawn: vec![], drm: false, probe: false, mode: None, kiosk: false };
+    let mut o = Opts { gfx: GfxChoice::Auto, headless: false, socket: None, seconds: None, screenshot: None, script: None, shots: None, spawn: vec![], drm: false, probe: false, mode: None, kiosk: false };
     let mut a = std::env::args().skip(1);
     while let Some(x) = a.next() {
         match x.as_str() {
@@ -69,6 +72,8 @@ fn parse() -> Opts {
             "--socket" => o.socket = a.next(),
             "--seconds" => o.seconds = a.next().and_then(|s| s.parse().ok()),
             "--screenshot" => o.screenshot = a.next().map(PathBuf::from),
+            "--script" => o.script = a.next().map(PathBuf::from),
+            "--shots" => o.shots = a.next().map(PathBuf::from),
             "--spawn" => {
                 o.spawn = a.by_ref().collect();
             }
@@ -394,6 +399,10 @@ fn main() {
             first_run_welcome(&comp.socket_name, comp.desktop.kiosk);
             std::thread::sleep(Duration::from_millis(400));
         }
+        // a screen of another size for a test session: GLASS_HEADLESS_SIZE=3840x2160
+        if let Some((w, h)) = std::env::var("GLASS_HEADLESS_SIZE").ok().and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))) {
+            comp.resize(w, h);
+        }
         let mut child = spawn_client(&comp, &o.spawn);
         let gpu = comp.gpu_description().is_some();
         if o.gfx == GfxChoice::Cpu {
@@ -401,7 +410,32 @@ fn main() {
         }
         let (mut frames, started) = (0u64, Instant::now());
         let end = Instant::now() + Duration::from_secs_f64(o.seconds.unwrap_or(10.0));
-        while Instant::now() < end {
+        let mut script = o.script.as_ref().map(|p| {
+            let text = std::fs::read_to_string(p).unwrap_or_else(|e| {
+                eprintln!("glass-session: {}: {e}", p.display());
+                std::process::exit(2);
+            });
+            let steps = glass_compositor::script::parse(&text).unwrap_or_else(|e| {
+                eprintln!("glass-session: {}: {e}", p.display());
+                std::process::exit(2);
+            });
+            glass_compositor::script::Script::new(steps, o.shots.clone().unwrap_or_else(|| PathBuf::from("shots")))
+        });
+        let mut leave = false;
+        while Instant::now() < end && !leave {
+            if let Some(s) = script.as_mut() {
+                leave = s.step(&mut comp, &mut |comp, p| {
+                    if gpu {
+                        comp.invalidate();
+                        comp.render_gpu(16.0);
+                        let size = (comp.canvas.width() as u32, comp.canvas.height() as u32);
+                        println!("shot {} -> {:?}", p.display(), comp.read_gpu_frame().and_then(|d| save_rgba(p, d, size)));
+                    } else {
+                        comp.render_frame(16.0);
+                        println!("shot {} -> {:?}", p.display(), comp.save_screen_png(p));
+                    }
+                });
+            }
             if o.kiosk && child.as_mut().is_some_and(|c| c.try_wait().ok().flatten().is_some()) {
                 break; // the greeter has finished: the session ends
             }

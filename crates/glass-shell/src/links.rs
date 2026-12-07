@@ -113,7 +113,10 @@ pub fn install_helpers(s: &Settings, apps: &[DesktopApp]) -> std::io::Result<()>
 /// - With NVIDIA's own driver, WebKitGTK cannot make the buffers it draws web pages into ("Failed to create GBM buffer")
 ///   and every web view is blank (Bambu Studio's Home, Device and help pages, among others): it is told not to use them.
 /// - Slicers of the Bambu Studio family stop at a first-start question about the certificate store unless it is named.
-pub fn compat_env(program: &str, nvidia_proc: &std::path::Path, ca_bundles: &[&str]) -> Vec<(&'static str, String)> {
+/// - Slicers of that family keep what they are slicing in `/tmp/bamboo_model`; if that folder is left from a run as
+///   another user (root, say) they cannot make their folders in it and slicing fails with "boost::filesystem::
+///   create_directory: No such file or directory". They are given a temporary folder of their own then.
+pub fn compat_env(program: &str, nvidia_proc: &std::path::Path, ca_bundles: &[&str], tmp: &std::path::Path, runtime: Option<&std::path::Path>) -> Vec<(&'static str, String)> {
     let mut v = vec![];
     if nvidia_proc.exists() && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
         v.push(("WEBKIT_DISABLE_DMABUF_RENDERER", "1".to_string()));
@@ -124,13 +127,30 @@ pub fn compat_env(program: &str, nvidia_proc: &std::path::Path, ca_bundles: &[&s
             v.push(("SSL_CERT_FILE", b.to_string()));
         }
     }
+    let slicer = ["bambu-studio", "bambustudio", "orca-slicer", "orcaslicer"].iter().any(|n| name.contains(n));
+    let stale = ["bamboo_model", "orcaslicer_model"].iter().map(|d| tmp.join(d)).find(|d| d.is_dir() && !writable(d));
+    if let (true, Some(_), Some(runtime), None) = (slicer, stale, runtime, std::env::var_os("TMPDIR")) {
+        let own = runtime.join("slicer-tmp");
+        if std::fs::create_dir_all(&own).is_ok() {
+            v.push(("TMPDIR", own.to_string_lossy().to_string()));
+        }
+    }
     v
+}
+
+/// Can a folder be made inside `dir`?
+fn writable(dir: &std::path::Path) -> bool {
+    let probe = dir.join(format!(".nacre-probe-{}", std::process::id()));
+    let ok = std::fs::create_dir(&probe).is_ok();
+    let _ = std::fs::remove_dir(&probe);
+    ok
 }
 
 /// Environment for applications started by the session: link handling goes through the helpers.
 pub fn apply_env(cmd: &mut std::process::Command) {
     let program = cmd.get_program().to_string_lossy().to_string();
-    cmd.envs(compat_env(&program, std::path::Path::new("/proc/driver/nvidia/version"), &["/etc/ssl/certs/ca-certificates.crt", "/etc/ca-certificates/extracted/tls-ca-bundle.pem", "/etc/pki/tls/certs/ca-bundle.crt"]));
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from);
+    cmd.envs(compat_env(&program, std::path::Path::new("/proc/driver/nvidia/version"), &["/etc/ssl/certs/ca-certificates.crt", "/etc/ca-certificates/extracted/tls-ca-bundle.pem", "/etc/pki/tls/certs/ca-bundle.crt"], std::path::Path::new("/tmp"), runtime.as_deref()));
     if PORTAL.load(std::sync::atomic::Ordering::Relaxed) {
         cmd.envs(PORTAL_DIALOGS.iter().copied());
     }
@@ -171,14 +191,30 @@ mod compat_tests {
             std::env::remove_var("SSL_CERT_FILE");
         }
         let get = |v: &[(&str, String)], k: &str| v.iter().find(|e| e.0 == k).map(|e| e.1.clone());
-        let bambu = compat_env("/usr/bin/bambu-studio", &nvidia, &bundles);
+        let bambu = compat_env("/usr/bin/bambu-studio", &nvidia, &bundles, &d, None);
         assert_eq!(get(&bambu, "WEBKIT_DISABLE_DMABUF_RENDERER").as_deref(), Some("1"));
         assert_eq!(get(&bambu, "SSL_CERT_FILE").as_deref(), bundle.to_str());
-        let other = compat_env("/usr/bin/glass-files", &nvidia, &bundles);
+        let other = compat_env("/usr/bin/glass-files", &nvidia, &bundles, &d, None);
         assert!(get(&other, "WEBKIT_DISABLE_DMABUF_RENDERER").is_some() && get(&other, "SSL_CERT_FILE").is_none(), "web views anywhere; the certificate store only for the slicers");
-        let mesa = compat_env("/usr/bin/bambu-studio", &d.join("none"), &bundles);
+        let mesa = compat_env("/usr/bin/bambu-studio", &d.join("none"), &bundles, &d, None);
         assert!(get(&mesa, "WEBKIT_DISABLE_DMABUF_RENDERER").is_none(), "other drivers are left as they are");
-        assert!(compat_env("bambu-studio", &nvidia, &["/nonexistent"]).iter().all(|e| e.0 != "SSL_CERT_FILE"), "no bundle, nothing named");
+        assert!(compat_env("bambu-studio", &nvidia, &["/nonexistent"], &d, None).iter().all(|e| e.0 != "SSL_CERT_FILE"), "no bundle, nothing named");
+        // a left-over folder this user cannot write to gets the slicer a temporary folder of its own
+        use std::os::unix::fs::PermissionsExt;
+        let (tmp, runtime) = (d.join("tmp"), d.join("run"));
+        std::fs::create_dir_all(tmp.join("bamboo_model")).unwrap();
+        std::fs::create_dir_all(&runtime).unwrap();
+        // SAFETY: the only test that reads this variable
+        unsafe { std::env::remove_var("TMPDIR") };
+        let fine = compat_env("bambu-studio", &d.join("none"), &bundles, &tmp, Some(&runtime));
+        assert!(get(&fine, "TMPDIR").is_none(), "a folder that can be written to is left alone");
+        std::fs::set_permissions(tmp.join("bamboo_model"), std::fs::Permissions::from_mode(0o555)).unwrap();
+        if std::fs::create_dir(tmp.join("bamboo_model").join("x")).is_err() {
+            let stale = compat_env("bambu-studio", &d.join("none"), &bundles, &tmp, Some(&runtime));
+            assert_eq!(get(&stale, "TMPDIR").as_deref(), runtime.join("slicer-tmp").to_str());
+            assert!(compat_env("glass-files", &d.join("none"), &bundles, &tmp, Some(&runtime)).iter().all(|e| e.0 != "TMPDIR"), "only for the slicers");
+        }
+        std::fs::set_permissions(tmp.join("bamboo_model"), std::fs::Permissions::from_mode(0o755)).unwrap();
         let _ = std::fs::remove_dir_all(d);
     }
 }

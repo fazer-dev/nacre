@@ -14,3 +14,19 @@ Bambu Studio *crashes at start* when its settings folder is only partly there (f
 without the printer and filament presets): that is Bambu's own (an endless JSON error handler), not Nacre's.
 
 Not tried (needs real input): menus, dragging in the 3D view, the file dialogs, drag and drop of files into the window.
+
+## Bambu Studio / OrcaSlicer: left-over temporary folder
+
+The slicers keep their work in `/tmp/bamboo_model` (`orcaslicer_model`). If that folder is left from a run as another
+user (root, say), slicing fails with `boost::filesystem::create_directory: No such file or directory`. When such a folder
+exists and cannot be written to, Nacre starts the slicer with `TMPDIR` set to `$XDG_RUNTIME_DIR/slicer-tmp`.
+
+## Testing an app with scripted input
+
+`glass-session --headless --script FILE --shots DIR --spawn PROG` plays a script of input (see the header of
+`crates/glass-compositor/src/script.rs`: `wait`, `move`, `click`, `drag`, `scroll`, `key`/`keys`, `type`, `shot`, `exit`).
+`GLASS_HEADLESS_SIZE=3840x2160` sets the screen size. Use a private bus and temporary XDG folders.
+Found this way with Bambu Studio 2.9.1: the first-run prompt, blank web pages (NVIDIA), the temp folder; menus, tabs,
+slicing, preview, the Device page, zoom-to-fit and typing in fields work at 1280x800, 1440p and 4K.
+Not confirmed: click-to-select on the 3D canvas and Ctrl+O there (same in X11 and Wayland mode, so not Nacre-specific
+as far as tested); the compositor's `type` text did not reach a GTK3 number field (real `keys` did).

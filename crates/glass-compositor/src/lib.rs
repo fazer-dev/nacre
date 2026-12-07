@@ -8,6 +8,7 @@
 //! Limits (see docs): wl_shm only (no dmabuf/GL clients), no popups, no clipboard, one output.
 pub mod gl;
 pub mod record;
+pub mod script;
 pub mod times;
 pub mod startup;
 mod keys;

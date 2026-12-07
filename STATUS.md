@@ -321,3 +321,8 @@ redraw only what changed (the sound visualizer redraws every window up to 30 tim
 - Not fixed: `milestone1_scenario` still fails on "Appearance page lists the shipped wallpapers" (checked with temporary
   data dirs; not looked into); full glass-shell run otherwise 110/112 before these fixes. Not tried: real pointer, 3D view,
   menus/drop-downs of Bambu (my scripted clicks on its File menu were mistimed); lag on a real display.
+
+## Round 47: testing Bambu Studio with scripted input
+- New: scripted headless input (`--script`, `--shots`, `GLASS_HEADLESS_SIZE`), documented in docs/COMPAT.md.
+- Fixed: slicers get their own `TMPDIR` when `/tmp/bamboo_model` is left unwritable (slicing failed otherwise).
+- Open: 3D-canvas click-to-select and Ctrl+O unconfirmed; `type` text not accepted by GTK3 fields.
