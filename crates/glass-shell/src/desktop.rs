@@ -205,6 +205,8 @@ pub struct ExtSurface {
     pub configured: (u32, u32),
     /// Whether the client was last told it is (maximized, tiled).
     pub told: (bool, bool),
+    /// The window this one is a dialog of (xdg parent, X11 transient-for): it stays above that window.
+    pub parent: Option<u32>,
 }
 /// Things the shell wants the compositor to tell clients.
 #[derive(Clone, Debug, PartialEq)]
@@ -532,6 +534,8 @@ pub struct Desktop {
     pub dock_hover: Vec<Spring>,
     last_title_click: (u32, f32),
     pub externals: std::collections::HashMap<u32, ExtSurface>,
+    /// Dialogs already placed over their owner (once each; the person may move them afterwards).
+    centred_dialogs: std::collections::HashSet<u32>,
     /// The connected screens as the backend reports them, and where they are (empty with a single screen).
     monitors: Vec<glass_ui::display::DisplayInfo>,
     screens: Vec<glass_ui::display::Screen>,
@@ -849,6 +853,7 @@ impl Desktop {
             last_title_click: (0, -1e9),
             clock_ms: 0.0,
             externals: Default::default(),
+            centred_dialogs: Default::default(),
             monitors: vec![],
             screens: vec![],
             monitor_selected: String::new(),
@@ -1444,6 +1449,44 @@ impl Desktop {
             e.pid = Some(pid);
         }
     }
+    /// Tell which windows are dialogs of which (child, owner). A new dialog is centred on its owner.
+    pub fn set_external_parents(&mut self, pairs: &[(u32, u32)]) {
+        for (id, e) in self.externals.iter_mut() {
+            e.parent = pairs.iter().find(|(c, _)| c == id).map(|(_, p)| *p);
+        }
+        for &(child, owner) in pairs {
+            let rect_of = |d: &Desktop, id: u32| d.windows.iter().find(|w| matches!(w.app, AppKind::External(i) if i == id) && !w.closing).map(|w| w.rect);
+            let (Some(c), Some(o)) = (rect_of(self, child), rect_of(self, owner)) else { continue };
+            if self.centred_dialogs.insert(child) {
+                let (x, y) = (o.x + (o.w - c.w) / 2.0, (o.y + (o.h - c.h) / 2.0).max(0.0));
+                if let Some(w) = self.windows.iter_mut().find(|w| matches!(w.app, AppKind::External(i) if i == child)) {
+                    w.rect.x = x.max(0.0);
+                    w.rect.y = y;
+                }
+            }
+        }
+        self.stack_dialogs();
+    }
+    /// A dialog is never behind the window it belongs to (raising the owner raises its dialogs with it).
+    pub fn stack_dialogs(&mut self) {
+        for _ in 0..self.windows.len() {
+            let mut moved = false;
+            for i in 0..self.windows.len() {
+                let AppKind::External(id) = self.windows[i].app else { continue };
+                let Some(owner) = self.externals.get(&id).and_then(|e| e.parent) else { continue };
+                let Some(o) = self.windows.iter().position(|w| matches!(w.app, AppKind::External(p) if p == owner) && !w.closing) else { continue };
+                if o > i && o != i {
+                    let w = self.windows.remove(i);
+                    self.windows.insert(o, w); // after the removal the owner sits at o - 1: this is just above it
+                    moved = true;
+                    break;
+                }
+            }
+            if !moved {
+                break;
+            }
+        }
+    }
     pub fn set_external_app_id(&mut self, id: u32, app_id: &str) {
         if let Some(e) = self.externals.get_mut(&id) {
             e.app_id = app_id.to_string();
@@ -1747,7 +1790,7 @@ impl Desktop {
         let n = self.windows.len() as f32;
         let s = self.screen_at(self.ui.mx, self.ui.my);
         let rect = self.fit_rect(Rect::new(s.x + 150.0 + n * 56.0, self.work_bounds_in(s).y + 40.0 + n * 40.0, 480.0 + 2.0 * ext_pad(), 320.0 + title_h() + ext_pad()));
-        self.externals.insert(id, ExtSurface { title: title.into(), app_id: String::new(), pm: None, keyed: None, popups: vec![], bscale: 1.0, auto_fs: false, left_fs: false, x11: false, placed: (i32::MIN, 0, 0, 0), csd: false, pid: None, opaque: false, configured: ext_size(rect), told: (false, false) });
+        self.externals.insert(id, ExtSurface { title: title.into(), app_id: String::new(), pm: None, keyed: None, popups: vec![], bscale: 1.0, auto_fs: false, left_fs: false, x11: false, placed: (i32::MIN, 0, 0, 0), csd: false, pid: None, opaque: false, configured: ext_size(rect), told: (false, false), parent: None });
         self.windows.push(Window { id: self.next_id, app: AppKind::External(id), rect, open: Spring { target: 1.0, ..Spring::new(0.0, SPRING_POP) }, closing: false, text: String::new(), page: 0, path: None, dirty: false, caret: 0, minimized: false, restore: None, fs_restore: None });
         self.next_id += 1;
     }
@@ -2478,6 +2521,7 @@ impl Desktop {
     // ---- frame ----
     /// Process pending input, advance animation by dt_ms, and draw. Returns true while animating.
     pub fn frame(&mut self, dt_ms: f32, c: &mut Canvas) -> bool {
+        self.stack_dialogs();
         let tapped = self.press_is_heard();
         self.ui.waves = self.settings.slider_waves && !self.settings.reduced_motion;
         self.tick_mode_confirm(dt_ms);

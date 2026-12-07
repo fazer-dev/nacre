@@ -1196,6 +1196,24 @@ mod tests {
     }
 
     #[test]
+    fn a_dialog_stays_above_its_owner_and_comes_forward_with_it() {
+        let mut s = Harness { d: Desktop::new(1280, 800, Settings::default()), c: Canvas::new(1280, 800), frame_ms: vec![], log: vec![], failures: 0 };
+        s.d.settings.reduced_motion = true;
+        s.d.add_external(1, "Slicer");
+        s.d.add_external(2, "Config update");
+        s.d.add_external(3, "Other");
+        s.d.set_external_parents(&[(2, 1)]);
+        let pos = |s: &Harness, id: u32| s.d.windows.iter().position(|w| w.app == AppKind::External(id)).unwrap();
+        assert!(pos(&s, 2) > pos(&s, 1), "the dialog is above its owner");
+        // the person clicks the owner: it is raised, and the dialog with it
+        let w = s.d.windows.remove(pos(&s, 1));
+        s.d.windows.push(w);
+        assert!(pos(&s, 2) < pos(&s, 1), "the owner is now on top by itself");
+        s.frame();
+        assert!(pos(&s, 2) > pos(&s, 1), "the dialog came forward with its owner");
+    }
+
+    #[test]
     fn window_manager_minimize_maximize_restore() {
         let mut s = Harness { d: Desktop::new(1280, 800, Settings::default()), c: Canvas::new(1280, 800), frame_ms: vec![], log: vec![], failures: 0 };
         window_management(&mut s, 1280, 800, None);

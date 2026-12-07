@@ -191,6 +191,8 @@ pub struct State {
     popup_ids: HashMap<ObjectId, u32>,
     popup_list: Vec<(u32, PopupSurface)>,
     grabbed_popups: Vec<u32>,
+    /// Dialog (transient) window -> the window it belongs to, as last told to the desktop.
+    parents: HashMap<u32, u32>,
     /// Pixels of every surface that has a buffer (root surfaces, subsurfaces, popups, cursor images).
     pix: HashMap<ObjectId, Pix>,
     /// Toplevels that created an xdg-decoration object (the others decorate themselves).
@@ -239,6 +241,21 @@ pub struct State {
 impl State {
     fn time_ms(&self) -> u32 {
         self.start.elapsed().as_millis() as u32
+    }
+    /// Every window that is a dialog of another one (xdg parent, or X11 transient-for), as (dialog, owner).
+    fn dialog_pairs(&self) -> Vec<(u32, u32)> {
+        let mut out = vec![];
+        for e in &self.toplevels {
+            if let Some(p) = e.toplevel.parent().and_then(|ps| self.id_of(&ps)) {
+                out.push((e.id, p));
+            }
+        }
+        for x in self.x_wins.iter().filter(|x| !x.or) {
+            if let Some(p) = x.win.is_transient_for().and_then(|w| self.x_by_win(w)).map(|o| o.id).filter(|p| *p != x.id) {
+                out.push((x.id, p));
+            }
+        }
+        out
     }
     fn id_of(&self, s: &WlSurface) -> Option<u32> {
         self.toplevels.iter().find(|e| e.toplevel.wl_surface() == s).map(|e| e.id)
@@ -1105,6 +1122,7 @@ impl Compositor {
             popup_ids: HashMap::new(),
             popup_list: vec![],
             grabbed_popups: vec![],
+            parents: HashMap::new(),
             pix: HashMap::new(),
             deco: Default::default(),
             deco_client: Default::default(),
@@ -1455,6 +1473,13 @@ impl Compositor {
             self.dirty = true;
         }
         self.state.hidden_ids = self.desktop.hidden_externals();
+        // dialogs stay above the window they belong to
+        let pairs = self.state.dialog_pairs();
+        if pairs.len() != self.state.parents.len() || pairs.iter().any(|(c, p)| self.state.parents.get(c) != Some(p)) {
+            self.state.parents = pairs.iter().copied().collect();
+            self.desktop.set_external_parents(&pairs);
+            self.dirty = true;
+        }
         if let Some(r) = &self.recorder {
             // the time on the screen counts up
             if r.started.elapsed().as_secs() != self.desktop.recording_secs.unwrap_or(u64::MAX) {
