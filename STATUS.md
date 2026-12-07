@@ -307,3 +307,17 @@ redraw only what changed (the sound visualizer redraws every window up to 30 tim
 - Checked: the Home page renders from the session's own launch path; unit test of the settings; glass-start test.
 - Not tried: anything needing input (menus, orbiting the 3D view, file dialogs, drag and drop). If something specific
   goes wrong for you in Bambu Studio, tell me what you do and what you see.
+
+### Round 46 (2026-12-06) — owner: Bambu Studio clicks not registering, and laggy windows
+- [x] Cause of "buttons that don't register": Bambu Studio's modal dialogs (configuration update, network plug-in download)
+  went *behind* the main window as soon as it was clicked, and the main window ignores every click while a modal dialog
+  exists. Nacre had no dialog (xdg parent / X11 transient-for) support at all. Dialogs now stay above their owner, come
+  forward with it, and open centred on it (bae84dd).
+- [x] Lag: the backdrop under a hosted app's picture was a solid fill on the processor (4 ms for a big window, every frame
+  of a move); now alpha 254 (fast path). Desktop drawing with two big Bambu windows at 1440p: 12.1 -> 5.4 ms typical.
+- [x] Two stale checks fixed: Screenshot shortcut text ran under its control; the sidebar test assumed no scrolling.
+- Found with the real Bambu Studio 2.9.1 (copy of a fresh profile, no account) in a headless GPU session with Xwayland
+  (Bambu runs as an X11 client there). Probe kept outside the repo (it reaches the network): scratchpad bambu_probe.rs.txt.
+- Not fixed: `milestone1_scenario` still fails on "Appearance page lists the shipped wallpapers" (checked with temporary
+  data dirs; not looked into); full glass-shell run otherwise 110/112 before these fixes. Not tried: real pointer, 3D view,
+  menus/drop-downs of Bambu (my scripted clicks on its File menu were mistimed); lag on a real display.
