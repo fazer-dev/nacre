@@ -2093,7 +2093,11 @@ impl Desktop {
             c.fill_rrect(area, rad, t.wash(10));
             c.stroke_rrect(area.inset(0.5), rad, 1.0, t.wash(22));
         } else {
-            c.fill_rrect(area, rad, if t.opaque { t.opaque_surface } else { [18, 20, 30, 255] });
+            // (alpha 254, not 255: the canvas blends a big see-through box in a straight loop, but a solid one takes
+            // the slow path fill: 4 ms against 1 ms for a large window, on every frame of a move)
+            let mut back = if t.opaque { t.opaque_surface } else { [18, 20, 30, 255] };
+            back[3] = back[3].min(254);
+            c.fill_rrect(area, rad, back);
         }
         let keyed = if glass_app { ext.keyed.as_ref() } else { None };
         let pm = match (keyed, ext.pm.as_ref()) {

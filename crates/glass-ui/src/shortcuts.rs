@@ -112,7 +112,7 @@ pub const ACTIONS: &[Action] = &[
     act("Apps", "clipboard", "Clipboard history", &["Super+V"]),
     act("Apps", "screenshot", "Take a screenshot of the whole screen", &["Print"]),
     act("Apps", "record", "Record the screen (press again to stop)", &["Super+Alt+R"]),
-    act("Apps", "snip", "Choose what to capture (area, window or screen)", &["Super+Shift+S"]),
+    act("Apps", "snip", "Capture an area, window or screen", &["Super+Shift+S"]),
     act("Windows", "close", "Close the window", &["Alt+F4", "Ctrl+W"]),
     act("Windows", "fullscreen", "Fullscreen", &["F11", "Super+F"]),
     act("Windows", "maximize", "Maximize or restore", &["Alt+F10"]),

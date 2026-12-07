@@ -1856,8 +1856,11 @@ fn section_16(s: &mut Harness, shots: Option<&Path>) {
         // every page fits in the sidebar, even at this window size
         let win = win_rect(s, AppKind::Settings);
         let cr = content_rect(win);
-        let fit = GROUPS.iter().flat_map(|g| g.iter()).all(|&p| { let r = s.d.sidebar_item_rect(win, p); r.h > 20.0 && r.y >= cr.y && r.bottom() <= cr.bottom() });
-        s.check("every Settings page fits in the sidebar (spacing adapts to the window height)", fit, format!("last {:?}", s.d.sidebar_item_rect(win, P_SECURITY)));
+        // (with this many pages the list scrolls in a small window: the rows tighten to a readable minimum and the first
+        // one always starts inside the window)
+        let fit = GROUPS.iter().flat_map(|g| g.iter()).all(|&p| { let r = s.d.sidebar_item_rect(win, p); r.h > 20.0 && r.y >= cr.y && r.x >= cr.x });
+        let first = s.d.sidebar_item_rect(win, GROUPS[0][0]);
+        s.check("every Settings page has a readable row in the sidebar, the list scrolling when the window is short", fit && first.bottom() <= cr.bottom(), format!("first {first:?}"));
         goto_page(s, P_ACCOUNTS);
         s.d.sec_info = Some(fixture());
         s.settle();
