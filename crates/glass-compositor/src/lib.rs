@@ -7,6 +7,7 @@
 //! Frontends (nested winit window, headless tests) drive `pump`, `render_frame` and the input methods.
 //! Limits (see docs): wl_shm only (no dmabuf/GL clients), no popups, no clipboard, one output.
 pub mod gl;
+pub mod record;
 pub mod times;
 pub mod startup;
 mod keys;
@@ -800,6 +801,23 @@ impl GlassGovernor {
     }
 }
 
+/// What a swipe on the touchpad with several fingers does: (fingers, how far sideways, how far down) to the action
+/// (an id of `glass_ui::shortcuts`). Three or four fingers; short ones are accidents.
+pub fn swipe_action(fingers: u32, dx: f64, dy: f64) -> Option<&'static str> {
+    const FAR: f64 = 70.0;
+    if !(3..=4).contains(&fingers) {
+        return None;
+    }
+    if dx.abs() >= dy.abs() * 1.2 && dx.abs() >= FAR {
+        // the fingers go left: the next desktop comes in from the right
+        return Some(if dx < 0.0 { "desktop-next" } else { "desktop-previous" });
+    }
+    if dy.abs() >= dx.abs() * 1.2 && dy.abs() >= FAR {
+        return Some(if dy < 0.0 { "overview" } else { "show-desktop" });
+    }
+    None
+}
+
 /// What a screenshot key asks for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ShotKind {
@@ -988,6 +1006,8 @@ pub struct Compositor {
     /// Frames actually drawn (idle frames are skipped).
     pub frames_drawn: u64,
     pub times: times::Times,
+    /// A screen recording in progress.
+    recorder: Option<record::Recorder>,
     last_compose_ms: f32,
     /// Glass quality chosen by the desktop (when Settings says "automatic"): 0 full, 1 reduced, 2 flat; and what it
     /// is based on: a running average of what a picture costs the graphics, when that was last changed, whether a
@@ -1148,7 +1168,7 @@ impl Compositor {
             Box::new(glass_shell::services::SystemBackend::new())
         };
         desktop.attach_services(glass_shell::services::Services::start(backend));
-        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, cursors: Default::default(), outputs: vec![], managed_outputs: vec![], frames_drawn: 0, frames_composed: 0, times: Default::default(), glass: GlassGovernor::new(), last_compose_ms: 0.0, turns: 0, late: vec![], pointer_since: None, content: false, kept: Default::default(), drawn_at: std::time::Instant::now(), pointer_stale: None, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, shot_request: None, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None, desktop_buttons: vec![], settings_looked: std::time::Instant::now() })
+        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, cursors: Default::default(), outputs: vec![], managed_outputs: vec![], frames_drawn: 0, frames_composed: 0, times: Default::default(), glass: GlassGovernor::new(), recorder: None, last_compose_ms: 0.0, turns: 0, late: vec![], pointer_since: None, content: false, kept: Default::default(), drawn_at: std::time::Instant::now(), pointer_stale: None, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, shot_request: None, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None, desktop_buttons: vec![], settings_looked: std::time::Instant::now() })
     }
 
     /// Compose on the GPU from now on (call before any client connects): clients get the GPU's buffer formats,
@@ -1435,6 +1455,13 @@ impl Compositor {
             self.dirty = true;
         }
         self.state.hidden_ids = self.desktop.hidden_externals();
+        if let Some(r) = &self.recorder {
+            // the time on the screen counts up
+            if r.started.elapsed().as_secs() != self.desktop.recording_secs.unwrap_or(u64::MAX) {
+                self.desktop.recording_secs = Some(r.started.elapsed().as_secs());
+                self.dirty = true;
+            }
+        }
         if let Some(pm) = self.desktop.take_shot() {
             self.finish_shot(pm);
         }
@@ -2138,5 +2165,20 @@ mod governor_tests {
         assert!(back && g.tier == 2);
         g.changed = std::time::Instant::now() - std::time::Duration::from_secs(30);
         assert!(!g.frame(1.0, 10.0) && g.tier == 2, "no more tries for a while");
+    }
+}
+
+#[cfg(test)]
+mod swipe_tests {
+    use super::swipe_action;
+    #[test]
+    fn three_and_four_finger_swipes_change_the_desktop() {
+        assert_eq!(swipe_action(3, -200.0, 10.0), Some("desktop-next"));
+        assert_eq!(swipe_action(3, 200.0, -20.0), Some("desktop-previous"));
+        assert_eq!(swipe_action(4, 10.0, -150.0), Some("overview"));
+        assert_eq!(swipe_action(3, 0.0, 150.0), Some("show-desktop"));
+        assert_eq!(swipe_action(2, -300.0, 0.0), None, "two fingers scroll");
+        assert_eq!(swipe_action(3, -30.0, 10.0), None, "too short");
+        assert_eq!(swipe_action(3, -100.0, 95.0), None, "no clear direction");
     }
 }

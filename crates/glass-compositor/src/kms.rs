@@ -10,7 +10,7 @@ use crate::Compositor;
 use glass_ui::input::PointerCfg;
 use smithay::{
     backend::{
-        input::{AbsolutePositionEvent, Axis, ButtonState, InputEvent, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent, Switch, SwitchState, SwitchToggleEvent},
+        input::{AbsolutePositionEvent, Axis, ButtonState, GestureBeginEvent, GestureEndEvent, GestureSwipeUpdateEvent, InputEvent, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent, Switch, SwitchState, SwitchToggleEvent},
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         session::{libseat::LibSeatSession, Event as SessionEvent, Session},
         udev::{all_gpus, primary_gpu, UdevBackend, UdevEvent},
@@ -74,6 +74,8 @@ pub(crate) struct Input {
     applied: String,
     ctrl: bool,
     alt: bool,
+    /// A swipe in progress: fingers, and how far it has gone.
+    swipe: Option<(u32, f64, f64)>,
 }
 
 impl Input {
@@ -149,6 +151,17 @@ impl Input {
                 }
             }
             Ev::Scroll(lines) => comp.wheel(lines as f32),
+            Ev::SwipeBegin(fingers) => self.swipe = Some((fingers, 0.0, 0.0)),
+            Ev::SwipeBy { dx, dy } => {
+                if let Some(s) = self.swipe.as_mut() {
+                    (s.1, s.2) = (s.1 + dx, s.2 + dy);
+                }
+            }
+            Ev::SwipeEnd(cancelled) => {
+                if let Some((fingers, dx, dy)) = self.swipe.take().filter(|_| !cancelled) {
+                    comp.swipe(fingers, dx, dy);
+                }
+            }
         }
         false
     }
@@ -177,6 +190,9 @@ pub(crate) fn convert(ev: &InputEvent<LibinputInputBackend>) -> Option<Ev> {
             }
             Ev::Scroll(lines)
         }
+        InputEvent::GestureSwipeBegin { event } => Ev::SwipeBegin(event.fingers()),
+        InputEvent::GestureSwipeUpdate { event } => Ev::SwipeBy { dx: event.delta_x(), dy: event.delta_y() },
+        InputEvent::GestureSwipeEnd { event } => Ev::SwipeEnd(event.cancelled()),
         _ => return None,
     })
 }

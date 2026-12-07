@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Clocks
+Comment=The time in other places, a stopwatch and a timer
+Exec=@BINDIR@/glass-clocks
+Icon=glass-clocks
+Terminal=false
+Categories=Utility;Clock;
+Keywords=clock;time;timer;stopwatch;alarm;world;
+StartupWMClass=glass-clocks

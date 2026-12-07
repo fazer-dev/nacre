@@ -123,6 +123,46 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A corner of the screen runs its action after the pointer rests there a moment, once.
+    #[test]
+    fn a_hot_corner_runs_its_action_after_a_moment() {
+        let d0 = std::env::temp_dir().join(format!("nacre-corner-{}", std::process::id()));
+        // SAFETY: shell tests that read the settings folder run one at a time
+        unsafe {
+            std::env::set_var("GLASS_CONFIG_DIR", d0.join("config"));
+            std::env::set_var("GLASS_CACHE_DIR", d0.join("cache"));
+            std::env::set_var("GLASS_SERVICES", "fake");
+        }
+        let mut d = Desktop::new(1280, 800, Settings { corner_tl: 3, corner_br: 1, ..Settings::default() });
+        let mut c = Canvas::new(1280, 800);
+        for _ in 0..10 {
+            d.frame(16.0, &mut c);
+        }
+        d.pointer_move(1.0, 1.0);
+        for _ in 0..8 {
+            d.frame(16.0, &mut c);
+        }
+        assert!(!d.launcher_open, "not at once");
+        for _ in 0..30 {
+            d.frame(16.0, &mut c);
+        }
+        assert!(d.launcher_open, "the top left corner opens the launcher");
+        d.launcher_open = false;
+        for _ in 0..30 {
+            d.frame(16.0, &mut c);
+        }
+        assert!(!d.launcher_open, "once, not again while the pointer stays");
+        d.pointer_move(640.0, 400.0);
+        for _ in 0..5 {
+            d.frame(16.0, &mut c);
+        }
+        d.pointer_move(1279.0, 799.0);
+        for _ in 0..40 {
+            d.frame(16.0, &mut c);
+        }
+        assert!(d.overview, "the bottom right corner shows all windows");
+        let _ = std::fs::remove_dir_all(d0);
+    }
     /// Settings opens on Home, whose tiles open their pages.
     #[test]
     fn settings_opens_on_home_and_its_tiles_open_their_pages() {

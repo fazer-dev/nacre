@@ -703,6 +703,18 @@ impl Desktop {
             }
             None => self.row_info(c, "Screen brightness", "No built-in backlight"),
         }
+        if let (Some(active), true) = (s.power_profile.clone(), !s.power_profiles.is_empty()) {
+            self.caption(c, "Performance");
+            self.card(c, row_h());
+            let order = ["power-saver", "balanced", "performance"];
+            let names: Vec<&str> = order.iter().copied().filter(|p| s.power_profiles.iter().any(|x| x == p)).collect();
+            let labels: Vec<&str> = names.iter().map(|p| match *p { "power-saver" => "Saver", "balanced" => "Balanced", _ => "Performance" }).collect();
+            let at = names.iter().position(|p| *p == active).unwrap_or(0);
+            let sub = match active.as_str() { "power-saver" => "Longer battery life, a slower computer", "performance" => "Everything the computer can do, more heat and noise", _ => "A good mix of speed and battery life" };
+            if let Some(k) = self.row_segmented(c, "Power mode", sub, &labels, at) {
+                self.svc(Cmd::SetPowerProfile(names[k].to_string()));
+            }
+        }
         self.idle_settings(c);
         self.caption(c, "Session");
         self.card(c, row_h() * 4.0);
@@ -1618,6 +1630,21 @@ impl Desktop {
         let pins = self.settings.dock_pins.len();
         self.card(c, row_h() - 6.0);
         self.row_info(c, "Pinned to the taskbar", &format!("{pins} app{} (manage in Software)", if pins == 1 { "" } else { "s" }));
+        self.caption(c, "Hot corners");
+        self.card(c, row_h() * 4.0);
+        for (label, which) in [("Top left", 0usize), ("Top right", 1), ("Bottom left", 2), ("Bottom right", 3)] {
+            let cur = [self.settings.corner_tl, self.settings.corner_tr, self.settings.corner_bl, self.settings.corner_br][which].min(3) as usize;
+            let sub = ["Nothing", "Shows all windows", "Shows the desktop", "Opens the launcher"][cur];
+            if let Some(k) = self.row_segmented(c, label, sub, &["Off", "Overview", "Desktop", "Launcher"], cur) {
+                let k = k as u8;
+                match which {
+                    0 => self.settings.corner_tl = k,
+                    1 => self.settings.corner_tr = k,
+                    2 => self.settings.corner_bl = k,
+                    _ => self.settings.corner_br = k,
+                }
+            }
+        }
     }
 
     /// A small schematic of the bar the settings describe (position, floating, length, panel), drawn live.

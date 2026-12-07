@@ -33,6 +33,10 @@ pub enum Ev {
     Scroll(f64),
     Key { code: u32, down: bool },
     Lid(bool),
+    /// Touchpad swipe with several fingers: begins, moves (device pixels), ends (`true`: cancelled).
+    SwipeBegin(u32),
+    SwipeBy { dx: f64, dy: f64 },
+    SwipeEnd(bool),
 }
 impl Ev {
     pub fn moves(&self) -> bool {

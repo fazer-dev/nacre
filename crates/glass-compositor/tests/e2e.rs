@@ -2824,3 +2824,44 @@ fn compare_blurs() {
         pm.save_png(&out).unwrap();
     }
 }
+
+#[test]
+fn super_alt_r_records_the_screen_into_a_video_and_again_stops_it() {
+    if !glass_compositor::record::available() {
+        eprintln!("[SKIP] ffmpeg is not installed");
+        return;
+    }
+    let videos = std::env::temp_dir().join(format!("nacre-videos-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&videos);
+    // SAFETY: the one test that reads this variable
+    unsafe { std::env::set_var("XDG_VIDEOS_DIR", &videos) };
+    let mut c = setup("recording");
+    for _ in 0..5 {
+        c.pump();
+        c.render_frame(16.0);
+    }
+    let (w, h) = (c.canvas.pm.width(), c.canvas.pm.height());
+    let chord = |c: &mut Compositor| {
+        for (code, down) in [(125, true), (56, true), (19, true), (19, false), (56, false), (125, false)] {
+            c.key_event(code, down);
+        }
+        c.pump();
+    };
+    chord(&mut c);
+    assert!(c.recording(), "Super+Alt+R starts a recording");
+    assert!(c.desktop.recording_secs.is_some(), "and the screen says so");
+    let frame = c.canvas.pm.data().to_vec();
+    for _ in 0..12 {
+        while !c.recording_due() {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        c.record_frame(w, h, &frame);
+    }
+    std::thread::sleep(Duration::from_millis(250));
+    chord(&mut c);
+    assert!(!c.recording() && c.desktop.recording_secs.is_none());
+    let files: Vec<_> = std::fs::read_dir(&videos).unwrap().flatten().map(|e| e.path()).collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(files[0].extension().is_some_and(|e| e == "mp4") && std::fs::metadata(&files[0]).unwrap().len() > 1000);
+    let _ = std::fs::remove_dir_all(&videos);
+}

@@ -498,6 +498,8 @@ pub struct Desktop {
     pub frame_report: Vec<String>,
     /// How much the glass does, when the desktop chose (shown in About).
     pub glass_note: String,
+    /// Seconds into a screen recording, while one is going on (the display session sets it).
+    pub recording_secs: Option<u64>,
     reset_armed: bool,
     pub services: Option<Services>,
     pub sys: SysState,
@@ -519,6 +521,10 @@ pub struct Desktop {
     pub clock_text: String,
     /// Page a newly opened Settings window starts on.
     pub default_settings_page: usize,
+    /// The corner the pointer is in, for how long (ms), and whether its action has run.
+    corner_dwell: Option<(usize, f32, bool)>,
+    /// The pointer has been somewhere (before that its position is only where it starts).
+    pointer_seen: bool,
     /// This computer's name and the signed-in user, for Settings > Home (read once).
     home_names: Option<(String, String)>,
     pub launcher_row0: usize,
@@ -815,6 +821,7 @@ impl Desktop {
             renderer_info: String::new(),
             frame_report: vec![],
             glass_note: String::new(),
+            recording_secs: None,
             reset_armed: false,
             services: None,
             sys: SysState::default(),
@@ -833,6 +840,8 @@ impl Desktop {
             last_vol_sent: -1e9,
             clock_text: clock_text(),
             default_settings_page: P_HOME,
+            corner_dwell: None,
+            pointer_seen: false,
             home_names: None,
             launcher_row0: 0,
             query: String::new(),
@@ -926,6 +935,7 @@ impl Desktop {
     pub fn pointer_move(&mut self, x: f32, y: f32) {
         self.ui.mx = x;
         self.ui.my = y;
+        self.pointer_seen = true;
     }
     pub fn pointer_button(&mut self, down: bool) {
         if down && !self.ui.down {
@@ -1808,6 +1818,52 @@ impl Desktop {
         // a screen-sized buffer means borderless fullscreen; a smaller one after that leaves it again
         self.auto_borderless(id, w, h);
     }
+    /// Hot corners: the pointer rests in a corner of a screen for a moment and its action runs once. True while waiting.
+    fn hot_corner_step(&mut self, dt_ms: f32) -> bool {
+        let actions = [self.settings.corner_tl, self.settings.corner_tr, self.settings.corner_bl, self.settings.corner_br];
+        if actions.iter().all(|a| *a == 0) || !self.pointer_seen || self.kiosk || self.input_captured() || self.ui.down || self.drag.is_some() {
+            self.corner_dwell = None;
+            return false;
+        }
+        let (x, y) = (self.ui.mx, self.ui.my);
+        let s = self.screen_at(x, y);
+        let (left, right, top, bottom) = (x < s.x + 3.0, x > s.right() - 4.0, y < s.y + 3.0, y > s.bottom() - 4.0);
+        let corner = match (left, right, top, bottom) {
+            (true, _, true, _) => Some(0),
+            (_, true, true, _) => Some(1),
+            (true, _, _, true) => Some(2),
+            (_, true, _, true) => Some(3),
+            _ => None,
+        };
+        match (corner, self.corner_dwell) {
+            (Some(k), _) if actions[k] == 0 => {
+                self.corner_dwell = None;
+                false
+            }
+            (Some(k), Some((was, ms, fired))) if was == k => {
+                let ms = ms + dt_ms;
+                if ms >= 250.0 && !fired {
+                    self.corner_dwell = Some((k, ms, true));
+                    match actions[k] {
+                        1 => self.run_action("overview"),
+                        2 => self.run_action("show-desktop"),
+                        _ => self.run_action("launcher"),
+                    }
+                } else {
+                    self.corner_dwell = Some((k, ms, fired));
+                }
+                !fired
+            }
+            (Some(k), _) => {
+                self.corner_dwell = Some((k, 0.0, false));
+                true
+            }
+            (None, _) => {
+                self.corner_dwell = None;
+                false
+            }
+        }
+    }
     /// A new frame of a window whose pixels stay on the GPU. `true` when only those pixels are new: the desktop's own
     /// picture, which names the surface and not its content, is still right.
     pub fn update_external_gpu(&mut self, id: u32, key: u64, w: u32, h: u32, bscale: f32) -> bool {
@@ -2426,7 +2482,7 @@ impl Desktop {
         self.ui.waves = self.settings.slider_waves && !self.settings.reduced_motion;
         self.tick_mode_confirm(dt_ms);
         self.settle_volume();
-        let animating = self.draw_frame(dt_ms, c) || self.ui.waving() || self.pending_volume.is_some() || self.spotlight_waiting() || self.mode_confirm.is_some();
+        let animating = self.draw_frame(dt_ms, c) || self.hot_corner_step(dt_ms) || self.ui.waving() || self.pending_volume.is_some() || self.spotlight_waiting() || self.mode_confirm.is_some();
         self.sound_frame(tapped);
         animating
     }

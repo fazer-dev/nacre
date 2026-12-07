@@ -285,3 +285,16 @@ redraw only what changed (the sound visualizer redraws every window up to 30 tim
 - Checked: governor and end-to-end tests, all Settings scenarios (31 tests), Home page test with a picture.
 - Not measured: any real integrated chip. Not done: every Settings page was not redesigned one by one (the cards, rows
   and controls are the existing ones).
+
+### Round 44 (2026-12-06) — owner: add as much as possible of the missing list, the keyring first
+- [x] Keyring: `glass-keyring` (Secret Service on the session bus; plain and DH sessions; AES-256-GCM on disk; optional
+  password; manager and unlock windows; started by the session; Settings link) — checked with libsecret's own
+  `secret-tool` on a private bus (store, find, search, replace, clear, restart) (docs/KEYRING.md)
+- [x] Screen recording: Super+Alt+R, ffmpeg, GPU session only; a timer on the screen while it runs
+- [x] Power profiles (Settings → Power & Battery), hot corners (Settings → Desktop & Taskbar), 3/4-finger swipes
+- [x] Calculator and Clocks apps
+- Checked: unit and end-to-end tests for each (swipes only as a decision function: not tried on a real touchpad; power
+  profiles only with the fake backend and a parser test; recording with real ffmpeg on a test picture).
+- [ ] Not done: the input method candidate window (needs a running input method such as fcitx5 to try), annotation
+  after a screenshot, backups, media players, phone and device-to-device features, scanners, colour management.
+- [ ] Keyring limits: no automatic unlock with the login password; one keyring only.

@@ -1,0 +1,17 @@
+[package]
+name = "glass-calc"
+version = "0.1.0"
+edition = "2024"
+description = "Calculator: arithmetic and scientific functions, with a history"
+
+[lib]
+name = "glass_calc"
+path = "src/lib.rs"
+
+[[bin]]
+name = "glass-calc"
+path = "src/main.rs"
+
+[dependencies]
+glass-ui = { version = "0.1.0", path = "../glass-ui" }
+glass-app = { version = "0.1.0", path = "../glass-app" }

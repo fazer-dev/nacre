@@ -127,6 +127,12 @@ pub struct Settings {
     /// How much the glass does: 0 chosen by the desktop from how fast the graphics are, 1 all of it, 2 without the lens's
     /// extra blur, 3 flat tinted panes.
     pub glass_quality: u8,
+    /// What the pointer does in each corner of a screen (top left, top right, bottom left, bottom right): 0 nothing,
+    /// 1 overview, 2 show the desktop, 3 the launcher.
+    pub corner_tl: u8,
+    pub corner_tr: u8,
+    pub corner_bl: u8,
+    pub corner_br: u8,
     pub wallpaper_pause_battery: bool,
     /// Window frame: corner radius px, border strength 0..1, padding between frame and app content px.
     pub win_radius: f32,
@@ -340,6 +346,10 @@ impl Default for Settings {
             lock_wallpaper: String::new(),
             show_frame_times: false,
             glass_quality: 0,
+            corner_tl: 0,
+            corner_tr: 0,
+            corner_bl: 0,
+            corner_br: 0,
             cursor_size: 24,
             wallpaper_pause_battery: true,
             win_radius: 14.0,
@@ -569,6 +579,9 @@ impl Settings {
         self.cursor_theme.retain(|c| !c.is_control() && c != '/');
         self.cursor_size = self.cursor_size.clamp(16, 96);
         self.glass_quality = self.glass_quality.min(3);
+        for c in [&mut self.corner_tl, &mut self.corner_tr, &mut self.corner_bl, &mut self.corner_br] {
+            *c = (*c).min(3);
+        }
         self.lock_wallpaper.retain(|c| !c.is_control());
         self.widget_text = fix(self.widget_text, WIDGET_TEXT.0, WIDGET_TEXT.1, d.widget_text);
         self.text_scale = self.text_scale.min(2);

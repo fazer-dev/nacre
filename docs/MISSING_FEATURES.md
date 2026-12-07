@@ -3,6 +3,15 @@
 From a search of the code, not a full audit. **(?)** = something exists but looks partial, or I could not tell.
 Nacre has no web browser, mail or office suite of its own on purpose: it runs the ones you install (Firefox, etc.).
 
+## Added since this list was first written (2026-12-06)
+- **Keyring** (the Secret Service for libsecret, a Passwords and Keys window, an optional keyring password): docs/KEYRING.md
+- **Screen recording** (Super+Alt+R, to ~/Videos, needs ffmpeg; the GPU session) and screenshots (Print, Super+Shift+S)
+- **Power profiles** (Settings → Power & Battery, with power-profiles-daemon)
+- **Hot corners** (Settings → Desktop & Taskbar) and **three/four-finger swipes** on the touchpad (desktops, overview)
+- **Calculator** and **Clocks** (world time, stopwatch, timer) apps
+- Still open from the top of the list: annotation after a screenshot, the Chinese/Japanese/Korean candidate window,
+  backups and restore points, a video/music player, Notes, Weather, Maps, and everything under "Between devices".
+
 ## Felt every day
 1. **Screen recording** (Windows Game Bar / macOS Cmd+Shift+5 / GNOME screencast). Nacre can share the screen with apps
    (portal) and take screenshots, but has no recorder, and no screenshot annotation (draw, crop, blur) after a capture.

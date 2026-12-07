@@ -28,6 +28,8 @@ pub enum Icon {
     Ssh,
     Remote,
     Keyring,
+    Calculator,
+    Clocks,
 }
 
 /// The icon of one of Glass's own applications, by desktop id or window app id.
@@ -50,6 +52,8 @@ pub fn for_app(id: &str) -> Option<Icon> {
         "glass-sync" => Some(Icon::Sync),
         "glass-ssh" => Some(Icon::Ssh),
         "glass-keyring" => Some(Icon::Keyring),
+        "glass-calc" => Some(Icon::Calculator),
+        "glass-clocks" => Some(Icon::Clocks),
         "glass-welcome" => Some(Icon::Launcher),
         "glass-remote" => Some(Icon::Remote),
         _ => None,
@@ -186,6 +190,8 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
         Icon::Ssh => ([86, 214, 160, 255], [20, 108, 108, 255]),
         Icon::Remote => ([174, 140, 255, 255], [74, 62, 190, 255]),
         Icon::Keyring => ([255, 214, 110, 255], [214, 140, 30, 255]),
+        Icon::Calculator => ([255, 168, 96, 255], [226, 84, 40, 255]),
+        Icon::Clocks => ([120, 200, 255, 255], [40, 96, 214, 255]),
     };
     let (white, detail) = icon_tile(c, r, r.w * 0.26, top, bot);
     let (cx, cy, u) = (r.x + r.w / 2.0, r.y + r.h / 2.0, r.w);
@@ -215,6 +221,20 @@ pub fn app_icon(c: &mut Canvas, r: Rect, icon: Icon) {
             c.fill_circle(cx + u * 0.22, cy + u * 0.2, u * 0.14, detail);
             c.fill_circle(cx + u * 0.22, cy + u * 0.2, u * 0.1, white);
             c.fill_circle(cx + u * 0.22, cy + u * 0.2, u * 0.045, detail);
+        }
+        Icon::Clocks => {
+            // a round face with two hands
+            c.fill_circle(cx, cy, u * 0.3, white);
+            c.line(cx, cy, cx, cy - u * 0.19, u * 0.05, detail);
+            c.line(cx, cy, cx + u * 0.14, cy + u * 0.06, u * 0.05, detail);
+            c.fill_circle(cx, cy, u * 0.04, detail);
+        }
+        Icon::Calculator => {
+            // a display above a grid of four keys
+            c.fill_rrect(Rect::new(cx - u * 0.28, cy - u * 0.3, u * 0.56, u * 0.18), u * 0.05, white);
+            for (dx, dy) in [(-0.28, -0.04), (0.02, -0.04), (-0.28, 0.17), (0.02, 0.17)] {
+                c.fill_rrect(Rect::new(cx + u * dx, cy + u * dy, u * 0.26, u * 0.16), u * 0.04, white);
+            }
         }
         Icon::Keyring => {
             // a key: a ring with a hole, a shaft and two teeth

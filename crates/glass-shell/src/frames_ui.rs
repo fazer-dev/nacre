@@ -3,6 +3,16 @@ use super::*;
 
 impl Desktop {
     pub(super) fn draw_frame_readout(&mut self, c: &mut Canvas) {
+        if let Some(s) = self.recording_secs {
+            // a recording is going on: a red dot and the time, so that it is never forgotten
+            let label = format!("{:02}:{:02}", s / 60, s % 60);
+            let w = c.text_width(&label, 13.0, true) + 40.0;
+            let screen = self.primary();
+            let r = Rect::new(screen.right() - w - 12.0, screen.y + 12.0, w, 28.0);
+            c.fill_rrect(r, 14.0, [0, 0, 0, 200]);
+            c.fill_circle(r.x + 16.0, r.y + 14.0, 5.0, [235, 64, 64, 255]);
+            c.text(r.x + 28.0, r.y + 19.0, &label, 13.0, true, [255, 255, 255, 255]);
+        }
         if !self.settings.show_frame_times {
             return;
         }

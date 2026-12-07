@@ -709,10 +709,12 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
         }
         // only while someone is actually watching (reading the picture back costs time)
         let sharing = r.comp.desktop.screen_wanted();
+        let recording_on = r.comp.recording();
+        let recording = r.comp.recording_due();
         // draw the desktop when no frame is queued on at least one screen (so it is never more than one frame ahead)
         if r.screens.iter().any(|s| !s.pending) {
-            let direct: Vec<Option<u32>> = (0..r.screens.len()).map(|k| if sharing || want_screenshot { None } else { r.direct_client(k) }).collect();
-            let compose = sharing || want_screenshot || direct.iter().any(Option::is_none);
+            let direct: Vec<Option<u32>> = (0..r.screens.len()).map(|k| if sharing || want_screenshot || recording_on { None } else { r.direct_client(k) }).collect();
+            let compose = sharing || want_screenshot || recording_on || direct.iter().any(Option::is_none);
             let started = Instant::now();
             let dt = since_draw.min(50.0);
             if r.comp.render_gpu_with(dt, compose).is_some() {
@@ -729,12 +731,15 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
                     let (w, h) = (r.comp.canvas.width() as u32, r.comp.canvas.height() as u32);
                     r.comp.desktop.offer_screen_frame(w, h, &[]);
                 }
-                if sharing || want_screenshot {
+                if sharing || want_screenshot || recording {
                     match r.comp.read_gpu_frame() {
                         Ok(frame) => {
                             let (w, h) = (r.comp.canvas.width() as u32, r.comp.canvas.height() as u32);
                             if sharing {
                                 r.comp.desktop.offer_screen_frame(w, h, &frame);
+                            }
+                            if recording {
+                                r.comp.record_frame(w, h, &frame);
                             }
                             if std::mem::take(&mut want_screenshot) {
                                 r.comp.deliver_shot(shot_kind, w, h, &frame);
@@ -746,7 +751,7 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
             }
             // decide per screen again: the shell may have just opened something over a direct client
             for k in 0..r.screens.len() {
-                let d = if sharing { None } else { r.direct_client(k) };
+                let d = if sharing || recording_on { None } else { r.direct_client(k) };
                 let area = r.area(k);
                 let pointer = area.filter(|_| r.soft).map(|a| r.pointer_for(k, a)).unwrap_or((0, 0, 0));
                 let s = &r.screens[k];

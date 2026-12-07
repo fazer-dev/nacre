@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+Comment=Arithmetic and scientific functions, with a history
+Exec=@BINDIR@/glass-calc
+Icon=glass-calc
+Terminal=false
+Categories=Utility;Calculator;
+Keywords=calculator;math;sum;arithmetic;
+StartupWMClass=glass-calc

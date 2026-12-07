@@ -101,6 +101,9 @@ pub struct SysState {
     pub battery: Option<(u8, bool)>,
     /// (current, max)
     pub brightness: Option<(u32, u32)>,
+    /// The power profile in use ("power-saver", "balanced", "performance") and the ones the computer offers (power-profiles-daemon).
+    pub power_profile: Option<String>,
+    pub power_profiles: Vec<String>,
     /// The computer can hibernate; it starts through UEFI (so it can restart into the firmware's settings).
     pub can_hibernate: bool,
     pub uefi: bool,
@@ -151,6 +154,8 @@ pub enum Cmd {
     /// Unpair and forget the device.
     BtForget { addr: String },
     SetBrightness(u32),
+    /// A power profile by its name.
+    SetPowerProfile(String),
     Power(PowerAction),
 }
 
@@ -353,6 +358,11 @@ fn run(prog: &str, args: &[&str], stdin: Option<&str>, timeout: Duration) -> Res
         Err(if err.is_empty() { text.trim().to_string() } else { err })
     }
 }
+/// The profile names in `powerprofilesctl list` ("* balanced:" and "  performance:" at the start of lines).
+pub fn profiles_in(list: &str) -> Vec<String> {
+    list.lines().filter_map(|l| l.strip_prefix("* ").or_else(|| l.strip_prefix("  ")).filter(|_| !l.starts_with("   ")).and_then(|n| n.trim().strip_suffix(':')).map(str::to_string)).filter(|n| matches!(n.as_str(), "power-saver" | "balanced" | "performance")).collect()
+}
+
 fn have(prog: &str) -> bool {
     std::env::var("PATH").unwrap_or_default().split(':').any(|d| std::path::Path::new(d).join(prog).exists())
 }
@@ -490,6 +500,19 @@ impl Backend for SystemBackend {
                 }
             }
         }
+        // --- power profile (power-profiles-daemon)
+        if have("powerprofilesctl") {
+            if let Ok(active) = run("powerprofilesctl", &["get"], None, Self::T) {
+                let active = active.trim().to_string();
+                if !active.is_empty() {
+                    s.power_profiles = run("powerprofilesctl", &["list"], None, Self::T).map(|l| profiles_in(&l)).unwrap_or_default();
+                    if !s.power_profiles.contains(&active) {
+                        s.power_profiles.push(active.clone());
+                    }
+                    s.power_profile = Some(active);
+                }
+            }
+        }
         // --- battery + brightness (sysfs)
         if let Ok(rd) = std::fs::read_dir("/sys/class/power_supply") {
             for e in rd.flatten() {
@@ -540,6 +563,12 @@ impl Backend for SystemBackend {
             Cmd::BtConnect { addr, connect } => run("bluetoothctl", &[if *connect { "connect" } else { "disconnect" }, addr], None, t).map(|_| ()),
             Cmd::BtTrust { addr, trust } => run("bluetoothctl", &[if *trust { "trust" } else { "untrust" }, addr], None, t).map(|_| ()),
             Cmd::BtForget { addr } => run("bluetoothctl", &["remove", addr], None, t).map(|_| ()),
+            Cmd::SetPowerProfile(p) => {
+                if !matches!(p.as_str(), "power-saver" | "balanced" | "performance") {
+                    return Err(format!("{p} is not a power profile"));
+                }
+                run("powerprofilesctl", &["set", p], None, Self::T).map(|_| ())
+            }
             Cmd::SetBrightness(v) => {
                 if have("brightnessctl") {
                     run("brightnessctl", &["set", &v.to_string()], None, Self::T).map(|_| ())
@@ -593,6 +622,8 @@ impl FakeBackend {
                 ],
                 battery: Some((76, false)),
                 brightness: Some((600, 1000)),
+                power_profile: Some("balanced".into()),
+                power_profiles: vec!["power-saver".into(), "balanced".into(), "performance".into()],
                 ..Default::default()
             },
             log,
@@ -679,6 +710,11 @@ impl Backend for FakeBackend {
             Cmd::SetBrightness(v) => {
                 if let Some((_, m)) = self.s.brightness {
                     self.s.brightness = Some(((*v).min(m), m));
+                }
+            }
+            Cmd::SetPowerProfile(p) => {
+                if self.s.power_profiles.contains(p) {
+                    self.s.power_profile = Some(p.clone());
                 }
             }
             Cmd::Refresh | Cmd::Scan | Cmd::Power(_) => {}
@@ -831,5 +867,16 @@ mod tests {
         let j = r#"[{"name":"alsa_output.x.monitor","description":"Monitor"},{"name":"alsa_input.y","description":"Mic"}]"#;
         let v = super::parse_sources(j, "alsa_input.y");
         assert!(v.len() == 1 && v[0].desc == "Mic" && v[0].default);
+    }
+}
+
+#[cfg(test)]
+mod power_profile_tests {
+    use super::*;
+    #[test]
+    fn profiles_are_read_from_powerprofilesctl() {
+        let out = "  performance:\n    CpuDriver:  amd_pstate\n    PlatformDriver:  platform_profile\n\n* balanced:\n    CpuDriver:  amd_pstate\n\n  power-saver:\n    CpuDriver:  amd_pstate\n";
+        assert_eq!(profiles_in(out), ["performance", "balanced", "power-saver"]);
+        assert!(profiles_in("nothing here").is_empty());
     }
 }

@@ -290,6 +290,8 @@ impl Compositor {
     fn run_action(&mut self, id: &str) {
         if id == "screenshot" {
             self.shot_request = Some(ShotKind::Whole);
+        } else if id == "record" {
+            self.toggle_recording();
         } else if id == "snip" {
             self.shot_request = Some(ShotKind::Choose);
         } else {
@@ -299,6 +301,62 @@ impl Compositor {
     /// Current pointer position in screen pixels.
     pub fn pointer_position(&self) -> (f32, f32) {
         self.last_ptr
+    }
+    /// Start recording the screen to ~/Videos, or finish the recording in progress.
+    pub fn toggle_recording(&mut self) {
+        if let Some(r) = self.recorder.take() {
+            self.desktop.recording_secs = None;
+            let name = r.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let _ = match r.stop() {
+                Ok(_) => self.desktop.notify("Screen recording saved", &name),
+                Err(e) => self.desktop.notify("The recording could not be finished", &e),
+            };
+            self.dirty = true;
+            return;
+        }
+        if !record::available() {
+            let _ = self.desktop.notify("Recording needs ffmpeg", "Install it (sudo pacman -S ffmpeg), then press the keys again.");
+            return;
+        }
+        let (w, h) = (self.canvas.width() as u32, self.canvas.height() as u32);
+        let dir = std::env::var("XDG_VIDEOS_DIR").map(std::path::PathBuf::from).unwrap_or_else(|_| std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join("Videos"));
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        match record::Recorder::start(&dir.join(format!("Nacre-{}.mp4", now.as_secs())), w, h, "ffmpeg") {
+            Ok(r) => {
+                self.recorder = Some(r);
+                self.desktop.recording_secs = Some(0);
+                let _ = self.desktop.notify("Recording the screen", "Press the same keys again to stop");
+            }
+            Err(e) => {
+                let _ = self.desktop.notify("The recording could not start", &e);
+            }
+        }
+        self.dirty = true;
+    }
+    /// A screen recording is going on.
+    pub fn recording(&self) -> bool {
+        self.recorder.is_some()
+    }
+    /// Is the next picture of the screen wanted for the recording now?
+    pub fn recording_due(&self) -> bool {
+        self.recorder.as_ref().is_some_and(|r| r.due())
+    }
+    /// The screen (RGBA, `w` × `h`) for the recording.
+    pub fn record_frame(&mut self, w: u32, h: u32, frame: &[u8]) {
+        if let Some(r) = self.recorder.as_mut().filter(|r| r.size() == (w, h)) {
+            r.frame(frame.to_vec());
+        }
+    }
+    /// A touchpad swipe with `fingers` fingers ended after moving (`dx`, `dy`): the desktop it asks for.
+    pub fn swipe(&mut self, fingers: u32, dx: f64, dy: f64) {
+        if self.desktop.input_captured() {
+            return;
+        }
+        if let Some(id) = crate::swipe_action(fingers, dx, dy) {
+            self.desktop.note_activity();
+            self.desktop.run_action(id);
+            self.dirty = true;
+        }
     }
     /// Once after a screenshot key was pressed: what is wanted of the next whole picture of the screen (the display
     /// backend reads it and hands it to `deliver_shot`).

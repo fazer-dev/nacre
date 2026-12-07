@@ -1270,6 +1270,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "glass-calc"
+version = "0.1.0"
+dependencies = [
+ "glass-app",
+ "glass-ui",
+]
+
+[[package]]
 name = "glass-calendar"
 version = "0.1.0"
 dependencies = [
@@ -1288,6 +1296,16 @@ dependencies = [
  "glass-app",
  "glass-term",
  "glass-ui",
+ "serde_json",
+]
+
+[[package]]
+name = "glass-clocks"
+version = "0.1.0"
+dependencies = [
+ "glass-app",
+ "glass-ui",
+ "serde",
  "serde_json",
 ]
 
