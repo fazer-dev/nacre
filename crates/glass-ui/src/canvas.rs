@@ -1308,7 +1308,10 @@ impl Canvas {
                 }
                 let f = 1.0 - d / b;
                 let facing = ((nx * l.0 + ny * l.1) / ln).max(0.0);
-                let a = (f * f * f * (0.025 + 1.1 * t.specular * facing * facing * t.refraction)).min(0.8);
+                // (and a fainter highlight on the far side's rim, the light caught from inside the glass)
+                let away = (-(nx * l.0 + ny * l.1) / ln).max(0.0);
+                let back = (-(d * d) / (2.0 * 1.6 * 1.6)).exp() * away * away * t.specular * 0.38;
+                let a = (f * f * f * (0.025 + 1.1 * t.specular * facing * facing * t.refraction) + back).min(0.8);
                 let i = (y as usize * pw + x as usize) * 4;
                 let dst = self.pm.data_mut();
                 for ch in 0..3 {

@@ -364,3 +364,9 @@ refresh; 3 compose and send only what changed; 4 keep unchanged desktop-drawn la
   measured on a real graphics chip, where the shader work should be small: untested. Found on the way: vertical
   gradients in recorded layers were shifted by the layer's position (the dock and Settings icon tiles showed one flat
   colour instead of their gradient); fixed for both painters. Compositor 78 passed; shell drawing tests 3 passed.
+- [ ] 7 Liquid Glass pass, first step (waiting for the owner's opinion): the default look's glass is clearer (clarity
+  0.55 → 0.9, tint 0.2 → 0.08, blur 18 → 12), with stronger lens edges (refraction 0.45 → 0.75, bezel 14 → 22), a
+  brighter rim (specular 0.18 → 0.4), more depth, rounder windows (14 → 22) and taskbar (14 → 20), and a fainter second
+  highlight on the rim facing away from the light (all three glass painters). Text contrast is still held by the
+  legibility guard. Only new installs and presets get the new values: saved settings keep theirs. Seen only in
+  screenshots from the software renderer; glass-ui and glass-gpu tests unchanged (glass-ui's 2 known failures here).

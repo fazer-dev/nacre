@@ -248,7 +248,9 @@ void main() {
         float fw = 1.0 - d_in / rim_w;
         float glow = fw * fw * fw * (0.02 + 0.9 * u_f.a * facing * facing * refraction);
         float line = exp(-d_in * d_in / (2.0 * 1.3 * 1.3)) * facing * facing * u_f.a * 0.85;
-        col = mix(col, vec3(1.0), min(glow + line, 0.9));
+        // the light also catches the far side's rim, from inside the glass: a fainter second highlight
+        float back = exp(-d_in * d_in / (2.0 * 1.6 * 1.6)) * away * away * u_f.a * 0.38;
+        col = mix(col, vec3(1.0), min(glow + line + back, 0.9));
     }
     col += (hash12(p) - 0.5) * (1.5 / 255.0);
     col = clamp(col, vec3(0.0), vec3(1.0));
