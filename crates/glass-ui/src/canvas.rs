@@ -36,6 +36,28 @@ struct Lettering {
     scale: f32,
 }
 
+/// One painting call of a layer, recorded (GPU path) and painted when the layer ends. Coordinates are screen pixels,
+/// already scaled; text has its size and face resolved (lettering and text scale applied).
+#[derive(Clone)]
+enum Cmd {
+    /// The clip stack from here on.
+    Clip(Vec<(i32, i32, i32, i32, f32)>),
+    Image { x: i32, y: i32, img: std::sync::Arc<Pixmap> },
+    ImageFit { r: Rect, img: std::sync::Arc<Pixmap> },
+    ImageRounded { x: i32, y: i32, img: std::sync::Arc<Pixmap>, rad: f32 },
+    /// `draw_image_k`, in its own (logical) units.
+    ImageK { x: f32, y: f32, img: std::sync::Arc<Pixmap>, k: f32, rad: f32 },
+    FillRRect { r: Rect, rad: f32, c: Rgba },
+    StrokeRRect { r: Rect, rad: f32, w: f32, c: Rgba },
+    FillPoly { pts: Vec<(f32, f32)>, c: Rgba },
+    Polyline { pts: Vec<(f32, f32)>, w: f32, c: Rgba },
+    Circle { cx: f32, cy: f32, r: f32, c: Rgba },
+    Line { x0: f32, y0: f32, x1: f32, y1: f32, w: f32, c: Rgba },
+    VGradient { r: Rect, rad: f32, top: Rgba, bottom: Rgba },
+    BlurBackdrop { r: Rect, rad: f32, blur: f32 },
+    Text { x: f32, y: f32, s: String, size: f32, face: Face, c: Rgba },
+}
+
 /// One glyph of a shaped line, relative to the line's start on the baseline.
 enum Item {
     Mask { x: f32, y: f32, w: usize, h: usize, data: Vec<u8> },
@@ -198,6 +220,13 @@ pub struct Canvas {
     pub icon_style: u8,
     /// Layer buffers kept for the next frame (see [`Canvas::recycle`]).
     pool: Vec<Pixmap>,
+    /// Recording mode: painting calls are kept as a list per layer and painted when the layer ends (`GLASS_DEFER=off`:
+    /// painted at once, as before).
+    pub defer: bool,
+    cmds: Vec<Cmd>,
+    /// Painting calls in `cmds` (not counting clips).
+    painted: usize,
+    replaying: bool,
 }
 
 /// `src` (premultiplied) over a row of premultiplied pixels, when `inv` = 255 − its alpha.
@@ -272,8 +301,57 @@ fn has_pixels(pm: &Pixmap) -> bool {
 }
 
 impl Canvas {
+    /// Painting calls are recorded now instead of painted (see `defer`).
+    fn deferring(&self) -> bool {
+        self.defer && self.recording && self.cur.is_some() && !self.replaying
+    }
+    fn record(&mut self, c: Cmd) {
+        self.touched = true;
+        self.painted += 1;
+        self.cmds.push(c);
+    }
+    /// The current layer holds paint (recorded or painted).
+    fn layer_has_paint(&self) -> bool {
+        self.painted > 0 || has_pixels(&self.pm)
+    }
+    /// Paint the current layer's recorded calls into its pixels (the layer's pixmap and origin are in place).
+    fn replay(&mut self) {
+        let cmds = std::mem::take(&mut self.cmds);
+        self.painted = 0;
+        if cmds.iter().all(|c| matches!(c, Cmd::Clip(_))) {
+            return;
+        }
+        let kept = std::mem::take(&mut self.clip);
+        self.replaying = true;
+        for c in cmds {
+            match c {
+                Cmd::Clip(v) => {
+                    self.clip = v;
+                    self.rebuild_mask();
+                }
+                Cmd::Image { x, y, img } => self.draw_image_p(x, y, &img),
+                Cmd::ImageFit { r, img } => self.draw_image_fit_p(r, &img),
+                Cmd::ImageRounded { x, y, img, rad } => self.draw_image_rounded_p(x, y, &img, rad),
+                Cmd::ImageK { x, y, img, k, rad } => self.draw_image_k(x, y, &img, k, rad),
+                Cmd::FillRRect { r, rad, c } => self.fill_rrect_p(r, rad, c),
+                Cmd::StrokeRRect { r, rad, w, c } => self.stroke_rrect_p(r, rad, w, c),
+                Cmd::FillPoly { pts, c } => self.fill_poly_p(&pts, c),
+                Cmd::Polyline { pts, w, c } => self.polyline_p(&pts, w, c),
+                Cmd::Circle { cx, cy, r, c } => self.fill_circle_p(cx, cy, r, c),
+                Cmd::Line { x0, y0, x1, y1, w, c } => self.line_p(x0, y0, x1, y1, w, c),
+                Cmd::VGradient { r, rad, top, bottom } => self.vgradient_rrect_p(r, rad, top, bottom),
+                Cmd::BlurBackdrop { r, rad, blur } => self.blur_backdrop_p(r, rad, blur),
+                Cmd::Text { x, y, s, size, face, c } => {
+                    self.text_resolved(x, y, &s, size, face, c);
+                }
+            }
+        }
+        self.replaying = false;
+        self.clip = kept;
+        self.rebuild_mask();
+    }
     pub fn new(w: u32, h: u32) -> Canvas {
-        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], background_layers: 0, cur: None, touched: false, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), lettering: None, cursor_areas: vec![], lines: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0, icon_tint: None, icon_style: 0, pool: vec![], audit: std::env::var_os("GLASS_TEXT_AUDIT").map(|_| vec![]) }
+        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], background_layers: 0, cur: None, touched: false, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), lettering: None, cursor_areas: vec![], lines: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0, icon_tint: None, icon_style: 0, pool: vec![], audit: std::env::var_os("GLASS_TEXT_AUDIT").map(|_| vec![]), defer: !std::env::var("GLASS_DEFER").is_ok_and(|v| v == "off"), cmds: vec![], painted: 0, replaying: false }
     }
     pub fn width(&self) -> f32 {
         self.pm.width() as f32
@@ -402,7 +480,15 @@ impl Canvas {
         self.origin = (x0 as f32, y0 as f32);
         self.cur = Some(layer);
         self.touched = false;
-        self.rebuild_mask();
+        self.cmds.clear();
+        self.painted = 0;
+        if self.deferring() {
+            // the mask is built when the layer is painted
+            self.mask = None;
+            self.cmds.push(Cmd::Clip(self.clip.clone()));
+        } else {
+            self.rebuild_mask();
+        }
     }
     /// Hand back the layers of a finished frame: their buffers are used again, which spares the system fresh memory (and
     /// its page faults) every frame.
@@ -412,6 +498,9 @@ impl Canvas {
         self.pool.drain(..excess);
     }
     pub fn end_layer(&mut self) {
+        if self.cur.is_some() && !self.cmds.is_empty() {
+            self.replay();
+        }
         if let Some(mut l) = self.cur.take() {
             std::mem::swap(&mut self.pm, &mut l.pm);
             // (anything but a drawing call that touched it is looked for; both ways are safe: a layer taken for drawn
@@ -458,6 +547,9 @@ impl Canvas {
     }
     /// Put an RGBA image at screen position (x, y) (works in both modes).
     fn draw_image_p(&mut self, x: i32, y: i32, img: &Pixmap) {
+        if self.deferring() {
+            return self.record(Cmd::Image { x, y, img: std::sync::Arc::new(img.clone()) });
+        }
         self.touched = true;
         let (ox, oy) = (self.origin.0 as i32, self.origin.1 as i32);
         self.pm.draw_pixmap(x - ox, y - oy, img.as_ref(), &PixmapPaint::default(), Transform::identity(), self.mask.as_ref());
@@ -465,6 +557,9 @@ impl Canvas {
 
     /// Draw `img` scaled to fit inside `r` (aspect preserved, centred, smooth filtering).
     fn draw_image_fit_p(&mut self, r: Rect, img: &Pixmap) {
+        if self.deferring() {
+            return self.record(Cmd::ImageFit { r, img: std::sync::Arc::new(img.clone()) });
+        }
         self.touched = true;
         let s = (r.w / img.width() as f32).min(r.h / img.height() as f32);
         if !(s.is_finite() && s > 0.0) {
@@ -481,6 +576,9 @@ impl Canvas {
     }
     /// Like `draw_image`, but clipped to a rounded rectangle the size of the image (anti-aliased corners).
     fn draw_image_rounded_p(&mut self, x: i32, y: i32, img: &Pixmap, rad: f32) {
+        if self.deferring() {
+            return self.record(Cmd::ImageRounded { x, y, img: std::sync::Arc::new(img.clone()), rad });
+        }
         self.touched = true;
         let (ox, oy) = (self.origin.0 as i32, self.origin.1 as i32);
         let (w, h) = (self.pm.width(), self.pm.height());
@@ -497,11 +595,16 @@ impl Canvas {
 
     fn fill_rrect_p(&mut self, r: Rect, rad: f32, c: Rgba) {
         self.touched = true;
-        if c[3] >= 8 {
-            self.audit_control(r);
+        if !self.replaying {
+            if c[3] >= 8 {
+                self.audit_control(r);
+            }
+            if c[3] >= 100 {
+                self.audit_cover(r);
+            }
         }
-        if c[3] >= 100 {
-            self.audit_cover(r);
+        if self.deferring() {
+            return self.record(Cmd::FillRRect { r, rad, c });
         }
         if self.fill_rrect_fast(r, rad, c) {
             return;
@@ -584,12 +687,18 @@ impl Canvas {
         true
     }
     fn stroke_rrect_p(&mut self, r: Rect, rad: f32, w: f32, c: Rgba) {
+        if self.deferring() {
+            return self.record(Cmd::StrokeRRect { r, rad, w, c });
+        }
         self.touched = true;
         let s = Stroke { width: w, ..Default::default() };
         self.pm.stroke_path(&rrect_path(r, rad), &paint_color(c), &s, self.xf(), self.mask.as_ref());
     }
     /// Filled polygon (screen coordinates).
     fn fill_poly_p(&mut self, pts: &[(f32, f32)], c: Rgba) {
+        if self.deferring() {
+            return self.record(Cmd::FillPoly { pts: pts.to_vec(), c });
+        }
         self.touched = true;
         let mut pb = PathBuilder::new();
         for (i, &(x, y)) in pts.iter().enumerate() {
@@ -606,6 +715,9 @@ impl Canvas {
     }
     /// Open polyline with round joins/caps.
     fn polyline_p(&mut self, pts: &[(f32, f32)], w: f32, c: Rgba) {
+        if self.deferring() {
+            return self.record(Cmd::Polyline { pts: pts.to_vec(), w, c });
+        }
         self.touched = true;
         let mut pb = PathBuilder::new();
         for (i, &(x, y)) in pts.iter().enumerate() {
@@ -621,12 +733,18 @@ impl Canvas {
         }
     }
     fn fill_circle_p(&mut self, cx: f32, cy: f32, r: f32, c: Rgba) {
+        if self.deferring() {
+            return self.record(Cmd::Circle { cx, cy, r, c });
+        }
         self.touched = true;
         if let Some(p) = PathBuilder::from_circle(cx, cy, r) {
             self.pm.fill_path(&p, &paint_color(c), FillRule::Winding, self.xf(), self.mask.as_ref());
         }
     }
     fn line_p(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, w: f32, c: Rgba) {
+        if self.deferring() {
+            return self.record(Cmd::Line { x0, y0, x1, y1, w, c });
+        }
         self.touched = true;
         let mut pb = PathBuilder::new();
         pb.move_to(x0, y0);
@@ -637,6 +755,9 @@ impl Canvas {
         }
     }
     fn vgradient_rrect_p(&mut self, r: Rect, rad: f32, top: Rgba, bottom: Rgba) {
+        if self.deferring() {
+            return self.record(Cmd::VGradient { r, rad, top, bottom });
+        }
         self.touched = true;
         let sh = LinearGradient::new(
             Point::from_xy(r.x, r.y),
@@ -669,6 +790,9 @@ impl Canvas {
 
     /// Blur the pixels currently under `r` and write them back clipped to a rounded rect.
     fn blur_backdrop_p(&mut self, r: Rect, rad: f32, blur: f32) {
+        if self.deferring() {
+            return self.record(Cmd::BlurBackdrop { r, rad, blur });
+        }
         self.touched = true;
         let f = 4.0f32;
         let x0 = r.x.floor().max(0.0);
@@ -707,7 +831,7 @@ impl Canvas {
             };
             // GPU operations already in this layer precede the new pane.
             // Only raster content needs a boundary to keep it beneath the glass.
-            if has_pixels(&self.pm) {
+            if self.layer_has_paint() {
                 self.end_layer();
                 self.begin_layer_p(bounds, alpha);
                 self.set_layer_transform_p(scale, anchor);
@@ -957,11 +1081,22 @@ impl Canvas {
             }
         }
         self.clip.push(c);
-        self.rebuild_mask();
+        self.clip_changed();
     }
     pub fn pop_clip(&mut self) {
         self.clip.pop();
-        self.rebuild_mask();
+        self.clip_changed();
+    }
+    fn clip_changed(&mut self) {
+        if self.deferring() {
+            // (two clip changes in a row: only the last counts)
+            if matches!(self.cmds.last(), Some(Cmd::Clip(_))) {
+                self.cmds.pop();
+            }
+            self.cmds.push(Cmd::Clip(self.clip.clone()));
+        } else {
+            self.rebuild_mask();
+        }
     }
     /// The coverage mask of the current clips. Built directly (rows of full coverage, then the rounded corners): clips are
     /// pushed many times a frame, and rasterizing a path over a whole window for each was a large part of its cost.
@@ -1268,6 +1403,17 @@ impl Canvas {
     fn text_face_p(&mut self, x: f32, y: f32, s: &str, size: f32, face: Face, c: Rgba) -> f32 {
         self.touched = true;
         let (size, face) = self.lettered(size * self.text_scale, face);
+        if self.deferring() {
+            let width = if self.needs_intl(s, face) { self.intl_line(s, size, face).width } else { s.chars().map(|ch| self.font(face, ch).metrics(ch, size).advance_width).sum() };
+            self.audit_text(x - self.origin.0, y - self.origin.1, s, size, width, c[3]);
+            self.record(Cmd::Text { x, y, s: s.to_string(), size, face, c });
+            return width;
+        }
+        self.text_resolved(x, y, s, size, face, c)
+    }
+    /// Paint text whose size and face are final (lettering and text scale applied).
+    fn text_resolved(&mut self, x: f32, y: f32, s: &str, size: f32, face: Face, c: Rgba) -> f32 {
+        self.touched = true;
         let (x, y) = (x - self.origin.0, y - self.origin.1);
         let (ocx, ocy) = (self.origin.0 as i32, self.origin.1 as i32);
         let (w, h) = (self.pm.width() as i32, self.pm.height() as i32);
@@ -1280,7 +1426,9 @@ impl Canvas {
                     Item::Picture { x: gx, y: gy, pm } => self.blit_picture((x + gx).round() as i32, (y + gy).round() as i32, pm, c[3], clip),
                 }
             }
-            self.audit_text(x, y, s, size, line.width, c[3]);
+            if !self.replaying {
+                self.audit_text(x, y, s, size, line.width, c[3]);
+            }
             return line.width;
         }
         let mut pen = x;
@@ -1302,7 +1450,9 @@ impl Canvas {
             pen += m.advance_width;
             self.glyphs.insert(key, (m, bmp));
         }
-        self.audit_text(x, y, s, size, pen - x, c[3]);
+        if !self.replaying {
+            self.audit_text(x, y, s, size, pen - x, c[3]);
+        }
         pen - x
     }
     pub fn save_png(&self, path: &std::path::Path) -> Result<(), String> {
@@ -1534,6 +1684,9 @@ impl Canvas {
     /// Draw `img` scaled by `k` (physical pixels per image pixel) with its top-left at logical (x, y), clipped to a rounded
     /// rectangle of that size. Hosted apps: k = ui scale / the app's buffer scale (1.0 when they render at our scale).
     pub fn draw_image_k(&mut self, x: f32, y: f32, img: &Pixmap, k: f32, rad: f32) {
+        if self.deferring() {
+            return self.record(Cmd::ImageK { x, y, img: std::sync::Arc::new(img.clone()), k, rad });
+        }
         self.touched = true;
         let s = self.scale;
         let (px, py) = (x * s - self.origin.0, y * s - self.origin.1);

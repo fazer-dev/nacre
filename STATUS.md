@@ -340,3 +340,9 @@ refresh; 3 compose and send only what changed; 4 keep unchanged desktop-drawn la
   desktop's own clock (caret blink, two-click confirmations) counts less of idle time than before.
 - [x] 3 Composing only what changed, and only that region sent to the screens (docs/GPU.md). Pixel-identical to full
   composing in the new test; compositor tests 77 passed on the software renderer. Not tried on a real display.
+- [x] 6a GPU rewrite, stage 1 (design: the owner's doc "Nacre: desktop drawing on the graphics chip"): in recording
+  mode the canvas keeps each layer's painting calls as a list and paints them when the layer ends (`GLASS_DEFER=off`:
+  at once, as before). Test `recorded_painting_gives_the_same_layers_as_painting_at_once`: every Settings page,
+  launcher, quick settings, calendar and widgets byte-identical. Drawing time unchanged within noise (3.3-3.9 ms at
+  1080p here). glass-ui's lettering and cursor-pack tests fail here with and without this change (missing fonts and
+  cursor files in this sandbox).

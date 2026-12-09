@@ -5992,6 +5992,74 @@ mod focused {
         assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
     }
 
+    /// Painting recorded as lists and painted when each layer ends (the GPU path's default) gives exactly the layers of
+    /// painting at once, on every Settings page and the desktop's panels.
+    #[test]
+    fn recorded_painting_gives_the_same_layers_as_painting_at_once() {
+        let _turn = serial();
+        let mut h = fresh("deferred");
+        let s = &mut h;
+        fn layers(s: &mut Harness, defer: bool) -> Vec<(i32, i32, u32, u32, bool, String, Vec<u8>)> {
+            s.c.defer = defer;
+            s.c.clear();
+            s.c.begin_recording();
+            s.d.frame(DT, &mut s.c);
+            s.c.end_layer();
+            let out = s.c.layers.iter().map(|l| (l.origin.0, l.origin.1, l.pm.width(), l.pm.height(), l.drawn, format!("{:?}", l.ops), l.pm.data().to_vec())).collect();
+            s.c.recording = false;
+            s.c.defer = true;
+            out
+        }
+        let mut compare = |s: &mut Harness, what: &str| {
+            s.settle();
+            // (pictures that load in the background change a page for a while: compare once two frames agree)
+            let mut before = layers(s, false);
+            for _ in 0..50 {
+                let again = layers(s, false);
+                if again == before {
+                    break;
+                }
+                before = again;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let recorded = layers(s, true);
+            let after = layers(s, false);
+            let same = recorded == before || recorded == after;
+            let detail = if same {
+                String::new()
+            } else {
+                let diff: Vec<String> = recorded.iter().zip(&after).enumerate().filter(|(_, (a, b))| a != b).map(|(i, (a, b))| {
+                    let px = a.6.iter().zip(&b.6).filter(|(x, y)| x != y).count();
+                    format!("layer {i} at {:?}: {px} bytes differ, ops same {}", (a.0, a.1, a.2, a.3), a.5 == b.5)
+                }).take(4).collect();
+                format!("{} vs {} layers; {diff:?}", recorded.len(), after.len())
+            };
+            s.check(&format!("{what}: recorded painting matches"), same, detail);
+        };
+        compare(s, "desktop");
+        let i = s.d.windows.iter().position(|w| w.app == AppKind::Settings).unwrap();
+        for page in 0..PAGES.len() {
+            s.d.windows[i].page = page;
+            compare(s, &format!("Settings page {}", PAGES[page].title));
+        }
+        s.d.windows.clear();
+        s.d.toggle_launcher();
+        compare(s, "launcher");
+        s.d.toggle_launcher();
+        s.d.toggle_quick_settings();
+        compare(s, "quick settings");
+        s.d.toggle_quick_settings();
+        s.d.toggle_calendar();
+        compare(s, "calendar");
+        s.d.toggle_calendar();
+        for kind in ["clock", "calendar", "system", "notifications"] {
+            s.d.add_widget(kind);
+        }
+        s.d.settings.widgets_show = true;
+        compare(s, "widgets");
+        assert_eq!(s.failures, 0, "{:?}", s.log.iter().filter(|l| l.contains("FAIL")).collect::<Vec<_>>());
+    }
+
     /// The GPU renderer shows only what was drawn into layers: anything drawn straight onto the canvas is invisible in a
     /// real session. Every screen state is recorded here and checked for that.
     #[test]
