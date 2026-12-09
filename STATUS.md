@@ -334,3 +334,7 @@ refresh; 3 compose and send only what changed; 4 keep unchanged desktop-drawn la
 - [x] 1 Glass blur reused while nothing under a pane changed (docs/GPU.md). Software renderer at 1080p: composing
   17.2 → 11.2 ms typical. Not measured on a real graphics chip.
 - [x] GPU tests can run on Mesa's software renderer without /dev/dri (`GLASS_GPU=software`).
+- [x] 2 Animations step by whole refresh periods of the screen, and the first frame after a rest steps one period
+  instead of all the idle time (up to 50 ms: animations used to start with a jump). Display session only; the nested
+  window presents without vsync and keeps measured time. Unit test only; not seen on a real screen. Side effect: the
+  desktop's own clock (caret blink, two-click confirmations) counts less of idle time than before.

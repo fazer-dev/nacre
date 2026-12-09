@@ -631,6 +631,8 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
     let end = opts.seconds.map(|s| Instant::now() + Duration::from_secs_f64(s));
     let mut last = Instant::now();
     let mut since_draw = 0.0f32;
+    // the last desktop frame was part of an animation (its successor steps by whole refreshes)
+    let mut animating = false;
     // the night light colours last given to the screens, and which screens they went to
     let mut tinted: Option<(Option<[f32; 3]>, Vec<(crtc::Handle, (u16, u16))>)> = None;
     let mut idle_callbacks = Instant::now();
@@ -716,8 +718,10 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
             let direct: Vec<Option<u32>> = (0..r.screens.len()).map(|k| if sharing || want_screenshot || recording_on { None } else { r.direct_client(k) }).collect();
             let compose = sharing || want_screenshot || recording_on || direct.iter().any(Option::is_none);
             let started = Instant::now();
-            let dt = since_draw.min(50.0);
-            if r.comp.render_gpu_with(dt, compose).is_some() {
+            let period = r.screens.iter().map(|s| s.mode.vrefresh()).filter(|&hz| hz > 0).max().map_or(0.0, |hz| 1000.0 / hz as f32);
+            let dt = crate::times::paced_dt(since_draw, period, animating);
+            if let Some(a) = r.comp.render_gpu_with(dt, compose) {
+                animating = a;
                 since_draw = 0.0;
                 if compose {
                     let (w, h) = (r.comp.canvas.width() as i32, r.comp.canvas.height() as i32);
