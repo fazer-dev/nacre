@@ -185,6 +185,9 @@ pub struct Layer {
     /// True once anything was drawn into `pm` (empty layers skip the upload and blit).
     pub drawn: bool,
     bounds: Rect,
+    /// What the pixels are, as a number (recorded painting only): the same key means the same pixels, so a renderer
+    /// that still holds a picture with this key need not look at `pm` at all.
+    pub key: Option<u64>,
 }
 
 pub struct Canvas {
@@ -227,6 +230,15 @@ pub struct Canvas {
     /// Painting calls in `cmds` (not counting clips).
     painted: usize,
     replaying: bool,
+    /// Painted layers of the frame before, by key: a layer recorded the same way again takes one of these instead of
+    /// being painted (`GLASS_REUSE=off`: always painted).
+    kept: HashMap<u64, Pixmap>,
+    pub reuse: bool,
+    /// Changes whenever the same calls could paint other pixels (another font family).
+    fonts_gen: u64,
+    /// Layers painted / taken from the frame before, this frame.
+    pub layers_painted: u32,
+    pub layers_reused: u32,
 }
 
 /// `src` (premultiplied) over a row of premultiplied pixels, when `inv` = 255 − its alpha.
@@ -294,6 +306,46 @@ fn paint_color(c: Rgba) -> Paint<'static> {
     p
 }
 
+/// A fast running hash for recorded painting calls.
+struct Hash64(u64);
+impl Hash64 {
+    fn u(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x517cc1b727220a95);
+    }
+    fn f(&mut self, v: f32) {
+        self.u(v.to_bits() as u64);
+    }
+    fn c(&mut self, c: Rgba) {
+        self.u(u32::from_le_bytes(c) as u64);
+    }
+    fn bytes(&mut self, b: &[u8]) {
+        self.u(b.len() as u64);
+        let mut chunks = b.chunks_exact(8);
+        for c in &mut chunks {
+            self.u(u64::from_le_bytes(c.try_into().unwrap()));
+        }
+        for &x in chunks.remainder() {
+            self.u(x as u64);
+        }
+    }
+    fn img(&mut self, p: &Pixmap) {
+        self.u((p.width() as u64) << 32 | p.height() as u64);
+        // four lanes side by side, as the scene's fingerprint does
+        let d = p.data();
+        let mut lanes = [self.0, 0x9e3779b97f4a7c15, 0xc2b2ae3d27d4eb4f, 0x165667b19e3779f9];
+        let mut blocks = d.chunks_exact(32);
+        for b in &mut blocks {
+            for (lane, v) in lanes.iter_mut().zip(b.chunks_exact(8)) {
+                *lane = (lane.rotate_left(5) ^ u64::from_le_bytes(v.try_into().unwrap())).wrapping_mul(0x517cc1b727220a95);
+            }
+        }
+        for l in lanes {
+            self.u(l);
+        }
+        self.bytes(blocks.remainder());
+    }
+}
+
 // Wide comparisons keep scans of transparent window-sized layers cheap.
 fn has_pixels(pm: &Pixmap) -> bool {
     let mut blocks = pm.data().chunks_exact(64);
@@ -350,8 +402,136 @@ impl Canvas {
         self.clip = kept;
         self.rebuild_mask();
     }
+    /// The current layer's recorded calls as one number, relative to the layer's origin (a layer moved by whole pixels
+    /// with the same content has the same key), with its size and the fonts in use.
+    fn list_key(&self) -> u64 {
+        let mut h = Hash64(0x243f6a8885a308d3);
+        let (ox, oy) = (self.origin.0, self.origin.1);
+        let (oxi, oyi) = (ox as i32, oy as i32);
+        h.u(self.pm.width() as u64);
+        h.u(self.pm.height() as u64);
+        h.u(self.fonts_gen);
+        h.u(ox.fract().to_bits() as u64);
+        h.u(oy.fract().to_bits() as u64);
+        let pt = |h: &mut Hash64, x: f32, y: f32| {
+            h.f(x - ox);
+            h.f(y - oy);
+        };
+        let rect = |h: &mut Hash64, r: &Rect| {
+            h.f(r.x - ox);
+            h.f(r.y - oy);
+            h.f(r.w);
+            h.f(r.h);
+        };
+        for c in &self.cmds {
+            match c {
+                Cmd::Clip(v) => {
+                    h.u(1);
+                    for &(a, b, c2, d, r) in v {
+                        h.u(((a - oxi) as u32 as u64) << 32 | (b - oyi) as u32 as u64);
+                        h.u(((c2 - oxi) as u32 as u64) << 32 | (d - oyi) as u32 as u64);
+                        h.f(r);
+                    }
+                }
+                Cmd::Image { x, y, img } => {
+                    h.u(2);
+                    h.u(((x - oxi) as u32 as u64) << 32 | (y - oyi) as u32 as u64);
+                    h.img(img);
+                }
+                Cmd::ImageFit { r, img } => {
+                    h.u(3);
+                    rect(&mut h, r);
+                    h.img(img);
+                }
+                Cmd::ImageRounded { x, y, img, rad } => {
+                    h.u(4);
+                    h.u(((x - oxi) as u32 as u64) << 32 | (y - oyi) as u32 as u64);
+                    h.f(*rad);
+                    h.img(img);
+                }
+                Cmd::ImageK { x, y, img, k, rad } => {
+                    // in logical units: where it lands relative to the origin
+                    h.u(5);
+                    h.f(x * self.scale - ox);
+                    h.f(y * self.scale - oy);
+                    h.f(*k);
+                    h.f(*rad);
+                    h.f(self.scale);
+                    h.img(img);
+                }
+                Cmd::FillRRect { r, rad, c } => {
+                    h.u(6);
+                    rect(&mut h, r);
+                    h.f(*rad);
+                    h.c(*c);
+                }
+                Cmd::StrokeRRect { r, rad, w, c } => {
+                    h.u(7);
+                    rect(&mut h, r);
+                    h.f(*rad);
+                    h.f(*w);
+                    h.c(*c);
+                }
+                Cmd::FillPoly { pts, c } => {
+                    h.u(8);
+                    pts.iter().for_each(|p| pt(&mut h, p.0, p.1));
+                    h.c(*c);
+                }
+                Cmd::Polyline { pts, w, c } => {
+                    h.u(9);
+                    pts.iter().for_each(|p| pt(&mut h, p.0, p.1));
+                    h.f(*w);
+                    h.c(*c);
+                }
+                Cmd::Circle { cx, cy, r, c } => {
+                    h.u(10);
+                    pt(&mut h, *cx, *cy);
+                    h.f(*r);
+                    h.c(*c);
+                }
+                Cmd::Line { x0, y0, x1, y1, w, c } => {
+                    h.u(11);
+                    pt(&mut h, *x0, *y0);
+                    pt(&mut h, *x1, *y1);
+                    h.f(*w);
+                    h.c(*c);
+                }
+                Cmd::VGradient { r, rad, top, bottom } => {
+                    h.u(12);
+                    rect(&mut h, r);
+                    h.f(*rad);
+                    h.c(*top);
+                    h.c(*bottom);
+                }
+                Cmd::BlurBackdrop { r, rad, blur } => {
+                    h.u(13);
+                    rect(&mut h, r);
+                    h.f(*rad);
+                    h.f(*blur);
+                }
+                Cmd::Text { x, y, s, size, face, c } => {
+                    h.u(14);
+                    pt(&mut h, *x, *y);
+                    h.f(*size);
+                    h.u(match face {
+                        Face::Regular => 0,
+                        Face::Medium => 1,
+                        Face::Bold => 2,
+                        Face::Italic => 3,
+                        Face::BoldItalic => 4,
+                        Face::Mono => 5,
+                        Face::MonoBold => 6,
+                        Face::Custom(i) => 100 + *i as u64,
+                    });
+                    h.c(*c);
+                    h.bytes(s.as_bytes());
+                }
+            }
+        }
+        h.0 | 1
+    }
     pub fn new(w: u32, h: u32) -> Canvas {
-        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], background_layers: 0, cur: None, touched: false, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), lettering: None, cursor_areas: vec![], lines: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0, icon_tint: None, icon_style: 0, pool: vec![], audit: std::env::var_os("GLASS_TEXT_AUDIT").map(|_| vec![]), defer: !std::env::var("GLASS_DEFER").is_ok_and(|v| v == "off"), cmds: vec![], painted: 0, replaying: false }
+        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], background_layers: 0, cur: None, touched: false, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), lettering: None, cursor_areas: vec![], lines: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0, icon_tint: None, icon_style: 0, pool: vec![], audit: std::env::var_os("GLASS_TEXT_AUDIT").map(|_| vec![]), defer: !std::env::var("GLASS_DEFER").is_ok_and(|v| v == "off"), cmds: vec![], painted: 0, replaying: false, kept: HashMap::new(), reuse: !std::env::var("GLASS_REUSE").is_ok_and(|v| v == "off"), fonts_gen: 0, layers_painted: 0, layers_reused: 0 }
     }
     pub fn width(&self) -> f32 {
         self.pm.width() as f32
@@ -454,6 +634,8 @@ impl Canvas {
     /// Start recording a frame: previous layers are dropped.
     pub fn begin_recording(&mut self) {
         self.recording = true;
+        self.layers_painted = 0;
+        self.layers_reused = 0;
         self.layers.clear();
         self.background_layers = 0;
         self.cur = None;
@@ -475,7 +657,7 @@ impl Canvas {
             }
             None => Pixmap::new(w, h).unwrap(),
         };
-        let mut layer = Layer { surface: None, origin: (x0, y0), pm, ops: vec![], alpha, scale: 1.0, anchor: (0.0, 0.0), drawn: false, bounds };
+        let mut layer = Layer { surface: None, origin: (x0, y0), pm, ops: vec![], alpha, scale: 1.0, anchor: (0.0, 0.0), drawn: false, bounds, key: None };
         std::mem::swap(&mut self.pm, &mut layer.pm);
         self.origin = (x0 as f32, y0 as f32);
         self.cur = Some(layer);
@@ -493,15 +675,47 @@ impl Canvas {
     /// Hand back the layers of a finished frame: their buffers are used again, which spares the system fresh memory (and
     /// its page faults) every frame.
     pub fn recycle(&mut self, layers: Vec<Layer>) {
-        self.pool.extend(layers.into_iter().filter(|l| l.surface.is_none()).map(|l| l.pm));
+        // painted layers stay for the next frame (only the last frame's: older ones go to the pool)
+        let older: Vec<Pixmap> = self.kept.drain().map(|(_, pm)| pm).collect();
+        self.pool.extend(older);
+        let mut rest = vec![];
+        for l in layers.into_iter().filter(|l| l.surface.is_none()) {
+            match l.key {
+                Some(k) if self.reuse && l.drawn => {
+                    if let Some(old) = self.kept.insert(k, l.pm) {
+                        rest.push(old);
+                    }
+                }
+                _ => rest.push(l.pm),
+            }
+        }
+        self.pool.extend(rest);
         let excess = self.pool.len().saturating_sub(24);
         self.pool.drain(..excess);
     }
     pub fn end_layer(&mut self) {
+        let mut key = None;
         if self.cur.is_some() && !self.cmds.is_empty() {
-            self.replay();
+            if self.painted > 0 {
+                let k = self.list_key();
+                key = Some(k);
+                // recorded the same way as a layer of the frame before: its pixels are those
+                if let Some(pm) = self.reuse.then(|| self.kept.remove(&k)).flatten() {
+                    let blank = std::mem::replace(&mut self.pm, pm);
+                    self.pool.push(blank);
+                    self.cmds.clear();
+                    self.painted = 0;
+                    self.layers_reused += 1;
+                } else {
+                    self.replay();
+                    self.layers_painted += 1;
+                }
+            } else {
+                self.cmds.clear();
+            }
         }
         if let Some(mut l) = self.cur.take() {
+            l.key = key;
             std::mem::swap(&mut self.pm, &mut l.pm);
             // (anything but a drawing call that touched it is looked for; both ways are safe: a layer taken for drawn
             // only costs a little more to put on the screen)
@@ -519,7 +733,7 @@ impl Canvas {
         let Some((bounds, alpha, scale, anchor)) = self.cur.as_ref().map(|l| (l.bounds, l.alpha, l.scale, l.anchor)) else { return };
         let clip = self.clip_rect();
         self.end_layer();
-        self.layers.push(Layer { surface: Some(SurfaceQuad { key, rect, radius, clip }), origin: (0, 0), pm: Pixmap::new(1, 1).unwrap(), ops: vec![], alpha, scale, anchor, drawn: false, bounds });
+        self.layers.push(Layer { surface: Some(SurfaceQuad { key, rect, radius, clip }), origin: (0, 0), pm: Pixmap::new(1, 1).unwrap(), ops: vec![], alpha, scale, anchor, drawn: false, bounds, key: None });
         self.begin_layer_p(bounds, alpha);
         self.set_layer_transform_p(scale, anchor);
     }
@@ -1156,6 +1370,7 @@ impl Canvas {
             return self.fonts.custom[i].1.is_some().then_some(Face::Custom(i as u8));
         }
         if self.fonts.custom.len() >= 64 {
+            self.fonts_gen += 1;
             self.fonts.custom.clear();
             self.glyphs.clear();
             self.lines.clear();
@@ -1258,6 +1473,7 @@ impl Canvas {
             return true;
         }
         let ok = self.fonts.use_family(name);
+        self.fonts_gen += 1;
         self.glyphs.clear();
         self.lines.clear();
         ok
@@ -2197,3 +2413,4 @@ mod fill_tests {
         println!("translucent 2400x1500: {:.2} ms", t.elapsed().as_secs_f32() * 50.0);
     }
 }
+

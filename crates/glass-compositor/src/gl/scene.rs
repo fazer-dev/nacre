@@ -405,10 +405,11 @@ impl Scene {
         });
     }
 
-    unsafe fn upload(gl: &ffi::Gles2, slot: &mut Option<Upload>, pm: &Pixmap) {
+    /// `key`: what the pixels are, when the canvas knows (then they are not read through to find out).
+    unsafe fn upload(gl: &ffi::Gles2, slot: &mut Option<Upload>, pm: &Pixmap, key: Option<u64>) {
         unsafe {
             let (w, h) = (pm.width() as i32, pm.height() as i32);
-            let fp = fingerprint(pm.data());
+            let fp = key.unwrap_or_else(|| fingerprint(pm.data()));
             if slot.is_some_and(|u| (u.tex.w, u.tex.h) != (w, h)) {
                 delete(gl, slot.take().unwrap().tex);
             }
@@ -686,11 +687,11 @@ impl Scene {
             for (i, l) in layers.iter().enumerate() {
                 // (layers composed before are on the GPU already: they are not even looked through)
                 if l.surface.is_none() && l.drawn && (fresh || self.layers[i].is_none()) {
-                    Self::upload(gl, &mut self.layers[i], &l.pm);
+                    Self::upload(gl, &mut self.layers[i], &l.pm, l.key);
                 }
             }
             if self.wallpaper.is_none() || self.wallpaper_version != version {
-                Self::upload(gl, &mut self.wallpaper, wallpaper);
+                Self::upload(gl, &mut self.wallpaper, wallpaper, None);
                 self.wallpaper_version = version;
             }
         })?;

@@ -346,3 +346,10 @@ refresh; 3 compose and send only what changed; 4 keep unchanged desktop-drawn la
   launcher, quick settings, calendar and widgets byte-identical. Drawing time unchanged within noise (3.3-3.9 ms at
   1080p here). glass-ui's lettering and cursor-pack tests fail here with and without this change (missing fonts and
   cursor files in this sandbox).
+- [x] 6b Stage 2, part 1: a layer recorded the same way as in the frame before (relative to its origin, so also after a
+  move by whole pixels) takes that frame's painted pixels, and the renderers use its key instead of reading the pixels
+  (`GLASS_REUSE=off` to compare). A redraw with nothing changed at 1080p: desktop drawing 3.3-3.6 → 0.4-0.5 ms here.
+  Dragging Settings is still painted every frame (fractional positions and drag effects; the drag-lag work's
+  whole-pixel positions will let it reuse). Tests: `unchanged_layers_are_reused_and_look_the_same` (exact, except a
+  shade on 90 edge bytes after a whole-pixel move: tiny-skia's painting is not exactly the same at every offset),
+  compositor 77 passed, glass-gpu 7 passed.

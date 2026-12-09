@@ -6060,6 +6060,82 @@ mod focused {
         assert_eq!(s.failures, 0, "{:?}", s.log.iter().filter(|l| l.contains("FAIL")).collect::<Vec<_>>());
     }
 
+    /// Layers recorded the same way as in the frame before take that frame's pixels instead of being painted, and the
+    /// result is exactly what painting gives: unchanged frames, another page, a window moved by whole and by part pixels.
+    #[test]
+    fn unchanged_layers_are_reused_and_look_the_same() {
+        let _turn = serial();
+        let mut h = fresh("reuse");
+        let s = &mut h;
+        type Shot = Vec<(i32, i32, u32, u32, bool, Vec<u8>)>;
+        // a frame as the compositor makes it: last frame's layers handed back first
+        fn kept_frame(s: &mut Harness, prev: &mut Vec<glass_ui::canvas::Layer>) -> Shot {
+            s.c.recycle(std::mem::take(prev));
+            s.c.clear();
+            s.c.begin_recording();
+            s.d.frame(DT, &mut s.c);
+            s.c.end_layer();
+            *prev = std::mem::take(&mut s.c.layers);
+            s.c.recording = false;
+            prev.iter().map(|l| (l.origin.0, l.origin.1, l.pm.width(), l.pm.height(), l.drawn, l.pm.data().to_vec())).collect()
+        }
+        fn painted(s: &mut Harness) -> Shot {
+            s.c.defer = false;
+            s.c.clear();
+            s.c.begin_recording();
+            s.d.frame(DT, &mut s.c);
+            s.c.end_layer();
+            let out = s.c.layers.iter().map(|l| (l.origin.0, l.origin.1, l.pm.width(), l.pm.height(), l.drawn, l.pm.data().to_vec())).collect();
+            s.c.layers.clear();
+            s.c.recording = false;
+            s.c.defer = true;
+            out
+        }
+        let mut prev = vec![];
+        let mut reused_total = 0;
+        let mut compare = |s: &mut Harness, prev: &mut Vec<glass_ui::canvas::Layer>, what: &str, tolerance: usize| -> u32 {
+            s.settle();
+            let mut reused = 0;
+            let mut shot = vec![];
+            let mut shots = vec![];
+            for _ in 0..3 {
+                shot = kept_frame(s, prev);
+                reused = s.c.layers_reused;
+                shots.push((shot.clone(), s.c.layers_reused, s.c.layers_painted));
+            }
+            let truth = painted(s);
+            if std::env::var_os("GLASS_REUSE_DEBUG").is_some() {
+                for (k, (sh, r, p)) in shots.iter().enumerate() {
+                    println!("{what} frame {k}: reused {r} painted {p} equal to truth {}", *sh == truth);
+                }
+            }
+            // (painting is not exactly the same at every whole-pixel offset: a layer moved and reused may differ from
+            // a fresh painting by a shade on a few edge pixels)
+            let bytes: usize = shot.iter().zip(&truth).map(|(a, b)| a.5.iter().zip(&b.5).filter(|(x, y)| x != y).count()).sum();
+            let same = shot.len() == truth.len() && shot.iter().zip(&truth).all(|(a, b)| a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) && bytes <= tolerance;
+            let diff: Vec<String> = shot.iter().zip(&truth).filter(|(a, b)| a != b).map(|(a, b)| format!("{:?} vs {:?}: {} bytes", (a.0, a.1, a.2, a.3, a.4), (b.0, b.1, b.2, b.3, b.4), a.5.iter().zip(&b.5).filter(|(x, y)| x != y).count()) + &format!(" max {}", a.5.iter().zip(&b.5).map(|(x, y)| (*x as i32 - *y as i32).abs()).max().unwrap_or(0)) + &format!(" at {:?}", a.5.iter().zip(&b.5).enumerate().filter(|(_, (x, y))| x != y).map(|(i, _)| ((i / 4) as u32 % a.2, (i / 4) as u32 / a.2)).take(6).collect::<Vec<_>>())).collect();
+            s.check(&format!("{what}: reused layers look as painted ones"), same, format!("{} reused, {} painted {diff:?} {}/{}", reused, s.c.layers_painted, shot.len(), truth.len()));
+            reused
+        };
+        reused_total += compare(s, &mut prev, "desktop with Settings", 0);
+        let i = s.d.windows.iter().position(|w| w.app == AppKind::Settings).unwrap();
+        for page in [P_APPEARANCE, P_HOME, PAGES.len() - 1] {
+            s.d.windows[i].page = page;
+            reused_total += compare(s, &mut prev, &format!("Settings page {}", PAGES[page].title), 0);
+        }
+        s.d.windows[i].rect.x += 5.0;
+        compare(s, &mut prev, "Settings moved 5 px", 400);
+        // a move by whole pixels repaints nothing in the window itself
+        s.d.windows[i].rect.x += 7.0;
+        let _ = kept_frame(s, &mut prev);
+        let moved_reused = s.c.layers_reused;
+        s.check("a window moved by whole pixels keeps its painted layers", moved_reused > 0, format!("{moved_reused} reused, {} painted", s.c.layers_painted));
+        s.d.windows[i].rect.x += 2.5;
+        compare(s, &mut prev, "Settings moved 2.5 px", 0);
+        s.check("unchanged frames reuse layers", reused_total > 0, format!("{reused_total}"));
+        assert_eq!(s.failures, 0, "{:?}", s.log.iter().filter(|l| l.contains("FAIL")).collect::<Vec<_>>());
+    }
+
     /// The GPU renderer shows only what was drawn into layers: anything drawn straight onto the canvas is invisible in a
     /// real session. Every screen state is recorded here and checked for that.
     #[test]

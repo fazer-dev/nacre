@@ -401,7 +401,7 @@ impl Renderer {
                 self.layers[i] = Some(make_tex(&self.gpu.device, lw, lh, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST));
                 self.layer_fp[i] = 0;
             }
-            let fp = fingerprint(l.pm.data());
+            let fp = l.key.unwrap_or_else(|| fingerprint(l.pm.data()));
             if self.layer_fp[i] != fp {
                 self.upload(self.layers[i].as_ref().unwrap(), l.pm.data());
                 self.layer_fp[i] = fp;
