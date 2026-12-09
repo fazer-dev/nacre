@@ -724,8 +724,16 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
                 animating = a;
                 since_draw = 0.0;
                 if compose {
-                    let (w, h) = (r.comp.canvas.width() as i32, r.comp.canvas.height() as i32);
-                    r.scene_damage.add([Rectangle::from_size((w, h).into())]);
+                    // only what changed on the composed picture goes to the screens
+                    let changed = r.comp.gpu().and_then(|g| g.scene.as_ref()).map(|s| s.last_damage);
+                    match changed {
+                        Some(Some((x0, y0, x1, y1))) => r.scene_damage.add([Rectangle::new((x0, y0).into(), (x1 - x0, y1 - y0).into())]),
+                        Some(None) => {}
+                        None => {
+                            let (w, h) = (r.comp.canvas.width() as i32, r.comp.canvas.height() as i32);
+                            r.scene_damage.add([Rectangle::from_size((w, h).into())]);
+                        }
+                    }
                 }
                 r.screens.iter_mut().for_each(|s| s.dirty = true);
                 r.stats.0 += 1;

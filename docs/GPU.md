@@ -18,6 +18,16 @@ every pane every frame (for comparison). Test: `gpu_glass_blur_is_reused_only_wh
 reused picture is byte-for-byte the recomputed one). On Mesa's software renderer at 1080p with glass on Full, composing
 went from 17.2 to 11.2 ms typical; a real graphics chip has not been measured.
 
+## Composing only what changed
+Before drawing, the scene makes a plan of the frame (the same steps as above, with where each lands) and compares it
+with the last frame's plan, step by step. Only the bounding box of the steps that differ is drawn again, grown until
+every glass pane drawn again has its whole backdrop region inside it; everything else on the scene texture is the frame
+before's. The display session hands only that box to the screens (an unchanged frame is not even queued). The whole
+scene is drawn when the background picture is saved, after a resize, and with `GLASS_DAMAGE=off`;
+`GLASS_DAMAGE_DEBUG=1` prints the steps that differ. Test: `gpu_composes_only_what_changed_and_the_picture_is_the_same`
+(open, move, an app's window, a resize: every picture equals composing everything; moving Settings 3 px on a 1920×1080
+screen composes 1007×754). Limit: one box, so two changes far apart compose everything between them.
+
 ## Testing GPU code without a graphics device
 `GLASS_GPU=software` lets the GPU tests fall back to Mesa's software renderer on the surfaceless EGL platform when no
 render node works (no /dev/dri needed; `GpuState::software`). It composes like a real GPU but cannot show or import

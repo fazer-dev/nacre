@@ -2874,6 +2874,8 @@ fn gpu_glass_blur_is_reused_only_while_nothing_under_it_changes() {
     c.desktop.settings.glass_quality = 1; // Full, whatever the automatic choice would be on this renderer
     c.desktop.open_app(AppKind::Settings);
     gpu_run_until(&mut c, 3, |_| false);
+    // every frame composed whole (an unchanged frame would otherwise compose nothing at all)
+    c.gpu().unwrap().scene.as_mut().unwrap().damage_on = false;
     let frame = |c: &mut Compositor| {
         c.invalidate();
         c.pump();
@@ -2902,4 +2904,89 @@ fn gpu_glass_blur_is_reused_only_while_nothing_under_it_changes() {
     let (ops2, reused2) = frame(&mut c);
     assert_eq!(reused2, 0, "a new wallpaper is blurred again ({reused2} of {ops2} reused)");
     log_line(&format!("[PASS] GPU: {reused} of {ops} glass panes reuse their blur on an unchanged frame, pixel for pixel"));
+}
+
+/// Composing only what changed gives exactly the picture of composing everything, through a series of changes (a window
+/// opens and moves, an app's window draws, the pointer hovers), and a small change composes a small region.
+#[test]
+fn gpu_composes_only_what_changed_and_the_picture_is_the_same() {
+    let Some(mut c) = gpu_setup("gpudamage") else { return };
+    c.desktop.settings.glass_quality = 1;
+    let settle = |c: &mut Compositor| {
+        // (changes made straight to the desktop's fields do not ask for a frame themselves)
+        c.invalidate();
+        for _ in 0..400 {
+            c.pump();
+            let r = c.render_gpu(DT);
+            c.pointer_shown();
+            if r == Some(false) || r.is_none() {
+                // two quiet frames in a row
+                c.pump();
+                if c.render_gpu(DT).is_none_or(|a| !a) {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    let damage = |c: &mut Compositor| c.gpu().unwrap().scene.as_ref().unwrap().last_damage;
+    let mut check = |c: &mut Compositor, what: &str| {
+        settle(c);
+        let partial = c.read_gpu_frame().unwrap();
+        c.gpu().unwrap().scene.as_mut().unwrap().damage_on = false;
+        c.invalidate();
+        c.pump();
+        c.render_gpu(DT);
+        let whole = c.read_gpu_frame().unwrap();
+        c.gpu().unwrap().scene.as_mut().unwrap().damage_on = true;
+        // the next frame is compared with the whole one
+        c.invalidate();
+        c.pump();
+        c.render_gpu(DT);
+        if let Ok(dir) = std::env::var("GLASS_DAMAGE_OUT") {
+            let (w, h) = (c.canvas.pm.width(), c.canvas.pm.height());
+            for (name, f) in [("partial", &partial), ("whole", &whole)] {
+                let mut pm = tiny_skia::Pixmap::new(w, h).unwrap();
+                pm.data_mut().copy_from_slice(f);
+                pm.save_png(format!("{dir}/{}-{name}.png", what.replace(' ', "_"))).unwrap();
+            }
+        }
+        let differ = partial.chunks_exact(4).zip(whole.chunks_exact(4)).filter(|(a, b)| a.iter().zip(b.iter()).any(|(x, y)| (*x as i32 - *y as i32).abs() > 1)).count();
+        assert_eq!(differ, 0, "{what}: {differ} pixels differ from composing everything");
+    };
+    gpu_run_until(&mut c, 2, |_| false);
+    check(&mut c, "bare desktop");
+    c.desktop.open_app(AppKind::Settings);
+    check(&mut c, "Settings opened");
+    let i = c.desktop.windows.iter().position(|w| matches!(w.app, AppKind::Settings)).unwrap();
+    c.desktop.windows[i].rect.x += 37.0;
+    c.desktop.windows[i].rect.y += 21.0;
+    c.invalidate();
+    check(&mut c, "Settings moved");
+    let bin = env!("CARGO_BIN_EXE_glass-test-client");
+    let _cl = Client::spawn(Command::new(bin), &c.socket_name);
+    assert!(gpu_run_until(&mut c, 20, |c| c.desktop.externals.values().any(|e| e.pm.is_some())));
+    check(&mut c, "an app's window");
+    // nothing changed: nothing is composed
+    c.invalidate();
+    c.pump();
+    c.render_gpu(DT);
+    assert_eq!(damage(&mut c), None, "an unchanged frame composes nothing");
+    // on a larger screen, a window away from the taskbar: moving it composes about the window, not the screen
+    c.resize(1920, 1080);
+    let i = c.desktop.windows.iter().position(|w| matches!(w.app, AppKind::Settings)).unwrap();
+    c.desktop.windows[i].rect.x = 100.0;
+    c.desktop.windows[i].rect.y = 50.0;
+    check(&mut c, "a larger screen");
+    let (w, h) = (c.canvas.pm.width() as i32, c.canvas.pm.height() as i32);
+    c.desktop.windows[i].rect.x += 3.0;
+    c.invalidate();
+    c.pump();
+    c.render_gpu(DT);
+    let d = damage(&mut c).expect("a move is composed");
+    let area = (d.2 - d.0) as i64 * (d.3 - d.1) as i64;
+    log_line(&format!("[INFO] moving Settings 3 px composed {}x{} of {w}x{h}", d.2 - d.0, d.3 - d.1));
+    assert!(area < (w as i64 * h as i64) / 2, "moving one window composes less than half the screen: {d:?}");
+    check(&mut c, "after the move");
+    log_line("[PASS] GPU: composing only what changed matches composing everything through open, move, app window and idle");
 }

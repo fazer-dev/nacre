@@ -14,7 +14,8 @@ use smithay::utils::{Buffer as BufferCoord, Size};
 use tiny_skia::Pixmap;
 
 /// Draws one client surface into the scene texture: (renderer, target, quad, layer alpha, layer scale, anchor).
-pub type SurfaceDraw<'a> = dyn FnMut(&mut GlesRenderer, &mut GlesTexture, &SurfaceQuad, f32, f32, (f32, f32)) + 'a;
+/// The last argument is the part of the scene being drawn again this frame (x0, y0, x1, y1): nothing outside it may change.
+pub type SurfaceDraw<'a> = dyn FnMut(&mut GlesRenderer, &mut GlesTexture, &SurfaceQuad, f32, f32, (f32, f32), (i32, i32, i32, i32)) + 'a;
 /// What a client surface shows now, as a number that changes whenever its pixels (or those of its subsurfaces) may have.
 pub type SurfaceVersion<'a> = dyn Fn(u64) -> u64 + 'a;
 
@@ -152,6 +153,14 @@ pub struct Scene {
     blur_cache: Vec<Option<BlurCache>>,
     /// `GLASS_BLUR_CACHE=off`: blur every pane every frame (for comparison).
     pub blur_cache_on: bool,
+    /// What the last frame was made of (see `Beneath`): this frame draws again only where the two differ.
+    last_items: Vec<(glass_ui::Rect, u64)>,
+    /// The region drawn again this frame; everything else on the scene texture is the frame before's.
+    damage: Option<Region>,
+    /// What the last `render` changed on the scene texture (x0, y0, x1, y1), or None when nothing did.
+    pub last_damage: Option<(i32, i32, i32, i32)>,
+    /// `GLASS_DAMAGE=off`: draw the whole scene every frame (for comparison).
+    pub damage_on: bool,
 }
 
 unsafe fn compile(gl: &ffi::Gles2, kind: u32, src: &str) -> Result<u32, String> {
@@ -285,6 +294,58 @@ fn op_reach(op: &Op, l: &Layer, screen: glass_ui::Rect) -> glass_ui::Rect {
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Region(i32, i32, i32, i32);
 
+fn intersect(a: Region, b: Region) -> Option<Region> {
+    let r = Region(a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3));
+    (r.2 > r.0 && r.3 > r.1).then_some(r)
+}
+fn union(a: Option<Region>, b: Region) -> Option<Region> {
+    if b.2 <= b.0 || b.3 <= b.1 {
+        return a;
+    }
+    Some(match a {
+        Some(a) => Region(a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)),
+        None => b,
+    })
+}
+/// The whole pixels a rectangle touches.
+fn region_of(r: glass_ui::Rect) -> Region {
+    Region(r.x.floor() as i32, r.y.floor() as i32, r.right().ceil() as i32, r.bottom().ceil() as i32)
+}
+
+/// Where this frame differs from the last: the rectangles of the steps that are not the same at the same place in the
+/// order (both lists in drawing order), grown until every glass pane that is drawn again has all of its backdrop region
+/// drawn again too. None: nothing changed.
+fn damage_between(last: &[(glass_ui::Rect, u64)], now: &[(glass_ui::Rect, u64)], panes: &[(glass_ui::Rect, Region, u64)], screen: Region) -> Option<Region> {
+    let mut d = None;
+    for k in 0..last.len().max(now.len()) {
+        match (last.get(k), now.get(k)) {
+            (Some(a), Some(b)) if a.1 == b.1 && region_of(a.0) == region_of(b.0) => {}
+            (a, b) => {
+                if std::env::var_os("GLASS_DAMAGE_DEBUG").is_some() {
+                    eprintln!("damage: step {k}: {a:?} -> {b:?}");
+                }
+                for (r, _) in a.into_iter().chain(b) {
+                    d = union(d, region_of(*r));
+                }
+            }
+        }
+    }
+    let mut d = intersect(d?, screen)?;
+    loop {
+        let mut grown = d;
+        for (r, reg, _) in panes {
+            if intersect(region_of(*r), grown).is_some() {
+                grown = union(Some(grown), *reg).unwrap();
+            }
+        }
+        let grown = intersect(grown, screen)?;
+        if grown == d {
+            return Some(d);
+        }
+        d = grown;
+    }
+}
+
 impl Scene {
     pub fn new(renderer: &mut GlesRenderer, size: (i32, i32)) -> Result<Scene, String> {
         let size = (size.0.max(4), size.1.max(4));
@@ -310,7 +371,7 @@ impl Scene {
                 Ok::<_, String>((programs, quad, targets))
             })
             .map_err(|e| e.to_string())??;
-        Ok(Scene { quality: 0, size, target, programs, quad, targets, wallpaper: None, wallpaper_version: 0, layers: vec![], background: None, background_key: (0, vec![]), background_valid: false, glass_ops: 0, blur_reused: 0, blur_cache: vec![], blur_cache_on: !std::env::var("GLASS_BLUR_CACHE").is_ok_and(|v| v == "off") })
+        Ok(Scene { quality: 0, size, target, programs, quad, targets, wallpaper: None, wallpaper_version: 0, layers: vec![], background: None, background_key: (0, vec![]), background_valid: false, glass_ops: 0, blur_reused: 0, blur_cache: vec![], blur_cache_on: !std::env::var("GLASS_BLUR_CACHE").is_ok_and(|v| v == "off"), last_items: vec![], damage: None, last_damage: None, damage_on: !std::env::var("GLASS_DAMAGE").is_ok_and(|v| v == "off") })
     }
     pub fn size(&self) -> (i32, i32) {
         self.size
@@ -363,6 +424,14 @@ impl Scene {
 
     #[allow(clippy::too_many_arguments)]
     unsafe fn pass(&self, gl: &ffi::Gles2, p: Prog, fbo: u32, view: (i32, i32), u: &Uni, tex: [u32; 2], blend: bool, scissor: Option<Region>) {
+        // into the scene: only inside this frame's damage
+        let scissor = match (fbo == self.targets.scene_fbo, self.damage) {
+            (true, Some(d)) => match intersect(scissor.unwrap_or(Region(0, 0, self.size.0, self.size.1)), d) {
+                Some(r) => Some(r),
+                None => return,
+            },
+            _ => scissor,
+        };
         unsafe {
             gl.BindFramebuffer(ffi::FRAMEBUFFER, fbo);
             gl.Viewport(0, 0, view.0, view.1);
@@ -464,21 +533,26 @@ impl Scene {
 
     /// Account for a pane in `beneath` without drawing it (what `glass` adds), for layers taken from the kept
     /// background picture.
-    fn note_glass(&self, beneath: &mut Beneath, g: &GlassParams, alpha: f32, scale: f32, anchor: (f32, f32)) {
-        if let Some((r, reg)) = self.glass_geometry(g, scale, anchor) {
-            let under = beneath.key(reg, self.quality as u64);
-            beneath.push(r, mix(hash_of(&(g, alpha, scale, anchor)), under));
-        }
-    }
-
-    /// Draw a glass pane. `beneath` holds what has been composed under it this frame; the pane is added to it.
-    unsafe fn glass(&mut self, gl: &ffi::Gles2, beneath: &mut Beneath, g: &GlassParams, alpha: f32, scale: f32, anchor: (f32, f32)) {
-        let Some(scissor) = self.clipped(g.clip, scale, anchor) else { return };
-        let Some((r, reg)) = self.glass_geometry(g, scale, anchor) else { return };
+    fn note_glass(&self, beneath: &mut Beneath, g: &GlassParams, alpha: f32, scale: f32, anchor: (f32, f32)) -> Option<(glass_ui::Rect, Region, u64)> {
+        let (r, reg) = self.glass_geometry(g, scale, anchor)?;
         let under = beneath.key(reg, self.quality as u64);
         beneath.push(r, mix(hash_of(&(g, alpha, scale, anchor)), under));
+        Some((r, reg, under))
+    }
+
+    /// Draw a glass pane. `under` is the key of what lies under its region (from the frame's plan).
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn glass(&mut self, gl: &ffi::Gles2, under: u64, g: &GlassParams, alpha: f32, scale: f32, anchor: (f32, f32)) {
+        let Some(scissor) = self.clipped(g.clip, scale, anchor) else { return };
+        let Some((r, reg)) = self.glass_geometry(g, scale, anchor) else { return };
         let slot = self.glass_ops as usize;
         self.glass_ops += 1;
+        // outside this frame's damage the pane is on the scene already
+        if let Some(d) = self.damage {
+            if intersect(region_of(r), d).is_none() {
+                return;
+            }
+        }
         let (sw, sh) = (self.size.0, self.size.1);
         let (w, h) = (sw as f32, sh as f32);
         let (radius, bezel) = (g.radius * scale, g.bezel * scale.max(0.5));
@@ -594,88 +668,114 @@ impl Scene {
 
     /// Compose a frame. `surfaces` draws the client surfaces the layers refer to. `version` changes when the
     /// wallpaper's pixels do: a screen-sized picture is not read through for every frame to find that out.
-    /// `version_of` tells what a client surface shows (for keeping blurs of panes over it).
+    /// `version_of` tells what a client surface shows (for keeping blurs of panes over it, and for drawing only what
+    /// changed).
     #[allow(clippy::too_many_arguments)]
     pub fn render(&mut self, renderer: &mut GlesRenderer, (wallpaper, version): (&Pixmap, u64), layers: &[Layer], background_layers: usize, fresh: bool, surfaces: &mut SurfaceDraw<'_>, version_of: &SurfaceVersion<'_>) -> Result<(), GlesError> {
         self.glass_ops = 0;
         self.blur_reused = 0;
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
         let screen = glass_ui::Rect::new(0.0, 0.0, w, h);
-        let mut beneath = Beneath::default();
-        beneath.push(screen, mix(1, version));
+        let full = Region(0, 0, self.size.0, self.size.1);
         if self.layers.len() < layers.len() {
             self.layers.resize_with(layers.len(), || None);
         }
+        // 1. every changed picture to the GPU
+        renderer.with_context(|gl| unsafe {
+            gl.ActiveTexture(ffi::TEXTURE0);
+            for (i, l) in layers.iter().enumerate() {
+                // (layers composed before are on the GPU already: they are not even looked through)
+                if l.surface.is_none() && l.drawn && (fresh || self.layers[i].is_none()) {
+                    Self::upload(gl, &mut self.layers[i], &l.pm);
+                }
+            }
+            if self.wallpaper.is_none() || self.wallpaper_version != version {
+                Self::upload(gl, &mut self.wallpaper, wallpaper);
+                self.wallpaper_version = version;
+            }
+        })?;
+        // 2. the plan: every step of the frame, where it lands and what it is; the glass panes with their backdrops
+        let mut plan = Beneath::default();
+        plan.push(screen, mix(1, version));
+        let mut panes = vec![];
+        for (i, l) in layers.iter().enumerate() {
+            if let Some(q) = &l.surface {
+                let mut r = transformed(q.rect, l.scale, l.anchor);
+                if let Some(c) = q.clip {
+                    let c = transformed(c, l.scale, l.anchor);
+                    let (x0, y0) = (r.x.max(c.x), r.y.max(c.y));
+                    r = glass_ui::Rect::new(x0, y0, (r.right().min(c.right()) - x0).max(0.0), (r.bottom().min(c.bottom()) - y0).max(0.0));
+                }
+                plan.push(r, mix(version_of(q.key), hash_of(&(q, l.alpha, l.scale, l.anchor))));
+                continue;
+            }
+            for op in &l.ops {
+                match op {
+                    Op::Glass(g) => panes.extend(self.note_glass(&mut plan, g, l.alpha, l.scale, l.anchor)),
+                    _ => plan.push(op_reach(op, l, screen), hash_of(&(op, l.alpha, l.scale, l.anchor))),
+                }
+            }
+            if let Some(u) = self.layers[i].filter(|_| l.drawn) {
+                plan.push(raster_rect(l, u.tex), mix(u.fp, hash_of(&(l.origin, l.alpha, l.scale, l.anchor))));
+            }
+        }
+        // the kept background picture (wallpaper and the layers under every window)
+        let count = if layers[..background_layers.min(layers.len())].iter().all(|l| l.surface.is_none()) { background_layers.min(layers.len()) } else { 0 };
+        let mut cached = false;
+        let mut save_background = false;
+        if count > 0 {
+            let key = (version, layers[..count].iter().enumerate().map(|(i, l)| BackgroundLayer {
+                raster: self.layers[i].filter(|_| l.drawn).map(|u| (u.fp, u.tex.w, u.tex.h)),
+                origin: l.origin, ops: l.ops.clone(), alpha: l.alpha, scale: l.scale, anchor: l.anchor,
+            }).collect());
+            if self.background_key == key {
+                cached = self.background_valid;
+                save_background = !cached;
+            } else {
+                // An animated wallpaper or live widget may change every frame.
+                // Only copy a full-size snapshot once the background repeats.
+                self.background_key = key;
+                self.background_valid = false;
+            }
+        }
+        // 3. where it differs from the last frame (all of it when the background is to be kept: that copy is whole)
+        let damage = if !self.damage_on || save_background || self.last_items.is_empty() { Some(full) } else { damage_between(&self.last_items, &plan.0, &panes, full) };
+        self.last_items = std::mem::take(&mut plan.0);
+        self.last_damage = damage.map(|d| (d.0, d.1, d.2, d.3));
+        let Some(damage) = damage else { return Ok(()) };
+        self.damage = Some(damage);
+        // the panes are drawn in the plan's order: in the cached background first
+        let pane_count_in_background = if cached {
+            layers[..count].iter().map(|l| l.ops.iter().filter(|op| matches!(op, Op::Glass(g) if self.glass_geometry(g, l.scale, l.anchor).is_some())).count()).sum()
+        } else {
+            0
+        };
+        let mut pane_keys = panes.iter().map(|p| p.2).skip(pane_count_in_background);
+        self.glass_ops = pane_count_in_background as u32;
+        // 4. drawing, inside the damage only
         let mut next = 0;
         let mut first = true;
         // runs of shell layers are drawn with our shaders; each client surface goes through the renderer in between
         while first || next < layers.len() {
             let end = layers[next..].iter().position(|l| l.surface.is_some()).map(|p| next + p).unwrap_or(layers.len());
+            let skip_to = if first && cached && count <= end { count } else { next };
             renderer.with_context(|gl| unsafe {
-                for (i, l) in layers.iter().enumerate().take(end).skip(next) {
-                    // (layers composed before are on the GPU already: they are not even looked through)
-                    if l.drawn && (fresh || self.layers[i].is_none()) {
-                        gl.ActiveTexture(ffi::TEXTURE0);
-                        Self::upload(gl, &mut self.layers[i], &l.pm);
-                    }
-                }
-                // This prefix contains only shell layers. Client buffers after it
-                // can change independently on every commit.
-                let count = if first && background_layers <= end { background_layers } else { 0 };
-                let mut cached = false;
-                let mut save_background = false;
-                if count > 0 {
-                    let key = (version, layers[..count].iter().enumerate().map(|(i, l)| BackgroundLayer {
-                        raster: self.layers[i].filter(|_| l.drawn).map(|u| (u.fp, u.tex.w, u.tex.h)),
-                        origin: l.origin, ops: l.ops.clone(), alpha: l.alpha, scale: l.scale, anchor: l.anchor,
-                    }).collect());
-                    if self.background_key == key {
-                        cached = self.background_valid;
-                        save_background = !cached;
-                    } else {
-                        // An animated wallpaper or live widget may change every frame.
-                        // Only copy a full-size snapshot once the background repeats.
-                        self.background_key = key;
-                        self.background_valid = false;
-                    }
-                }
                 if first {
-                    gl.ActiveTexture(ffi::TEXTURE0);
-                    if self.wallpaper.is_none() || self.wallpaper_version != version {
-                        Self::upload(gl, &mut self.wallpaper, wallpaper);
-                        self.wallpaper_version = version;
-                    }
                     gl.BindFramebuffer(ffi::FRAMEBUFFER, self.targets.scene_fbo);
-                    gl.Disable(ffi::SCISSOR_TEST);
+                    gl.Enable(ffi::SCISSOR_TEST);
+                    gl.Scissor(damage.0, damage.1, damage.2 - damage.0, damage.3 - damage.1);
                     gl.ClearColor(0.0, 0.0, 0.0, 1.0);
                     gl.Clear(ffi::COLOR_BUFFER_BIT);
                     let u = Uni { rect: [0.0, 0.0, w, h], a: [1.0, 0.0, 0.0, 0.0], e: [w, h, 0.0, 0.0], ..Default::default() };
-                    self.pass(gl, self.programs.blit, self.targets.scene_fbo, self.size, &u, [if cached { self.background.unwrap().id } else { self.wallpaper.unwrap().tex.id }, 0], false, None);
+                    self.pass(gl, self.programs.blit, self.targets.scene_fbo, self.size, &u, [if cached && count <= end { self.background.unwrap().id } else { self.wallpaper.unwrap().tex.id }, 0], false, None);
                 }
-                if cached {
-                    // drawn already, in the kept picture: only what they put where is noted
-                    for (i, l) in layers.iter().enumerate().take(count) {
-                        for op in &l.ops {
-                            match op {
-                                Op::Glass(g) => self.note_glass(&mut beneath, g, l.alpha, l.scale, l.anchor),
-                                _ => beneath.push(op_reach(op, l, screen), hash_of(&(op, l.alpha, l.scale, l.anchor))),
-                            }
-                        }
-                        if let Some(u) = self.layers[i].filter(|_| l.drawn) {
-                            beneath.push(raster_rect(l, u.tex), mix(u.fp, hash_of(&(l.origin, l.alpha, l.scale, l.anchor))));
-                        }
-                    }
-                }
-                for (i, l) in layers.iter().enumerate().take(end).skip(if cached { count } else { next }) {
+                for (i, l) in layers.iter().enumerate().take(end).skip(skip_to) {
                     for op in &l.ops {
-                        if !matches!(op, Op::Glass(_)) {
-                            beneath.push(op_reach(op, l, screen), hash_of(&(op, l.alpha, l.scale, l.anchor)));
-                        }
                         match op {
                             Op::Shadow { rect, radius, spread, strength, clip } => {
                                 let (sc, an) = (l.scale, l.anchor);
                                 let Some(scissor) = self.clipped(*clip, sc, an) else { continue };
-                                let rect = glass_ui::Rect::new(an.0 + (rect.x - an.0) * sc, an.1 + (rect.y - an.1) * sc, rect.w * sc, rect.h * sc);
+                                let rect = transformed(*rect, sc, an);
                                 let (radius, spread) = (radius * sc, spread * sc);
                                 let base = [rect.x, rect.y + spread * 0.35, rect.w, rect.h];
                                 let m = spread * 1.7 + 4.0;
@@ -686,20 +786,24 @@ impl Scene {
                                 let u = Uni { rect: [0.0, 0.0, w, h], a: [*a as f32 / 255.0 * l.alpha, 0.0, 0.0, 0.0], e: [w, h, 0.0, 0.0], ..Default::default() };
                                 self.pass(gl, self.programs.dim, self.targets.scene_fbo, self.size, &u, [0, 0], true, None);
                             }
-                            Op::Glass(g) => self.glass(gl, &mut beneath, g, l.alpha, l.scale, l.anchor),
+                            Op::Glass(g) => {
+                                if self.glass_geometry(g, l.scale, l.anchor).is_some() {
+                                    let under = pane_keys.next().unwrap_or(0);
+                                    self.glass(gl, under, g, l.alpha, l.scale, l.anchor);
+                                }
+                            }
                         }
                     }
                     if l.drawn {
-                        let (sc, an) = (l.scale, l.anchor);
                         let t = self.layers[i].unwrap().tex;
-                        beneath.push(raster_rect(l, t), mix(self.layers[i].unwrap().fp, hash_of(&(l.origin, l.alpha, l.scale, l.anchor))));
-                        let rect = [an.0 + (l.origin.0 as f32 - an.0) * sc, an.1 + (l.origin.1 as f32 - an.1) * sc, t.w as f32 * sc, t.h as f32 * sc];
-                        let u = Uni { rect, a: [l.alpha, 0.0, 0.0, 0.0], e: [w, h, 0.0, 0.0], ..Default::default() };
+                        let r = raster_rect(l, t);
+                        let u = Uni { rect: [r.x, r.y, r.w, r.h], a: [l.alpha, 0.0, 0.0, 0.0], e: [w, h, 0.0, 0.0], ..Default::default() };
                         self.pass(gl, self.programs.blit, self.targets.scene_fbo, self.size, &u, [t.id, 0], true, None);
                     }
                     if save_background && count == i + 1 {
                         let t = self.background.get_or_insert_with(|| Tex { id: new_tex(gl, self.size.0, self.size.1), fbo: 0, w: self.size.0, h: self.size.1 });
                         gl.BindFramebuffer(ffi::FRAMEBUFFER, self.targets.scene_fbo);
+                        gl.Disable(ffi::SCISSOR_TEST);
                         gl.BindTexture(ffi::TEXTURE_2D, t.id);
                         gl.CopyTexSubImage2D(ffi::TEXTURE_2D, 0, 0, 0, 0, 0, t.w, t.h);
                         self.background_valid = true;
@@ -711,20 +815,14 @@ impl Scene {
             if end < layers.len() {
                 let l = &layers[end];
                 if let Some(q) = &l.surface {
-                    surfaces(renderer, &mut self.target, q, l.alpha, l.scale, l.anchor);
-                    let mut r = transformed(q.rect, l.scale, l.anchor);
-                    if let Some(c) = q.clip {
-                        let c = transformed(c, l.scale, l.anchor);
-                        let (x0, y0) = (r.x.max(c.x), r.y.max(c.y));
-                        r = glass_ui::Rect::new(x0, y0, (r.right().min(c.right()) - x0).max(0.0), (r.bottom().min(c.bottom()) - y0).max(0.0));
-                    }
-                    beneath.push(r, mix(version_of(q.key), hash_of(&(q, l.alpha, l.scale, l.anchor))));
+                    surfaces(renderer, &mut self.target, q, l.alpha, l.scale, l.anchor, (damage.0, damage.1, damage.2, damage.3));
                 }
                 next = end + 1;
             } else {
                 next = layers.len();
             }
         }
+        self.damage = None;
         // layers that no longer exist give their textures back
         if self.layers.len() > layers.len() + 8 {
             let gone: Vec<Upload> = self.layers.drain(layers.len()..).flatten().collect();

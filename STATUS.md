@@ -338,3 +338,5 @@ refresh; 3 compose and send only what changed; 4 keep unchanged desktop-drawn la
   instead of all the idle time (up to 50 ms: animations used to start with a jump). Display session only; the nested
   window presents without vsync and keeps measured time. Unit test only; not seen on a real screen. Side effect: the
   desktop's own clock (caret blink, two-click confirmations) counts less of idle time than before.
+- [x] 3 Composing only what changed, and only that region sent to the screens (docs/GPU.md). Pixel-identical to full
+  composing in the new test; compositor tests 77 passed on the software renderer. Not tried on a real display.

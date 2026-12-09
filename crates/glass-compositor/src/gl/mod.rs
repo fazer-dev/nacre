@@ -157,9 +157,9 @@ impl GpuState {
         scene.quality = self.quality;
         let program = self.surface_program.clone();
         let full = scene.size();
-        let mut draw = |r: &mut GlesRenderer, target: &mut GlesTexture, q: &SurfaceQuad, alpha: f32, scale: f32, anchor: (f32, f32)| {
+        let mut draw = |r: &mut GlesRenderer, target: &mut GlesTexture, q: &SurfaceQuad, alpha: f32, scale: f32, anchor: (f32, f32), damage: (i32, i32, i32, i32)| {
             let Some(s) = surfaces.get(&q.key) else { return };
-            if let Err(e) = draw_surface(r, &program, target, full, s, q, alpha, scale, anchor) {
+            if let Err(e) = draw_surface(r, &program, target, full, damage, s, q, alpha, scale, anchor) {
                 eprintln!("gpu: drawing a client surface failed: {e}");
             }
         };
@@ -204,7 +204,7 @@ fn surface_version(s: &SurfaceRef) -> u64 {
 
 /// One window (its surface tree) into the scene at `q.rect`, under the layer's transform.
 #[allow(clippy::too_many_arguments)]
-fn draw_surface(r: &mut GlesRenderer, program: &GlesTexProgram, target: &mut GlesTexture, scene: (i32, i32), s: &SurfaceRef, q: &SurfaceQuad, alpha: f32, scale: f32, anchor: (f32, f32)) -> Result<(), String> {
+fn draw_surface(r: &mut GlesRenderer, program: &GlesTexProgram, target: &mut GlesTexture, scene: (i32, i32), damage: (i32, i32, i32, i32), s: &SurfaceRef, q: &SurfaceQuad, alpha: f32, scale: f32, anchor: (f32, f32)) -> Result<(), String> {
     import_surface_tree(r, &s.surface).map_err(|e| e.to_string())?;
     let context = r.context_id();
     let tx = |x: f32| anchor.0 + (x - anchor.0) * scale;
@@ -216,6 +216,8 @@ fn draw_surface(r: &mut GlesRenderer, program: &GlesTexProgram, target: &mut Gle
         limit = (limit.0.max(tx(c.x).floor()), limit.1.max(ty(c.y).floor()), limit.2.min(tx(c.right()).ceil()), limit.3.min(ty(c.bottom()).ceil()));
     }
     limit = (limit.0.max(0.0), limit.1.max(0.0), limit.2.min(scene.0 as f32), limit.3.min(scene.1 as f32));
+    // only the part of the scene drawn again this frame
+    limit = (limit.0.max(damage.0 as f32), limit.1.max(damage.1 as f32), limit.2.min(damage.2 as f32), limit.3.min(damage.3 as f32));
     if limit.2 <= limit.0 || limit.3 <= limit.1 || s.size.0 <= 0 || s.size.1 <= 0 {
         return Ok(());
     }
