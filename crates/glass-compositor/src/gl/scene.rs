@@ -89,6 +89,8 @@ pub struct Scene {
     background_key: (u64, Vec<BackgroundLayer>),
     background_valid: bool,
     pub glass_ops: u32,
+    /// Bytes of layer pixels sent to the graphics card by the last `render`.
+    pub uploaded: u64,
 }
 
 unsafe fn compile(gl: &ffi::Gles2, kind: u32, src: &str) -> Result<u32, String> {
@@ -231,7 +233,7 @@ impl Scene {
                 Ok::<_, String>((programs, quad, targets))
             })
             .map_err(|e| e.to_string())??;
-        Ok(Scene { quality: 0, size, target, programs, quad, targets, wallpaper: None, wallpaper_version: 0, layers: vec![], background: None, background_key: (0, vec![]), background_valid: false, glass_ops: 0 })
+        Ok(Scene { quality: 0, size, target, programs, quad, targets, wallpaper: None, wallpaper_version: 0, layers: vec![], background: None, background_key: (0, vec![]), background_valid: false, glass_ops: 0, uploaded: 0 })
     }
     pub fn size(&self) -> (i32, i32) {
         self.size
@@ -261,7 +263,8 @@ impl Scene {
         });
     }
 
-    unsafe fn upload(gl: &ffi::Gles2, slot: &mut Option<Upload>, pm: &Pixmap) {
+    /// Returns how many bytes were sent (0 when the texture already held these pixels).
+    unsafe fn upload(gl: &ffi::Gles2, slot: &mut Option<Upload>, pm: &Pixmap) -> u64 {
         unsafe {
             let (w, h) = (pm.width() as i32, pm.height() as i32);
             let fp = fingerprint(pm.data());
@@ -274,7 +277,9 @@ impl Scene {
                 gl.PixelStorei(ffi::UNPACK_ALIGNMENT, 4);
                 gl.TexSubImage2D(ffi::TEXTURE_2D, 0, 0, 0, w, h, ffi::RGBA, ffi::UNSIGNED_BYTE, pm.data().as_ptr() as *const _);
                 u.fp = fp;
+                return pm.data().len() as u64;
             }
+            0
         }
     }
 
@@ -417,6 +422,7 @@ impl Scene {
     /// wallpaper's pixels do: a screen-sized picture is not read through for every frame to find that out.
     pub fn render(&mut self, renderer: &mut GlesRenderer, (wallpaper, version): (&Pixmap, u64), layers: &[Layer], background_layers: usize, fresh: bool, surfaces: &mut SurfaceDraw<'_>) -> Result<(), GlesError> {
         self.glass_ops = 0;
+        self.uploaded = 0;
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
         if self.layers.len() < layers.len() {
             self.layers.resize_with(layers.len(), || None);
@@ -431,7 +437,7 @@ impl Scene {
                     // (layers composed before are on the GPU already: they are not even looked through)
                     if l.drawn && (fresh || self.layers[i].is_none()) {
                         gl.ActiveTexture(ffi::TEXTURE0);
-                        Self::upload(gl, &mut self.layers[i], &l.pm);
+                        self.uploaded += Self::upload(gl, &mut self.layers[i], &l.pm);
                     }
                 }
                 // This prefix contains only shell layers. Client buffers after it
@@ -457,7 +463,7 @@ impl Scene {
                 if first {
                     gl.ActiveTexture(ffi::TEXTURE0);
                     if self.wallpaper.is_none() || self.wallpaper_version != version {
-                        Self::upload(gl, &mut self.wallpaper, wallpaper);
+                        self.uploaded += Self::upload(gl, &mut self.wallpaper, wallpaper);
                         self.wallpaper_version = version;
                     }
                     gl.BindFramebuffer(ffi::FRAMEBUFFER, self.targets.scene_fbo);

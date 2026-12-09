@@ -326,3 +326,17 @@ redraw only what changed (the sound visualizer redraws every window up to 30 tim
 - New: scripted headless input (`--script`, `--shots`, `GLASS_HEADLESS_SIZE`), documented in docs/COMPAT.md.
 - Fixed: slicers get their own `TMPDIR` when `/tmp/bamboo_model` is left unwritable (slicing failed otherwise).
 - Open: 3D-canvas click-to-select and Ctrl+O unconfirmed; `type` text not accepted by GTK3 fields.
+
+## Round 48 (2026-12-09) — owner: window drag lag (fixes 1 to 3 of the review)
+- Found: a real mouse or touchpad moves in fractions of a pixel, so a carried window was drawn between pixels (blurred,
+  ~45,000 of its pixels changing each frame), and every window was drawn again on every frame of a move. The earlier
+  `bench_window_drag` moved in whole steps and missed the first; it now moves in fractions.
+- [x] Windows are drawn on whole screen pixels.
+- [x] While a window is carried, a window whose drawing cannot have changed is put down again from the last frame,
+  moved (redrawn at least every 250 ms; never for apps whose pixels the desktop copies). Desktop drawing while moving,
+  1080p, Settings and an app open, 4-core cloud processor without a GPU: 3.8-4.4 → 0.9-1.3 ms a frame; layer pixels that
+  change a frame while moving Settings 2.0 → 0.0 MB.
+- [x] About → Speed: a "Moving a window" line (drawing, composing, MB sent to the graphics card a frame, counted only
+  while a window is carried).
+- Checked: new test that kept drawings match fresh ones (an app and Settings carried); drag effect, times tests.
+- Not tried on a real display or the laptop. **Next: the owner's "Moving a window" line from About → Speed.**

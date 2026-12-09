@@ -1228,6 +1228,7 @@ impl Compositor {
     /// screen shows a fullscreen client directly.
     pub fn render_gpu_with(&mut self, dt_ms: f32, compose: bool) -> Option<bool> {
         self.pointer_due();
+        self.times.moving = self.desktop.moving_window();
         if !self.dirty && !self.was_animating {
             if !self.content {
                 return self.render_scene(dt_ms);
@@ -1269,6 +1270,7 @@ impl Compositor {
                 Ok(()) => self.kept.1 = true,
                 Err(e) => eprintln!("gpu: composing failed: {e}"),
             }
+            self.times.add_uploaded(gpu.scene.as_ref().map_or(0, |s| s.uploaded));
         }
         self.last_compose_ms = started.elapsed().as_secs_f32() * 1000.0;
         self.times.add(times::Phase::Compose, started.elapsed());

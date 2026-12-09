@@ -40,6 +40,12 @@ Drawing uses `glass_ui::Canvas` (tiny-skia on the processor). Pictures, fonts an
   numbers are in Settings and printed as `frames:` lines every five seconds in the session log.
 - *Desktop drawing* (processor), *Composing* (graphics card), *Showing* (handing to the screen), *Pointer wait* (pointer
   moved to the screen being told).
+- *Moving a window*: drawing and composing counted only while a window is carried, and the megabytes of layer pixels
+  sent to the graphics card a frame. The line stays until another window is moved.
+- While a window is carried, windows are drawn on whole screen pixels, and a window whose drawing cannot have changed
+  (same size, page, title, focus; not an app whose pixels the desktop copies) is put down again from the last frame,
+  moved, instead of being drawn (`Desktop::drawing_key`, `Canvas::push_moved`). Such a drawing is redrawn at least
+  every 250 ms, so clocks and pages that fill in still move on.
 - Start-up: the session log (`~/.local/state/glass-desktop/session.log`) has `startup:` lines: when each step finished
   since the program began (`graphics ready`, `first picture shown`, `services ready, starting the login apps`) and how
   long each service took (`polkit`, `bluetooth`, `tray service`, ...). Services that talk to other programs start on
