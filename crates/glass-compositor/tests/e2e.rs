@@ -2865,3 +2865,41 @@ fn super_alt_r_records_the_screen_into_a_video_and_again_stops_it() {
     assert!(files[0].extension().is_some_and(|e| e == "mp4") && std::fs::metadata(&files[0]).unwrap().len() > 1000);
     let _ = std::fs::remove_dir_all(&videos);
 }
+
+/// A glass pane over pixels that did not change takes its blur from the frame before, and looks exactly as if it had
+/// been blurred again; a pane over something that changed is blurred again.
+#[test]
+fn gpu_glass_blur_is_reused_only_while_nothing_under_it_changes() {
+    let Some(mut c) = gpu_setup("gpublurcache") else { return };
+    c.desktop.settings.glass_quality = 1; // Full, whatever the automatic choice would be on this renderer
+    c.desktop.open_app(AppKind::Settings);
+    gpu_run_until(&mut c, 3, |_| false);
+    let frame = |c: &mut Compositor| {
+        c.invalidate();
+        c.pump();
+        c.render_gpu(DT);
+        c.pointer_shown();
+        let s = c.gpu().unwrap().scene.as_ref().unwrap();
+        (s.glass_ops, s.blur_reused)
+    };
+    frame(&mut c);
+    let (ops, reused) = frame(&mut c);
+    assert!(ops > 0, "the desktop has glass");
+    assert!(reused > 0, "an unchanged desktop reuses its blurs: {reused} of {ops}");
+    let kept = c.read_gpu_frame().unwrap();
+    c.gpu().unwrap().scene.as_mut().unwrap().blur_cache_on = false;
+    let (_, none) = frame(&mut c);
+    assert_eq!(none, 0);
+    let fresh = c.read_gpu_frame().unwrap();
+    let differ = kept.iter().zip(&fresh).filter(|(a, b)| a != b).count();
+    assert_eq!(differ, 0, "reused blurs look exactly like blurring again ({differ} bytes differ)");
+    c.gpu().unwrap().scene.as_mut().unwrap().blur_cache_on = true;
+    frame(&mut c);
+    frame(&mut c);
+    // the wallpaper under every pane changes: nothing may be reused
+    c.desktop.settings.dark_style = (c.desktop.settings.dark_style + 1) % 4;
+    c.desktop.settings.light_style = (c.desktop.settings.light_style + 1) % 4;
+    let (ops2, reused2) = frame(&mut c);
+    assert_eq!(reused2, 0, "a new wallpaper is blurred again ({reused2} of {ops2} reused)");
+    log_line(&format!("[PASS] GPU: {reused} of {ops} glass panes reuse their blur on an unchanged frame, pixel for pixel"));
+}

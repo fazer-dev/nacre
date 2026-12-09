@@ -15,6 +15,64 @@ use tiny_skia::Pixmap;
 
 /// Draws one client surface into the scene texture: (renderer, target, quad, layer alpha, layer scale, anchor).
 pub type SurfaceDraw<'a> = dyn FnMut(&mut GlesRenderer, &mut GlesTexture, &SurfaceQuad, f32, f32, (f32, f32)) + 'a;
+/// What a client surface shows now, as a number that changes whenever its pixels (or those of its subsurfaces) may have.
+pub type SurfaceVersion<'a> = dyn Fn(u64) -> u64 + 'a;
+
+/// A glass pane's blurred backdrop, kept for the next frame: the same pane over the same pixels need not blur again.
+struct BlurCache {
+    /// Everything that lies under the pane's region, as one number (see `Beneath`).
+    key: u64,
+    /// The key was seen twice in a row and `half` / `quarter` hold its result.
+    saved: bool,
+    reg: Region,
+    half: Tex,
+    quarter: Tex,
+}
+
+/// What has been composed so far this frame: (screen rectangle it may have touched, what it was) for each step.
+/// A pane's backdrop depends only on the steps whose rectangles reach into its region.
+#[derive(Default)]
+struct Beneath(Vec<(glass_ui::Rect, u64)>);
+
+impl Beneath {
+    fn push(&mut self, r: glass_ui::Rect, what: u64) {
+        self.0.push((r, what));
+    }
+    /// One number for everything under region `reg` (with `extra`: how the pane blurs it).
+    fn key(&self, reg: Region, extra: u64) -> u64 {
+        let (x0, y0, x1, y1) = (reg.0 as f32, reg.1 as f32, reg.2 as f32, reg.3 as f32);
+        let mut h = mix(0x9e3779b97f4a7c15, extra);
+        h = mix(h, ((reg.0 as u64) << 48) ^ ((reg.1 as u64) << 32) ^ ((reg.2 as u64) << 16) ^ reg.3 as u64);
+        for (r, what) in &self.0 {
+            if r.x < x1 && r.right() > x0 && r.y < y1 && r.bottom() > y0 {
+                h = mix(h, *what);
+            }
+        }
+        h
+    }
+}
+
+fn mix(h: u64, v: u64) -> u64 {
+    (h.rotate_left(5) ^ v).wrapping_mul(0x517cc1b727220a95)
+}
+/// A number for anything printable (the GPU operations: a handful per frame).
+fn hash_of(v: &impl std::fmt::Debug) -> u64 {
+    use std::hash::Hasher;
+    struct W(std::collections::hash_map::DefaultHasher);
+    impl std::fmt::Write for W {
+        fn write_str(&mut self, s: &str) -> std::fmt::Result {
+            self.0.write(s.as_bytes());
+            Ok(())
+        }
+    }
+    let mut w = W(Default::default());
+    let _ = std::fmt::write(&mut w, format_args!("{v:?}"));
+    w.0.finish()
+}
+/// `r` under a layer's transform (scale about `anchor`).
+fn transformed(r: glass_ui::Rect, scale: f32, anchor: (f32, f32)) -> glass_ui::Rect {
+    glass_ui::Rect::new(anchor.0 + (r.x - anchor.0) * scale, anchor.1 + (r.y - anchor.1) * scale, r.w * scale, r.h * scale)
+}
 
 #[derive(Clone, Copy)]
 struct Prog {
@@ -89,6 +147,11 @@ pub struct Scene {
     background_key: (u64, Vec<BackgroundLayer>),
     background_valid: bool,
     pub glass_ops: u32,
+    /// Panes of the last frame whose blur was taken from the one before instead of being done again.
+    pub blur_reused: u32,
+    blur_cache: Vec<Option<BlurCache>>,
+    /// `GLASS_BLUR_CACHE=off`: blur every pane every frame (for comparison).
+    pub blur_cache_on: bool,
 }
 
 unsafe fn compile(gl: &ffi::Gles2, kind: u32, src: &str) -> Result<u32, String> {
@@ -202,8 +265,24 @@ fn luminance(c: [u8; 3]) -> f32 {
     0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
 }
 
+/// Where a layer's own pixels land on the screen.
+fn raster_rect(l: &Layer, t: Tex) -> glass_ui::Rect {
+    transformed(glass_ui::Rect::new(l.origin.0 as f32, l.origin.1 as f32, t.w as f32, t.h as f32), l.scale, l.anchor)
+}
+/// How far a shadow or dimming reaches on the screen (as the passes in `render` draw them).
+fn op_reach(op: &Op, l: &Layer, screen: glass_ui::Rect) -> glass_ui::Rect {
+    match op {
+        Op::Shadow { rect, spread, .. } => {
+            let r = transformed(*rect, l.scale, l.anchor);
+            let (spread, m) = (spread * l.scale, spread * l.scale * 1.7 + 4.0);
+            glass_ui::Rect::new(r.x - m, r.y + spread * 0.35 - m, r.w + 2.0 * m, r.h + 2.0 * m)
+        }
+        _ => screen,
+    }
+}
+
 /// A pixel rectangle of the scene: x0, y0, x1, y1.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 struct Region(i32, i32, i32, i32);
 
 impl Scene {
@@ -231,7 +310,7 @@ impl Scene {
                 Ok::<_, String>((programs, quad, targets))
             })
             .map_err(|e| e.to_string())??;
-        Ok(Scene { quality: 0, size, target, programs, quad, targets, wallpaper: None, wallpaper_version: 0, layers: vec![], background: None, background_key: (0, vec![]), background_valid: false, glass_ops: 0 })
+        Ok(Scene { quality: 0, size, target, programs, quad, targets, wallpaper: None, wallpaper_version: 0, layers: vec![], background: None, background_key: (0, vec![]), background_valid: false, glass_ops: 0, blur_reused: 0, blur_cache: vec![], blur_cache_on: !std::env::var("GLASS_BLUR_CACHE").is_ok_and(|v| v == "off") })
     }
     pub fn size(&self) -> (i32, i32) {
         self.size
@@ -242,7 +321,7 @@ impl Scene {
     }
     /// Free every GL object. Must be called before dropping a scene that is replaced (textures are not freed by drop).
     pub fn destroy(self, renderer: &mut GlesRenderer) {
-        let Scene { programs, quad, targets, wallpaper, layers, background, .. } = self;
+        let Scene { programs, quad, targets, wallpaper, layers, background, blur_cache, .. } = self;
         let _ = renderer.with_context(|gl| unsafe {
             for p in [programs.blit, programs.dim, programs.shadow, programs.down, programs.blur, programs.glass] {
                 gl.DeleteProgram(p.id);
@@ -254,6 +333,10 @@ impl Scene {
             }
             if let Some(t) = background {
                 delete(gl, t);
+            }
+            for c in blur_cache.into_iter().flatten() {
+                delete(gl, c.half);
+                delete(gl, c.quarter);
             }
             for u in wallpaper.into_iter().chain(layers.into_iter().flatten()) {
                 delete(gl, u.tex);
@@ -329,6 +412,21 @@ impl Scene {
         }
     }
 
+    /// Copy region `from_reg` of the framebuffer `from` into region `to_reg` (the same size) of texture `to`.
+    unsafe fn copy_region(gl: &ffi::Gles2, from: u32, from_reg: Region, to: Tex, to_reg: Region) {
+        unsafe {
+            let (w, h) = ((from_reg.2 - from_reg.0).min(to_reg.2 - to_reg.0), (from_reg.3 - from_reg.1).min(to_reg.3 - to_reg.1));
+            if w <= 0 || h <= 0 {
+                return;
+            }
+            gl.BindFramebuffer(ffi::FRAMEBUFFER, from);
+            gl.Disable(ffi::SCISSOR_TEST);
+            gl.ActiveTexture(ffi::TEXTURE0);
+            gl.BindTexture(ffi::TEXTURE_2D, to.id);
+            gl.CopyTexSubImage2D(ffi::TEXTURE_2D, 0, to_reg.0, to_reg.1, from_reg.0, from_reg.1, w, h);
+        }
+    }
+
     /// The clip under the layer's transform, or None when nothing of it is on screen.
     fn clipped(&self, clip: Option<glass_ui::Rect>, scale: f32, anchor: (f32, f32)) -> Option<Option<Region>> {
         let Some(c) = clip else { return Some(None) };
@@ -340,22 +438,20 @@ impl Scene {
         (x1 > x0 && y1 > y0).then_some(Some(Region(x0 as i32, y0 as i32, x1 as i32, y1 as i32)))
     }
 
-    unsafe fn glass(&mut self, gl: &ffi::Gles2, g: &GlassParams, alpha: f32, scale: f32, anchor: (f32, f32)) {
-        let Some(scissor) = self.clipped(g.clip, scale, anchor) else { return };
+    /// Where a pane lands on the screen and which region of the screen its look depends on, or None when it is not
+    /// on the screen at all.
+    fn glass_geometry(&self, g: &GlassParams, scale: f32, anchor: (f32, f32)) -> Option<(glass_ui::Rect, Region)> {
+        self.clipped(g.clip, scale, anchor)?;
         let (sw, sh) = (self.size.0, self.size.1);
         let (w, h) = (sw as f32, sh as f32);
-        let r = glass_ui::Rect::new(anchor.0 + (g.rect.x - anchor.0) * scale, anchor.1 + (g.rect.y - anchor.1) * scale, g.rect.w * scale, g.rect.h * scale);
-        let (radius, bezel) = (g.radius * scale, g.bezel * scale.max(0.5));
+        let r = transformed(g.rect, scale, anchor);
+        let bezel = g.bezel * scale.max(0.5);
         if r.right() < 0.0 || r.bottom() < 0.0 || r.x > w || r.y > h {
-            return;
+            return None;
         }
-        self.glass_ops += 1;
         // only the part of the screen this pane can see is copied and blurred: the pane, grown by how far the blur
         // and the lens reach
-        // (flat panes: nothing under them is copied or blurred; the pane is its tint, as with "Opaque windows")
         let flat = self.quality >= 2 && g.opaque.is_none();
-        let flat_tint = g.tint;
-        let g = &GlassParams { opaque: if flat { Some([flat_tint[0], flat_tint[1], flat_tint[2], 255]) } else { g.opaque }, ..g.clone() };
         let blurred = g.blur >= 1.0 && !flat;
         let sigma = (g.blur * 0.27).max(0.3);
         let reach_blur = if blurred { 4.0 * 16.0 * (sigma / 6.0).max(1.0) + 40.0 } else { 40.0 };
@@ -363,9 +459,70 @@ impl Scene {
         // The lens samples the lightly blurred half-resolution image.
         let m = reach_blur.max(reach_lens + 12.0).ceil();
         let reg = Region(((r.x - m).floor().max(0.0) as i32) & !3, ((r.y - m).floor().max(0.0) as i32) & !3, ((r.right() + m).ceil().min(w) as i32).min(sw), ((r.bottom() + m).ceil().min(h) as i32).min(sh));
+        Some((r, reg))
+    }
+
+    /// Account for a pane in `beneath` without drawing it (what `glass` adds), for layers taken from the kept
+    /// background picture.
+    fn note_glass(&self, beneath: &mut Beneath, g: &GlassParams, alpha: f32, scale: f32, anchor: (f32, f32)) {
+        if let Some((r, reg)) = self.glass_geometry(g, scale, anchor) {
+            let under = beneath.key(reg, self.quality as u64);
+            beneath.push(r, mix(hash_of(&(g, alpha, scale, anchor)), under));
+        }
+    }
+
+    /// Draw a glass pane. `beneath` holds what has been composed under it this frame; the pane is added to it.
+    unsafe fn glass(&mut self, gl: &ffi::Gles2, beneath: &mut Beneath, g: &GlassParams, alpha: f32, scale: f32, anchor: (f32, f32)) {
+        let Some(scissor) = self.clipped(g.clip, scale, anchor) else { return };
+        let Some((r, reg)) = self.glass_geometry(g, scale, anchor) else { return };
+        let under = beneath.key(reg, self.quality as u64);
+        beneath.push(r, mix(hash_of(&(g, alpha, scale, anchor)), under));
+        let slot = self.glass_ops as usize;
+        self.glass_ops += 1;
+        let (sw, sh) = (self.size.0, self.size.1);
+        let (w, h) = (sw as f32, sh as f32);
+        let (radius, bezel) = (g.radius * scale, g.bezel * scale.max(0.5));
+        // (flat panes: nothing under them is copied or blurred; the pane is its tint, as with "Opaque windows")
+        let flat = self.quality >= 2 && g.opaque.is_none();
+        let flat_tint = g.tint;
+        let g = &GlassParams { opaque: if flat { Some([flat_tint[0], flat_tint[1], flat_tint[2], 255]) } else { g.opaque }, ..g.clone() };
+        let blurred = g.blur >= 1.0 && !flat;
+        let sigma = (g.blur * 0.27).max(0.3);
         let div = |k: i32| Region(reg.0 / k, reg.1 / k, (reg.2 + k - 1) / k, (reg.3 + k - 1) / k);
         let (half, half2, quarter, quarter2, backdrop) = (self.targets.half, self.targets.half2, self.targets.quarter, self.targets.quarter2, self.targets.backdrop);
-        if g.opaque.is_none() {
+        // the same pane over the same pixels as last frame: its blur is taken from then
+        let cacheable = self.blur_cache_on && blurred && g.opaque.is_none();
+        if self.blur_cache.len() <= slot {
+            self.blur_cache.resize_with(slot + 1, || None);
+        }
+        let (mut save, mut reused) = (false, false);
+        if cacheable {
+            match self.blur_cache[slot].as_mut() {
+                Some(c) if c.key == under && c.reg == reg => {
+                    if c.saved {
+                        reused = true;
+                    } else {
+                        save = true;
+                    }
+                }
+                // a new pane or new pixels under it: blurred now, kept only if the next frame repeats them
+                Some(c) => (c.key, c.reg, c.saved) = (under, reg, false),
+                None => {
+                    let none = Tex { id: 0, fbo: 0, w: 0, h: 0 };
+                    self.blur_cache[slot] = Some(BlurCache { key: under, saved: false, reg, half: none, quarter: none });
+                }
+            }
+            if reused {
+                let c = self.blur_cache[slot].as_ref().unwrap();
+                let (ch, cq) = (c.half, c.quarter);
+                unsafe {
+                    Self::copy_region(gl, ch.fbo, Region(0, 0, ch.w, ch.h), half, div(2));
+                    Self::copy_region(gl, cq.fbo, Region(0, 0, cq.w, cq.h), quarter, div(4));
+                }
+                self.blur_reused += 1;
+            }
+        }
+        if g.opaque.is_none() && !reused {
             unsafe {
                 // 1. snapshot what is under the glass right now
                 gl.BindFramebuffer(ffi::FRAMEBUFFER, self.targets.scene_fbo);
@@ -392,6 +549,28 @@ impl Scene {
                     q.a = [0.0, 1.0 / quarter.h as f32, sigma, 0.0];
                     self.pass(gl, self.programs.blur, quarter.fbo, (quarter.w, quarter.h), &q, [quarter2.id, 0], false, Some(div(4)));
                 }
+                if save {
+                    let (h2, q4) = (div(2), div(4));
+                    let c = self.blur_cache[slot].as_mut().unwrap();
+                    for (t, rg) in [(&mut c.half, h2), (&mut c.quarter, q4)] {
+                        let size = (rg.2 - rg.0, rg.3 - rg.1);
+                        if (t.w, t.h) != size {
+                            if t.id != 0 {
+                                delete(gl, *t);
+                            }
+                            *t = match render_target(gl, size.0, size.1) {
+                                Ok(n) => n,
+                                Err(_) => Tex { id: 0, fbo: 0, w: 0, h: 0 },
+                            };
+                        }
+                    }
+                    if c.half.fbo != 0 && c.quarter.fbo != 0 {
+                        let (ch, cq) = (c.half, c.quarter);
+                        Self::copy_region(gl, half.fbo, h2, ch, Region(0, 0, ch.w, ch.h));
+                        Self::copy_region(gl, quarter.fbo, q4, cq, Region(0, 0, cq.w, cq.h));
+                        self.blur_cache[slot].as_mut().unwrap().saved = true;
+                    }
+                }
             }
         }
         // 4. the glass itself
@@ -415,9 +594,15 @@ impl Scene {
 
     /// Compose a frame. `surfaces` draws the client surfaces the layers refer to. `version` changes when the
     /// wallpaper's pixels do: a screen-sized picture is not read through for every frame to find that out.
-    pub fn render(&mut self, renderer: &mut GlesRenderer, (wallpaper, version): (&Pixmap, u64), layers: &[Layer], background_layers: usize, fresh: bool, surfaces: &mut SurfaceDraw<'_>) -> Result<(), GlesError> {
+    /// `version_of` tells what a client surface shows (for keeping blurs of panes over it).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render(&mut self, renderer: &mut GlesRenderer, (wallpaper, version): (&Pixmap, u64), layers: &[Layer], background_layers: usize, fresh: bool, surfaces: &mut SurfaceDraw<'_>, version_of: &SurfaceVersion<'_>) -> Result<(), GlesError> {
         self.glass_ops = 0;
+        self.blur_reused = 0;
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        let screen = glass_ui::Rect::new(0.0, 0.0, w, h);
+        let mut beneath = Beneath::default();
+        beneath.push(screen, mix(1, version));
         if self.layers.len() < layers.len() {
             self.layers.resize_with(layers.len(), || None);
         }
@@ -467,8 +652,25 @@ impl Scene {
                     let u = Uni { rect: [0.0, 0.0, w, h], a: [1.0, 0.0, 0.0, 0.0], e: [w, h, 0.0, 0.0], ..Default::default() };
                     self.pass(gl, self.programs.blit, self.targets.scene_fbo, self.size, &u, [if cached { self.background.unwrap().id } else { self.wallpaper.unwrap().tex.id }, 0], false, None);
                 }
+                if cached {
+                    // drawn already, in the kept picture: only what they put where is noted
+                    for (i, l) in layers.iter().enumerate().take(count) {
+                        for op in &l.ops {
+                            match op {
+                                Op::Glass(g) => self.note_glass(&mut beneath, g, l.alpha, l.scale, l.anchor),
+                                _ => beneath.push(op_reach(op, l, screen), hash_of(&(op, l.alpha, l.scale, l.anchor))),
+                            }
+                        }
+                        if let Some(u) = self.layers[i].filter(|_| l.drawn) {
+                            beneath.push(raster_rect(l, u.tex), mix(u.fp, hash_of(&(l.origin, l.alpha, l.scale, l.anchor))));
+                        }
+                    }
+                }
                 for (i, l) in layers.iter().enumerate().take(end).skip(if cached { count } else { next }) {
                     for op in &l.ops {
+                        if !matches!(op, Op::Glass(_)) {
+                            beneath.push(op_reach(op, l, screen), hash_of(&(op, l.alpha, l.scale, l.anchor)));
+                        }
                         match op {
                             Op::Shadow { rect, radius, spread, strength, clip } => {
                                 let (sc, an) = (l.scale, l.anchor);
@@ -484,12 +686,13 @@ impl Scene {
                                 let u = Uni { rect: [0.0, 0.0, w, h], a: [*a as f32 / 255.0 * l.alpha, 0.0, 0.0, 0.0], e: [w, h, 0.0, 0.0], ..Default::default() };
                                 self.pass(gl, self.programs.dim, self.targets.scene_fbo, self.size, &u, [0, 0], true, None);
                             }
-                            Op::Glass(g) => self.glass(gl, g, l.alpha, l.scale, l.anchor),
+                            Op::Glass(g) => self.glass(gl, &mut beneath, g, l.alpha, l.scale, l.anchor),
                         }
                     }
                     if l.drawn {
                         let (sc, an) = (l.scale, l.anchor);
                         let t = self.layers[i].unwrap().tex;
+                        beneath.push(raster_rect(l, t), mix(self.layers[i].unwrap().fp, hash_of(&(l.origin, l.alpha, l.scale, l.anchor))));
                         let rect = [an.0 + (l.origin.0 as f32 - an.0) * sc, an.1 + (l.origin.1 as f32 - an.1) * sc, t.w as f32 * sc, t.h as f32 * sc];
                         let u = Uni { rect, a: [l.alpha, 0.0, 0.0, 0.0], e: [w, h, 0.0, 0.0], ..Default::default() };
                         self.pass(gl, self.programs.blit, self.targets.scene_fbo, self.size, &u, [t.id, 0], true, None);
@@ -509,6 +712,13 @@ impl Scene {
                 let l = &layers[end];
                 if let Some(q) = &l.surface {
                     surfaces(renderer, &mut self.target, q, l.alpha, l.scale, l.anchor);
+                    let mut r = transformed(q.rect, l.scale, l.anchor);
+                    if let Some(c) = q.clip {
+                        let c = transformed(c, l.scale, l.anchor);
+                        let (x0, y0) = (r.x.max(c.x), r.y.max(c.y));
+                        r = glass_ui::Rect::new(x0, y0, (r.right().min(c.right()) - x0).max(0.0), (r.bottom().min(c.bottom()) - y0).max(0.0));
+                    }
+                    beneath.push(r, mix(version_of(q.key), hash_of(&(q, l.alpha, l.scale, l.anchor))));
                 }
                 next = end + 1;
             } else {

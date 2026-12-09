@@ -546,7 +546,7 @@ impl Runner {
 pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl FnOnce(&mut Compositor)) -> Result<(), String> {
     let Prepared { session, notifier, device, drm_events, gpu, render_node, seat, fd } = prepared;
     println!("renderer: GPU {}", gpu.description);
-    let gbm = gpu.gbm.clone();
+    let gbm = gpu.gbm.clone().ok_or("the display needs a GBM device")?;
     comp.desktop.renderer_info = format!("GPU ({}), direct scanout capable", gpu.description);
     comp.enable_gpu(gpu);
     comp.external_pacing = true;

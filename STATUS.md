@@ -326,3 +326,11 @@ redraw only what changed (the sound visualizer redraws every window up to 30 tim
 - New: scripted headless input (`--script`, `--shots`, `GLASS_HEADLESS_SIZE`), documented in docs/COMPAT.md.
 - Fixed: slicers get their own `TMPDIR` when `/tmp/bamboo_model` is left unwritable (slicing failed otherwise).
 - Open: 3D-canvas click-to-select and Ctrl+O unconfirmed; `type` text not accepted by GTK3 fields.
+
+## Round 48 (2026-12-09) — owner: "buttery smooth" graphics first, then a stronger Liquid Glass look
+Plan (owner chose all of it, including the full rewrite): 1 reuse glass blur; 2 frame timing tied to the screen's
+refresh; 3 compose and send only what changed; 4 keep unchanged desktop-drawn layers (with the drag-lag work);
+5 draw layers on several cores; 6 the desktop's own drawing on the graphics chip (design first); 7 Liquid Glass pass.
+- [x] 1 Glass blur reused while nothing under a pane changed (docs/GPU.md). Software renderer at 1080p: composing
+  17.2 → 11.2 ms typical. Not measured on a real graphics chip.
+- [x] GPU tests can run on Mesa's software renderer without /dev/dri (`GLASS_GPU=software`).

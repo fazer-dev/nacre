@@ -8,6 +8,21 @@ a smooth bezel, per-pixel adaptive legibility tint that keeps text at WCAG AA, t
 light direction, analytic soft shadows, dither against banding). Wallpaper and layers are uploaded as textures; windows
 fade with a layer opacity instead of CPU snapshots. Idle frames are skipped entirely.
 
+## Glass that is not blurred twice
+Each glass pane's blur depends only on what lies under its region. While composing, the scene notes every step it
+draws (wallpaper version, each layer's pixels and place, shadows, client surfaces by commit, earlier panes) with the
+screen rectangle it touched. A pane whose region saw exactly the same steps as in the frame before takes its blurred
+backdrop from then (two small copies instead of a copy, two downsamples and four blur passes). The blur is kept only once
+the same key has come twice in a row, so a pane over a playing video pays nothing extra. `GLASS_BLUR_CACHE=off` blurs
+every pane every frame (for comparison). Test: `gpu_glass_blur_is_reused_only_while_nothing_under_it_changes` (the
+reused picture is byte-for-byte the recomputed one). On Mesa's software renderer at 1080p with glass on Full, composing
+went from 17.2 to 11.2 ms typical; a real graphics chip has not been measured.
+
+## Testing GPU code without a graphics device
+`GLASS_GPU=software` lets the GPU tests fall back to Mesa's software renderer on the surfaceless EGL platform when no
+render node works (no /dev/dri needed; `GpuState::software`). It composes like a real GPU but cannot show or import
+dmabufs.
+
 ## Choosing the renderer
 `glass-session` (and `glass-shell`, which starts it) prints which renderer it picked:
 - `renderer: GPU <name>` - a real GPU (discrete preferred, then integrated) opened and can present to the window.
