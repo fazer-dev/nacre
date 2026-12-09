@@ -2831,7 +2831,11 @@ impl Desktop {
             // carried: drawn as the chosen effect has it (the window itself is where it is)
             let look = self.drag_look(wid);
             let real = self.windows[i].rect;
-            self.windows[i].rect = Rect::new(real.x + look.dx, real.y + look.dy, real.w, real.h);
+            // drawn on whole screen pixels: a pointer (or touchpad) moves in fractions of a pixel, and a window drawn
+            // between pixels is blurred and has every pixel of it change from one frame to the next
+            let sc_ = self.scale.max(0.01);
+            let snap = |v: f32| (v * sc_).round() / sc_;
+            self.windows[i].rect = Rect::new(snap(real.x + look.dx), snap(real.y + look.dy), real.w, real.h);
             let see = eu * look.alpha;
             let snapshot = if see < 1.0 && !rec { Some(c.pm.clone()) } else { None };
             if rec {

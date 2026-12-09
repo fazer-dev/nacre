@@ -2620,7 +2620,9 @@ fn bench_window_drag() {
         c.pointer_button(true);
         c.times = Default::default();
         for k in 0..200 {
-            c.pointer_move(x + (k as f32 * 3.0) % 400.0, y + (k as f32 * 2.0) % 200.0);
+            // fractions of a pixel, as a real mouse or touchpad moves (whole steps hid what a window drawn between
+            // pixels costs)
+            c.pointer_move(x + (k as f32 * 3.37) % 400.0, y + (k as f32 * 2.21) % 200.0);
             c.pump();
             c.render_gpu(DT);
             c.pointer_shown();
@@ -2628,7 +2630,7 @@ fn bench_window_drag() {
         c.pointer_button(false);
         let mut t = std::mem::take(&mut c.times);
         t.force_roll();
-        println!("{}x{}, moving {name}:\n{}", c.canvas.pm.width(), c.canvas.pm.height(), t.report.join("\n"));
+        println!("{}x{}, moving {name} ({} window drawings kept):\n{}", c.canvas.pm.width(), c.canvas.pm.height(), c.desktop.windows_reused, t.report.join("\n"));
         c.render_gpu(DT);
     }
 }
