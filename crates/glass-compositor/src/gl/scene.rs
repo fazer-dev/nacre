@@ -18,6 +18,8 @@ use tiny_skia::Pixmap;
 pub type SurfaceDraw<'a> = dyn FnMut(&mut GlesRenderer, &mut GlesTexture, &SurfaceQuad, f32, f32, (f32, f32), (i32, i32, i32, i32)) + 'a;
 /// What a client surface shows now, as a number that changes whenever its pixels (or those of its subsurfaces) may have.
 pub type SurfaceVersion<'a> = dyn Fn(u64) -> u64 + 'a;
+/// Lays out a recorded `Cmd::Text` as glyphs (the canvas's `glyph_run`), for layers painted here.
+pub type GlyphRun<'a> = dyn FnMut(&glass_ui::canvas::Cmd) -> Vec<glass_ui::canvas::Glyph> + 'a;
 
 /// A glass pane's blurred backdrop, kept for the next frame: the same pane over the same pixels need not blur again.
 struct BlurCache {
@@ -161,6 +163,13 @@ pub struct Scene {
     pub last_damage: Option<(i32, i32, i32, i32)>,
     /// `GLASS_DAMAGE=off`: draw the whole scene every frame (for comparison).
     pub damage_on: bool,
+    /// Paints layers handed over as recorded calls (None: the shaders did not build here).
+    painter: Option<super::paint::Painter>,
+    /// Layers painted here in the last frame, and of those how many were unchanged (kept as they were).
+    pub layers_painted: u32,
+    pub layers_kept: u32,
+    /// What painting them took on this side (milliseconds, the processor's part: the graphics work on their own).
+    pub paint_ms: f32,
 }
 
 unsafe fn compile(gl: &ffi::Gles2, kind: u32, src: &str) -> Result<u32, String> {
@@ -351,7 +360,7 @@ impl Scene {
         let size = (size.0.max(4), size.1.max(4));
         let target: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, Size::<i32, BufferCoord>::from(size)).map_err(|e| e.to_string())?;
         let id = target.tex_id();
-        let (programs, quad, targets) = renderer
+        let (programs, quad, targets, painter) = renderer
             .with_context(|gl| unsafe {
                 let programs = Programs { blit: program(gl, shaders::BLIT)?, dim: program(gl, shaders::DIM)?, shadow: program(gl, shaders::SHADOW)?, down: program(gl, shaders::DOWN)?, blur: program(gl, if std::env::var("GLASS_BLUR").is_ok_and(|v| v == "reference") { shaders::BLUR_REFERENCE } else { shaders::BLUR })?, glass: program(gl, shaders::GLASS)? };
                 let mut quad = 0;
@@ -368,13 +377,24 @@ impl Scene {
                 let (w, h) = size;
                 let targets = Targets { scene_fbo: new_fbo(gl, id)?, backdrop: render_target(gl, w, h)?, half: render_target(gl, w / 2, h / 2)?, half2: render_target(gl, w / 2, h / 2)?, quarter: render_target(gl, w / 4, h / 4)?, quarter2: render_target(gl, w / 4, h / 4)? };
                 gl.BindTexture(ffi::TEXTURE_2D, 0);
-                Ok::<_, String>((programs, quad, targets))
+                let painter = match super::paint::Painter::new(gl) {
+                    Ok(p) => Some(p),
+                    Err(e) => {
+                        eprintln!("gpu: the painter's shaders failed ({e}): the desktop is painted on the processor");
+                        None
+                    }
+                };
+                Ok::<_, String>((programs, quad, targets, painter))
             })
             .map_err(|e| e.to_string())??;
-        Ok(Scene { quality: 0, size, target, programs, quad, targets, wallpaper: None, wallpaper_version: 0, layers: vec![], background: None, background_key: (0, vec![]), background_valid: false, glass_ops: 0, blur_reused: 0, blur_cache: vec![], blur_cache_on: !std::env::var("GLASS_BLUR_CACHE").is_ok_and(|v| v == "off"), last_items: vec![], damage: None, last_damage: None, damage_on: !std::env::var("GLASS_DAMAGE").is_ok_and(|v| v == "off") })
+        Ok(Scene { quality: 0, size, target, programs, quad, targets, wallpaper: None, wallpaper_version: 0, layers: vec![], background: None, background_key: (0, vec![]), background_valid: false, glass_ops: 0, blur_reused: 0, blur_cache: vec![], blur_cache_on: !std::env::var("GLASS_BLUR_CACHE").is_ok_and(|v| v == "off"), last_items: vec![], damage: None, last_damage: None, damage_on: !std::env::var("GLASS_DAMAGE").is_ok_and(|v| v == "off"), painter, layers_painted: 0, layers_kept: 0, paint_ms: 0.0 })
     }
     pub fn size(&self) -> (i32, i32) {
         self.size
+    }
+    /// Can layers be handed over as recorded calls?
+    pub fn paints(&self) -> bool {
+        self.painter.is_some()
     }
     /// The finished picture (row 0 is the top of the screen).
     pub fn texture(&self) -> &GlesTexture {
@@ -382,12 +402,15 @@ impl Scene {
     }
     /// Free every GL object. Must be called before dropping a scene that is replaced (textures are not freed by drop).
     pub fn destroy(self, renderer: &mut GlesRenderer) {
-        let Scene { programs, quad, targets, wallpaper, layers, background, blur_cache, .. } = self;
+        let Scene { programs, quad, targets, wallpaper, layers, background, blur_cache, painter, .. } = self;
         let _ = renderer.with_context(|gl| unsafe {
             for p in [programs.blit, programs.dim, programs.shadow, programs.down, programs.blur, programs.glass] {
                 gl.DeleteProgram(p.id);
             }
             gl.DeleteBuffers(1, &quad);
+            if let Some(p) = painter {
+                p.destroy(gl);
+            }
             gl.DeleteFramebuffers(1, &targets.scene_fbo);
             for t in [targets.backdrop, targets.half, targets.half2, targets.quarter, targets.quarter2] {
                 delete(gl, t);
@@ -420,6 +443,36 @@ impl Scene {
                 gl.TexSubImage2D(ffi::TEXTURE_2D, 0, 0, 0, w, h, ffi::RGBA, ffi::UNSIGNED_BYTE, pm.data().as_ptr() as *const _);
                 u.fp = fp;
             }
+        }
+    }
+
+    /// Paint a layer handed over as recorded calls into its texture (unless the texture already shows `key`).
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn paint(gl: &ffi::Gles2, painter: &mut super::paint::Painter, slot: &mut Option<Upload>, l: &Layer, cmds: &[glass_ui::canvas::Cmd], key: u64, scale: f32, glyphs: &mut GlyphRun<'_>, (painted, kept): (&mut u32, &mut u32)) {
+        unsafe {
+            let (w, h) = (l.pm.width() as i32, l.pm.height() as i32);
+            if slot.is_some_and(|u| (u.tex.w, u.tex.h) != (w, h)) {
+                delete(gl, slot.take().unwrap().tex);
+            }
+            let u = slot.get_or_insert_with(|| Upload { tex: Tex { id: new_tex(gl, w, h), fbo: 0, w, h }, fp: 0 });
+            // (painted here: not the same pixels as the processor's painting of the same calls)
+            let key = key ^ 0x6a09e667f3bcc909;
+            if u.fp == key {
+                *kept += 1;
+                return;
+            }
+            if u.tex.fbo == 0 {
+                match new_fbo(gl, u.tex.id) {
+                    Ok(f) => u.tex.fbo = f,
+                    Err(e) => {
+                        eprintln!("gpu: a layer cannot be painted into ({e})");
+                        return;
+                    }
+                }
+            }
+            painter.paint(gl, u.tex.fbo, (w, h), l.origin, scale, cmds, glyphs);
+            u.fp = key;
+            *painted += 1;
         }
     }
 
@@ -672,9 +725,12 @@ impl Scene {
     /// `version_of` tells what a client surface shows (for keeping blurs of panes over it, and for drawing only what
     /// changed).
     #[allow(clippy::too_many_arguments)]
-    pub fn render(&mut self, renderer: &mut GlesRenderer, (wallpaper, version): (&Pixmap, u64), layers: &[Layer], background_layers: usize, fresh: bool, surfaces: &mut SurfaceDraw<'_>, version_of: &SurfaceVersion<'_>) -> Result<(), GlesError> {
+    pub fn render(&mut self, renderer: &mut GlesRenderer, (wallpaper, version): (&Pixmap, u64), layers: &[Layer], background_layers: usize, fresh: bool, surfaces: &mut SurfaceDraw<'_>, version_of: &SurfaceVersion<'_>, (glyphs, canvas_scale): (&mut GlyphRun<'_>, f32)) -> Result<(), GlesError> {
         self.glass_ops = 0;
         self.blur_reused = 0;
+        self.layers_painted = 0;
+        self.layers_kept = 0;
+        let painting = std::time::Instant::now();
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
         let screen = glass_ui::Rect::new(0.0, 0.0, w, h);
         let full = Region(0, 0, self.size.0, self.size.1);
@@ -687,14 +743,21 @@ impl Scene {
             for (i, l) in layers.iter().enumerate() {
                 // (layers composed before are on the GPU already: they are not even looked through)
                 if l.surface.is_none() && l.drawn && (fresh || self.layers[i].is_none()) {
-                    Self::upload(gl, &mut self.layers[i], &l.pm, l.key);
+                    match (&l.cmds, l.key, self.painter.as_mut()) {
+                        (Some(cmds), Some(key), Some(painter)) => {
+                            Self::paint(gl, painter, &mut self.layers[i], l, cmds, key, canvas_scale, glyphs, (&mut self.layers_painted, &mut self.layers_kept));
+                        }
+                        _ => Self::upload(gl, &mut self.layers[i], &l.pm, l.key),
+                    }
                 }
             }
             if self.wallpaper.is_none() || self.wallpaper_version != version {
                 Self::upload(gl, &mut self.wallpaper, wallpaper, None);
                 self.wallpaper_version = version;
             }
+            gl.BindFramebuffer(ffi::FRAMEBUFFER, 0);
         })?;
+        self.paint_ms = painting.elapsed().as_secs_f32() * 1000.0;
         // 2. the plan: every step of the frame, where it lands and what it is; the glass panes with their backdrops
         let mut plan = Beneath::default();
         plan.push(screen, mix(1, version));

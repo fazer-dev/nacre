@@ -28,6 +28,18 @@ scene is drawn when the background picture is saved, after a resize, and with `G
 (open, move, an app's window, a resize: every picture equals composing everything; moving Settings 3 px on a 1920×1080
 screen composes 1007×754). Limit: one box, so two changes far apart compose everything between them.
 
+## The desktop's own drawing on the graphics chip
+In the display session the shell's layers are no longer painted on the processor and uploaded: the canvas records each
+layer's painting calls (`Cmd`) and hands the list to the compositor, which paints it straight into the layer's texture
+(`gl/paint.rs`). Rounded boxes, outlines, circles, gradients and lines are distance-field shaders; text comes from a
+2048² glyph atlas filled from the canvas's own glyph bitmaps (the same shapes, the same pixel positions); pictures are
+textures kept while they are used. Polygons, polylines and scaled pictures are painted on the processor into a small
+patch and drawn as a picture. A layer whose calls are unchanged keeps its texture (the same key the
+canvas uses to reuse painted layers). Layers with a backdrop blur (rare) are still painted on the processor. `GLASS_RASTER=cpu` paints everything on
+the processor as before; the nested window always does. Test: `gpu_paints_the_desktop_like_the_processor` (bare desktop,
+all 38 Settings pages, launcher, quick settings: at most 25 pixels of a frame differ by more than 48 levels, from
+anti-aliased edges worked out differently).
+
 ## Testing GPU code without a graphics device
 `GLASS_GPU=software` lets the GPU tests fall back to Mesa's software renderer on the surfaceless EGL platform when no
 render node works (no /dev/dri needed; `GpuState::software`). It composes like a real GPU but cannot show or import

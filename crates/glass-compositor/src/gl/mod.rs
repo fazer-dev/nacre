@@ -1,5 +1,6 @@
 //! The GPU compositor: an OpenGL ES renderer (EGL on a GBM device), the glass scene, and client surfaces drawn straight
 //! from their buffers (dmabuf: no copies).
+pub mod paint;
 pub mod scene;
 pub mod shaders;
 
@@ -127,6 +128,10 @@ impl GpuState {
         }
         Err(if why.is_empty() { "no render node in /dev/dri".into() } else { why.join("; ") })
     }
+    /// Can the desktop hand its layers over as recorded calls (painted here)? Known once a frame was composed.
+    pub fn paints(&self) -> bool {
+        self.scene.as_ref().is_some_and(|s| s.paints())
+    }
     /// Another handle on the device (for explicit sync).
     pub fn device_fd(&self) -> Option<DrmDeviceFd> {
         use std::os::fd::AsFd;
@@ -145,7 +150,8 @@ impl GpuState {
     }
 
     /// Compose the shell's layers into the scene texture (size `w` x `h`), drawing client surfaces from `surfaces`.
-    pub fn compose(&mut self, size: (u32, u32), wallpaper: (&tiny_skia::Pixmap, u64), layers: &[glass_ui::canvas::Layer], background_layers: usize, fresh: bool, surfaces: &HashMap<u64, SurfaceRef>) -> Result<(), String> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn compose(&mut self, size: (u32, u32), wallpaper: (&tiny_skia::Pixmap, u64), layers: &[glass_ui::canvas::Layer], background_layers: usize, fresh: bool, surfaces: &HashMap<u64, SurfaceRef>, glyphs: (&mut scene::GlyphRun<'_>, f32)) -> Result<(), String> {
         let size = (size.0 as i32, size.1 as i32);
         if self.scene.as_ref().map(|s| s.size()) != Some((size.0.max(4), size.1.max(4))) {
             if let Some(old) = self.scene.take() {
@@ -164,7 +170,7 @@ impl GpuState {
             }
         };
         let version_of = |key: u64| surfaces.get(&key).map(surface_version).unwrap_or(0);
-        scene.render(&mut self.renderer, wallpaper, layers, background_layers, fresh, &mut draw, &version_of).map_err(|e| e.to_string())
+        scene.render(&mut self.renderer, wallpaper, layers, background_layers, fresh, &mut draw, &version_of, glyphs).map_err(|e| e.to_string())
     }
     /// What a screen of `size` pixels shows of a client placed on it directly, as tightly packed RGBA (tests). Like the
     /// display backend, the screen itself counts one pixel per unit: the elements carry the scale.

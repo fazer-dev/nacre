@@ -39,7 +39,7 @@ struct Lettering {
 /// One painting call of a layer, recorded (GPU path) and painted when the layer ends. Coordinates are screen pixels,
 /// already scaled; text has its size and face resolved (lettering and text scale applied).
 #[derive(Clone)]
-enum Cmd {
+pub enum Cmd {
     /// The clip stack from here on.
     Clip(Vec<(i32, i32, i32, i32, f32)>),
     Image { x: i32, y: i32, img: std::sync::Arc<Pixmap> },
@@ -56,6 +56,25 @@ enum Cmd {
     VGradient { r: Rect, rad: f32, top: Rgba, bottom: Rgba },
     BlurBackdrop { r: Rect, rad: f32, blur: f32 },
     Text { x: f32, y: f32, s: String, size: f32, face: Face, c: Rgba },
+}
+
+impl Cmd {
+    /// A graphics chip can paint it (`BlurBackdrop` reads the layer's own pixels and is painted on the processor).
+    pub fn gpu_ok(&self) -> bool {
+        !matches!(self, Cmd::BlurBackdrop { .. })
+    }
+}
+
+/// One glyph of a line of text, placed in screen pixels: a coverage mask (painted in the text's colour) or a picture
+/// (emoji, its own colours). `id` names the bitmap: the same id is the same bitmap.
+pub struct Glyph {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub id: u64,
+    pub mask: Option<Vec<u8>>,
+    pub picture: Option<Pixmap>,
 }
 
 /// One glyph of a shaped line, relative to the line's start on the baseline.
@@ -188,6 +207,8 @@ pub struct Layer {
     /// What the pixels are, as a number (recorded painting only): the same key means the same pixels, so a renderer
     /// that still holds a picture with this key need not look at `pm` at all.
     pub key: Option<u64>,
+    /// The recorded painting, for a renderer that paints it itself (see `Canvas::gpu_paint`); `pm` is then blank.
+    pub cmds: Option<std::sync::Arc<Vec<Cmd>>>,
 }
 
 pub struct Canvas {
@@ -239,6 +260,10 @@ pub struct Canvas {
     /// Layers painted / taken from the frame before, this frame.
     pub layers_painted: u32,
     pub layers_reused: u32,
+    /// Layers whose painting is left to the renderer (in `Layer::cmds`), when it can paint every call in them
+    /// (`GLASS_RASTER=cpu`: never).
+    pub gpu_paint: bool,
+    pub layers_handed: u32,
 }
 
 /// `src` (premultiplied) over a row of premultiplied pixels, when `inv` = 255 − its alpha.
@@ -304,6 +329,19 @@ fn paint_color(c: Rgba) -> Paint<'static> {
     p.set_color(col(c));
     p.anti_alias = true;
     p
+}
+
+fn face_number(f: Face) -> u64 {
+    match f {
+        Face::Regular => 0,
+        Face::Medium => 1,
+        Face::Bold => 2,
+        Face::Italic => 3,
+        Face::BoldItalic => 4,
+        Face::Mono => 5,
+        Face::MonoBold => 6,
+        Face::Custom(i) => 100 + i as u64,
+    }
 }
 
 /// A fast running hash for recorded painting calls.
@@ -513,16 +551,7 @@ impl Canvas {
                     h.u(14);
                     pt(&mut h, *x, *y);
                     h.f(*size);
-                    h.u(match face {
-                        Face::Regular => 0,
-                        Face::Medium => 1,
-                        Face::Bold => 2,
-                        Face::Italic => 3,
-                        Face::BoldItalic => 4,
-                        Face::Mono => 5,
-                        Face::MonoBold => 6,
-                        Face::Custom(i) => 100 + *i as u64,
-                    });
+                    h.u(face_number(*face));
                     h.c(*c);
                     h.bytes(s.as_bytes());
                 }
@@ -531,7 +560,7 @@ impl Canvas {
         h.0 | 1
     }
     pub fn new(w: u32, h: u32) -> Canvas {
-        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], background_layers: 0, cur: None, touched: false, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), lettering: None, cursor_areas: vec![], lines: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0, icon_tint: None, icon_style: 0, pool: vec![], audit: std::env::var_os("GLASS_TEXT_AUDIT").map(|_| vec![]), defer: !std::env::var("GLASS_DEFER").is_ok_and(|v| v == "off"), cmds: vec![], painted: 0, replaying: false, kept: HashMap::new(), reuse: !std::env::var("GLASS_REUSE").is_ok_and(|v| v == "off"), fonts_gen: 0, layers_painted: 0, layers_reused: 0 }
+        Canvas { pm: Pixmap::new(w, h).unwrap(), recording: false, layers: vec![], background_layers: 0, cur: None, touched: false, origin: (0.0, 0.0), mask: None, fonts: Fonts::load(), glyphs: HashMap::new(), lettering: None, cursor_areas: vec![], lines: HashMap::new(), clip: vec![], text_scale: 1.0, scale: 1.0, icon_tint: None, icon_style: 0, pool: vec![], audit: std::env::var_os("GLASS_TEXT_AUDIT").map(|_| vec![]), defer: !std::env::var("GLASS_DEFER").is_ok_and(|v| v == "off"), cmds: vec![], painted: 0, replaying: false, kept: HashMap::new(), reuse: !std::env::var("GLASS_REUSE").is_ok_and(|v| v == "off"), fonts_gen: 0, layers_painted: 0, layers_reused: 0, gpu_paint: false, layers_handed: 0 }
     }
     pub fn width(&self) -> f32 {
         self.pm.width() as f32
@@ -636,6 +665,7 @@ impl Canvas {
         self.recording = true;
         self.layers_painted = 0;
         self.layers_reused = 0;
+        self.layers_handed = 0;
         self.layers.clear();
         self.background_layers = 0;
         self.cur = None;
@@ -657,7 +687,7 @@ impl Canvas {
             }
             None => Pixmap::new(w, h).unwrap(),
         };
-        let mut layer = Layer { surface: None, origin: (x0, y0), pm, ops: vec![], alpha, scale: 1.0, anchor: (0.0, 0.0), drawn: false, bounds, key: None };
+        let mut layer = Layer { surface: None, origin: (x0, y0), pm, ops: vec![], alpha, scale: 1.0, anchor: (0.0, 0.0), drawn: false, bounds, key: None, cmds: None };
         std::mem::swap(&mut self.pm, &mut layer.pm);
         self.origin = (x0 as f32, y0 as f32);
         self.cur = Some(layer);
@@ -681,7 +711,8 @@ impl Canvas {
         let mut rest = vec![];
         for l in layers.into_iter().filter(|l| l.surface.is_none()) {
             match l.key {
-                Some(k) if self.reuse && l.drawn => {
+                // (a layer handed over as calls holds no pixels: nothing to keep)
+                Some(k) if self.reuse && l.drawn && l.cmds.is_none() => {
                     if let Some(old) = self.kept.insert(k, l.pm) {
                         rest.push(old);
                     }
@@ -695,8 +726,15 @@ impl Canvas {
     }
     pub fn end_layer(&mut self) {
         let mut key = None;
+        let mut handed = None;
         if self.cur.is_some() && !self.cmds.is_empty() {
-            if self.painted > 0 {
+            if self.painted > 0 && self.gpu_paint && self.cmds.iter().all(Cmd::gpu_ok) {
+                // the renderer paints it (and keeps it while the key stays the same)
+                key = Some(self.list_key());
+                handed = Some(std::sync::Arc::new(std::mem::take(&mut self.cmds)));
+                self.painted = 0;
+                self.layers_handed += 1;
+            } else if self.painted > 0 {
                 let k = self.list_key();
                 key = Some(k);
                 // recorded the same way as a layer of the frame before: its pixels are those
@@ -716,6 +754,7 @@ impl Canvas {
         }
         if let Some(mut l) = self.cur.take() {
             l.key = key;
+            l.cmds = handed;
             std::mem::swap(&mut self.pm, &mut l.pm);
             // (anything but a drawing call that touched it is looked for; both ways are safe: a layer taken for drawn
             // only costs a little more to put on the screen)
@@ -733,7 +772,7 @@ impl Canvas {
         let Some((bounds, alpha, scale, anchor)) = self.cur.as_ref().map(|l| (l.bounds, l.alpha, l.scale, l.anchor)) else { return };
         let clip = self.clip_rect();
         self.end_layer();
-        self.layers.push(Layer { surface: Some(SurfaceQuad { key, rect, radius, clip }), origin: (0, 0), pm: Pixmap::new(1, 1).unwrap(), ops: vec![], alpha, scale, anchor, drawn: false, bounds, key: None });
+        self.layers.push(Layer { surface: Some(SurfaceQuad { key, rect, radius, clip }), origin: (0, 0), pm: Pixmap::new(1, 1).unwrap(), ops: vec![], alpha, scale, anchor, drawn: false, bounds, key: None, cmds: None });
         self.begin_layer_p(bounds, alpha);
         self.set_layer_transform_p(scale, anchor);
     }
@@ -978,7 +1017,8 @@ impl Canvas {
             Point::from_xy(r.x, r.bottom()),
             vec![GradientStop::new(0.0, col(top)), GradientStop::new(1.0, col(bottom))],
             SpreadMode::Pad,
-            self.xf(),
+            // (in the path's own coordinates: the path's transform moves both into the layer)
+            Transform::identity(),
         );
         if let Some(sh) = sh {
             let mut p = Paint::default();
@@ -1495,6 +1535,52 @@ impl Canvas {
             }
         }
         String::new()
+    }
+    /// The glyphs `Cmd::Text` paints, where it paints them (screen pixels), for a renderer that paints text itself.
+    pub fn glyph_run(&mut self, cmd: &Cmd) -> Vec<Glyph> {
+        let Cmd::Text { x, y, s, size, face, .. } = cmd else { return vec![] };
+        let (x, y, size, face) = (*x, *y, *size, *face);
+        let mut out = vec![];
+        if self.needs_intl(s, face) {
+            let line = self.intl_line(s, size, face);
+            let mut h = Hash64(0x51ed270b27a0e3f1);
+            h.bytes(s.as_bytes());
+            h.f(size);
+            h.u(face_number(face));
+            h.u(self.fonts_gen);
+            for (k, item) in line.items.iter().enumerate() {
+                let id = (h.0 ^ (k as u64).wrapping_mul(0x9e3779b97f4a7c15)).rotate_left(17) | 1 << 63;
+                match item {
+                    Item::Mask { x: gx, y: gy, w, h: gh, data } => out.push(Glyph { x: (x + gx).round() as i32, y: (y + gy).round() as i32, w: *w as u32, h: *gh as u32, id, mask: Some(data.clone()), picture: None }),
+                    Item::Picture { x: gx, y: gy, pm } => out.push(Glyph { x: (x + gx).round() as i32, y: (y + gy).round() as i32, w: pm.width(), h: pm.height(), id, mask: None, picture: Some(pm.clone()) }),
+                }
+            }
+            return out;
+        }
+        let mut pen = x;
+        let key_size = size.to_bits();
+        for ch in s.chars() {
+            let key = (ch, key_size, face);
+            if !self.glyphs.contains_key(&key) {
+                if self.glyphs.len() > 20_000 {
+                    self.glyphs.clear();
+                }
+                let g = self.font(face, ch).rasterize(ch, size);
+                self.glyphs.insert(key, g);
+            }
+            let (m, bmp) = &self.glyphs[&key];
+            let gx = (pen + m.xmin as f32).round() as i32;
+            let gy = (y - m.height as f32 - m.ymin as f32).round() as i32;
+            if m.width > 0 && m.height > 0 {
+                let mut h = Hash64(ch as u64);
+                h.u(key_size as u64);
+                h.u(face_number(face));
+                h.u(self.fonts_gen);
+                out.push(Glyph { x: gx, y: gy, w: m.width as u32, h: m.height as u32, id: h.0 & !(1 << 63), mask: Some(bmp.clone()), picture: None });
+            }
+            pen += m.advance_width;
+        }
+        out
     }
     fn text_width_p(&mut self, s: &str, size: f32, medium: bool) -> f32 {
         self.width_face_p(s, size, if medium { Face::Medium } else { Face::Regular })

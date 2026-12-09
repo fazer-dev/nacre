@@ -353,3 +353,14 @@ refresh; 3 compose and send only what changed; 4 keep unchanged desktop-drawn la
   whole-pixel positions will let it reuse). Tests: `unchanged_layers_are_reused_and_look_the_same` (exact, except a
   shade on 90 edge bytes after a whole-pixel move: tiny-skia's painting is not exactly the same at every offset),
   compositor 77 passed, glass-gpu 7 passed.
+- [x] 6c Stage 3: in the display session the desktop's own drawing is painted on the graphics chip: layers are handed
+  over as painting calls and painted into their textures by new shaders (shapes as distance fields, text from a glyph
+  atlas, pictures as textures; polygons and scaled pictures as small processor-painted patches). `GLASS_RASTER=cpu`
+  paints on the processor as before; the nested window always does. Test `gpu_paints_the_desktop_like_the_processor`:
+  bare desktop, all 38 Settings pages, launcher and quick settings compared with processor painting, at most 25 pixels
+  of a frame differ by more than 48 levels (edge anti-aliasing). Measured on Mesa's software renderer only (release,
+  switching Settings pages): desktop drawing 2.4-3.1 → 0.6 ms; composing 7.9-9.1 → 10.7-12.0 ms, because that
+  renderer runs the new shaders on the same processor; frame total about the same there (13-16 ms both ways). Not
+  measured on a real graphics chip, where the shader work should be small: untested. Found on the way: vertical
+  gradients in recorded layers were shifted by the layer's position (the dock and Settings icon tiles showed one flat
+  colour instead of their gradient); fixed for both painters. Compositor 78 passed; shell drawing tests 3 passed.

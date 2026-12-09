@@ -2990,3 +2990,112 @@ fn gpu_composes_only_what_changed_and_the_picture_is_the_same() {
     check(&mut c, "after the move");
     log_line("[PASS] GPU: composing only what changed matches composing everything through open, move, app window and idle");
 }
+
+/// The desktop's own drawing painted on the graphics chip looks like the same drawing painted on the processor.
+#[test]
+fn gpu_paints_the_desktop_like_the_processor() {
+    let Some(mut c) = gpu_setup("gpupaint") else { return };
+    c.desktop.settings.glass_quality = 1;
+    let settle = |c: &mut Compositor| {
+        c.invalidate();
+        for _ in 0..400 {
+            c.pump();
+            let r = c.render_gpu(DT);
+            c.pointer_shown();
+            if r == Some(false) || r.is_none() {
+                c.pump();
+                if c.render_gpu(DT).is_none_or(|a| !a) {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    let out = std::env::var("GLASS_PAINT_OUT").ok();
+    let mut worst = (0usize, 0i32, String::new());
+    let mut check = |c: &mut Compositor, what: &str| {
+        // (the switch takes effect from the next frame drawn)
+        let mut shot = |c: &mut Compositor, on: bool| {
+            c.gpu_raster = on;
+            c.canvas.gpu_paint = on;
+            settle(c);
+            if on {
+                assert!(c.canvas.layers_handed > 0, "{what}: layers are handed to the graphics chip");
+            } else {
+                assert_eq!(c.canvas.layers_handed, 0, "{what}: GLASS_RASTER=cpu paints on the processor");
+            }
+            c.read_gpu_frame().unwrap()
+        };
+        // pictures that load in the background (wallpaper thumbnails) can change the page between the two: compared once
+        // the graphics chip painted the same thing before and after
+        let (mut gpu, mut cpu) = (vec![], vec![]);
+        for _ in 0..20 {
+            gpu = shot(c, true);
+            cpu = shot(c, false);
+            if shot(c, true) == gpu {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        let (w, h) = (c.canvas.pm.width(), c.canvas.pm.height());
+        if let Some(dir) = &out {
+            for (name, f) in [("gpu", &gpu), ("cpu", &cpu)] {
+                let mut pm = tiny_skia::Pixmap::new(w, h).unwrap();
+                pm.data_mut().copy_from_slice(f);
+                pm.save_png(format!("{dir}/{}-{name}.png", what.replace(' ', "_"))).unwrap();
+            }
+        }
+        // anti-aliased edges are worked out a little differently: a few levels on edge pixels are fine, a missing or
+        // misplaced shape is not
+        let mut off = 0;
+        let mut max = 0;
+        for (a, b) in gpu.chunks_exact(4).zip(cpu.chunks_exact(4)) {
+            let d = a.iter().zip(b.iter()).map(|(x, y)| (*x as i32 - *y as i32).abs()).max().unwrap();
+            max = max.max(d);
+            if d > 48 {
+                off += 1;
+            }
+        }
+        log_line(&format!("[INFO] {what}: {off} of {} pixels differ by more than 48 levels (most {max})", w * h));
+        if off > worst.0 {
+            worst = (off, max, what.to_string());
+        }
+        assert!(off * 1000 < (w * h) as usize, "{what}: {off} pixels differ a lot between painting on the graphics chip and on the processor");
+    };
+    gpu_run_until(&mut c, 2, |_| false);
+    check(&mut c, "bare desktop");
+    c.desktop.open_app(AppKind::Settings);
+    // (GLASS_PAINT_PAGES=n: only the first n pages)
+    let pages = std::env::var("GLASS_PAINT_PAGES").ok().and_then(|v| v.parse().ok()).unwrap_or(38);
+    for page in 0..pages {
+        c.desktop.windows.last_mut().unwrap().page = page;
+        check(&mut c, &format!("Settings page {page}"));
+    }
+    c.desktop.launcher_open = true;
+    check(&mut c, "launcher");
+    c.desktop.launcher_open = false;
+    c.desktop.qs_open = true;
+    check(&mut c, "quick settings");
+    // what a changed page costs each way (on this machine's graphics, which may be a software stand-in)
+    for on in [false, true, false, true] {
+        c.gpu_raster = on;
+        c.canvas.gpu_paint = on;
+        c.desktop.qs_open = false;
+        settle(&mut c);
+        let (mut drawing, mut composing, mut whole) = (0.0, 0.0, 0.0);
+        for k in 0..12 {
+            c.desktop.windows.last_mut().unwrap().page = [1, 3][k % 2];
+            c.invalidate();
+            c.pump();
+            let t = Instant::now();
+            c.render_gpu(DT);
+            let all = t.elapsed().as_secs_f32() * 1000.0;
+            let comp = c.compose_ms();
+            // (reading the picture back waits for the graphics to finish: the same cost both ways)
+            c.read_gpu_frame().unwrap();
+            (drawing, composing, whole) = (drawing + all - comp, composing + comp, whole + t.elapsed().as_secs_f32() * 1000.0);
+        }
+        log_line(&format!("[INFO] switching Settings pages, painted on the {}: drawing {:.1} ms, composing {:.1} ms, with the graphics finished and read back {:.1} ms a frame", if on { "graphics chip" } else { "processor" }, drawing / 12.0, composing / 12.0, whole / 12.0));
+    }
+    log_line(&format!("[PASS] GPU painting matches processor painting (worst: {} with {} pixels, most {})", worst.2, worst.0, worst.1));
+}
