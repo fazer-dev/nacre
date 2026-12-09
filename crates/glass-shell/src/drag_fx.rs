@@ -147,4 +147,78 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// The layers of one frame, recorded as the GPU path records them.
+    fn record(d: &mut Desktop, c: &mut Canvas) -> Vec<glass_ui::canvas::Layer> {
+        c.begin_recording();
+        d.frame(16.0, c);
+        c.end_layer();
+        std::mem::take(&mut c.layers)
+    }
+    fn same(a: &[glass_ui::canvas::Layer], b: &[glass_ui::canvas::Layer]) -> Result<(), String> {
+        if a.len() != b.len() {
+            return Err(format!("{} layers against {}", a.len(), b.len()));
+        }
+        for (i, (x, y)) in a.iter().zip(b).enumerate() {
+            let what = (x.origin, x.drawn, x.alpha, x.scale, x.anchor, &x.ops, x.surface) == (y.origin, y.drawn, y.alpha, y.scale, y.anchor, &y.ops, y.surface);
+            let px = x.pm.data().chunks(4).zip(y.pm.data().chunks(4)).filter(|(p, q)| p != q).count();
+            // a desktop-drawn window is not quite still from frame to frame by itself (its controls' fades go on), and a
+            // kept drawing is a few frames old: a handful of faint pixels may differ, nothing more
+            if !what || x.pm.data().len() != y.pm.data().len() || px * 100 > x.pm.data().len() / 4 {
+                return Err(format!("layer {i}: {:?} / {:?}, ops equal {}, {px} pixels differ", (x.origin, x.drawn, x.alpha, x.scale, x.anchor, x.surface), (y.origin, y.drawn, y.alpha, y.scale, y.anchor, y.surface), x.ops == y.ops));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn while_a_window_is_carried_unchanged_windows_are_put_down_again_as_if_drawn() {
+        let dir = std::env::temp_dir().join(format!("nacre-dragkeep-{}", std::process::id()));
+        // SAFETY: shell tests that read the settings folder run one at a time
+        unsafe { std::env::set_var("GLASS_CONFIG_DIR", &dir) };
+        for carry_settings in [false, true] {
+            let mut d = Desktop::new(1280, 800, Settings { anim_drag: STILL, ..Default::default() });
+            let mut c = Canvas::new(1280, 800);
+            d.open_app(AppKind::Settings);
+            d.open_external_for_test("some.app", "Window");
+            for _ in 0..40 {
+                let l = record(&mut d, &mut c);
+                c.recycle(l);
+            }
+            let i = d.windows.iter().rposition(|w| matches!(w.app, AppKind::Settings) == carry_settings).unwrap();
+            let r = d.windows[i].rect;
+            let (x, y) = (r.x + r.w / 2.0, r.y + 14.0);
+            d.pointer_move(x, y);
+            d.frame(600.0, &mut c);
+            d.pointer_button(true);
+            let before = d.windows_reused;
+            let mut at = (x, y);
+            for k in 1..=12 {
+                // a touchpad's way: fractions of a pixel
+                at = (x + k as f32 * 7.37, y + k as f32 * 3.11);
+                d.pointer_move(at.0, at.1);
+                let l = record(&mut d, &mut c);
+                c.recycle(l);
+            }
+            assert!(d.moving_window());
+            assert!(d.windows_reused - before >= 10, "kept drawings were used: {}", d.windows_reused - before);
+            d.pointer_move(at.0 + 5.5, at.1 + 0.5);
+            let kept = record(&mut d, &mut c);
+            let used = d.windows_reused;
+            d.forget_window_drawings();
+            let fresh = record(&mut d, &mut c);
+            assert_eq!(d.windows_reused, used, "the second frame drew everything");
+            if let Err(e) = same(&kept, &fresh) {
+                panic!("carrying {}: a kept drawing differs from a fresh one: {e}", if carry_settings { "Settings" } else { "an app" });
+            }
+            // whole pixels: the carried window's layer starts where the window is, rounded
+            let w = d.windows.iter().find(|w| w.id == d.windows[d.windows.len() - 1].id).unwrap().rect;
+            assert!(fresh.iter().any(|l| l.origin == ((w.x.round() - 3.0) as i32, (w.y.round() - 3.0) as i32)), "a layer at the rounded place of {w:?}");
+            d.pointer_button(false);
+            let l = record(&mut d, &mut c);
+            c.recycle(l);
+            assert!(!d.moving_window());
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

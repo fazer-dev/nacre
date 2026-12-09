@@ -151,6 +151,7 @@ pub struct SurfaceQuad {
 
 /// One drawable surface: GPU ops first, then the CPU-drawn pixels (`pm`, premultiplied RGBA) placed at `origin`.
 /// A layer with `surface` holds no pixels of its own: it is that client surface at this place in the stack.
+#[derive(Clone)]
 pub struct Layer {
     pub surface: Option<SurfaceQuad>,
     pub origin: (i32, i32),
@@ -410,6 +411,46 @@ impl Canvas {
         self.pool.extend(layers.into_iter().filter(|l| l.surface.is_none()).map(|l| l.pm));
         let excess = self.pool.len().saturating_sub(24);
         self.pool.drain(..excess);
+    }
+    /// Copies of the layers recorded from index `from` on (the current layer must have been ended): what a window
+    /// drew, to be put back with `push_moved` while nothing in it changes.
+    pub fn copy_layers(&self, from: usize) -> Vec<Layer> {
+        self.layers.get(from..).map(|l| l.to_vec()).unwrap_or_default()
+    }
+    /// Put earlier recorded layers in the stack again, moved by (dx, dy) screen pixels, with this frame's opacity and
+    /// transform (`anchor` in logical units, like `set_layer_transform`). Ends the current layer first.
+    pub fn push_moved(&mut self, layers: &[Layer], (dx, dy): (i32, i32), alpha: f32, scale: f32, anchor: (f32, f32)) {
+        if !self.recording {
+            return;
+        }
+        self.end_layer();
+        let (fx, fy) = (dx as f32, dy as f32);
+        let mv = |r: Rect| Rect::new(r.x + fx, r.y + fy, r.w, r.h);
+        let anchor = (anchor.0 * self.scale, anchor.1 * self.scale);
+        for l in layers {
+            // a buffer from the pool, as a freshly begun layer has (no new memory every frame)
+            let pm = match self.pool.iter().position(|p| p.width() == l.pm.width() && p.height() == l.pm.height()) {
+                Some(i) => {
+                    let mut p = self.pool.swap_remove(i);
+                    p.data_mut().copy_from_slice(l.pm.data());
+                    p
+                }
+                None => l.pm.clone(),
+            };
+            let ops = l
+                .ops
+                .iter()
+                .map(|op| match op {
+                    Op::Shadow { rect, radius, spread, strength, clip } => Op::Shadow { rect: mv(*rect), radius: *radius, spread: *spread, strength: *strength, clip: clip.map(mv) },
+                    Op::Glass(g) => Op::Glass(GlassParams { rect: mv(g.rect), clip: g.clip.map(mv), ..g.clone() }),
+                    Op::Dim(a) => Op::Dim(*a),
+                })
+                .collect();
+            let surface = l.surface.map(|q| SurfaceQuad { rect: mv(q.rect), clip: q.clip.map(mv), ..q });
+            self.layers.push(Layer { surface, origin: (l.origin.0 + dx, l.origin.1 + dy), pm, ops, alpha, scale, anchor, drawn: l.drawn, bounds: mv(l.bounds) });
+        }
+        self.origin = (0.0, 0.0);
+        self.rebuild_mask();
     }
     pub fn end_layer(&mut self) {
         if let Some(mut l) = self.cur.take() {

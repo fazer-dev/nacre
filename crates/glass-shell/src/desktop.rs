@@ -277,6 +277,19 @@ pub struct Window {
     pub fs_restore: Option<Rect>,
 }
 
+/// A window's recorded layers, kept while another window (or itself) is moved.
+struct WinDrawing {
+    /// Everything but the position that its drawing depends on (see `Desktop::drawing_key`).
+    key: u64,
+    at: std::time::Instant,
+    /// Where it was drawn, in screen pixels.
+    at_px: (i32, i32),
+    layers: Vec<glass_ui::canvas::Layer>,
+}
+/// How long a kept window drawing may be shown: whatever a window shows by itself (a clock, a page that fills in)
+/// still moves on, a few times a second, while another window is carried.
+const WIN_DRAWING_FOR: std::time::Duration = std::time::Duration::from_millis(250);
+
 #[derive(Clone, Copy)]
 pub(crate) enum DragKind {
     Move { off_x: f32, off_y: f32 },
@@ -470,6 +483,10 @@ pub struct Desktop {
     snap_anim: Spring,
     drag_prev: (f32, f32),
     pub drag_fx: Option<drag_fx::DragFx>,
+    /// While a window is moved: what each window drew last, to be put down again (moved) while nothing in it changed.
+    win_cache: std::collections::HashMap<u32, WinDrawing>,
+    /// Window drawings put down again instead of drawn (counted for tests and measurements).
+    pub windows_reused: u64,
     /// Remembered copies, newest first (the compositor fills it), and the one the keyboard is on.
     pub clips: Vec<clip_ui::ClipItem>,
     pub clip_selected: usize,
@@ -802,6 +819,8 @@ impl Desktop {
             snap_anim: Spring::new(0.0, SPRING_POP),
             drag_prev: (0.0, 0.0),
             drag_fx: None,
+            win_cache: Default::default(),
+            windows_reused: 0,
             clips: vec![],
             clip_selected: 0,
             qs_anim: Spring::new(0.0, SPRING_SMOOTH),
@@ -2782,6 +2801,10 @@ impl Desktop {
         }
         let hover_win = if self.modal_overlay() || self.launcher_open || self.qs_open || self.power_open || self.bar_contains(self.ui.mx, self.ui.my) { None } else { self.topmost_at(self.ui.mx, self.ui.my) };
         let top_id = self.windows.last().map(|w| w.id);
+        let moving = self.moving_window();
+        if !moving {
+            self.win_cache.clear();
+        }
         for i in 0..self.windows.len() {
             let mut tw = self.windows[i].open;
             if self.windows[i].closing || self.windows[i].minimized {
@@ -2838,26 +2861,45 @@ impl Desktop {
             self.windows[i].rect = Rect::new(snap(real.x + look.dx), snap(real.y + look.dy), real.w, real.h);
             let see = eu * look.alpha;
             let snapshot = if see < 1.0 && !rec { Some(c.pm.clone()) } else { None };
-            if rec {
-                let r = self.windows[i].rect;
-                c.begin_layer(Rect::new(r.x - 3.0, r.y - 3.0 + (1.0 - e) * 14.0, r.w + 6.0, r.h + 6.0), see);
-                // GPU only: the chosen window effect, and a slight stretch while dragged
+            // while a window is carried, a window whose drawing cannot have changed is put down again where it is now
+            let px = |r: Rect| ((r.x * sc_).round() as i32, (r.y * sc_).round() as i32);
+            let key = if rec && moving && !tw.animating() { self.drawing_key(i, hover_win == Some(i), look.lifted) } else { None };
+            let kept = key.and_then(|k| self.win_cache.get(&wid).filter(|d| d.key == k && d.at.elapsed() < WIN_DRAWING_FOR));
+            let mut first_layer = None;
+            // GPU only: the chosen window effect, and a slight stretch while dragged
+            let (anchor, sc) = {
                 use glass_ui::anim::effect;
+                let r = self.windows[i].rect;
                 let centre = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-                let (anchor, mut sc) = match win_fx {
+                let (anchor, sc) = match win_fx {
                     effect::GENIE => (self.window_anchor(i), 0.1 + 0.9 * e.clamp(0.0, 1.06)),
                     effect::ZOOM => (centre, 0.86 + 0.14 * e.clamp(0.0, 1.06)),
                     effect::POP => (centre, 0.55 + 0.45 * e.clamp(0.0, 1.12)),
                     _ => (centre, 1.0),
                 };
-                sc *= look.scale;
+                (anchor, sc * look.scale)
+            };
+            if let Some(d) = kept {
+                let ((x0, y0), (x1, y1)) = (d.at_px, px(self.windows[i].rect));
+                c.push_moved(&d.layers, (x1 - x0, y1 - y0), see, sc, anchor);
+                self.windows_reused += 1;
+            } else if rec {
+                let r = self.windows[i].rect;
+                c.begin_layer(Rect::new(r.x - 3.0, r.y - 3.0 + (1.0 - e) * 14.0, r.w + 6.0, r.h + 6.0), see);
+                first_layer = Some(c.layers.len());
                 c.set_layer_transform(sc, anchor);
             }
-            if look.lifted > 0.01 {
-                c.soft_shadow(self.windows[i].rect, self.tokens.radius_window, 30.0 + 26.0 * look.lifted, 0.75 * look.lifted);
+            if kept.is_none() {
+                if look.lifted > 0.01 {
+                    c.soft_shadow(self.windows[i].rect, self.tokens.radius_window, 30.0 + 26.0 * look.lifted, 0.75 * look.lifted);
+                }
+                self.draw_window(c, i, is_top, e);
+                c.end_layer();
+                if let (Some(k), Some(from)) = (key, first_layer) {
+                    let at_px = px(self.windows[i].rect);
+                    self.win_cache.insert(wid, WinDrawing { key: k, at: std::time::Instant::now(), at_px, layers: c.copy_layers(from) });
+                }
             }
-            self.draw_window(c, i, is_top, e);
-            c.end_layer();
             if let Some(snap) = snapshot {
                 blend_back(c, &snap, self.windows[i].rect, see);
             }
@@ -3223,6 +3265,44 @@ impl Desktop {
         }
     }
 
+    /// Draw every window afresh in the next frame (tests compare kept drawings with fresh ones).
+    pub fn forget_window_drawings(&mut self) {
+        self.win_cache.clear();
+    }
+    /// Is a window being carried?
+    pub fn moving_window(&self) -> bool {
+        matches!(&self.drag, Some(d) if matches!(d.kind, DragKind::Move { .. }))
+    }
+    /// What window `i`'s drawing depends on apart from where it is, or None when it is not to be kept: the drawing is
+    /// put down again while a window is carried (`WinDrawing`). The pointer moves with the carried window, so where it
+    /// is inside that window stays the same (it is not looked at for that window). Windows showing pixels the desktop copies from an app are always drawn.
+    fn drawing_key(&self, i: usize, hovered: bool, lifted: f32) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        let w = &self.windows[i];
+        if w.closing || w.minimized || self.ui.tab || self.ui.clicked {
+            return None;
+        }
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        if let AppKind::External(id) = w.app {
+            let e = self.externals.get(&id)?;
+            // drawn from the app's textures where the window is: always its latest frame
+            let live = e.keyed.is_none() && e.popups.is_empty() && e.pm.as_ref().is_some_and(|p| p.pixmap().is_none());
+            if !live {
+                return None;
+            }
+            (e.csd, e.bscale.to_bits()).hash(&mut h);
+        }
+        let r = w.rect;
+        (w.id, w.page, w.restore.is_some(), w.fs_restore.is_some(), w.dirty, w.caret, w.text.len()).hash(&mut h);
+        (r.w.to_bits(), r.h.to_bits(), self.scale.to_bits(), Some(w.id) == self.windows.last().map(|t| t.id)).hash(&mut h);
+        (self.window_title(i), self.ui.focus, (lifted * 32.0).round() as i32, self.tokens.dark, self.tokens.opaque).hash(&mut h);
+        // (the carried window keeps the pointer where it was taken, give or take the rounding to whole pixels)
+        let carried = self.drag.as_ref().is_some_and(|d| d.id == w.id);
+        if hovered && !carried {
+            ((self.ui.mx - r.x).round() as i32, (self.ui.my - r.y).round() as i32).hash(&mut h);
+        }
+        Some(h.finish())
+    }
     fn draw_window(&mut self, c: &mut Canvas, i: usize, is_top: bool, e: f32) {
         let snapped = self.windows[i].restore.is_some() && self.windows[i].fs_restore.is_none();
         let t = self.tokens.clone();
