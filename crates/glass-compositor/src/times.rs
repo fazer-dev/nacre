@@ -76,6 +76,24 @@ impl Times {
     }
 }
 
+/// How far animations step for the frame about to be drawn, given the time since the last drawing (`raw_ms`), the
+/// screen's refresh period, and whether the last frame was part of an animation.
+///
+/// Every frame reaches the screen on a refresh, so what the eye sees advances by whole refresh periods: stepping by the
+/// loop's own, jittery measure of time makes motion uneven (a frame drawn 2 ms late moves 2 ms further, then the next
+/// one 2 ms less). After a rest, the first frame of an animation steps one period instead of all the idle time, so
+/// motion starts smoothly instead of with a jump.
+pub fn paced_dt(raw_ms: f32, period_ms: f32, was_animating: bool) -> f32 {
+    if !(period_ms.is_finite() && period_ms > 1.0) {
+        return raw_ms.min(50.0);
+    }
+    if !was_animating {
+        return period_ms;
+    }
+    let periods = (raw_ms / period_ms).round().clamp(1.0, (50.0 / period_ms).floor().max(1.0));
+    periods * period_ms
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,5 +107,17 @@ mod tests {
         assert!(t.roll());
         assert!(t.report.len() == 1 && t.report[0].contains("3.0 ms typical") && t.report[0].contains("slowest 100.0"), "{:?}", t.report);
         assert!(!t.roll(), "not again at once");
+    }
+
+    #[test]
+    fn animation_steps_are_whole_refresh_periods() {
+        let p = 1000.0 / 60.0;
+        assert_eq!(super::paced_dt(15.1, p, true), p, "a frame drawn a little early still shows one refresh later");
+        assert_eq!(super::paced_dt(18.9, p, true), p, "or a little late");
+        assert_eq!(super::paced_dt(31.0, p, true), 2.0 * p, "a missed refresh counts twice");
+        assert_eq!(super::paced_dt(400.0, p, true), 3.0 * p, "never more than 50 ms");
+        assert_eq!(super::paced_dt(2000.0, p, false), p, "after a rest an animation starts with one step");
+        assert_eq!(super::paced_dt(7.0, 1000.0 / 144.0, true), 1000.0 / 144.0);
+        assert_eq!(super::paced_dt(80.0, 0.0, true), 50.0, "unknown refresh: as measured, at most 50 ms");
     }
 }

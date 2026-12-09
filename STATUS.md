@@ -326,3 +326,47 @@ redraw only what changed (the sound visualizer redraws every window up to 30 tim
 - New: scripted headless input (`--script`, `--shots`, `GLASS_HEADLESS_SIZE`), documented in docs/COMPAT.md.
 - Fixed: slicers get their own `TMPDIR` when `/tmp/bamboo_model` is left unwritable (slicing failed otherwise).
 - Open: 3D-canvas click-to-select and Ctrl+O unconfirmed; `type` text not accepted by GTK3 fields.
+
+## Round 48 (2026-12-09) — owner: "buttery smooth" graphics first, then a stronger Liquid Glass look
+Plan (owner chose all of it, including the full rewrite): 1 reuse glass blur; 2 frame timing tied to the screen's
+refresh; 3 compose and send only what changed; 4 keep unchanged desktop-drawn layers (with the drag-lag work);
+5 draw layers on several cores; 6 the desktop's own drawing on the graphics chip (design first); 7 Liquid Glass pass.
+- [x] 1 Glass blur reused while nothing under a pane changed (docs/GPU.md). Software renderer at 1080p: composing
+  17.2 → 11.2 ms typical. Not measured on a real graphics chip.
+- [x] GPU tests can run on Mesa's software renderer without /dev/dri (`GLASS_GPU=software`).
+- [x] 2 Animations step by whole refresh periods of the screen, and the first frame after a rest steps one period
+  instead of all the idle time (up to 50 ms: animations used to start with a jump). Display session only; the nested
+  window presents without vsync and keeps measured time. Unit test only; not seen on a real screen. Side effect: the
+  desktop's own clock (caret blink, two-click confirmations) counts less of idle time than before.
+- [x] 3 Composing only what changed, and only that region sent to the screens (docs/GPU.md). Pixel-identical to full
+  composing in the new test; compositor tests 77 passed on the software renderer. Not tried on a real display.
+- [x] 6a GPU rewrite, stage 1 (design: the owner's doc "Nacre: desktop drawing on the graphics chip"): in recording
+  mode the canvas keeps each layer's painting calls as a list and paints them when the layer ends (`GLASS_DEFER=off`:
+  at once, as before). Test `recorded_painting_gives_the_same_layers_as_painting_at_once`: every Settings page,
+  launcher, quick settings, calendar and widgets byte-identical. Drawing time unchanged within noise (3.3-3.9 ms at
+  1080p here). glass-ui's lettering and cursor-pack tests fail here with and without this change (missing fonts and
+  cursor files in this sandbox).
+- [x] 6b Stage 2, part 1: a layer recorded the same way as in the frame before (relative to its origin, so also after a
+  move by whole pixels) takes that frame's painted pixels, and the renderers use its key instead of reading the pixels
+  (`GLASS_REUSE=off` to compare). A redraw with nothing changed at 1080p: desktop drawing 3.3-3.6 → 0.4-0.5 ms here.
+  Dragging Settings is still painted every frame (fractional positions and drag effects; the drag-lag work's
+  whole-pixel positions will let it reuse). Tests: `unchanged_layers_are_reused_and_look_the_same` (exact, except a
+  shade on 90 edge bytes after a whole-pixel move: tiny-skia's painting is not exactly the same at every offset),
+  compositor 77 passed, glass-gpu 7 passed.
+- [x] 6c Stage 3: in the display session the desktop's own drawing is painted on the graphics chip: layers are handed
+  over as painting calls and painted into their textures by new shaders (shapes as distance fields, text from a glyph
+  atlas, pictures as textures; polygons and scaled pictures as small processor-painted patches). `GLASS_RASTER=cpu`
+  paints on the processor as before; the nested window always does. Test `gpu_paints_the_desktop_like_the_processor`:
+  bare desktop, all 38 Settings pages, launcher and quick settings compared with processor painting, at most 25 pixels
+  of a frame differ by more than 48 levels (edge anti-aliasing). Measured on Mesa's software renderer only (release,
+  switching Settings pages): desktop drawing 2.4-3.1 → 0.6 ms; composing 7.9-9.1 → 10.7-12.0 ms, because that
+  renderer runs the new shaders on the same processor; frame total about the same there (13-16 ms both ways). Not
+  measured on a real graphics chip, where the shader work should be small: untested. Found on the way: vertical
+  gradients in recorded layers were shifted by the layer's position (the dock and Settings icon tiles showed one flat
+  colour instead of their gradient); fixed for both painters. Compositor 78 passed; shell drawing tests 3 passed.
+- [ ] 7 Liquid Glass pass, first step (waiting for the owner's opinion): the default look's glass is clearer (clarity
+  0.55 → 0.9, tint 0.2 → 0.08, blur 18 → 12), with stronger lens edges (refraction 0.45 → 0.75, bezel 14 → 22), a
+  brighter rim (specular 0.18 → 0.4), more depth, rounder windows (14 → 22) and taskbar (14 → 20), and a fainter second
+  highlight on the rim facing away from the light (all three glass painters). Text contrast is still held by the
+  legibility guard. Only new installs and presets get the new values: saved settings keep theirs. Seen only in
+  screenshots from the software renderer; glass-ui and glass-gpu tests unchanged (glass-ui's 2 known failures here).

@@ -1027,6 +1027,8 @@ pub struct Compositor {
     /// A screen recording in progress.
     recorder: Option<record::Recorder>,
     last_compose_ms: f32,
+    /// Paint the desktop's layers on the graphics chip when the renderer can (`GLASS_RASTER=cpu`: on the processor).
+    pub gpu_raster: bool,
     /// Glass quality chosen by the desktop (when Settings says "automatic"): 0 full, 1 reduced, 2 flat; and what it
     /// is based on: a running average of what a picture costs the graphics, when that was last changed, whether a
     /// better one was tried and failed (then it is not tried again for a while).
@@ -1187,7 +1189,7 @@ impl Compositor {
             Box::new(glass_shell::services::SystemBackend::new())
         };
         desktop.attach_services(glass_shell::services::Services::start(backend));
-        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, cursors: Default::default(), outputs: vec![], managed_outputs: vec![], frames_drawn: 0, frames_composed: 0, times: Default::default(), glass: GlassGovernor::new(), recorder: None, last_compose_ms: 0.0, turns: 0, late: vec![], pointer_since: None, content: false, kept: Default::default(), drawn_at: std::time::Instant::now(), pointer_stale: None, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, shot_request: None, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None, desktop_buttons: vec![], settings_looked: std::time::Instant::now() })
+        Ok(Compositor { display, state, listener, socket_name, desktop, event_loop, canvas: Canvas::new(w, h), dirty: true, was_animating: false, hw_cursor: false, external_pacing: false, cursors: Default::default(), outputs: vec![], managed_outputs: vec![], frames_drawn: 0, frames_composed: 0, times: Default::default(), glass: GlassGovernor::new(), recorder: None, last_compose_ms: 0.0, gpu_raster: !std::env::var("GLASS_RASTER").is_ok_and(|v| v == "cpu"), turns: 0, late: vec![], pointer_since: None, content: false, kept: Default::default(), drawn_at: std::time::Instant::now(), pointer_stale: None, last_ptr: (-1.0, -1.0), logo_down: false, logo_used: false, shot_request: None, quit: false, mode_request: None, out_scale: 1, kb_applied: None, xtray_started: false, xtray_presses: None, xtray_waiting: vec![], xtray_click: None, pasting: None, desktop_buttons: vec![], settings_looked: std::time::Instant::now() })
     }
 
     /// Compose on the GPU from now on (call before any client connects): clients get the GPU's buffer formats,
@@ -1265,10 +1267,17 @@ impl Compositor {
         let started = std::time::Instant::now();
         if let Some(gpu) = self.state.gpu.as_mut() {
             gpu.quality = tier;
-            match gpu.compose(size, self.desktop.versioned_wallpaper(), layers, self.canvas.background_layers, !uploaded, &self.state.surface_refs) {
+            let background = self.canvas.background_layers;
+            let canvas = &mut self.canvas;
+            let scale = canvas.scale();
+            let mut glyphs = |c: &glass_ui::canvas::Cmd| canvas.glyph_run(c);
+            match gpu.compose(size, self.desktop.versioned_wallpaper(), layers, background, !uploaded, &self.state.surface_refs, (&mut glyphs, scale)) {
                 Ok(()) => self.kept.1 = true,
                 Err(e) => eprintln!("gpu: composing failed: {e}"),
             }
+            // from the next frame on, layers are handed over as recorded calls and painted on the graphics chip
+            // (`GLASS_RASTER=cpu`: painted on the processor as before)
+            self.canvas.gpu_paint = gpu.paints() && self.gpu_raster;
         }
         self.last_compose_ms = started.elapsed().as_secs_f32() * 1000.0;
         self.times.add(times::Phase::Compose, started.elapsed());
@@ -1425,6 +1434,10 @@ impl Compositor {
         }
     }
     /// The last GPU frame as RGBA (screenshots, tests).
+    /// What composing the last frame took (milliseconds, the processor's side).
+    pub fn compose_ms(&self) -> f32 {
+        self.last_compose_ms
+    }
     pub fn read_gpu_frame(&mut self) -> Result<Vec<u8>, String> {
         self.state.gpu.as_mut().ok_or("no GPU")?.read_scene()
     }

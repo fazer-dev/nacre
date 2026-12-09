@@ -5992,6 +5992,150 @@ mod focused {
         assert_eq!(s.failures, 0, "failed checks:\n{}", s.log.join("\n"));
     }
 
+    /// Painting recorded as lists and painted when each layer ends (the GPU path's default) gives exactly the layers of
+    /// painting at once, on every Settings page and the desktop's panels.
+    #[test]
+    fn recorded_painting_gives_the_same_layers_as_painting_at_once() {
+        let _turn = serial();
+        let mut h = fresh("deferred");
+        let s = &mut h;
+        fn layers(s: &mut Harness, defer: bool) -> Vec<(i32, i32, u32, u32, bool, String, Vec<u8>)> {
+            s.c.defer = defer;
+            s.c.clear();
+            s.c.begin_recording();
+            s.d.frame(DT, &mut s.c);
+            s.c.end_layer();
+            let out = s.c.layers.iter().map(|l| (l.origin.0, l.origin.1, l.pm.width(), l.pm.height(), l.drawn, format!("{:?}", l.ops), l.pm.data().to_vec())).collect();
+            s.c.recording = false;
+            s.c.defer = true;
+            out
+        }
+        let mut compare = |s: &mut Harness, what: &str| {
+            s.settle();
+            // (pictures that load in the background change a page for a while: compare once two frames agree)
+            let mut before = layers(s, false);
+            for _ in 0..50 {
+                let again = layers(s, false);
+                if again == before {
+                    break;
+                }
+                before = again;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let recorded = layers(s, true);
+            let after = layers(s, false);
+            let same = recorded == before || recorded == after;
+            let detail = if same {
+                String::new()
+            } else {
+                let diff: Vec<String> = recorded.iter().zip(&after).enumerate().filter(|(_, (a, b))| a != b).map(|(i, (a, b))| {
+                    let px = a.6.iter().zip(&b.6).filter(|(x, y)| x != y).count();
+                    format!("layer {i} at {:?}: {px} bytes differ, ops same {}", (a.0, a.1, a.2, a.3), a.5 == b.5)
+                }).take(4).collect();
+                format!("{} vs {} layers; {diff:?}", recorded.len(), after.len())
+            };
+            s.check(&format!("{what}: recorded painting matches"), same, detail);
+        };
+        compare(s, "desktop");
+        let i = s.d.windows.iter().position(|w| w.app == AppKind::Settings).unwrap();
+        for page in 0..PAGES.len() {
+            s.d.windows[i].page = page;
+            compare(s, &format!("Settings page {}", PAGES[page].title));
+        }
+        s.d.windows.clear();
+        s.d.toggle_launcher();
+        compare(s, "launcher");
+        s.d.toggle_launcher();
+        s.d.toggle_quick_settings();
+        compare(s, "quick settings");
+        s.d.toggle_quick_settings();
+        s.d.toggle_calendar();
+        compare(s, "calendar");
+        s.d.toggle_calendar();
+        for kind in ["clock", "calendar", "system", "notifications"] {
+            s.d.add_widget(kind);
+        }
+        s.d.settings.widgets_show = true;
+        compare(s, "widgets");
+        assert_eq!(s.failures, 0, "{:?}", s.log.iter().filter(|l| l.contains("FAIL")).collect::<Vec<_>>());
+    }
+
+    /// Layers recorded the same way as in the frame before take that frame's pixels instead of being painted, and the
+    /// result is exactly what painting gives: unchanged frames, another page, a window moved by whole and by part pixels.
+    #[test]
+    fn unchanged_layers_are_reused_and_look_the_same() {
+        let _turn = serial();
+        let mut h = fresh("reuse");
+        let s = &mut h;
+        type Shot = Vec<(i32, i32, u32, u32, bool, Vec<u8>)>;
+        // a frame as the compositor makes it: last frame's layers handed back first
+        fn kept_frame(s: &mut Harness, prev: &mut Vec<glass_ui::canvas::Layer>) -> Shot {
+            s.c.recycle(std::mem::take(prev));
+            s.c.clear();
+            s.c.begin_recording();
+            s.d.frame(DT, &mut s.c);
+            s.c.end_layer();
+            *prev = std::mem::take(&mut s.c.layers);
+            s.c.recording = false;
+            prev.iter().map(|l| (l.origin.0, l.origin.1, l.pm.width(), l.pm.height(), l.drawn, l.pm.data().to_vec())).collect()
+        }
+        fn painted(s: &mut Harness) -> Shot {
+            s.c.defer = false;
+            s.c.clear();
+            s.c.begin_recording();
+            s.d.frame(DT, &mut s.c);
+            s.c.end_layer();
+            let out = s.c.layers.iter().map(|l| (l.origin.0, l.origin.1, l.pm.width(), l.pm.height(), l.drawn, l.pm.data().to_vec())).collect();
+            s.c.layers.clear();
+            s.c.recording = false;
+            s.c.defer = true;
+            out
+        }
+        let mut prev = vec![];
+        let mut reused_total = 0;
+        let mut compare = |s: &mut Harness, prev: &mut Vec<glass_ui::canvas::Layer>, what: &str, tolerance: usize| -> u32 {
+            s.settle();
+            let mut reused = 0;
+            let mut shot = vec![];
+            let mut shots = vec![];
+            for _ in 0..3 {
+                shot = kept_frame(s, prev);
+                reused = s.c.layers_reused;
+                shots.push((shot.clone(), s.c.layers_reused, s.c.layers_painted));
+            }
+            let truth = painted(s);
+            if std::env::var_os("GLASS_REUSE_DEBUG").is_some() {
+                for (k, (sh, r, p)) in shots.iter().enumerate() {
+                    println!("{what} frame {k}: reused {r} painted {p} equal to truth {}", *sh == truth);
+                }
+            }
+            // (painting is not exactly the same at every whole-pixel offset: a layer moved and reused may differ from
+            // a fresh painting by a shade on a few edge pixels)
+            let bytes: usize = shot.iter().zip(&truth).map(|(a, b)| a.5.iter().zip(&b.5).filter(|(x, y)| x != y).count()).sum();
+            let same = shot.len() == truth.len() && shot.iter().zip(&truth).all(|(a, b)| a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) && bytes <= tolerance;
+            let diff: Vec<String> = shot.iter().zip(&truth).filter(|(a, b)| a != b).map(|(a, b)| format!("{:?} vs {:?}: {} bytes", (a.0, a.1, a.2, a.3, a.4), (b.0, b.1, b.2, b.3, b.4), a.5.iter().zip(&b.5).filter(|(x, y)| x != y).count()) + &format!(" max {}", a.5.iter().zip(&b.5).map(|(x, y)| (*x as i32 - *y as i32).abs()).max().unwrap_or(0)) + &format!(" at {:?}", a.5.iter().zip(&b.5).enumerate().filter(|(_, (x, y))| x != y).map(|(i, _)| ((i / 4) as u32 % a.2, (i / 4) as u32 / a.2)).take(6).collect::<Vec<_>>())).collect();
+            s.check(&format!("{what}: reused layers look as painted ones"), same, format!("{} reused, {} painted {diff:?} {}/{}", reused, s.c.layers_painted, shot.len(), truth.len()));
+            reused
+        };
+        reused_total += compare(s, &mut prev, "desktop with Settings", 0);
+        let i = s.d.windows.iter().position(|w| w.app == AppKind::Settings).unwrap();
+        for page in [P_APPEARANCE, P_HOME, PAGES.len() - 1] {
+            s.d.windows[i].page = page;
+            reused_total += compare(s, &mut prev, &format!("Settings page {}", PAGES[page].title), 0);
+        }
+        s.d.windows[i].rect.x += 5.0;
+        compare(s, &mut prev, "Settings moved 5 px", 400);
+        // a move by whole pixels repaints nothing in the window itself
+        s.d.windows[i].rect.x += 7.0;
+        let _ = kept_frame(s, &mut prev);
+        let moved_reused = s.c.layers_reused;
+        s.check("a window moved by whole pixels keeps its painted layers", moved_reused > 0, format!("{moved_reused} reused, {} painted", s.c.layers_painted));
+        s.d.windows[i].rect.x += 2.5;
+        compare(s, &mut prev, "Settings moved 2.5 px", 0);
+        s.check("unchanged frames reuse layers", reused_total > 0, format!("{reused_total}"));
+        assert_eq!(s.failures, 0, "{:?}", s.log.iter().filter(|l| l.contains("FAIL")).collect::<Vec<_>>());
+    }
+
     /// The GPU renderer shows only what was drawn into layers: anything drawn straight onto the canvas is invisible in a
     /// real session. Every screen state is recorded here and checked for that.
     #[test]

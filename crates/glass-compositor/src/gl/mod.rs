@@ -1,5 +1,6 @@
 //! The GPU compositor: an OpenGL ES renderer (EGL on a GBM device), the glass scene, and client surfaces drawn straight
 //! from their buffers (dmabuf: no copies).
+pub mod paint;
 pub mod scene;
 pub mod shaders;
 
@@ -10,7 +11,7 @@ use smithay::{
     backend::{
         allocator::{dmabuf::Dmabuf, gbm::GbmDevice, Fourcc},
         drm::DrmDeviceFd,
-        egl::{EGLContext, EGLDisplay},
+        egl::{native::EGLSurfacelessDisplay, EGLContext, EGLDisplay},
         renderer::{
             damage::OutputDamageTracker,
             element::{surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement}, utils::RescaleRenderElement, Kind},
@@ -51,8 +52,9 @@ pub struct SurfaceRef {
 
 pub struct GpuState {
     pub renderer: GlesRenderer,
-    /// The device buffers are allocated on and clients should render on.
-    pub gbm: GbmDevice<DrmDeviceFd>,
+    /// The device buffers are allocated on and clients should render on (None: the surfaceless software renderer of
+    /// tests on machines without a render node).
+    pub gbm: Option<GbmDevice<DrmDeviceFd>>,
     pub node: PathBuf,
     /// e.g. "NVIDIA GeForce RTX 3060/PCIe/SSE2 · OpenGL ES 3.2 NVIDIA 620.73"
     pub description: String,
@@ -85,6 +87,16 @@ impl GpuState {
         let gbm = GbmDevice::new(fd).map_err(|e| format!("{}: no GBM device ({e})", node.display()))?;
         // SAFETY: the GBM device outlives the display (both are kept in this struct)
         let display = unsafe { EGLDisplay::new(gbm.clone()) }.map_err(|e| format!("EGL: {e}"))?;
+        Self::on_display(display, Some(gbm), node)
+    }
+    /// Mesa's software renderer without any device (tests on machines without /dev/dri: `GLASS_GPU=software`). It
+    /// composes like a real GPU but cannot show anything or take client buffers by dmabuf.
+    pub fn software() -> Result<GpuState, String> {
+        // SAFETY: the surfaceless platform needs no native object to outlive it
+        let display = unsafe { EGLDisplay::new(EGLSurfacelessDisplay) }.map_err(|e| format!("EGL (surfaceless): {e}"))?;
+        Self::on_display(display, None, PathBuf::new())
+    }
+    fn on_display(display: EGLDisplay, gbm: Option<GbmDevice<DrmDeviceFd>>, node: PathBuf) -> Result<GpuState, String> {
         let context = EGLContext::new(&display).map_err(|e| format!("EGL context: {e}"))?;
         // SAFETY: the context is current only on this thread
         let mut renderer = unsafe { GlesRenderer::new(context) }.map_err(|e| format!("OpenGL ES: {e}"))?;
@@ -111,12 +123,19 @@ impl GpuState {
                 Err(e) => why.push(e),
             }
         }
+        if software_ok && std::env::var("GLASS_GPU").is_ok_and(|v| v == "software") {
+            return Self::software().map_err(|e| format!("{}; {e}", why.join("; ")));
+        }
         Err(if why.is_empty() { "no render node in /dev/dri".into() } else { why.join("; ") })
+    }
+    /// Can the desktop hand its layers over as recorded calls (painted here)? Known once a frame was composed.
+    pub fn paints(&self) -> bool {
+        self.scene.as_ref().is_some_and(|s| s.paints())
     }
     /// Another handle on the device (for explicit sync).
     pub fn device_fd(&self) -> Option<DrmDeviceFd> {
         use std::os::fd::AsFd;
-        self.gbm.as_fd().try_clone_to_owned().ok().map(|f| DrmDeviceFd::new(DeviceFd::from(f)))
+        self.gbm.as_ref()?.as_fd().try_clone_to_owned().ok().map(|f| DrmDeviceFd::new(DeviceFd::from(f)))
     }
     /// The device number of the render node (what clients are told to render on).
     pub fn device_id(&self) -> Option<u64> {
@@ -131,7 +150,8 @@ impl GpuState {
     }
 
     /// Compose the shell's layers into the scene texture (size `w` x `h`), drawing client surfaces from `surfaces`.
-    pub fn compose(&mut self, size: (u32, u32), wallpaper: (&tiny_skia::Pixmap, u64), layers: &[glass_ui::canvas::Layer], background_layers: usize, fresh: bool, surfaces: &HashMap<u64, SurfaceRef>) -> Result<(), String> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn compose(&mut self, size: (u32, u32), wallpaper: (&tiny_skia::Pixmap, u64), layers: &[glass_ui::canvas::Layer], background_layers: usize, fresh: bool, surfaces: &HashMap<u64, SurfaceRef>, glyphs: (&mut scene::GlyphRun<'_>, f32)) -> Result<(), String> {
         let size = (size.0 as i32, size.1 as i32);
         if self.scene.as_ref().map(|s| s.size()) != Some((size.0.max(4), size.1.max(4))) {
             if let Some(old) = self.scene.take() {
@@ -143,13 +163,14 @@ impl GpuState {
         scene.quality = self.quality;
         let program = self.surface_program.clone();
         let full = scene.size();
-        let mut draw = |r: &mut GlesRenderer, target: &mut GlesTexture, q: &SurfaceQuad, alpha: f32, scale: f32, anchor: (f32, f32)| {
+        let mut draw = |r: &mut GlesRenderer, target: &mut GlesTexture, q: &SurfaceQuad, alpha: f32, scale: f32, anchor: (f32, f32), damage: (i32, i32, i32, i32)| {
             let Some(s) = surfaces.get(&q.key) else { return };
-            if let Err(e) = draw_surface(r, &program, target, full, s, q, alpha, scale, anchor) {
+            if let Err(e) = draw_surface(r, &program, target, full, damage, s, q, alpha, scale, anchor) {
                 eprintln!("gpu: drawing a client surface failed: {e}");
             }
         };
-        scene.render(&mut self.renderer, wallpaper, layers, background_layers, fresh, &mut draw).map_err(|e| e.to_string())
+        let version_of = |key: u64| surfaces.get(&key).map(surface_version).unwrap_or(0);
+        scene.render(&mut self.renderer, wallpaper, layers, background_layers, fresh, &mut draw, &version_of, glyphs).map_err(|e| e.to_string())
     }
     /// What a screen of `size` pixels shows of a client placed on it directly, as tightly packed RGBA (tests). Like the
     /// display backend, the screen itself counts one pixel per unit: the elements carry the scale.
@@ -175,9 +196,21 @@ impl GpuState {
     }
 }
 
+/// A number that changes whenever a window's surfaces get new content or move within the window.
+fn surface_version(s: &SurfaceRef) -> u64 {
+    let mut h = ((s.origin.0 as u64) << 32 ^ s.origin.1 as u64).wrapping_mul(0x9e3779b97f4a7c15) ^ ((s.size.0 as u64) << 32 ^ s.size.1 as u64);
+    for (surf, (ox, oy)) in tree_bottom_up(&s.surface) {
+        let commit = with_renderer_surface_state(&surf, |st| st.current_commit().distance(Some(Default::default())).unwrap_or(0) as u64).unwrap_or(0);
+        for v in [smithay::reexports::wayland_server::Resource::id(&surf).protocol_id() as u64, commit, (ox as u64) << 32 ^ oy as u64] {
+            h = (h.rotate_left(5) ^ v).wrapping_mul(0x517cc1b727220a95);
+        }
+    }
+    h
+}
+
 /// One window (its surface tree) into the scene at `q.rect`, under the layer's transform.
 #[allow(clippy::too_many_arguments)]
-fn draw_surface(r: &mut GlesRenderer, program: &GlesTexProgram, target: &mut GlesTexture, scene: (i32, i32), s: &SurfaceRef, q: &SurfaceQuad, alpha: f32, scale: f32, anchor: (f32, f32)) -> Result<(), String> {
+fn draw_surface(r: &mut GlesRenderer, program: &GlesTexProgram, target: &mut GlesTexture, scene: (i32, i32), damage: (i32, i32, i32, i32), s: &SurfaceRef, q: &SurfaceQuad, alpha: f32, scale: f32, anchor: (f32, f32)) -> Result<(), String> {
     import_surface_tree(r, &s.surface).map_err(|e| e.to_string())?;
     let context = r.context_id();
     let tx = |x: f32| anchor.0 + (x - anchor.0) * scale;
@@ -189,6 +222,8 @@ fn draw_surface(r: &mut GlesRenderer, program: &GlesTexProgram, target: &mut Gle
         limit = (limit.0.max(tx(c.x).floor()), limit.1.max(ty(c.y).floor()), limit.2.min(tx(c.right()).ceil()), limit.3.min(ty(c.bottom()).ceil()));
     }
     limit = (limit.0.max(0.0), limit.1.max(0.0), limit.2.min(scene.0 as f32), limit.3.min(scene.1 as f32));
+    // only the part of the scene drawn again this frame
+    limit = (limit.0.max(damage.0 as f32), limit.1.max(damage.1 as f32), limit.2.min(damage.2 as f32), limit.3.min(damage.3 as f32));
     if limit.2 <= limit.0 || limit.3 <= limit.1 || s.size.0 <= 0 || s.size.1 <= 0 {
         return Ok(());
     }

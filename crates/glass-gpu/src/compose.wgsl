@@ -253,7 +253,10 @@ fn fs_glass(@builtin(position) f: vec4<f32>) -> @location(0) vec4<f32> {
         let fw = 1.0 - d_in / rim_w;
         let glow = fw * fw * fw * (0.02 + 0.9 * u.f.a * facing * facing * refraction);
         let line = exp(-d_in * d_in / (2.0 * 1.3 * 1.3)) * facing * facing * u.f.a * 0.85;
-        col = mix(col, vec3<f32>(1.0), min(glow + line, 0.9));
+        // the light also catches the far side's rim, from inside the glass: a fainter second highlight
+        let away_l = max(dot(n, -light), 0.0);
+        let back = exp(-d_in * d_in / (2.0 * 1.6 * 1.6)) * away_l * away_l * u.f.a * 0.38;
+        col = mix(col, vec3<f32>(1.0), min(glow + line + back, 0.9));
     }
 
     // Dither: removes banding in the smooth gradients (blurred backdrops are very smooth).

@@ -8,6 +8,43 @@ a smooth bezel, per-pixel adaptive legibility tint that keeps text at WCAG AA, t
 light direction, analytic soft shadows, dither against banding). Wallpaper and layers are uploaded as textures; windows
 fade with a layer opacity instead of CPU snapshots. Idle frames are skipped entirely.
 
+## Glass that is not blurred twice
+Each glass pane's blur depends only on what lies under its region. While composing, the scene notes every step it
+draws (wallpaper version, each layer's pixels and place, shadows, client surfaces by commit, earlier panes) with the
+screen rectangle it touched. A pane whose region saw exactly the same steps as in the frame before takes its blurred
+backdrop from then (two small copies instead of a copy, two downsamples and four blur passes). The blur is kept only once
+the same key has come twice in a row, so a pane over a playing video pays nothing extra. `GLASS_BLUR_CACHE=off` blurs
+every pane every frame (for comparison). Test: `gpu_glass_blur_is_reused_only_while_nothing_under_it_changes` (the
+reused picture is byte-for-byte the recomputed one). On Mesa's software renderer at 1080p with glass on Full, composing
+went from 17.2 to 11.2 ms typical; a real graphics chip has not been measured.
+
+## Composing only what changed
+Before drawing, the scene makes a plan of the frame (the same steps as above, with where each lands) and compares it
+with the last frame's plan, step by step. Only the bounding box of the steps that differ is drawn again, grown until
+every glass pane drawn again has its whole backdrop region inside it; everything else on the scene texture is the frame
+before's. The display session hands only that box to the screens (an unchanged frame is not even queued). The whole
+scene is drawn when the background picture is saved, after a resize, and with `GLASS_DAMAGE=off`;
+`GLASS_DAMAGE_DEBUG=1` prints the steps that differ. Test: `gpu_composes_only_what_changed_and_the_picture_is_the_same`
+(open, move, an app's window, a resize: every picture equals composing everything; moving Settings 3 px on a 1920×1080
+screen composes 1007×754). Limit: one box, so two changes far apart compose everything between them.
+
+## The desktop's own drawing on the graphics chip
+In the display session the shell's layers are no longer painted on the processor and uploaded: the canvas records each
+layer's painting calls (`Cmd`) and hands the list to the compositor, which paints it straight into the layer's texture
+(`gl/paint.rs`). Rounded boxes, outlines, circles, gradients and lines are distance-field shaders; text comes from a
+2048² glyph atlas filled from the canvas's own glyph bitmaps (the same shapes, the same pixel positions); pictures are
+textures kept while they are used. Polygons, polylines and scaled pictures are painted on the processor into a small
+patch and drawn as a picture. A layer whose calls are unchanged keeps its texture (the same key the
+canvas uses to reuse painted layers). Layers with a backdrop blur (rare) are still painted on the processor. `GLASS_RASTER=cpu` paints everything on
+the processor as before; the nested window always does. Test: `gpu_paints_the_desktop_like_the_processor` (bare desktop,
+all 38 Settings pages, launcher, quick settings: at most 25 pixels of a frame differ by more than 48 levels, from
+anti-aliased edges worked out differently).
+
+## Testing GPU code without a graphics device
+`GLASS_GPU=software` lets the GPU tests fall back to Mesa's software renderer on the surfaceless EGL platform when no
+render node works (no /dev/dri needed; `GpuState::software`). It composes like a real GPU but cannot show or import
+dmabufs.
+
 ## Choosing the renderer
 `glass-session` (and `glass-shell`, which starts it) prints which renderer it picked:
 - `renderer: GPU <name>` - a real GPU (discrete preferred, then integrated) opened and can present to the window.

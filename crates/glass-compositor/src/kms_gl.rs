@@ -546,7 +546,7 @@ impl Runner {
 pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl FnOnce(&mut Compositor)) -> Result<(), String> {
     let Prepared { session, notifier, device, drm_events, gpu, render_node, seat, fd } = prepared;
     println!("renderer: GPU {}", gpu.description);
-    let gbm = gpu.gbm.clone();
+    let gbm = gpu.gbm.clone().ok_or("the display needs a GBM device")?;
     comp.desktop.renderer_info = format!("GPU ({}), direct scanout capable", gpu.description);
     comp.enable_gpu(gpu);
     comp.external_pacing = true;
@@ -631,6 +631,8 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
     let end = opts.seconds.map(|s| Instant::now() + Duration::from_secs_f64(s));
     let mut last = Instant::now();
     let mut since_draw = 0.0f32;
+    // the last desktop frame was part of an animation (its successor steps by whole refreshes)
+    let mut animating = false;
     // the night light colours last given to the screens, and which screens they went to
     let mut tinted: Option<(Option<[f32; 3]>, Vec<(crtc::Handle, (u16, u16))>)> = None;
     let mut idle_callbacks = Instant::now();
@@ -716,12 +718,22 @@ pub fn run(prepared: Prepared, opts: KmsOpts, mut comp: Compositor, setup: impl 
             let direct: Vec<Option<u32>> = (0..r.screens.len()).map(|k| if sharing || want_screenshot || recording_on { None } else { r.direct_client(k) }).collect();
             let compose = sharing || want_screenshot || recording_on || direct.iter().any(Option::is_none);
             let started = Instant::now();
-            let dt = since_draw.min(50.0);
-            if r.comp.render_gpu_with(dt, compose).is_some() {
+            let period = r.screens.iter().map(|s| s.mode.vrefresh()).filter(|&hz| hz > 0).max().map_or(0.0, |hz| 1000.0 / hz as f32);
+            let dt = crate::times::paced_dt(since_draw, period, animating);
+            if let Some(a) = r.comp.render_gpu_with(dt, compose) {
+                animating = a;
                 since_draw = 0.0;
                 if compose {
-                    let (w, h) = (r.comp.canvas.width() as i32, r.comp.canvas.height() as i32);
-                    r.scene_damage.add([Rectangle::from_size((w, h).into())]);
+                    // only what changed on the composed picture goes to the screens
+                    let changed = r.comp.gpu().and_then(|g| g.scene.as_ref()).map(|s| s.last_damage);
+                    match changed {
+                        Some(Some((x0, y0, x1, y1))) => r.scene_damage.add([Rectangle::new((x0, y0).into(), (x1 - x0, y1 - y0).into())]),
+                        Some(None) => {}
+                        None => {
+                            let (w, h) = (r.comp.canvas.width() as i32, r.comp.canvas.height() as i32);
+                            r.scene_damage.add([Rectangle::from_size((w, h).into())]);
+                        }
+                    }
                 }
                 r.screens.iter_mut().for_each(|s| s.dirty = true);
                 r.stats.0 += 1;
